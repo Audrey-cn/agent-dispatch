@@ -2,9 +2,9 @@
 
 让宿主 Agent 把一项文本工作交给本地程序、受信 CLI 或兼容的模型 API，跨进程取回结果，再独立决定能否交付。默认只运行本地计数。外部任务可指定单条路线，或在一个已授权的池内自动选择。
 
-**当前可用**　SQLite 任务队列、幂等提交、预检、资源登记、同池自动选路、共享额度预留、时效预算、验收报告和配对统计、策略备份、兼容 API 的模型目录查询、隔离 CLI 会话、空状态与继承向导、精选偏好快照、独立复核、有限返工、UAEK 账本和可选 MCP 标准输入输出服务。CLI 核心只使用 Python 3.11+ 标准库。文件预检和进程管理面向 macOS、Linux。原生 Windows 宿主可用 `submit --stdin` 通过管道发送 UTF-8 任务书，执行本地计数或直连 API。
+**当前可用**　SQLite 任务队列、幂等提交、预检、资源登记、同池自动选路、共享额度预留、时效预算、验收报告和配对统计、策略备份、供应商预设、模型目录与资料、账户余额与订阅窗口查询、隔离 CLI 会话、空状态与继承向导、精选偏好快照、独立复核、有限返工、UAEK 账本和可选 MCP 标准输入输出服务。CLI 核心只使用 Python 3.11+ 标准库。文件预检和进程管理面向 macOS、Linux。原生 Windows 宿主可用 `submit --stdin` 通过管道发送 UTF-8 任务书，执行本地计数或直连 API。
 
-**验证边界**　使用真实 Codex 和 Claude Code 配合回环模拟服务做过会话对照。未验证桌面侧栏、真实供应商或订阅扣费。当前处理文本任务，不提供代码工作区沙箱。
+**验证边界**　使用真实 Codex 和 Claude Code 配合回环模拟服务做过会话对照。已读取无凭据公开目录，未验证桌面侧栏、真实账户推理或订阅扣费。当前处理文本任务，不提供代码工作区沙箱。
 
 **已有用户升级**　先停止使用同一队列的旧进程，核对未结任务并备份 SQLite 数据库。新版首次打开会自动升级到 v2，旧版无法重新打开。详见[额度和升级说明](docs/06-routing.md)。
 
@@ -44,6 +44,7 @@ JOB=$("$D" submit --workspace examples --brief brief.txt --key first-count \
 | --- | --- |
 | 演练首次空交付和一次返工 | `uv run --no-sync agent-dispatch demo --scenario recover` |
 | 预览同一额度池的两个候选 | `uv run --no-sync agent-dispatch plan examples/profile.json --capability summarize` |
+| 从 22 个预设生成多模型配置、查目录和额度 | [供应商与模板](docs/07-providers.md) · [上游调查](docs/08-upstream.md) |
 | 登记多个执行器、配置预算、调序、配对比较和备份 | [同池派工指南](docs/06-routing.md) |
 | 连接外部文本执行器、核对产物、取消和恢复 | [操作手册](docs/03-operations.md) |
 | 复用已安装的客户端并控制历史与偏好 | [会话配置和跨平台对照](docs/05-sessions.md) |
@@ -53,4 +54,14 @@ JOB=$("$D" submit --workspace examples --brief brief.txt --key first-count \
 
 不带参数的 `doctor` 仅查看部分命令是否出现在 PATH，可选检查绑定的环境条件。它不会启动 Agent、请求模型或查询账户余额。预览静态排序不会占用额度。
 
-需要读取供应商目录时，先配置自己的 API 绑定，再显式使用 `agent-dispatch discover --binding profiles/api.local.json`。此命令会发起一次联网查询，保留手填模型与未知额度，不改路由。
+## 接入自己的供应商
+
+`providers` 和 `init-provider` 可以离线预览。示例仅展示配置结构，使用虚构模型和变量名，不会调用供应商或保存文件。
+
+```bash
+"$D" providers
+"$D" init-provider deepseek --key-env EXAMPLE_DISPATCH_TOKEN \
+  --pool sample-pool --capability summarize --model sample-first --model sample-second
+```
+
+选择型号前可显式调用 `discover --provider ID`。如需查阅公开能力和基础参考价，可用 `model-info ID --fetch`。这两种方式会联网，均不授权执行。已有绑定继续使用 `discover --binding FILE`。详见[接入指南](docs/07-providers.md)。

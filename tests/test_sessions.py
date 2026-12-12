@@ -3,7 +3,6 @@
 import json
 import os
 import sys
-from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -201,11 +200,20 @@ def test_directory_env_cannot_be_substituted_for_api_credential():
             ClientSession("claude", "https://example.invalid", name, "model")
 
 
-@pytest.mark.parametrize("name", ["cli.binding.json", "api.binding.json"])
-def test_existing_bindings_keep_fingerprint(name):
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("cli.binding.json", "901bdee2e7cb4f41536f0f74c10f9ea76059c5e1a943735bd63134f380084db5"),
+        ("api.binding.json", "5f08ba5dbfd49e9b7fb44f696b2028b126798e9729b4d21df536d9278864d962"),
+        (
+            "session.binding.json",
+            "434f17bc84c8ce33598281046c473111991a4a6711337f373313159b6ac22f75",
+        ),
+    ],
+)
+def test_existing_bindings_keep_fingerprint(name, expected):
+    # Frozen with the c216c25 reader, independent of fields in today's dataclass.
     binding = read_binding(EXAMPLES / name)
-    old = asdict(binding)
-    del old["preferences"], old["session"], old["context_profile"]
-    assert binding.fingerprint == digest(json.dumps(old, sort_keys=True))
-    if binding.kind == "cli":
+    assert binding.fingerprint == expected
+    if binding.kind == "cli" and binding.session is None:
         assert binding.session_info()["native_history"] == "unknown"

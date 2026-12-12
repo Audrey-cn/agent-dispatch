@@ -38,6 +38,13 @@ client=codex  # 或 claude
 
 请求体含协议字段和客户端指令。只有固定答复与合成任务，不能按字节推算 Token、质量或收费。两组 `token_reduction_ratio` 均为 null，均不计入真实任务试点。
 
+## 供应商和上游资料核对
+
+- `tests/test_providers.py` 逐个检查 22 个模板的离线预览、生成、重读、预检与受限选路。另测百炼分页、匿名目录不送 Key、单次请求上限字段、手填与拒绝覆盖。`tests/test_sessions.py` 使用旧版本 `c216c25` 算出的三份固定指纹验证向后兼容。
+- `tests/test_balance.py`、`tests/test_plan_usage.py`、`tests/test_model_info.py` 使用合成输入验证金额、订阅窗口、参考价、无响应和伪造字段。隔离回执不会触发请求重定向或追加派工。
+- 单独执行 `agent-dispatch discover --provider openrouter` 和 `agent-dispatch model-info deepseek --fetch` 可读取两份公开目录。2026-12-12 前者返回 466 个 ID，后者取得 6,940,323 字节的快照，SHA-256 前缀为 `97bc33badd61`。以同一快照在 17 个有映射的预设上逐个列出 ID 并各取一份详情，共可列出 756 条组合。以 `~` 开头的别名保留原文。此处记录历史观测值，不能作为未来目录的固定断言。
+- 上述公开查询无凭据。付费推理、真实账户余额、订阅扣额和模型验收仍未实测。复现时参照[供应商接入](07-providers.md)，按需将实时目录换成本地快照。
+
 ## 持续验收目标（含未实现项）
 
 | 情况 | 独立验收条件 |

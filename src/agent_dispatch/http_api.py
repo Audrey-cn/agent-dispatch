@@ -17,6 +17,7 @@ from .execution import Execution
 
 _MAX_RESPONSE = 1024 * 1024
 _MAX_ARTIFACT = 64 * 1024
+LIMIT_FIELDS = ("max_tokens", "max_completion_tokens")
 
 
 def validate_api(endpoint: str, model: str, key_env: str, max_tokens: int) -> None:
@@ -137,7 +138,7 @@ def _parse(body: bytes, secret: str) -> Execution:
     return Execution(artifact=artifact, reported_success=True, usage=usage, model=model)
 
 
-def _receive(response: http.HTTPResponse) -> bytes | Execution:
+def _receive(response: http.HTTPResponse, limit: int = _MAX_RESPONSE) -> bytes | Execution:
     if response.status != 200:
         error = "redirect" if 300 <= response.status < 400 else "http_error"
         if response.status in (401, 403):
@@ -158,10 +159,10 @@ def _receive(response: http.HTTPResponse) -> bytes | Execution:
     ):
         return Execution(error="invalid_response")
     expected = response.length
-    if expected is not None and expected > _MAX_RESPONSE:
+    if expected is not None and expected > limit:
         return Execution(error="response_too_large")
-    body = response.read(_MAX_RESPONSE + 1)
-    if len(body) > _MAX_RESPONSE:
+    body = response.read(limit + 1)
+    if len(body) > limit:
         return Execution(error="response_too_large")
     if expected is not None and expected != len(body):
         return Execution(error="invalid_response")
@@ -177,13 +178,19 @@ def run_api(
     timeout: float,
     max_tokens: int,
     cancelled: Callable[[], bool],
+    limit_field: str = "max_tokens",
 ) -> Execution:
     """Bound wall time, including DNS and trickle responses. Cancellation is local only."""
     try:
         validate_api(endpoint, model, key_env, max_tokens)
     except ValueError:
         return Execution(error="invalid_config")
-    if type(timeout) not in (int, float) or not 0 < timeout <= 3600 or not isinstance(prompt, str):
+    if (
+        type(timeout) not in (int, float)
+        or not 0 < timeout <= 3600
+        or not isinstance(prompt, str)
+        or limit_field not in LIMIT_FIELDS
+    ):
         return Execution(error="invalid_config")
     if cancelled():
         return Execution(error="cancelled")
@@ -195,7 +202,7 @@ def run_api(
         {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens,
+            limit_field: max_tokens,
             "stream": False,
         }
     ).encode()
@@ -208,15 +215,21 @@ def run_api(
 
 def _request(
     endpoint: str,
-    secret: str,
+    secret: str | None,
     *,
     timeout: float,
     cancelled: Callable[[], bool],
     payload: bytes | None = None,
+    limit: int = _MAX_RESPONSE,
 ) -> bytes | Execution:
-    """Use a validated endpoint and credential for a bounded GET or JSON POST."""
+    """Bounded, non-redirecting transport. Only public GETs may omit credentials."""
     url = urlsplit(endpoint)
-    headers = {"Authorization": f"Bearer {secret}"}
+    if secret is None:
+        if payload is not None or url.scheme != "https":
+            return Execution(error="invalid_config")
+        headers = {"User-Agent": "agent-dispatch", "Accept": "application/json"}
+    else:
+        headers = {"Authorization": f"Bearer {secret}"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     connection = http.HTTPSConnection if url.scheme == "https" else http.HTTPConnection
@@ -239,9 +252,10 @@ def _request(
                 if stopped.is_set() or monotonic() >= deadline:
                     result = Execution(error="timeout")
                     return
-                conn.request("GET" if payload is None else "POST", url.path, payload, headers)
+                path = url.path + ("?" + url.query if url.query else "")
+                conn.request("GET" if payload is None else "POST", path, payload, headers)
                 with conn.getresponse() as response:
-                    result = _receive(response)
+                    result = _receive(response, limit)
         except TimeoutError:
             result = Execution(error="timeout")
         except (OSError, http.HTTPException, ValueError, OverflowError):

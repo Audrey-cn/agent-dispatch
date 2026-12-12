@@ -1,13 +1,13 @@
 """Local registration of operator-approved bindings. Never persist commands or secrets here."""
 
-import json
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .private_files import encode_json, write_new
 from .queue import Pool, Queue
 from .routing import plan
 from .worker import Binding, read_binding, read_config
@@ -156,13 +156,12 @@ def load_registry(path: Path) -> Registry:
     return _parse(read_config(path), path.absolute())
 
 
-def register(profile: Path, bindings: Sequence[Path], output: Path) -> dict[str, object]:
-    """Compile explicit trusted references. Missing credentials are checked later."""
-    policy = read_config(profile)
+def compile_registry(
+    policy: object, bindings: Iterable[tuple[Path, Binding]], output: Path
+) -> dict[str, Any]:
     rows = _routes(policy)
     entries: dict[str, dict[str, object]] = {}
-    for path in bindings:
-        binding = read_binding(path)
+    for path, binding in bindings:
         name = binding.route
         if name in entries:
             raise ValueError("duplicate_binding")
@@ -184,13 +183,13 @@ def register(profile: Path, bindings: Sequence[Path], output: Path) -> dict[str,
         }
     data = {"schema": _SCHEMA, "profile": policy, "bindings": entries}
     _parse(data, output.absolute())
-    snapshot = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()
-    if len(snapshot) > 256 * 1024:
+    if len(encode_json(data)) > 256 * 1024:
         raise ValueError("registry_too_large")
-    try:
-        fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        raise ValueError("output_exists") from None
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(snapshot)
-    return {"saved": True, "registered": list(entries), "live_probe": False}
+    return data
+
+
+def register(profile: Path, bindings: Sequence[Path], output: Path) -> dict[str, object]:
+    """Compile explicit trusted references. Missing credentials are checked later."""
+    data = compile_registry(read_config(profile), ((p, read_binding(p)) for p in bindings), output)
+    write_new(output, data)
+    return {"saved": True, "registered": list(data["bindings"]), "live_probe": False}

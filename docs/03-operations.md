@@ -37,9 +37,9 @@ python -c "print('first'); print('second')" | agent-dispatch submit --stdin --ke
 
 ### 可选的模型发现
 
-执行 `"$D" discover --binding profiles/api.local.json` 会携带指定凭据，向同源的模型目录发出一次 GET。仅支持把末尾 `/chat/completions` 替换为 `/models` 的 API 地址。保留前缀，禁用重定向，不跟随分页链接，不发送任务，不建单或更改配置。上限为绑定超时与 10 秒的较小值、1 MiB、4096 项。
+执行 `"$D" discover --binding profiles/api.local.json` 会按端点选择目录读取方式。标准兼容 API 使用原凭据，将末尾 `/chat/completions` 替换为 `/models`，同源 GET 一次，响应上限 1 MiB、4096 项。禁用重定向，不跟随服务返回的分页链接。百炼、硅基流动、OpenRouter 和手填服务的例外及建单前的 `discover --provider` 见[供应商接入](07-providers.md)。
 
-`configured_model` 是原手填值，`models` 是按返回顺序去重的 ID。供应商明确标明还有下一页时，返回 `incomplete_catalog` 和空清单。按 `error` 区分失败和真正的空目录。目录中的名称不代表授权、能力或额度。余额 `quota` 保持 null。模型名属于外部输入，改动可信绑定前须由操作者审阅。
+`configured_model` 是原手填值，`models` 是去重后的 ID。标准兼容目录明确标明还有下一页时，返回 `incomplete_catalog` 和空清单。按 `error` 区分失败和真正的空目录。目录中的名称不代表授权、能力或额度。余额 `quota` 保持 null。模型名属于外部输入，改动可信绑定前须由操作者审阅。
 
 ### 建单与验收
 

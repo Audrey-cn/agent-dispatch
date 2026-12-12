@@ -3,12 +3,12 @@
 import hashlib
 import json
 import os
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 from .preferences import render_preferences
 from .preflight import read_context
+from .private_files import encode_json, write_directory, write_new
 from .routing import plan
 
 _SCHEMA = "agent-dispatch.policy-backup/v1"
@@ -34,19 +34,13 @@ def _read(path: Path) -> object:
         raise ValueError("invalid_backup_input") from None
 
 
-def _encode(data: object) -> bytes:
-    return json.dumps(
-        data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
-    ).encode()
-
-
 def _profile(data: object) -> dict[str, Any]:
     # plan validates all fields, including those in disabled or excluded routes.
     try:
         plan(data, "count", local_only=True)
     except ValueError:
         raise ValueError("invalid_profile") from None
-    if not isinstance(data, dict) or len(_encode(data)) > _PROFILE_LIMIT:
+    if not isinstance(data, dict) or len(encode_json(data)) > _PROFILE_LIMIT:
         raise ValueError("invalid_profile")
     return data
 
@@ -69,27 +63,12 @@ def _summary(payload: dict[str, Any]) -> dict[str, object]:
     personal = payload["preferences"] is not None
     return {
         "schema": _SCHEMA,
-        "sha256": hashlib.sha256(_encode(payload)).hexdigest(),
+        "sha256": hashlib.sha256(encode_json(payload)).hexdigest(),
         "route_count": len(payload["profile"]["routes"]),
         "includes_preferences": personal,
         "warning": _PRIVATE_TEXT if personal else None,
         "requires_revalidation": True,
     }
-
-
-def _write_new(path: Path, data: object) -> None:
-    encoded = _encode(data)
-    try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        raise ValueError("output_exists") from None
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(encoded)
-    except BaseException:
-        with suppress(OSError):
-            path.unlink()
-        raise
 
 
 def export_backup(
@@ -100,7 +79,7 @@ def export_backup(
     personal = _preferences(_read(preferences)) if preferences is not None else None
     payload = {"schema": _SCHEMA, "profile": policy, "preferences": personal}
     summary = _summary(payload)
-    _write_new(output, {**payload, "sha256": summary["sha256"]})
+    write_new(output, {**payload, "sha256": summary["sha256"]})
     return {**summary, "saved": True}
 
 
@@ -132,26 +111,6 @@ def _changes(
     return changes
 
 
-def _restore_to_new_directory(directory: Path, files: dict[str, object]) -> None:
-    try:
-        directory.mkdir(mode=0o700)
-    except FileExistsError:
-        raise ValueError("output_exists") from None
-    created: list[Path] = []
-    try:
-        for name, data in files.items():
-            path = directory / name
-            _write_new(path, data)
-            created.append(path)
-    except BaseException:
-        for path in created:
-            with suppress(OSError):
-                path.unlink()
-        with suppress(OSError):
-            directory.rmdir()
-        raise
-
-
 def restore_backup(
     archive: Path,
     *,
@@ -178,7 +137,7 @@ def restore_backup(
     if payload["preferences"] is not None:
         files["preferences.json"] = payload["preferences"]
     if output is not None:
-        _restore_to_new_directory(output, files)
+        write_directory(output, files)
     return {
         **summary,
         "preview": output is None,

@@ -5,6 +5,11 @@
 | 文件 | 责任 |
 | --- | --- |
 | [cli.py](src/agent_dispatch/cli.py) 与 [bridge.py](src/agent_dispatch/bridge.py) | 命令行和可选 MCP |
+| [provider_commands.py](src/agent_dispatch/provider_commands.py) | 供应商管理和显式只读查询入口 |
+| [providers.py](src/agent_dispatch/providers.py) 与 [onboarding.py](src/agent_dispatch/onboarding.py) | 地区及服务预设、模型 ID 校验与多模型绑定生成 |
+| [model_info.py](src/agent_dispatch/model_info.py) | models.dev 快照和能力、限制、参考价格的字段筛选 |
+| [balance.py](src/agent_dispatch/balance.py) 与 [plan_usage.py](src/agent_dispatch/plan_usage.py) | 独立的账户、Key 和订阅窗口观测 |
+| [private_files.py](src/agent_dispatch/private_files.py) | 私有 JSON 另存、拒绝覆盖与失败清理 |
 | [operations.py](src/agent_dispatch/operations.py) | 资源、额度、证据与迁移管理命令 |
 | [registry.py](src/agent_dispatch/registry.py) 与 [selection.py](src/agent_dispatch/selection.py) | 可信资源登记、预检、授权、同池排序与锁定 |
 | [quota.py](src/agent_dispatch/quota.py) | 尝试预算快照、重置与旧版写入保护 |
@@ -20,7 +25,7 @@
 | [inventory.py](src/agent_dispatch/inventory.py) 与 [setup.py](src/agent_dispatch/setup.py) | 元数据扫描、交互选择和私有绑定另存 |
 | [inheritance.py](src/agent_dispatch/inheritance.py) | 用户指令、Skill 全文校验及按任务传入会话 |
 | [preferences.py](src/agent_dispatch/preferences.py) | 受限个人偏好和技能摘要渲染 |
-| [discovery.py](src/agent_dispatch/discovery.py) | 兼容 API 的同源模型目录查询 |
+| [discovery.py](src/agent_dispatch/discovery.py) | 标准目录、百炼分页、硅基流动筛选与 OpenRouter 公共目录 |
 | [integrations](integrations/) | 单独启动真实 CLI 与本地模拟服务做历史对照及 API 配对验证 |
 | [ledger.py](src/agent_dispatch/ledger.py) | UAEK 终态账本及未知用量处理 |
 | [demo.py](src/agent_dispatch/demo.py) 与 [runtime.py](src/agent_dispatch/runtime.py) | 独立内存演示 |

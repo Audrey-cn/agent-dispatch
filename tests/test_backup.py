@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from agent_dispatch import backup
 from agent_dispatch.backup import export_backup, restore_backup
 from agent_dispatch.preferences import render_preferences
 from agent_dispatch.routing import plan
@@ -256,14 +255,16 @@ def test_write_failure_rolls_back_only_new_files(tmp_path, monkeypatch, preferen
     archive = tmp_path / "policy"
     export_backup(PROFILE, archive, preferences=preferences)
     dest = tmp_path / "new"
-    original = backup._write_new
+    from agent_dispatch import private_files
+
+    original = private_files.write_new
 
     def fail_last(path, data):
         if path.name == "preferences.json":
             raise OSError("fixture")
         original(path, data)
 
-    monkeypatch.setattr(backup, "_write_new", fail_last)
+    monkeypatch.setattr(private_files, "write_new", fail_last)
     with pytest.raises(OSError):
         restore_backup(archive, output=dest)
     assert not dest.exists() and archive.exists()

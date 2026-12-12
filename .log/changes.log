@@ -13,3 +13,6 @@
 2026-12-12 | src/agent_dispatch/, tests/ | 升级 SQLite v2，认领时核对时效预算，防止旧进程绕过额度检查和已关闭窗口重新开放
 2026-12-12 | src/agent_dispatch/, tests/ | 按组合统计验收与成本覆盖，有限调序、配对比较、个人策略备份和恢复预检
 2026-12-12 | integrations/, docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 增加直连和受管 CLI 配对实验，记录升级、操作与跨平台证据
+2026-12-12 | src/agent_dispatch/, tests/ | 加入 22 个接入预设、同池多模型初始化、目录特例和精确模型资料查询，保留旧绑定指纹
+2026-12-12 | src/agent_dispatch/, tests/ | 区分账户余额、单 Key 限额、订阅窗口和尝试预算，隔离验证授权与回执边界
+2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 汇总官方接口来源、九个上游项目及采用依据，更新跨平台实测边界

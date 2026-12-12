@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .execution import Execution
-from .http_api import run_api, validate_api
+from .http_api import LIMIT_FIELDS, run_api, validate_api
 from .inheritance import ContextProfile
 from .preferences import render_preferences
 from .preflight import read_brief, read_context
@@ -73,6 +73,7 @@ class Binding:
     session: ClientSession | None = None
     preferences: str = field(default="", repr=False)
     context_profile: ContextProfile | None = None
+    limit_field: str = "max_tokens"
 
     @property
     def inherits(self) -> bool:
@@ -98,6 +99,8 @@ class Binding:
     @property
     def fingerprint(self) -> str:
         spec = asdict(self)
+        if self.limit_field == "max_tokens":
+            del spec["limit_field"]
         # Preserve the identity of existing v1 bindings without new options.
         if self.context_profile is None:
             del spec["context_profile"]
@@ -152,6 +155,10 @@ def parse_binding(data: object, directory: Path) -> Binding:
     kind = data["kind"]
     if kind == "api":
         fields.update(("endpoint", "key_env", "max_tokens"))
+        if "limit_field" in data:
+            fields.add("limit_field")
+            if data["limit_field"] not in LIMIT_FIELDS:
+                raise ValueError("invalid_limit_field")
     else:
         fields.update(("argv", "session" if "session" in data else "env_names"))
         if "preferences" in data:
@@ -185,6 +192,7 @@ def parse_binding(data: object, directory: Path) -> Binding:
             endpoint=data["endpoint"],
             key_env=data["key_env"],
             max_tokens=data["max_tokens"],
+            limit_field=data.get("limit_field", "max_tokens"),
         )
     raw_names = data.get("env_names", [])
     if not isinstance(data["argv"], list) or not isinstance(raw_names, list):
@@ -355,6 +363,7 @@ def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:
                 claim.job.brief,
                 timeout=binding.timeout,
                 max_tokens=binding.max_tokens,
+                limit_field=binding.limit_field,
                 cancelled=cancelled,
             )
     except Exception:

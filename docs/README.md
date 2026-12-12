@@ -14,3 +14,6 @@
 | [ADR 0004](decisions/0004-context-choice.md) | 按绑定选择空状态或继承，按任务传递会话 |
 | [同池派工指南](06-routing.md) | 登记、预检、预算、排序、配对报告和策略备份 |
 | [ADR 0005](decisions/0005-selection-budget.md) | 同池选择、认领时预算检查与有界排序 |
+| [供应商与模板](07-providers.md) | 多模型配置、模型目录、参考资料、账户余额和订阅窗口 |
+| [上游调查](08-upstream.md) | 九个相关项目的重合点、设计差异、许可和采纳测试 |
+| [ADR 0006](decisions/0006-provider-evidence.md) | 供应商声明、公开信息、账户观测和派工预算的边界 |
