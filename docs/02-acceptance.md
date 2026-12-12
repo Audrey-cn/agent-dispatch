@@ -3,7 +3,7 @@
 ## 2026-12-12 · 0.9.0rc1 发行候选
 
 - 本机 macOS arm64、Python 3.11.17，启用 MCP 后 2,279 项通过，宿主与研究包合计行覆盖率 95%。固定工作流 MCP 通过 stdio 实测，确认按批准摘要执行、整体验收后读回、撤销后拒绝。
-- 专项回归文件为 `test_delivery`、`test_workflow`、`test_workflow_bridge`、`test_managed_cli`、`test_optimized_windows` 和 `test_optimizer`。SV1 WSL2 的 Python 3.14.10 通过 157 项，SV9 Intel macOS 15.6 的 Python 3.14.9 通过 157 项，SV1 原生 Windows 11 的 Python 3.14.9 通过 156 项，按平台限制跳过一项 POSIX 受管进程测试。远端使用隔离的运行代码与测试快照，完成后已清理。没有在各机运行全套测试。
+- 专项回归文件为 `test_delivery`、`test_workflow`、`test_workflow_bridge`、`test_managed_cli`、`test_optimized_windows` 和 `test_optimizer`。WSL2 的 Python 3.14.10 通过 157 项，Intel macOS 15.6 的 Python 3.14.9 通过 157 项，原生 Windows 11 的 Python 3.14.9 通过 156 项，按平台限制跳过一项 POSIX 受管进程测试。远端使用隔离的运行代码与测试快照，完成后已清理。没有在各机运行全套测试。
 - 四个环境分别通过 8 项离线参考规则和 50 次回环的接管演练。三次拒验、一次返工、两次接管，结束占位归零。三套 POSIX 环境以真实 Claude Code 连接本机模拟服务，每轮 5 次历史、1 次自动通过、1 次型号冲突拦截，重复回收无新增调用。
 - [真实试点](52-engineering-pilot.md)包含 23 次 API 模型调用，校准和留出共 7,633 Token。留出题三组交付摘要一致。另有两次显式受管 CLI 实测，第一次拒验计 589 Token，修正兼容性后新题通过计 490。合计 25 次、8,712 Token，累计模型尝试 79.067 秒，无返工。单个工程不足以证明长期节省。
 - 在独立环境离线安装 wheel，从 0.8.0 的本地任务库按同一键取回原单，累计仍为一次。复验 Skill 导出、故障恢复、三节点分步续跑、六节点真实回执、三份任务库只读复算及失败读数。安装包的三宿主演练 65 次回环请求，结束无占位。详见[发行前复验](53-release-candidate.md)。
@@ -11,7 +11,7 @@
 ## 2026-12-12 · 0.8.0 自动委派和预估复盘
 
 - 本机 macOS arm64、Python 3.11.17，锁定安装并启用 MCP，全套 2,158 项通过，合计行覆盖率 95%。通过 Ruff、格式、严格类型检查和恢复演示。实测 MCP 客户端只列出预览与按摘要执行，撤销策略立即阻止新调用，恢复后重连相同任务键不重复生成。
-- 七个新增文件共 190 项。SV1 WSL2 Ubuntu 24.04.5、Python 3.14.10 和 SV9 macOS 15.6 x86_64、Python 3.14.9 分别通过 190 项。SV1 原生 Windows 11、Python 3.14.9 首轮通过 188 项，两项测试误用仅 POSIX 支持的工作区输入。两处夹具改用管道后 Windows 复验通过 190 项。运行代码未变。远端均用隔离目录和模拟 API，已清理。
+- 七个新增文件共 190 项。WSL2 Ubuntu 24.04.5、Python 3.14.10 和 Intel macOS 15.6 x86_64、Python 3.14.9 分别通过 190 项。原生 Windows 11、Python 3.14.9 首轮通过 188 项，两项测试误用仅 POSIX 支持的工作区输入。两处夹具改用管道后 Windows 复验通过 190 项。运行代码未变。远端均用隔离目录和模拟 API，已清理。
 - [两种回环演练](46-optimize-rehearsal.md)在四个环境均通过。每个环境中，默认 19 次请求含 4 次自动执行，三进程同键只发一次。接管演练 50 次含 5 次自动执行。合计 5 份已验收计划、4 次拒验、2 次返工、2 次接管，无在途占位。独立 wheel 另跑旧版三宿主 65 请求压力演练，结束占位归零。
 - [计量试点](48-optimization-pilot.md)在两家真实 API 上演练。14 次请求合计 6,337 Token，6 次未通过共 2,364 Token。没有重试。自动模式在两道留出题均因首过率不足保留宿主。没有用独立 A 组结果替代 C 组交付，没有测到自动组的最终节省率。对应计量回归 14 行、56 个数值或空值逐项相符。
 - 在单独虚拟环境离线安装 wheel，核对 `--version`、本地自动派工、Token、空复盘、Skill 导出、恢复、计量回归和三项回环演练。只读汇报对上本轮三份真实任务库，合计与逐单记录一致。
@@ -134,7 +134,7 @@ uv run --no-sync python integrations/mirage_feedback.py --mirage-root "$MIRAGE_C
 - 前两条使用项目隔离环境，签名和订阅专项共 46 项。临时密钥仅用于合成测试。HTTPS 请求使用模拟传输检查目标、无凭据、大小上限、超时与不中断原流程。文件分发实测从签名、订阅、模拟经过 24 小时，到自动更新诊断、待确认上限、按摘要接受、退出订阅。4096 改成 1900 的示例只影响之后的新配置。
 - 最后一条是单独授权运行的集成测试，需要可信本地 Mirage 源码与 Node.js 22.13 或更新版本，本次使用 Node.js 26.12.1。复制该项目 `packages/core/src` 下的 `config/atomic.ts` 和 `inspector/usage-stats.ts` 到临时目录执行，以合成请求落盘，随后调用 Dispatch 的 `feedback-preview` 检查输出。没有读取真实统计、启动网关或写入另一个仓库。临时目录不提供系统级沙箱。
 - 对含 `outcomes` 的本地工作树（统计文件源码 SHA-256 前缀 `e54b20b75a0b`）验证 4 项。旧版可在单独的临时目录按原相对路径分别保存 `git -C "$MIRAGE_CHECKOUT" show 4e7bbab:packages/core/src/config/atomic.ts` 和同提交 `inspector/usage-stats.ts` 两份输出，再用该目录作为 `--mirage-root` 并加 `--legacy`。旧版 3 项通过。旧版只能观察请求总数和错误比例区间，不支持结果或补救指标。
-- SV9 首轮 784 项通过，签名器虽成功退出，但 [OpenSSL 旧算法组件的加载警告](https://cryptography.io/en/46.0.0/openssl/) 进入标准错误，导致一项严格输出断言失败。签名工具和相关独立 CLI 进程现在默认设置 `CRYPTOGRAPHY_OPENSSL_NO_LEGACY=1`，保留原始验签和错误流断言。复测 785 项通过，直接导入库的测试进程仍报告一条警告。仅为该测试进程使用相同设置后再跑一次，785 项通过且没有警告（43.14 秒）。未更改系统设置。
+- Intel macOS 首轮 784 项通过，签名器虽成功退出，但 [OpenSSL 旧算法组件的加载警告](https://cryptography.io/en/46.0.0/openssl/) 进入标准错误，导致一项严格输出断言失败。签名工具和相关独立 CLI 进程现在默认设置 `CRYPTOGRAPHY_OPENSSL_NO_LEGACY=1`，保留原始验签和错误流断言。复测 785 项通过，直接导入库的测试进程仍报告一条警告。仅为该测试进程使用相同设置后再跑一次，785 项通过且没有警告（43.14 秒）。未更改系统设置。
 - 整个测试过程没有配置真实订阅或触发付费模型。上线还需要实际发布源、独立信任根和密钥维护。详见[稳定通道](10-stable.md)。
 
 ## 2026-12-12 · 监督与回收复验
@@ -148,9 +148,9 @@ uv run --no-sync python integrations/supervised_dispatch.py
 | 环境 | 最终测试结果 | 整链演练 |
 | --- | --- | --- |
 | 本机 macOS，Python 3.11 | 基础环境 1,022 通过、4 项可选依赖跳过。带 MCP 1,026 通过，覆盖率 97% | 通过 |
-| SV9 macOS，Python 3.14 | 1,026 通过 | 通过 |
-| SV1 WSL，Python 3.12 | 1,026 通过 | 通过 |
-| SV1 原生 Windows，Python 3.14 | 可移植子集 706 通过、11 项 POSIX 文件与权限测试跳过 | 通过 |
+| Intel macOS，Python 3.14 | 1,026 通过 | 通过 |
+| WSL，Python 3.12 | 1,026 通过 | 通过 |
+| 原生 Windows，Python 3.14 | 可移植子集 706 通过、11 项 POSIX 文件与权限测试跳过 | 通过 |
 
 - 新增[整链演练](11-supervision.md)写入持续集成配置。四个环境均观察到周额度耗尽时零请求、一次返工后验收、思考超限后核销和 429 冷却。合计四次回环请求。每台测试机使用独立的临时目录和锁定依赖，POSIX 远端测试进程设置 `CRYPTOGRAPHY_OPENSSL_NO_LEGACY=1`。原生 Windows 仅运行可移植子集，CLI 进程测试在 WSL 与 macOS 进行。
 - `test_windows`、`test_supervision` 覆盖读数过期与回拨、并发刷新、跨轮预算和旧进程隔离。首次跨平台运行暴露了一个旧指纹测试依赖当前数据类字段的问题，使用 `623f6d3` 独立重算了样例绑定的旧指纹并固定为断言。
@@ -163,9 +163,9 @@ uv run --no-sync python integrations/supervised_dispatch.py
 | 环境 | 结果 |
 | --- | --- |
 | 本机 macOS，Python 3.11 | 基础环境 1,270 通过，跳过 6 项可选依赖。带 MCP 1,276 通过，覆盖率 95% |
-| SV9 macOS，Python 3.14 | 带 MCP 1,276 通过 |
-| SV1 WSL，Python 3.12 | 带 MCP 1,276 通过 |
-| SV1 原生 Windows，Python 3.14 | 可移植子集 918 通过，45 项 POSIX 文件、链接及 CLI 等测试按平台跳过 |
+| Intel macOS，Python 3.14 | 带 MCP 1,276 通过 |
+| WSL，Python 3.12 | 带 MCP 1,276 通过 |
+| 原生 Windows，Python 3.14 | 可移植子集 918 通过，45 项 POSIX 文件、链接及 CLI 等测试按平台跳过 |
 
 1. 使用 [AGENTS.md](../AGENTS.md) 的命令复验基础环境，再执行 `uv sync --locked --extra mcp`，重跑 pytest。远端在临时目录安装锁定依赖，POSIX 测试另设 `CRYPTOGRAPHY_OPENSSL_NO_LEGACY=1`。四个环境均验证本地回环监督流程。原生 Windows 没有执行整个 POSIX 套件。
 2. [项目测试](../tests/test_agent.py)覆盖一次配置、撤销、同池择优、跨来源拒绝、状态证据分离及多类型 stdio。首次整套回归发现 SDK 默认错误流持有已关闭的测试句柄，现显式传入活动流。Windows 实机另复现 MCP 关闭作业时失去在途回执，见[后台说明](12-background.md)。受限宿主在预留前拒绝启动，独立终端执行相同任务后重连验证只发送一次。

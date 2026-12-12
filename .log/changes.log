@@ -61,3 +61,4 @@
 2026-12-12 | src/agent_dispatch/, tests/, examples/ | 0.9.0rc1 受管 Claude Code 双回执、逐项宿主预算、可恢复工作流、固定 MCP 和只读交付对账
 2026-12-12 | integrations/, .github/workflows/ci.yml, docs/ | 回环及规则复验、真实小样本与失败计量、源码和 wheel 一致性检查
 2026-12-12 | README.md, INDEX.md, PROJECT_PANORAMA.md, docs/, pyproject.toml, uv.lock | ADR 0019、跨平台验收、离线安装、升级和回退说明，待内部发行审批
+2026-12-12 | PROJECT_PANORAMA.md, docs/ | 记录源码公开与候选包审批边界，验收记录按平台说明测试环境
