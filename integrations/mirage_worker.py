@@ -1,6 +1,6 @@
-"""Single-use desktop bridge. Only Mirage supplies the DB path and loopback binding.
+"""Single-use desktop bridge. Only Mirage supplies the DB, loopback binding and CLI path.
 
-Run via python -I with the installed wheel or as an isolated executable. No CLI,
+Run via python -I with the installed wheel or as an isolated executable. No
 user profile or executor registration is consulted. The queue holds input and
 artifacts, so the desktop must provision a dedicated private directory.
 """
@@ -45,24 +45,19 @@ _FILTERS = {
     "accepted": "state='accepted'",
     "problems": f"NOT ({_ACTIVE}) AND state NOT IN ('review','accepted')",
 }
-_PROFILE = {
-    "version": 1,
-    "routes": [
-        {
-            "id": "mirage",
-            "kind": "api",
-            "pool": "mirage",
-            "capabilities": list(_PREFIX),
-            "priority": 0,
-            "enabled": True,
-        }
-    ],
+_ROUTE = {
+    "id": "mirage",
+    "pool": "mirage",
+    "capabilities": list(_PREFIX),
+    "priority": 0,
+    "enabled": True,
 }
 _FIELDS = {
     "status": set(),
     "list": set(),
     "stats": {"fromMs", "toMs"},
     "overview": {"fromMs", "toMs"},
+    "quality": {"fromMs", "toMs"},
     "get": {"id"},
     "review": {"id", "accept", "artifactSha256"},
     "cancel": {"id"},
@@ -73,6 +68,8 @@ _FIELD_TYPES = {"accept": bool, "fromMs": int, "toMs": int, "offset": int}
 _ERRORS = {
     "key_conflict",
     "cannot_cancel",
+    "cli_unavailable",
+    "unsupported_platform",
     "unknown_task",
     "not_in_review",
     "digest_mismatch",
@@ -133,26 +130,45 @@ def _prepare(data: dict[str, Any], directory: Path) -> tuple[Job, Binding | None
             label = data[name]
             if not label.strip() or not label.isprintable() or len(label) > 256 or key in label:
                 raise ValueError("invalid_api_config")
-    binding = parse_binding(
-        {
-            "version": 1,
-            "route": "mirage",
-            "kind": "api",
-            "pool": "mirage",
-            "max_parallel": 4,
-            "max_attempts": 10**9,
-            "timeout": 90,
-            "model": model,
-            "endpoint": endpoint,
-            "key_env": _TOKEN,
-            "max_tokens": 1024,
-        },
-        directory,
-    )
+    route_key = data.get("routeKey")
+    if route_key is not None and (not re.fullmatch(r"[0-9a-f]{64}", route_key) or key in route_key):
+        raise ValueError
+    config: dict[str, Any] = {
+        "version": 1,
+        "route": "mirage",
+        "pool": "mirage",
+        "max_parallel": 4,
+        "max_attempts": 10**9,
+        "timeout": 90,
+        "model": model,
+    }
+    if data.get("executor") == "claude":
+        executable = data["executable"]
+        if os.name != "posix":
+            raise ValueError("unsupported_platform")
+        if not os.path.isabs(executable) or not executable.isprintable() or key in executable:
+            raise ValueError
+        if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
+            raise ValueError("cli_unavailable")
+        config.update(
+            kind="cli",
+            argv=[executable],
+            session={
+                "client": "claude",
+                "base_url": endpoint.removesuffix("/v1/chat/completions"),
+                "key_env": _TOKEN,
+            },
+            cli_output_tokens=1024,
+        )
+    else:
+        config.update(kind="api", endpoint=endpoint, key_env=_TOKEN, max_tokens=1024)
+    binding = parse_binding(config, directory)
+    if binding.kind == "cli" and not binding.metered_cli:
+        raise ValueError  # Never fall back to a directly authenticated CLI session.
     job = prepare_text(
         text=_PREFIX[kind] + text,
         key=task_key,
-        profile=_PROFILE,
+        profile={"version": 1, "routes": [{**_ROUTE, "kind": binding.kind}]},
         capability=kind,
         pool="mirage",
         binding=binding,
@@ -171,6 +187,15 @@ def _labels(db: sqlite3.Connection, task: str) -> dict[str, str]:
     return {k: v for k, v in dict(row or {}).items() if v is not None}
 
 
+def _has_quality(db: sqlite3.Connection) -> bool:
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mirage_quality'"
+        ).fetchone()
+        is not None
+    )
+
+
 def _run(queue: Queue, job: Job, binding: Binding | None, data: dict[str, Any]) -> str:
     # Only the inserting process may execute. Even pending jobs (e.g. a crash
     # between submit and claim) must not be automatically replayed by a duplicate.
@@ -182,7 +207,24 @@ def _run(queue: Queue, job: Job, binding: Binding | None, data: dict[str, Any]) 
             saved = _labels(db, task)
             if saved and saved != labels:
                 raise ValueError("key_conflict")
+            if _has_quality(db):
+                route = db.execute(
+                    "SELECT route_key FROM mirage_quality WHERE task_id=?", (task,)
+                ).fetchone()
+                if route and route[0] != data.get("routeKey"):
+                    raise ValueError("key_conflict")
             return task
+        if "routeKey" in data:
+            # Keep anonymous associations out of both the job and its visible labels.
+            # Never retroactively attribute older history to a current route.
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS mirage_quality (
+                   task_id TEXT PRIMARY KEY REFERENCES jobs(task_id), route_key TEXT NOT NULL)"""
+            )
+            db.execute(
+                "INSERT INTO mirage_quality(task_id,route_key) VALUES(?,?)",
+                (task, data["routeKey"]),
+            )
         if labels:
             db.execute(
                 """CREATE TABLE IF NOT EXISTS mirage_routes (
@@ -194,8 +236,8 @@ def _run(queue: Queue, job: Job, binding: Binding | None, data: dict[str, Any]) 
             )
     key = data.get("key")
     try:
-        # The engine snapshots named credentials at claim time. This process
-        # serves one request, launches no children and never receives keys in argv.
+        # Snapshot the one-use gateway grant in this single-request worker.
+        # The managed CLI receives a separate local nonce in its private env.
         if key is not None:
             os.environ[_TOKEN] = key
         run_job(queue, task, binding)
@@ -242,9 +284,11 @@ def _task(db: sqlite3.Connection, task: str, *, detail: bool = True) -> dict[str
         result.update(inputTokens=0, outputTokens=0)
     else:
         result["model"] = info["requested_model"]
+        if info["kind"] == "cli":
+            result["executor"] = "claude"
         if record["attempts"]:
             observation = record["attempts"][-1]["observation"] or {}
-            usage = validated_executor_usage("api", observation.get("usage")) or {}
+            usage = validated_executor_usage(info["kind"], observation.get("usage")) or {}
             for source, dest in (
                 ("prompt_tokens", "inputTokens"),
                 ("completion_tokens", "outputTokens"),
@@ -305,6 +349,40 @@ def _stats(db: sqlite3.Connection, start_ms: int, end_ms: int) -> dict[str, int]
     return counts
 
 
+def _quality(db: sqlite3.Connection, start_ms: int, end_ms: int) -> list[dict[str, Any]]:
+    if not _has_quality(db):
+        return []
+    # Queue.review records a rejection as failed/rejected. Use the latest
+    # decision, not a count of transitions or executor attempts.
+    rows = db.execute(
+        """
+        WITH outcomes AS (
+            SELECT route_key AS routeKey,
+                   json_extract(spec, '$.capability') AS kind,
+                   json_extract(spec, '$.kind') AS transport,
+                   CASE WHEN state='failed' AND
+                       (SELECT reason FROM events WHERE task_id=j.task_id
+                        ORDER BY seq DESC LIMIT 1)='rejected'
+                       THEN 'rejected' ELSE state END AS outcome
+            FROM jobs j JOIN mirage_quality USING(task_id)
+            WHERE created_at >= ? AND created_at < ?
+              AND state IN ('accepted', 'failed', 'review', 'uncertain')
+        )
+        SELECT routeKey, kind, CASE transport WHEN 'cli' THEN 'claude' ELSE 'api' END AS executor,
+               count(*) FILTER (WHERE outcome='accepted') AS accepted,
+               count(*) FILTER (WHERE outcome='rejected') AS rejected,
+               count(*) FILTER (WHERE outcome='failed') AS failed,
+               count(*) FILTER (WHERE outcome='review') AS review,
+               count(*) FILTER (WHERE outcome='uncertain') AS uncertain
+        FROM outcomes
+        WHERE transport IN ('api','cli') AND kind IN ('prompt','summarize','review')
+        GROUP BY routeKey, kind, transport ORDER BY routeKey, kind, executor
+        """,
+        (start_ms / 1000, end_ms / 1000),
+    )
+    return [dict(row) for row in rows]
+
+
 def _dispatch(data: Any) -> object:
     if not isinstance(data, dict) or not isinstance(data.get("op"), str):
         raise ValueError
@@ -314,10 +392,12 @@ def _dispatch(data: Any) -> object:
     fields = _FIELDS[op] | {"op", "db"}
     if op == "run" and isinstance(data.get("kind"), str) and data["kind"] in _PREFIX:
         fields.update(("model", "endpoint", "key"))
-        fields.update({"slot", "provider"} & data.keys())
+        fields.update({"slot", "provider", "routeKey"} & data.keys())
+        if data.get("executor") == "claude":
+            fields.update(("executor", "executable"))
     if data.keys() != fields or any(type(data[k]) is not _FIELD_TYPES.get(k, str) for k in fields):
         raise ValueError
-    if op in ("stats", "overview") and not (
+    if op in ("stats", "overview", "quality") and not (
         0 <= data["fromMs"] < data["toMs"] < 2**53
         and data["toMs"] - data["fromMs"] <= 367 * 86_400_000
     ):
@@ -328,17 +408,19 @@ def _dispatch(data: Any) -> object:
         raise ValueError
     path = _database(data["db"])
     if op == "status":
-        return {"version": version("agent-dispatch")}
+        return {"version": version("agent-dispatch"), "protocol": 2}
     if "id" in data and not re.fullmatch(r"[0-9a-f]{32}", data["id"]):
         raise ValueError
     if op == "run":
         job, binding = _prepare(data, path.parent)
     queue = Queue(path)
     queue.recover()
-    if op in ("stats", "overview"):
+    if op in ("stats", "overview", "quality"):
         # A single process and database snapshot for a cold start, even when
         # the gateway is still connecting. Never copy prompts to the overview.
         with queue._connect(write=op == "overview") as db:
+            if op == "quality":
+                return _quality(db, data["fromMs"], data["toMs"])
             counts = _stats(db, data["fromMs"], data["toMs"])
             if op == "stats":
                 return counts

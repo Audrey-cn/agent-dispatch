@@ -2,9 +2,9 @@ import { createElement as h, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { DispatchAPI, DispatchTask } from '../src/api/client';
-import { checkInput, pinnedRoute, reasonText, runOnce, taskState, textLimit } from '../src/dispatch';
+import { checkInput, dispatchPlan, executorReady, pinnedRoute, reasonText, runOnce, taskState, textLimit, type Runtime } from '../src/dispatch';
 import DispatchDeck, {
-  BatchResults, DispatchHistory, DispatchResult, RoutePicker, SummaryApproval,
+  BatchResults, DispatchHistory, DispatchResult, ExecutorPicker, RoutePicker, SummaryApproval,
 } from '../src/components/DispatchDeck';
 import { DispatchFigures } from '../src/components/DispatchOverview';
 import { Workspace } from '../src/components/Workspace';
@@ -24,8 +24,8 @@ const task: DispatchTask = {
 
 function bridge() {
   return {
-    status: vi.fn(async () => ({ available: true, version: '1', routes: [route] })),
-    stats: vi.fn(), overview: vi.fn(),
+    status: vi.fn(async (): Promise<Runtime> => ({ available: true, version: '1', routes: [route] })),
+    stats: vi.fn(), overview: vi.fn(), quality: vi.fn(async () => []),
     page: vi.fn(), cancel: vi.fn(), onChange: vi.fn(() => () => {}),
     run: vi.fn(async (_input: Parameters<DispatchAPI['run']>[0]) => task),
     list: vi.fn(async () => []),
@@ -61,12 +61,101 @@ it('submits the exact reviewed text and only the approved route ID, with a new U
   expect(first.requestId).not.toBe(second.requestId);
 });
 
-it.each(['id', 'model', 'provider', 'slot'])('does not send when route %s changes after approval', async (field) => {
-  const changed = { ...route, [field]: 'changed' };
+it.each(['id', 'model', 'provider', 'slot', 'poolId', 'inputPrice', 'outputPrice'])('does not send when route %s changes after approval', async field => {
+  const original = { ...route, poolId: 'pool', inputPrice: 1, outputPrice: 2 };
+  const changed = { ...original, [field]: field.endsWith('Price') ? 3 : 'changed' };
   const api = bridge();
   api.status.mockResolvedValue({ available: true, version: '1', routes: [changed] });
-  expect(pinnedRoute([changed], route)).toBeUndefined();
-  expect(await runOnce(api, input, () => true)).toBeUndefined();
+  expect(pinnedRoute([changed], original)).toBeUndefined();
+  expect(await runOnce(api, { ...input, routes: [original] }, () => true)).toBeUndefined();
+  expect(api.run).not.toHaveBeenCalled();
+});
+
+it('clears every target and consent on executor change, and only stages a recommendation', () => {
+  const runtime = { available: true, claudeAvailable: true, routes: [route, other, third] };
+  const preview = { type: 'preview' as const, kind: input.kind, text: input.text, runtime };
+  const direct = dispatchPlan({ executor: 'api', chosen: runtime.routes }, preview);
+  expect(direct.approval?.routes).toEqual(runtime.routes);
+  expect(direct.approval?.routes[0]).not.toBe(route);
+  const managed = dispatchPlan(direct, { type: 'executor', executor: 'claude' });
+  expect(managed).toEqual({ executor: 'claude', chosen: [undefined] });
+  expect(dispatchPlan(managed, preview).approval).toBeUndefined();
+  const recommended = dispatchPlan(managed, { type: 'routes', chosen: [other] });
+  expect(recommended.approval).toBeUndefined();
+  expect(dispatchPlan(recommended, { ...preview, runtime: { ...runtime, claudeAvailable: false } }).approval).toBeUndefined();
+  const approved = dispatchPlan(recommended, preview);
+  expect(approved.approval).toEqual({ ...input, executor: 'claude', routes: [other] });
+  expect(dispatchPlan(approved, { type: 'dismiss' })).toEqual(recommended);
+  expect(dispatchPlan(approved, { type: 'routes', chosen: [route] }).approval).toBeUndefined();
+  expect(dispatchPlan(approved, { type: 'executor', executor: 'api' })).toEqual({ executor: 'api', chosen: [undefined] });
+});
+
+it.each(['prompt', 'review', 'summarize'] as const)('binds every %s destination to managed Claude Code without fallback', async kind => {
+  const api = bridge();
+  const routes = [route, other, third];
+  const command = { ...input, kind, routes, executor: 'claude' as const };
+  for (const claudeAvailable of [undefined, false]) {
+    api.status.mockResolvedValueOnce({ available: true, claudeAvailable, routes });
+    expect(await runOnce(api, command, () => true)).toBeUndefined();
+  }
+  expect(api.run).not.toHaveBeenCalled();
+  api.status.mockResolvedValue({ available: true, claudeAvailable: true, routes });
+  api.run.mockRejectedValueOnce(Error('unavailable'));
+  await runOnce(api, command, () => true);
+  expect(api.run.mock.calls.map(([request]) => request)).toEqual(routes.map(r => ({
+    executor: 'claude', routeId: r.id, text: input.text, kind, requestId: expect.any(String),
+  })));
+  await runOnce(api, { ...input, executor: 'api' }, () => true);
+  expect(api.run.mock.calls.at(-1)![0]).not.toHaveProperty('executor');
+});
+
+it.each(['budget', 'exhausted', 'unavailable'] as const)('does not submit any route if one is blocked by %s', async blocked => {
+  const api = bridge();
+  const routes = [route, { ...other, blocked }];
+  const runtime = { available: true, claudeAvailable: true, routes };
+  expect(dispatchPlan({ executor: 'api', chosen: routes }, {
+    type: 'preview', kind: input.kind, text: input.text, runtime,
+  }).approval).toBeUndefined();
+  api.status.mockResolvedValue(runtime);
+  for (const executor of ['api', 'claude'] as const) {
+    expect(await runOnce(api, { ...input, executor, routes: [route, other] }, () => true)).toBeUndefined();
+  }
+  expect(api.run).not.toHaveBeenCalled();
+});
+
+it.each(['zh', 'en'] as const)('shows execution choices, recipient, blocked routes and accurate receipts in %s', lang => {
+  const api = bridge();
+  const zh = lang === 'zh';
+  const runtime = { available: true, routes: [route] };
+  expect(executorReady(runtime, 'api')).toBe(true);
+  expect(executorReady(runtime, 'claude')).toBe(false);
+  const unavailable = screen(h(ExecutorPicker, { value: 'api', runtime, disabled: false, choose: vi.fn() }), lang);
+  expect(unavailable).toMatch(/data-dispatch="executor-api"[^>]*checked/);
+  expect(unavailable).toMatch(/data-dispatch="executor-claude"[^>]*disabled/);
+  expect(unavailable).toContain(zh ? '未检测到' : 'No compatible');
+  const local = screen(h(DispatchDeck, { api, initialKind: 'count' }), lang);
+  expect(local).not.toContain('executor-claude');
+  expect(local).not.toContain('data-dispatch="route"');
+  const routes = [route, { ...other, blocked: 'exhausted' as const }, { ...third, blocked: 'budget' as const }];
+  const picker = screen(h(RoutePicker, { routes, chosen: [route], busy: false, choose: vi.fn() }), lang);
+  expect(picker).toMatch(/data-dispatch="add-route"[^>]*disabled/);
+  expect(picker).toMatch(/value="second-id" disabled/);
+  expect(picker).toContain(zh ? '额度已用尽' : 'Quota exhausted');
+  expect(picker).toContain(zh ? '预算限制' : 'Budget limit');
+  const command = { ...input, executor: 'claude' as const, routes: [{ ...route, inputPrice: 0, outputPrice: 1.5 }] };
+  const selected = screen(h(ExecutorPicker, {
+    value: 'claude', runtime: { ...runtime, claudeAvailable: true }, disabled: false, choose: vi.fn(),
+  }), lang);
+  expect(selected).toMatch(/data-dispatch="executor-claude"[^>]*checked/);
+  expect(selected).toContain(zh ? '不启用工具' : 'no tools');
+  const preview = screen(h(SummaryApproval, { input: command, confirm: vi.fn(), cancel: vi.fn(), invalid: 'Expired' }), lang);
+  for (const value of ['Claude Code', route.provider, route.slot, route.model, '0 / 1.5', zh ? '空白会话' : 'fresh session',
+    zh ? '不启用工具' : 'no tools', zh ? '可能产生费用' : 'Charges may apply']) expect(preview).toContain(value);
+  expect(preview).toMatch(/data-dispatch="confirm"[^>]*disabled/);
+  const receipt = { ...task, executor: 'claude' as const };
+  expect(screen(h(DispatchResult, { task: receipt, available: true, review: vi.fn() }), lang)).toContain('Claude Code');
+  expect(screen(h(DispatchHistory, { history: [receipt], busy: false, failed: false, select: vi.fn() }), lang)).toContain('Claude Code');
+  expect(screen(h(DispatchResult, { task, available: true, review: vi.fn() }), lang)).toContain(zh ? '直连 API' : 'Direct API');
   expect(api.run).not.toHaveBeenCalled();
 });
 

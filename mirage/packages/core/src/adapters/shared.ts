@@ -15,7 +15,17 @@ export interface AdapterOptions {
   includeStreamOptions?: boolean;
 }
 
+/** Optional non-stream receipt fields before protocol normalization defaults missing counts to zero. */
+export interface AdapterReceipt {
+  model?: string;
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheCreation?: number;
+}
+
 export interface AdapterContext extends MeterTarget {
+  onReceipt?(receipt: AdapterReceipt): void;
   meter?: UsageMeter;
   beforePost?: (body: unknown) => SettleUsage | undefined;
   body: GenAIRequestBody;

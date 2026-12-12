@@ -555,3 +555,15 @@
 }
 .dispatch-breakdown > div { align-items: baseline; }
 .dispatch-breakdown p { grid-column: 1/-1; margin: 0; line-height: 1.55; }
+.dispatch-quality { padding: 0 12px 12px; font-size: 12px; }
+.dispatch-quality > p { line-height: 1.55; margin: 7px 0 0; }
+.quality-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 0 8px; border-top: 1px solid var(--line); }
+.quality-title strong { color: var(--text); font-weight: 600; }
+.quality-title select { margin-left:auto; font-size:12px; color:var(--text); background:var(--surface); border:1px solid var(--line); padding:4px 24px 4px 8px; border-radius:7px; }
+.quality-grid { overflow: auto; max-height: 205px; }
+.quality-grid table { width:100%; border-spacing:0; font-variant-numeric:tabular-nums; font-size:12px; }
+.quality-grid :is(th,td) { text-align:right; padding:6px; white-space:nowrap; font-weight:400; border-bottom:1px solid var(--line); }
+.quality-grid th:first-child { text-align:left; overflow:hidden; text-overflow:ellipsis; max-width: min(36vw,400px); }
+.quality-grid tbody { color:var(--text); }
+.quality-grid tbody span { color:var(--accent); margin-right:8px; font-size:11px; font-weight:550; }
+.quality-grid thead th { position:sticky; top:0; background:var(--surface); }

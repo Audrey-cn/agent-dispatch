@@ -1,5 +1,5 @@
 import { Check, Download, RefreshCw, ShieldCheck } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ResearchDeliveryAction, ResearchStatus } from '../api/client';
 import { useLang } from '../i18n';
 import { ResearchDelivery } from './ResearchDelivery';
@@ -27,10 +27,34 @@ export function Research({ surface }: { surface: Surface }) {
   const bridge = researchBridge(typeof window === 'undefined' ? undefined : window.mirageDesktop);
   const [skip] = useState(() => surface === 'welcome' && bridge && localStorage.getItem(seen) === '1');
   if (!bridge || skip) return null;
-  return <ResearchPanel surface={surface} bridge={bridge} />;
+  return <>
+    <ResearchPanel surface={surface} bridge={bridge} />
+    {surface === 'settings' && <ReviewStudy />}
+  </>;
 }
 
-function ResearchPanel({ surface, bridge }: { surface: Surface; bridge: ResearchBridge }) {
+function ReviewStudy() {
+  const desktop = typeof window === 'undefined' ? undefined : window.mirageDesktop;
+  const bridge = useMemo(() => {
+    if (!desktop?.studyStatus || !desktop.studyChoose || !desktop.studyExport) return;
+    return {researchStatus:desktop.studyStatus, researchChoose:desktop.studyChoose, researchExport:desktop.studyExport};
+  },[desktop]);
+  return bridge ? <ResearchPanel surface="settings" bridge={bridge} review /> : null;
+}
+
+export function ReviewTerms() {
+  const zh = useLang() === 'zh';
+  return <div className="research-info" id="study-boundaries">
+    <p>{zh ? '只抽样开启后发生的人工验收决定，每次只记通过或驳回。不回填历史，不记录任务内容、编号、模型、供应商、执行方式、身份或密钥。'
+      : 'Samples new manual review decisions after opt-in, recording only accept or reject. No history, task text, IDs, models, providers, executors, identities or keys.'}</p>
+    <p>{zh ? '每周四 00:00 UTC 开始，每期最多 50 条，只保留本期和上期。完整授权一周且样本满 20 条才生成周报，任一组不足 5 条时隐藏比例。'
+      : 'Weeks begin Thursday at 00:00 UTC. Up to 50 samples per week, kept for the current and previous week. Reports require a full week and at least 20 decisions. Rates are hidden if either group has fewer than 5.'}</p>
+    <p>{zh ? '周报仅含研究问题与声明摘要、周期、样本量和比例分档、一次性随机编号。可预览并手动另存一次，不自动上传。关闭会清除样本和待导出报告，已保存文件由你管理。'
+      : 'Preview and save once. Reports contain the study, notice digest, week, size and rate bands, and a random single-use ID. No automatic uploads. Turning off clears samples and pending reports. Saved files remain yours.'}</p>
+  </div>;
+}
+
+function ResearchPanel({ surface, bridge, review = false }: { surface: Surface; bridge: ResearchBridge; review?: boolean }) {
   const settings = surface === 'settings';
   const [status, setStatus] = useState<ResearchStatus>();
   const [notice, setNotice] = useState<Notice>();
@@ -97,7 +121,7 @@ function ResearchPanel({ surface, bridge }: { surface: Surface; bridge: Research
         setStatus(next);
         if (next.state === 'unavailable' || next.enabled !== action.choose) setNotice('unconfirmed');
         else {
-          markSeen();
+          if (!review) markSeen();
           setNotice(action.choose ? 'enabled' : 'withdrawn');
         }
       }
@@ -132,26 +156,28 @@ function ResearchPanel({ surface, bridge }: { surface: Surface; bridge: Research
     if (!invite) return message || null;
     return <ResearchInvite surface={surface} paired={!!status.delivery} busy={busy} enable={() => void change({ choose: true })} message={message} />;
   }
+  const title = review ? (zh ? '派工验收研究' : 'Dispatch review study') : (zh ? '本机模板研究' : 'Local template study');
   const showDelivery = !!(status?.delivery && bridge.researchDelivery);
   const deliveryNotice = showDelivery && (notice === 'deliveryFailed' || notice === 'cleared');
   return (
-    <section className="research-settings">
+    <section className="research-settings" data-study={review ? "review" : "gateway"}>
       <div className="setting-block">
         <div className="setting-row">
           <span>
-            {zh ? '本机模板研究' : 'Local template study'}
+            {title}
             <small>
-              {zh ? '自愿参与，帮助改进模板，提升任务效率。' : 'Help improve templates and task efficiency. Participation is optional.'}
+              {review ? (zh ? '自愿参与，了解模板产物的人工验收情况。独立于网关研究。' : 'Optional review feedback for template improvement. Independent of gateway research.')
+                : zh ? '自愿参与，帮助改进模板，提升任务效率。' : 'Help improve templates and task efficiency. Participation is optional.'}
             </small>
           </span>
           {!status ? <small role="status">{zh ? '读取中…' : 'Loading…'}</small>
             : status.state !== 'unavailable' && (
-              <input type="checkbox" role="switch" data-research="toggle"
-                aria-label={zh ? '本机模板研究' : 'Local template study'} aria-describedby="research-boundaries"
+              <input type="checkbox" role="switch" data-research={review ? "study-toggle" : "toggle"}
+                aria-label={title} aria-describedby={review ? "study-boundaries" : "research-boundaries"}
                 checked={status.enabled} disabled={busy} onChange={() => void change({ choose: !status.enabled })} />
             )}
         </div>
-        <ResearchTerms id="research-boundaries" paired={!!status?.delivery} />
+        {review ? <ReviewTerms /> : <ResearchTerms id="research-boundaries" paired={!!status?.delivery} />}
         {status?.state === 'unavailable' ? (
           <div className="research-line">
             <span role="alert">{zh ? '暂时无法读取研究状态。' : 'Study status is unavailable.'}</span>
@@ -163,7 +189,7 @@ function ResearchPanel({ surface, bridge }: { surface: Surface; bridge: Research
             </button>
           </div>
         ) : status?.enabled && (
-          <ResearchProgress status={status} busy={busy} refresh={() => void refresh()} save={(save) => void change({ save })} />
+          <ResearchProgress review={review} status={status} busy={busy} refresh={() => void refresh()} save={(save) => void change({ save })} />
         )}
         {!deliveryNotice && message}
       </div>
@@ -235,7 +261,8 @@ export function ResearchInvite({ surface, enable, busy, message, paired }: {
   );
 }
 
-export function ResearchProgress({ status, busy, refresh, save }: {
+export function ResearchProgress({ status, busy, refresh, save, review }: {
+  review?: boolean;
   status: ResearchStatus; busy: boolean; refresh: () => void; save: (sha: string) => void;
 }) {
   const zh = useLang() === 'zh';
@@ -252,7 +279,7 @@ export function ResearchProgress({ status, busy, refresh, save }: {
         </button>
       </div>
       <progress max={50} value={size} aria-label={label} />
-      {trial && <small>{zh ? '本期一次完成率（仅本机试算）' : 'Current single-attempt rate (local estimate only)'} · {
+      {trial && <small>{review ? (zh ? '本期人工通过率（仅本机试算）' : 'Local manual acceptance rate') : zh ? '本期一次完成率（仅本机试算）' : 'Current single-attempt rate (local estimate only)'} · {
         trial === 'suppressed' ? (zh ? '任一组不足 5 条，比例已隐藏' : 'Hidden because a group has fewer than 5') : trial
       }</small>}
       {next && <small>{zh ? '下一份周报最早可用时间' : 'Next possible report'} · {next} 00:00 UTC</small>}

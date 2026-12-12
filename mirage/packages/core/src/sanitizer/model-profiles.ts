@@ -64,6 +64,12 @@ export function resolveModelQuirkProfile(model: string, baseUrl = ""): ModelQuir
     };
   }
 
+  // This OpenAI-compatible endpoint accepts thinking.type, including for short text turns.
+  // Restrict the dialect to the service host so a similarly named custom route is unaffected.
+  if (/^https:\/\/token-plan-cn\.xiaomimimo\.com(?::443)?(?:\/|$)/.test(host)) {
+    return { ...GENERIC_PROFILE, family: "mimo-token-plan", disableThinkingDialect: "thinking_disabled" };
+  }
+
   // Volcano Ark Doubao / Seed & Zhipu GLM thinking models
   if (host.includes("volces.com") || host.includes("bigmodel.cn") || /(doubao|seed[-_.]?1|glm[-_.]?(z1|4\.5|5))/i.test(m)) {
     return {

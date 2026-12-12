@@ -2,10 +2,12 @@ import type { DispatchAPI, DispatchKind, DispatchRoute, DispatchTask } from './a
 import type { Lang } from './i18n';
 
 export type Runtime = Awaited<ReturnType<DispatchAPI['status']>>;
+export type Executor = 'api' | 'claude';
 export type ModelSubmission = {
   kind: Exclude<DispatchKind, 'count' | 'json'>;
   text: string;
   routes: DispatchRoute[];
+  executor?: Executor;
 };
 export type Submission =
   | { kind: 'count' | 'json'; text: string }
@@ -21,15 +23,54 @@ export function checkInput(text: string) {
 
 // Do not silently repoint a reviewed request when routing changes in another window.
 export function pinnedRoute(routes: DispatchRoute[], chosen?: DispatchRoute) {
-  if (!chosen) return;
-  return routes.find((route) => route.id === chosen.id && route.slot === chosen.slot &&
-    route.provider === chosen.provider && route.model === chosen.model);
+  if (!chosen || chosen.blocked) return;
+  return routes.find((route) => !route.blocked && route.id === chosen.id && route.slot === chosen.slot &&
+    route.provider === chosen.provider && route.model === chosen.model && route.poolId === chosen.poolId &&
+    route.inputPrice === chosen.inputPrice && route.outputPrice === chosen.outputPrice);
 }
 
 export function validSelection(routes: DispatchRoute[], chosen: (DispatchRoute | undefined)[]): chosen is DispatchRoute[] {
   return chosen.length > 0 && chosen.length <= routeLimit &&
     new Set(chosen.map(route => route?.id)).size === chosen.length &&
     chosen.every(route => !!route?.id && !!pinnedRoute(routes, route));
+}
+
+export function executorReady(runtime: Runtime | undefined, executor: Executor = 'api') {
+  return !!runtime?.available && (executor === 'api' || (executor === 'claude' && runtime.claudeAvailable === true));
+}
+
+export function executorName(executor: Executor | undefined, lang: Lang) {
+  if (executor === 'claude') return lang === 'zh' ? '受管 Claude Code' : 'Managed Claude Code';
+  return lang === 'zh' ? '直连 API' : 'Direct API';
+}
+
+type Plan = {
+  executor: Executor;
+  chosen: (DispatchRoute | undefined)[];
+  approval?: ModelSubmission;
+};
+type PlanAction =
+  | { type: 'executor'; executor: Executor }
+  | { type: 'routes'; chosen: Plan['chosen'] }
+  | { type: 'preview'; runtime: Runtime; kind: ModelSubmission['kind']; text: string }
+  | { type: 'dismiss' };
+
+// Consent belongs to the exact draft, executor and destinations shown on the sheet.
+export function dispatchPlan(plan: Plan, action: PlanAction): Plan {
+  switch (action.type) {
+    case 'executor':
+      return { executor: action.executor, chosen: [undefined] };
+    case 'routes':
+      return { executor: plan.executor, chosen: action.chosen };
+    case 'preview':
+      if (!executorReady(action.runtime, plan.executor) || !validSelection(action.runtime.routes, plan.chosen) ||
+        checkInput(action.text).issue) return { ...plan, approval: undefined };
+      return { ...plan, approval: {
+        executor: plan.executor, kind: action.kind, text: action.text, routes: plan.chosen.map(route => ({ ...route })),
+      } };
+    case 'dismiss':
+      return plan.approval ? { ...plan, approval: undefined } : plan;
+  }
 }
 
 export function canReview(task: DispatchTask) {
@@ -40,9 +81,10 @@ export async function runOnce(api: DispatchAPI, input: Submission, active: () =>
   if (checkInput(input.text).issue) throw new Error('invalid input');
   if (!('routes' in input)) return api.run({ kind: input.kind, text: input.text, requestId: crypto.randomUUID() });
   const current = await api.status().catch(() => undefined);
-  if (!current?.available || !validSelection(current.routes, input.routes) || !active()) return;
+  if (!current || !executorReady(current, input.executor) || !validSelection(current.routes, input.routes) || !active()) return;
   const requests = input.routes.map(route => ({
     kind: input.kind, text: input.text, requestId: crypto.randomUUID(), routeId: route.id,
+    ...(input.executor === 'claude' ? { executor: 'claude' as const } : {}),
   }));
   if (requests.length === 1) return api.run(requests[0]!);
   // Even a synchronous IPC error on one route must not cancel or replay another one.
@@ -100,12 +142,13 @@ const reasons: Record<string, [string, string]> = {
   pool_cooldown: ['正在等待资源恢复。', 'Waiting for the execution pool to recover.'],
   route_cooldown: ['正在等待路由恢复。', 'Waiting for the route to recover.'],
   redirect: ['上游返回重定向，已停止请求。', 'The upstream returned a redirect. The request stopped.'],
-  http_error: ['上游返回错误。', 'The upstream service returned an error.'],
+  http_error: ['请求未通过。请在「请求与用量」检查状态码、可见输出和计量，再决定是否重试。',
+    'Check the status, visible output and usage in Requests before trying again.'],
   auth_error: ['供应商鉴权失败，请检查密钥。', 'Provider authentication failed. Check the key.'],
   rate_limited: ['供应商限制了请求频率。', 'The provider rate-limited this request.'],
   truncated: ['模型输出被截断。', 'Model output was truncated.'],
   content_filtered: ['供应商拦截了内容。', 'The provider filtered the content.'],
-  unsupported_tool_call: ['摘要任务不支持工具调用。', 'Summary tasks do not support tool calls.'],
+  unsupported_tool_call: ['此任务不支持工具调用。', 'This task does not support tool calls.'],
   missing_artifact: ['未收到可用结果。', 'No usable result was returned.'],
   timeout: ['请求超时。', 'Request timed out.'],
   network_error: ['网络连接中断。', 'Network connection lost.'],

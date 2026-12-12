@@ -2,7 +2,16 @@
 
 [设计决策](decisions/0022-mirage-desktop.md) · [无头命令](quick-reference.md) · 完整仓库的桌面目录为 `mirage/`
 
-## 0.4.4 桌面 MVP
+## 0.4.5 桌面试用
+
+[选路、计量和研究口径](decisions/0024-dispatch-execution.md)
+
+- 在「任务调度」选择直连 API 或受管 Claude Code。后者需要本机兼容的原生程序，仅处理单轮文本，不启用工具、项目文件和个人会话。不可用时会明确提示，系统不会自动改用其他执行方式。
+- 在「推荐路线」勾选本次允许比较的供应商。可按近 30 天同类任务的交付表现选择，也可按设置的单价比较参考成本。点击「仅选此路」后仍可手动调整。没有足够数据时，可自行选择路线。
+- 在「请求与用量」展开「任务调度」，按任务类型查看通过、驳回、执行失败、待验收及待核实数量。只汇总有可靠归属的新记录。
+- 「设置 → 隐私 → 派工验收研究」独立于原有网关研究。自愿开启后只抽样新发生的人工验收决定，合格周报仅手动另存。关闭研究不删除本机业务任务。
+
+## 从工作台到验收
 
 [派工和验收边界](decisions/0023-mirage-mvp.md)
 
@@ -51,6 +60,13 @@ node scripts/smoke-dispatch.mjs
 node scripts/smoke-desktop.cjs
 ```
 
-桌面测试使用隔离目录和本机模拟服务。在无桌面的 Linux 环境用 Xvfb 启动 Electron。原生构建使用当前系统与架构，分别运行 `npm run dist:mac`、`npm run dist:win` 或 `npm run dist:linux`。桌面包内置执行器，不要求最终用户安装 Python。开发模式使用仓库根目录的隔离环境。
+桌面测试使用隔离目录和本机模拟服务。原生窗口检查会使用已构建的本机执行程序，修改 Python 桥接后需重新运行 `npm run build:dispatch`。若本机有可用的原生 Claude Code，可在 `mirage/` 目录追加以下检查。两条命令均只使用本地模拟上游。
+
+```sh
+MIRAGE_SMOKE_CLAUDE=1 node scripts/smoke-dispatch.mjs
+MIRAGE_SMOKE_CLAUDE=1 node scripts/smoke-desktop.cjs
+```
+
+在无桌面的 Linux 环境用 Xvfb 启动 Electron。原生构建使用当前系统与架构，分别运行 `npm run dist:mac`、`npm run dist:win` 或 `npm run dist:linux`。桌面包内置执行器，不要求最终用户安装 Python。开发模式使用仓库根目录的隔离环境。
 
 CI 在仓库根目录分别校验两个发行物。原 Mirage 的发布工作流留在子目录，仅作迁移参考。发布前还要完成目标平台实机验证、签名和更新渠道确认。本文所述桌面功能需要完整仓库或相应的桌面包，独立 Python 发行物不包含桌面工程。

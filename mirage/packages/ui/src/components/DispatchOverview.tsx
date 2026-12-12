@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { DispatchQualityPanel } from './DispatchQualityPanel';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronRight, Workflow } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { DispatchStats, StatsPeriod, UsageStats } from '../api/client';
@@ -30,21 +31,23 @@ export function DispatchOverview({ period, stats, limited }: {
   }, [api, period]);
   if (!api?.stats) return null;
   return <DispatchFigures jobs={data?.period === period ? data.jobs : undefined}
-    usage={limited ? undefined : stats} />;
+    usage={limited ? undefined : stats} quality={<DispatchQualityPanel key={period} period={period} api={api}/>} />;
 }
 
-export function DispatchFigures({ jobs, usage }: {
+export function DispatchFigures({ jobs, usage, quality }: {
+  quality?: ReactNode;
   jobs: DispatchStats | null | undefined;
   usage?: Pick<UsageStats,'dispatchRequests' | 'dispatchTokens' | 'dispatchUnknownUsage'>;
 }) {
   const zh = useI18n().lang === 'zh';
   const L = (cn: string, en: string) => zh ? cn : en;
   const n = (value: number) => value.toLocaleString(zh ? 'zh-CN' : 'en-US');
+  const [open,setOpen] = useState(false);
   const requests = usage?.dispatchRequests ?? 0;
   const missing = usage?.dispatchUnknownUsage ?? 0;
   const tokens = missing && missing >= requests ? '—' : n(usage?.dispatchTokens ?? 0);
   return (
-    <details className="dispatch-figures" data-dispatch-stats={jobs ? 'ready' : jobs === null ? 'error' : 'loading'}>
+    <details onToggle={e=>setOpen(e.currentTarget.open)} className="dispatch-figures" data-dispatch-stats={jobs ? 'ready' : jobs === null ? 'error' : 'loading'}>
       <summary>
         <strong><Workflow size={15} />{L('任务调度', 'Dispatch')}</strong>
         {jobs ? <>
@@ -72,6 +75,7 @@ export function DispatchFigures({ jobs, usage }: {
         <p>{L('仅统计所选周期内创建的桌面任务，显示当前验收状态。调度请求与 Token 已计入上方网关总量。',
           'Desktop tasks created in this period, grouped by current status. Dispatch requests and tokens are included in the gateway totals above.')}</p>
       </div>
+      {open && quality}
     </details>
   );
 }

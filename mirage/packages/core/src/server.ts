@@ -1233,7 +1233,8 @@ export function createMirageServer(options: MirageServerOptions = {}) {
           (req.headers.origin && req.headers.origin !== "null" && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.origin))) {
         throw new UpstreamError(403, "Mirage accepts local HTTP requests only");
       }
-      const taskKey = /^Bearer +(mrd_.+)$/i.exec(header(req, "authorization") ?? "")?.[1];
+      const taskKey = /^Bearer +(mrd_.+)$/i.exec(header(req, "authorization") ?? "")?.[1] ??
+        /^(mrd_.+)$/.exec(header(req, "x-api-key") ?? "")?.[1];
       if (taskKey) {
         const result = await dispatchGateway.handle(req, taskKey, signal, () => readBody(req, 1024 * 1024));
         return json(res, 200, result);
@@ -1395,9 +1396,10 @@ export function createMirageServer(options: MirageServerOptions = {}) {
   return {
     server, store, inspector, takeover, versions, usageBudget, adminToken, bridgeToken, mcpToken, clientToken, host: HOST,
     dispatchRoutes: dispatchGateway.routes,
-    openDispatch(routeId: string) {
+    dispatchRouteKey: dispatchGateway.routeKey,
+    openDispatch(routeId: string, executor?: "claude") {
       if (!server.listening || restarting) throw new Error("Mirage is unavailable");
-      return dispatchGateway.open(routeId, listeningPort());
+      return dispatchGateway.open(routeId, listeningPort(), executor);
     },
     get activeRequests() { return pendingWork; },
     // Close admission atomically with the final idle check, before launching the installer.

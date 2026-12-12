@@ -264,6 +264,7 @@ interface OpenAIDelta {
   tool_calls?: OpenAIToolDelta[];
 }
 interface OpenAIResponse {
+  model?: string;
   choices?: Array<{ index?: number; delta?: OpenAIDelta; message?: OpenAIDelta; finish_reason?: string | null }>;
   usage?: {
     prompt_tokens?: number;
@@ -376,6 +377,8 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   await requireOk(response);
   if (!ctx.isStream) {
     const result = await readJson<OpenAIResponse>(response);
+    ctx.onReceipt?.({ model: result.model, input: result.usage?.prompt_tokens, output: result.usage?.completion_tokens,
+      cacheRead: result.usage?.prompt_tokens_details?.cached_tokens ?? result.usage?.prompt_cache_hit_tokens });
     const usage = usageOf(result.usage);
     if (!result.choices?.length) throw new UpstreamError(502, "Upstream response has no choices");
     const candidates = result.choices.flatMap((choice, index) => {

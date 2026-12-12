@@ -1,7 +1,8 @@
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { executeAdapter, UpstreamError } from "../adapters/index.js";
-import { genAIFrameToOpenAIChat } from "../adapters/inbound.js";
+import { genAIFrameToAnthropicMessage, genAIFrameToOpenAIChat } from "../adapters/inbound.js";
+import type { AdapterReceipt } from "../adapters/shared.js";
 import { object } from "../config/atomic.js";
 import type { DispatchRoute } from "../config/dispatch-api.js";
 import { BudgetDeclined, type UsageBudgetStore } from "../inspector/usage-budget.js";
@@ -25,10 +26,26 @@ interface Selection {
 
 interface Lease {
   routeId: string;
+  claude: boolean;
   expires: number;
   used: boolean;
   signal: AbortSignal;
   close(): void;
+}
+
+function measured(receipt: AdapterReceipt) {
+  return [receipt.input, receipt.output, receipt.cacheRead ?? 0, receipt.cacheCreation ?? 0]
+    .every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
+}
+
+function authorized(req: IncomingMessage, claude: boolean) {
+  if (req.method !== "POST" || req.headers.origin !== undefined) return false;
+  const extra = Object.keys(req.headers).filter(h => h.startsWith("x-"));
+  return claude
+    ? req.url === "/v1/messages" && !req.headersDistinct.authorization &&
+      req.headersDistinct["x-api-key"]?.length === 1 && extra.length === 1 &&
+      req.headers["anthropic-version"] === "2023-06-01"
+    : req.url === PATH && req.headersDistinct.authorization?.length === 1 && !extra.length;
 }
 
 function containsCredential(upstream: UpstreamProfile, text: string): boolean {
@@ -97,7 +114,26 @@ export function createDispatchGateway(deps: {
     return selected;
   }
 
-  function open(routeId: string, port: number) {
+  // Historical quality follows a configured slot/provider/model across restarts and key rotation.
+  // It must not grant access or include an account secret, endpoint, or a mutable display name.
+  function routeKey(routeId: string) {
+    const { route, upstream } = current(routeId);
+    return createHash("sha256").update(JSON.stringify([route.slot, upstream.id, route.model])).digest("hex");
+  }
+
+  function routes(): DispatchRoute[] {
+    return selections().map(({ route, upstream }) => {
+      const poolId = createHmac("sha256", salt).update(upstream.id).digest("hex");
+      const terms = usageBudget.dispatchTerms(route.slot, upstream.id, route.model);
+      if (!circuitBreaker.canTry(upstream.id) || keyPool.remainingMs(upstream, route.model, upstream.apiKey) > 0) {
+        terms.blocked = "unavailable";
+      }
+      return { ...route, poolId, ...terms };
+    });
+  }
+
+  function open(routeId: string, port: number, executor?: "claude") {
+    if (executor !== undefined && executor !== "claude") throw new Error("Invalid executor");
     const { route } = current(routeId);
     const key = "mrd_" + randomBytes(32).toString("base64url");
     const controller = new AbortController();
@@ -107,11 +143,11 @@ export function createDispatchGateway(deps: {
       controller.abort();
     };
     const timer = setTimeout(close, TTL).unref();
-    leases.set(key, { routeId, expires: Date.now() + TTL, used: false, signal: controller.signal, close });
+    leases.set(key, { routeId, claude: executor === "claude", expires: Date.now() + TTL, used: false, signal: controller.signal, close });
     return { endpoint: "http://127.0.0.1:" + port + PATH, key, model: route.model, close };
   }
 
-  async function run(selection: Selection, raw: unknown, key: string, client: AbortSignal) {
+  async function run(selection: Selection, raw: unknown, key: string, client: AbortSignal, claude: boolean) {
     const { text, limit } = turn(raw, selection);
     if (text.includes(key)) throw new UpstreamError(400, "Invalid Dispatch request");
     const { upstream, slot, route: { model } } = selection;
@@ -128,28 +164,49 @@ export function createDispatchGateway(deps: {
     const timeout = setTimeout(() => controller.abort(new UpstreamError(504)), upstream.ttfbTimeoutMs ?? 30_000);
     const signal = AbortSignal.any([client, controller.signal]);
     let attempted = false;
+    let diagnostic: string | undefined;
     let statusCode = 502;
     let responseState: InspectorRecord["responseState"];
+    let receipt: AdapterReceipt = {};
     try {
       const result = await executeAdapter({
         upstream, model, keyIndex: 0, billingRole: "primary", backup: false,
         body: { contents: [{ role: "user", parts: [{ text }] }], generationConfig: { maxOutputTokens: limit } },
-        options: { maxOutputTokensCap: limit }, extra: { used: true },
+        // Leave room for visible text within the fixed one-turn cap. The adapter
+        // emits only the disable-thinking dialect a supported provider understands.
+        options: { maxOutputTokensCap: limit, disableThinking: upstream.protocol === "openai" }, extra: { used: true },
         signal, isStream: false, audits: [], onFirstChunk() {}, async writeSse() { throw new Error("Unexpected stream"); },
+        onReceipt(value) { receipt = value; },
         // Every wire POST, including adapter compatibility retries, must pass this gate.
         meter(target, body, outputLimit) {
           signal.throwIfAborted();
           if (attempted) throw new UpstreamError(billing[0]?.statusCode ?? 502);
           if (!outputLimit || outputLimit > limit) throw new UpstreamError(502);
           attempted = true;
-          return meter(target, body, outputLimit);
+          const settle = meter(target, body, outputLimit);
+          return (status, usage) => settle(status, claude && !measured(receipt) ? undefined : usage);
         },
       });
       signal.throwIfAborted();
       const candidate = (result.response as GenAIStreamFrame | undefined)?.candidates?.[0];
       const content = candidate?.content?.parts.filter(p => !p.thought && typeof p.text === "string")
-        .map(p => p.text).join("");
-      if (!content?.trim() || content.includes(key) || containsCredential(upstream, content)) throw new UpstreamError(502);
+        .map(p => p.text).join("") ?? "";
+      const truncated = candidate?.finishReason === "MAX_TOKENS";
+      if (truncated) diagnostic = "Dispatch output limit reached";
+      else if (!content.trim()) diagnostic = "Dispatch received no visible text";
+      if ((!content.trim() && !truncated) || content.includes(key) || containsCredential(upstream, content)) {
+        throw new UpstreamError(502);
+      }
+      const usage = billing[0]?.usage;
+      if (claude && (receipt.model !== model || !usage || candidate?.finishReason !== "STOP" ||
+          candidate.content?.parts.some(part => part.functionCall))) {
+        diagnostic ??= "Dispatch could not verify the managed model response";
+        throw new UpstreamError(502, "Unverified model response");
+      }
+      const frame: GenAIStreamFrame = {
+        candidates: [{ index: 0, content: { role: "model", parts: [{ text: content }] }, finishReason: candidate?.finishReason }],
+        usageMetadata: usage,
+      };
       if (stillCurrent()) {
         keyPool.recordSuccess(upstream.id, 0);
         circuitBreaker.recordSuccess(upstream.id);
@@ -157,10 +214,14 @@ export function createDispatchGateway(deps: {
       statusCode = 200;
       // The worker receives only validated text. A truncated reply isn't a complete answer.
       responseState = candidate?.finishReason === "STOP" ? "answer" : "incomplete";
-      return genAIFrameToOpenAIChat({
-        candidates: [{ index: 0, content: { role: "model", parts: [{ text: content }] }, finishReason: candidate?.finishReason }],
-        usageMetadata: billing[0]?.usage,
-      }, model);
+      if (!claude) return genAIFrameToOpenAIChat(frame, model);
+      const message = genAIFrameToAnthropicMessage(frame, model);
+      // The shared meter includes both cache reads and writes in promptTokenCount.
+      const creation = receipt.cacheCreation ?? 0;
+      return { ...message, usage: {
+        ...message.usage, input_tokens: message.usage.input_tokens - creation,
+        cache_creation_input_tokens: creation, cache_read_input_tokens: receipt.cacheRead ?? 0,
+      } };
     } catch (error) {
       statusCode = client.aborted ? 499 : controller.signal.aborted ? 504 :
         error instanceof UpstreamError && error.statusCode >= 400 ? error.statusCode : 502;
@@ -170,13 +231,16 @@ export function createDispatchGateway(deps: {
         keyPool.recordRateLimit(upstream, model, upstream.apiKey, error.cooldownMs);
       } else if ([401, 402, 403].includes(statusCode)) {
         keyPool.recordHardFailure(upstream.id, 0, upstream.apiKey, statusCode);
-      } else if (isRetryableStatus(statusCode)) circuitBreaker.recordFailure(upstream.id);
+      } else if (isRetryableStatus(statusCode) && !(claude && billing[0]?.statusCode === 200)) {
+        // A provider can answer ordinary calls even when it cannot verify a Claude receipt.
+        circuitBreaker.recordFailure(upstream.id);
+      }
       // Never pass through an upstream error body, headers, or echoed credentials.
       throw new UpstreamError(statusCode, "Dispatch request failed");
     } finally {
       clearTimeout(timeout);
       deps.record({
-        source: "dispatch", responseState,
+        source: "dispatch", responseState, ...(diagnostic && {errorMessage: diagnostic}),
         id: randomUUID(), timestamp: new Date().toISOString(), slotId: slot.slotId,
         upstreamId: upstream.id, upstreamName: upstream.name, protocol: upstream.protocol, targetModel: model,
         isStream: false, statusCode, totalMs: performance.now() - start, hasImages: false, imageCount: 0, toolCount: 0,
@@ -192,14 +256,13 @@ export function createDispatchGateway(deps: {
     const abortUpload = () => { if (!req.complete) req.destroy(); };
     lease.signal.addEventListener("abort", abortUpload);
     try {
-      if (req.method !== "POST" || req.url !== PATH || req.headers.origin !== undefined ||
-          req.headersDistinct.authorization?.length !== 1 || Object.keys(req.headers).some(h => h.startsWith("x-"))) {
+      if (!authorized(req, lease.claude)) {
         throw new UpstreamError(403, "Dispatch grant cannot access this endpoint");
       }
       const raw = await read();
       const signal = AbortSignal.any([client, lease.signal]);
       if (signal.aborted || Date.now() >= lease.expires) throw new UpstreamError(401, "Invalid Dispatch grant");
-      return await run(current(lease.routeId), raw, key, signal);
+      return await run(current(lease.routeId), raw, key, signal, lease.claude);
     } finally {
       lease.signal.removeEventListener("abort", abortUpload);
       lease.close();
@@ -207,7 +270,7 @@ export function createDispatchGateway(deps: {
   }
 
   return {
-    routes: () => selections().map(s => s.route), open, handle,
+    routes, routeKey, open, handle,
     clear() { for (const lease of leases.values()) lease.close(); },
   };
 }

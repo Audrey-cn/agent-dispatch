@@ -308,6 +308,7 @@ function anthropicUsage(input?: number, output?: number, cacheRead?: number, cac
   return tokenUsage(prompt, out, prompt + out, cached || undefined);
 }
 interface AnthropicMessage {
+  model?: string;
   content?: AnthropicBlock[];
   usage?: MessageUsage;
   stop_reason?: string;
@@ -381,6 +382,8 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   await requireOk(response);
   if (!ctx.isStream) {
     const result = await readJson<AnthropicMessage>(response);
+    ctx.onReceipt?.({ model: result.model, input: result.usage?.input_tokens, output: result.usage?.output_tokens,
+      cacheRead: result.usage?.cache_read_input_tokens, cacheCreation: result.usage?.cache_creation_input_tokens });
     if (!Array.isArray(result.content)) throw new UpstreamError(502, "Upstream response has no content blocks");
     const u = result.usage;
     const usage = u ? anthropicUsage(u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens) : undefined;

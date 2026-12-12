@@ -6,6 +6,21 @@ export interface DispatchRoute {
   slot: string;
   provider: string;
   model: string;
+  /** Runtime-only provider group. Never a reusable authorization or an account balance. */
+  poolId?: string;
+  inputPrice?: number;
+  outputPrice?: number;
+  blocked?: "budget" | "exhausted" | "unavailable";
+}
+export interface DispatchQuality {
+  routeId: string;
+  executor: "api" | "claude";
+  kind: "prompt" | "summarize" | "review";
+  accepted: number;
+  rejected: number;
+  failed: number;
+  review: number;
+  uncertain: number;
 }
 export type DispatchKind = "count" | "json" | "summarize" | "prompt" | "review";
 export type DispatchFilter = "all" | "active" | "review" | "accepted" | "problems";
@@ -14,6 +29,7 @@ export interface DispatchTask {
   kind: DispatchKind;
   state: string;
   createdAt: number; // Unix milliseconds
+  executor?: "claude";
   slot?: string;
   provider?: string;
   // The task list carries no input or output. Review the exact artifact shown in detail.
@@ -31,11 +47,12 @@ export type DispatchStats = Record<
 >;
 export interface DispatchAPI {
   overview(): Promise<{today: DispatchStats; waiting: number; tasks: DispatchTask[]; routeCount: number}>;
+  quality(period: StatsPeriod): Promise<DispatchQuality[]>;
   stats(period: StatsPeriod): Promise<DispatchStats>;
-  status(): Promise<{available: boolean; version?: string; routes: DispatchRoute[]}>;
+  status(): Promise<{available: boolean; incompatible?: boolean; claudeAvailable?: boolean; version?: string; routes: DispatchRoute[]}>;
   list(): Promise<DispatchTask[]>;
   get(id: string): Promise<DispatchTask>;
-  run(input: { kind: DispatchKind; text: string; requestId: string; routeId?: string }): Promise<DispatchTask>;
+  run(input: { kind: DispatchKind; text: string; requestId: string; executor?: "claude"; routeId?: string }): Promise<DispatchTask>;
   review(id: string, accept: boolean, artifactSha256: string): Promise<DispatchTask>;
   page(filter: DispatchFilter, offset: number): Promise<{items: DispatchTask[]; total: number}>;
   cancel(id: string): Promise<DispatchTask>;

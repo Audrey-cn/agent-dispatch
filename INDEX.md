@@ -4,6 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [受管执行和推荐](docs/decisions/0024-dispatch-execution.md) | 选路规则在 `mirage/packages/ui/src/dispatch-advice.ts`，原生授权在 `mirage/apps/desktop/src/dispatch.ts`，网关在 `mirage/packages/core/src/router/dispatch-gateway.ts`。 |
 | [桌面派工决策](docs/decisions/0023-mirage-mvp.md) | 工作台、任务编辑和执行中心在 `mirage/packages/ui/src/components/`。原生回归入口为 `mirage/scripts/smoke-desktop.cjs`。 |
 | [桌面整合](docs/58-mirage.md) · [ADR 0022](docs/decisions/0022-mirage-desktop.md) | Mirage 桌面项目位于 `mirage/`，单次执行器位于 `integrations/mirage_worker.py`。无头发行物省略桌面工程。 |
 | [派工预告](src/agent_dispatch/briefing.py)、[宿主测试](tests/test_agent.py)、[跨目录演练](integrations/supervisor_rehearsal.py) | [主 Agent 跨项目使用](docs/57-supervisor.md) · [ADR 0021](docs/decisions/0021-supervisor.md) |

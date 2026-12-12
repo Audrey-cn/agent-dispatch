@@ -30,6 +30,7 @@ async function checkDock(deck) {
   assert.equal(BrowserWindow.getAllWindows().length, 2);
   assert.ok(hidden(), 'opening the tray must not bring back the deck or Dock icon');
   await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.researchChoose(true)'));
+  await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.studyChoose(true)'));
   await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.dispatch.list()'));
   await panel.webContents.executeJavaScript('window.mirageDesktop.openDeck()');
   await eventually(visible, 'tray should reopen the deck and Dock icon');
@@ -57,6 +58,7 @@ async function launch() {
       MIRAGE_DATA_DIR: join(root, 'data'),
       MIRAGE_UI_DEV_URL: '',
       MIRAGE_RESTART_DRY_RUN: '1',
+      MIRAGE_SMOKE_CLAUDE: process.env.MIRAGE_SMOKE_CLAUDE || '',
       MIRAGE_SMOKE_CAPTURE: process.env.MIRAGE_SMOKE_CAPTURE || '',
     };
     const electron = require('electron');
@@ -125,19 +127,37 @@ async function smoke() {
     assert.equal(require('electron').nativeImage.createFromPath(expected).isEmpty(), false);
   }
   const wc = window.webContents;
+  // macOS can occlude the test window between async actions. Keep this isolated
+  // renderer painting without stealing focus or changing the installed application.
+  wc.setBackgroundThrottling(false);
   if (wc.isLoading() || !wc.getURL()) await once(wc, 'did-finish-load');
-  const evaluate = (code) => wc.executeJavaScript(code);
+  const evaluate = async (code) => {
+    try { return await wc.executeJavaScript(code); }
+    catch (error) {
+      if (process.env.MIRAGE_SMOKE_CAPTURE) writeFileSync(join(process.env.MIRAGE_SMOKE_CAPTURE, 'renderer-error.png'), (await wc.capturePage()).toPNG());
+      // Include the call site, never the evaluated source or its arguments.
+      throw new Error('Renderer failed during desktop check', {cause:error});
+    }
+  };
   const wait = async (selector) => {
     for (let i = 0; i < 100; i++) {
       if (await evaluate('!!document.querySelector(' + JSON.stringify(selector) + ')')) return;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (process.env.MIRAGE_SMOKE_CAPTURE) writeFileSync(join(process.env.MIRAGE_SMOKE_CAPTURE, 'failure.png'), (await wc.capturePage()).toPNG());
-    throw Error('Missing desktop control: ' + selector);
+    const visible = await evaluate("Array.from(document.querySelectorAll('[role=dialog], .release-welcome, .notice-bar, [data-page][aria-current], .route-toolbar'),e=>[e.className,e.getAttribute('data-page')])");
+    throw Error('Missing desktop control: ' + selector + ' ' + JSON.stringify(visible)
+      + ' visible=' + window.isVisible() + ' page=' + await evaluate("document.visibilityState"));
   };
   async function click(selector) {
-    await wait(selector);
-    await evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    // Resolve and click in the same renderer turn. A queue refresh can replace a
+    // row or temporarily disable its action between two separate IPC calls.
+    for (let i = 0; i < 100; i++) {
+      if (await evaluate('(() => {const item=document.querySelector(' + JSON.stringify(selector) +
+        ');if(!item || item.matches(":disabled"))return false;item.click();return true})()')) return;
+      await delay(100);
+    }
+    throw Error('Inactive desktop control: ' + selector);
   }
   const research = () => evaluate('window.mirageDesktop.researchStatus()');
   const welcomeChoice = '.research-invite[data-surface=welcome] input[type=checkbox]';
@@ -254,6 +274,13 @@ async function smoke() {
   await evaluate(`document.documentElement.dataset.theme = '${theme}'`);
   wc.send('mirage:refresh-state');
   await wait('.gateway-info:not([data-attention]), .connection-chip');
+  // A fully occluded macOS window hides installation dialogs by design.
+  const visibleDeck = async () => {
+    assert.ok(window.isVisible() && !window.isMinimized(), 'The desktop should be open');
+    for (let i=0;i<50 && await evaluate('document.hidden');i++) await delay(100);
+    assert.equal(await evaluate('document.visibilityState'),'visible','Release prompt needs an unoccluded window');
+  };
+  await visibleDeck();
   // Simulate a release event over real IPC, without downloading or installing anything.
   wc.send('mirage:update-available', { latest: '9.9.9', available: true });
   await wait('[data-page=settings] .update-dot');
@@ -276,6 +303,8 @@ async function smoke() {
   await wait('[data-pref=autoDownload]:not(:checked)');
   assert.equal(await evaluate('window.mirageDesktop.getPrefs().then(p=>p.autoDownload)'), false);
   await click('[data-page=routing]');
+  await wait('.route-toolbar');
+  await visibleDeck();
   wc.send('mirage:update-available', {
     latest: '9.9.9',
     available: true,
@@ -299,6 +328,7 @@ async function smoke() {
     const loaded = once(wc, 'did-finish-load');
     wc.reload();
     await loaded;
+    await visibleDeck();
     await wait('.diag-trigger');
   };
   await reload();
@@ -360,6 +390,12 @@ async function smoke() {
   await click('[data-research=toggle]:checked:enabled');
   await wait('[data-notice=withdrawn]');
   assert.equal((await research()).state, 'off');
+  const study = () => evaluate('window.mirageDesktop.studyStatus()');
+  assert.equal((await study()).state, 'off');
+  await click('[data-research=study-toggle]:not(:checked):enabled');
+  await wait('[data-study=review] [data-notice=enabled]');
+  assert.equal((await study()).sampleSize,0);
+  assert.equal((await research()).state,'off');
   // Real desktop, real local worker, synthetic text, no external accounts.
   const { baseUrl, adminToken } = await evaluate('window.mirageDesktop.getConnection()');
   assert.equal(baseUrl, 'http://127.0.0.1:' + process.env.MIRAGE_PORT);
@@ -410,6 +446,9 @@ async function smoke() {
       slotId:id,displayName:id,maxTokens:8192,maxOutputTokens:512,supportsImages:false,
       targets:[{upstreamId:'fixture',model:'demo-' + id}],
     }))});
+    const policy = await fetch(baseUrl+'/admin/usage-budget',{headers:{Authorization:'Bearer '+adminToken}});
+    await put('usage-budget',{revision:(await policy.json()).revision,policy:{slots:[],
+      prices:['chat','draft','backup'].map((slot,i)=>({upstreamId:'fixture',model:'demo-'+slot,input:i+1,output:i+2}))}});
     await click('[data-page=dispatch]');
     await click('[data-dispatch-kind=summarize]');
     await wait('[data-dispatch=route]:enabled');
@@ -429,6 +468,8 @@ async function smoke() {
     assert.equal(hits, 1);
     const capture = async name => {
       if (!process.env.MIRAGE_SMOKE_CAPTURE) return;
+      await visibleDeck();
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
       await delay(350);
       writeFileSync(join(process.env.MIRAGE_SMOKE_CAPTURE, name + '.png'), (await wc.capturePage()).toPNG());
     };
@@ -544,6 +585,13 @@ async function smoke() {
     await click('[data-page=inspector]');
     await wait('[data-dispatch-stats=ready]');
     await click('.dispatch-figures summary');
+    await wait('[data-quality=ready]');
+    const quality = await evaluate('window.mirageDesktop.dispatch.quality("day")');
+    assert.equal(quality.reduce((n,r)=>n+r.rejected,0),1);
+    assert.equal(quality.reduce((n,r)=>n+r.accepted,0),2);
+    assert.equal(quality.reduce((n,r)=>n+r.failed,0),1);
+    assert.equal((await study()).sampleSize,3);
+    assert.equal((await research()).enabled,false);
     await capture('usage');
     await click('[data-page=dispatch]');
     await wait('[data-dispatch=input]');
@@ -560,6 +608,61 @@ async function smoke() {
     assert.equal(await evaluate("document.querySelector('[data-dispatch=input]').value"), 'in-memory only');
     assert.equal(await evaluate("JSON.stringify(localStorage).includes('in-memory only')"), false);
     assert.equal(hits,4);
+    await wait('[data-dispatch=route]:enabled');
+    const cli = process.env.MIRAGE_SMOKE_CLAUDE === '1';
+    if (cli) await click('[data-dispatch=executor-claude]:enabled');
+    await click('[data-advice-action=toggle]');
+    await click('[data-advice-action=pool]');
+    await evaluate(`(() => {
+      const choice = document.querySelector('[data-advice-action=strategy]');
+      choice.value = 'cost';
+      choice.dispatchEvent(new Event('change',{bubbles:true}));
+      const input = document.querySelector('[data-dispatch=input]');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input, '请复核这一份合成的发布检查表。');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    await wait('[data-advice-action=use]:enabled');
+    await checkWidth();
+    await capture('advisor');
+    await click('[data-advice-action=use]');
+    assert.equal(await evaluate("document.querySelector('[data-dispatch=route]').selectedIndex"),1);
+    assert.equal(hits,4);
+    await click('[data-dispatch=run]:enabled');
+    await wait('[data-dispatch=confirm]');
+    assert.equal(hits,4);
+    if (cli) {
+      assert.ok((await evaluate("document.querySelector('[data-dispatch=approved-executor]').textContent")).includes('Claude Code'));
+      await capture('claude-confirm');
+    }
+    await click('[data-dispatch=confirm]');
+    await wait('[data-dispatch=accept]:enabled');
+    assert.equal(hits,5);
+    const last = (await reviews()).items[0];
+    assert.equal(last.executor,cli?'claude':undefined);
+    assert.equal(last.slot,'chat');
+    assert.equal((await study()).sampleSize,3);
+    await capture('result');
+    await click('[data-dispatch=accept]:enabled');
+    await wait('[data-dispatch=stats]:enabled');
+    assert.equal((await study()).sampleSize,4);
+    await click('[data-page=inspector]');
+    await wait('[data-dispatch-stats=ready]');
+    await click('.dispatch-figures summary');
+    await wait('[data-quality=ready]');
+    assert.equal((await evaluate('window.mirageDesktop.dispatch.stats("day")')).total,6);
+    const ledger = await (await fetch(baseUrl + '/admin/stats?period=day', { headers: {Authorization:'Bearer ' + adminToken} })).json();
+    assert.equal(ledger.dispatchRequests,5);
+    assert.equal(ledger.dispatchTokens,128);
+    assert.equal(ledger.totalTokens,128);
+    await capture('quality');
+    await click('[data-page=settings]');
+    await click('[data-section=privacy]');
+    await wait('[data-research=study-toggle]:checked:enabled');
+    await capture('privacy');
+    await click('[data-research=study-toggle]:checked:enabled');
+    await wait('[data-study=review] [data-notice=withdrawn]');
+    assert.deepEqual(await study(), {enabled:false,state:'off'});
+    assert.equal((await research()).state,'off');
   } finally {
     fixture.closeAllConnections();
     fixture.close();

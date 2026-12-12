@@ -187,6 +187,7 @@ interface OutputItem {
 }
 
 interface ResponsesResult {
+  model?: string;
   output?: OutputItem[];
   status?: string;
   incomplete_details?: { reason?: string } | null;
@@ -248,6 +249,8 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
 
   if (!ctx.isStream) {
     const result = await readJson<ResponsesResult>(response);
+    ctx.onReceipt?.({ model: result.model, input: result.usage?.input_tokens, output: result.usage?.output_tokens,
+      cacheRead: result.usage?.input_tokens_details?.cached_tokens });
     if (!Array.isArray(result.output) || result.status === "failed") {
       throw new UpstreamError(502, "Upstream returned an invalid Responses result");
     }

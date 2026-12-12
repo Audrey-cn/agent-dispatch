@@ -1,12 +1,14 @@
 import { execFile, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { statsWindow, type DispatchAPI, type DispatchRoute, type DispatchTask, type DispatchStats, type StatsPeriod } from "@agy-mirage/core";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { statsWindow, type DispatchAPI, type DispatchQuality, type DispatchRoute, type DispatchTask, type DispatchStats, type StatsPeriod } from "@agy-mirage/core";
 
 type Gateway = {
   dispatchRoutes(): DispatchRoute[];
-  openDispatch(id: string): { endpoint: string; key: string; model: string; close(): void };
+  dispatchRouteKey(id: string): string;
+  openDispatch(id: string, executor?: "claude"): { endpoint: string; key: string; model: string; close(): void };
 };
 type Worker = { program: string; args: string[] };
 type Job = Parameters<DispatchAPI["run"]>[0];
@@ -17,6 +19,36 @@ const kinds = ["count", "json", "summarize", "prompt", "review"];
 const usesModel = (kind: Job["kind"]) => kind !== "count" && kind !== "json";
 const maxWorkers = 8;
 const maxWrites = 5; // Leave room for paging, status and detail during parallel submissions.
+
+// No PATH lookup or shell wrappers. Resolve only the native installer's version links
+// or a direct binary at a fixed location. Recheck on every invocation, not just status.
+function claudeExecutable(): string | undefined {
+  if (process.platform === "win32") return;
+  let home: string;
+  try { home = realpathSync(homedir()); } catch { return; }
+  const local = join(home, ".local/bin/claude");
+  const versions = join(home, ".local/share/claude/versions");
+  for (const candidate of [local, "/usr/local/bin/claude", "/opt/homebrew/bin/claude", "/usr/bin/claude"]) {
+    try {
+      const path = realpathSync(candidate);
+      if (path !== candidate && !(candidate === local && dirname(path) === versions &&
+          /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/.test(basename(path)))) continue;
+      const parent = lstatSync(dirname(path));
+      if (!parent.isDirectory() || parent.mode & 0o002 || (parent.uid !== 0 && parent.uid !== process.getuid?.())) continue;
+      accessSync(path, constants.X_OK);
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const file = fstatSync(fd);
+        if (!file.isFile() || file.mode & 0o6022 || (file.uid !== 0 && file.uid !== process.getuid?.())) continue;
+        const magic = Buffer.alloc(4);
+        if (readSync(fd, magic, 0, 4, 0) !== 4) continue;
+        const native = process.platform === "darwin"
+          ? [0xcffaedfe, 0xfeedfacf, 0xcafebabe, 0xcafebabf] : [0x7f454c46];
+        if (native.includes(magic.readUInt32BE())) return path;
+      } finally { closeSync(fd); }
+    } catch { /* Missing, inaccessible or no longer the expected native binary. */ }
+  }
+}
 
 // Worker labels are optional printable metadata. Never truncate or rewrite route identity.
 function workerLabel(value: string): string | undefined {
@@ -36,6 +68,8 @@ export function dispatchWorker(packaged: boolean, resources: string, root: strin
 
 function validateInput(value: Job) {
   if (!value || !kinds.includes(value.kind) ||
+      (value.executor !== undefined && (value.executor !== "claude" || !usesModel(value.kind))) ||
+      Object.hasOwn(value, "executable") || Object.hasOwn(value, "args") ||
       typeof value.requestId !== "string" || !uuid.test(value.requestId) ||
       typeof value.text !== "string" || !value.text.trim() || /[\0\ud800-\udfff]/u.test(value.text) || Buffer.byteLength(value.text) > 16384 ||
       (usesModel(value.kind)
@@ -46,12 +80,13 @@ function validateInput(value: Job) {
 function task(row: DispatchTask, detail = false): DispatchTask {
   if (!row || typeof row.id !== "string" || !taskId.test(row.id) || !kinds.includes(row.kind) ||
       typeof row.state !== "string" || !Number.isSafeInteger(row.createdAt)) throw Error("Invalid dispatch receipt");
-  const {id, kind, state, createdAt, model, slot, provider, reason, inputTokens, outputTokens} = row;
-  if ([model, slot, provider, reason].some(v => v !== undefined && typeof v !== "string") ||
+  const {id, kind, state, createdAt, executor, model, slot, provider, reason, inputTokens, outputTokens} = row;
+  if ((executor !== undefined && (executor !== "claude" || !usesModel(kind))) ||
+      [model, slot, provider, reason].some(v => v !== undefined && typeof v !== "string") ||
       [inputTokens, outputTokens].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0))) {
     throw Error("Invalid dispatch receipt");
   }
-  const summary = {id, kind, state, createdAt, model, slot, provider, reason, inputTokens, outputTokens};
+  const summary = {id, kind, state, createdAt, executor, model, slot, provider, reason, inputTokens, outputTokens};
   if (!detail) return summary;
   const {input, artifact, artifactSha256, events} = row;
   if ([input, artifact].some(v => v !== undefined && typeof v !== "string") ||
@@ -136,10 +171,28 @@ export class DesktopDispatch implements DispatchAPI {
 
   async status() {
     try {
-      const {version} = await this.call<{version: string}>("status");
+      const {version, protocol} = await this.call<{version: string; protocol: number}>("status");
+      // The headless package version need not change when its desktop bridge changes.
+      if (protocol !== 2) return {available:false, incompatible:true, claudeAvailable:false, routes:[]};
       if (!version || typeof version !== "string") throw Error();
-      return {available: true, version, routes: this.gateway.dispatchRoutes()};
-    } catch { return { available: false, routes: [] }; }
+      return {available: true, claudeAvailable: !!claudeExecutable(), version, routes: this.gateway.dispatchRoutes()};
+    } catch { return { available: false, claudeAvailable: false, routes: [] }; }
+  }
+  async quality(period: StatsPeriod): Promise<DispatchQuality[]> {
+    if (!["day", "week", "month", "year"].includes(period)) throw Error("Invalid reporting period");
+    const rows = await this.call<(Omit<DispatchQuality,"routeId"> & {routeKey: string})[]>("quality", statsWindow(period));
+    if (!Array.isArray(rows)) throw Error("Invalid dispatch quality");
+    const current = new Map(this.gateway.dispatchRoutes().map(r => [this.gateway.dispatchRouteKey(r.id), r.id]));
+    return rows.map(row => {
+      if (!row || typeof row.routeKey !== "string" || !digest.test(row.routeKey) ||
+          !["summarize", "prompt", "review"].includes(row.kind) || !["api", "claude"].includes(row.executor)) {
+        throw Error("Invalid dispatch quality");
+      }
+      const {accepted, rejected, failed, review, uncertain} = row;
+      const counts = {accepted, rejected, failed, review, uncertain};
+      if (Object.values(counts).some(n => !Number.isSafeInteger(n) || n < 0)) throw Error("Invalid dispatch quality");
+      return { routeId: current.get(row.routeKey) ?? "", kind: row.kind, executor: row.executor, ...counts };
+    });
   }
   async stats(period: StatsPeriod): Promise<DispatchStats> {
     if (!["day", "week", "month", "year"].includes(period)) throw Error("Invalid reporting period");
@@ -194,8 +247,8 @@ export class DesktopDispatch implements DispatchAPI {
   async cancel(id: string) { return this.edit("cancel", id); }
   async run(input: Job) {
     validateInput(input);
-    const {kind,text,requestId,routeId} = input;
-    const fingerprint = createHash("sha256").update(JSON.stringify([kind, text, routeId])).digest("hex");
+    const {kind,text,requestId,routeId,executor} = input;
+    const fingerprint = createHash("sha256").update(JSON.stringify([kind, text, routeId, executor])).digest("hex");
     const previous = this.submissions.get(requestId);
     if (previous) {
       if (previous.fingerprint !== fingerprint) throw Error("Conflicting dispatch request");
@@ -206,7 +259,7 @@ export class DesktopDispatch implements DispatchAPI {
       throw Error("Dispatch busy");
     }
     if (model) this.models++;
-    const result = this.submit({kind, text, requestId}, routeId);
+    const result = this.submit({kind, text, requestId, executor}, routeId);
     this.submissions.set(requestId, {fingerprint, result});
     try { return this.changed(await result); }
     finally {
@@ -218,16 +271,22 @@ export class DesktopDispatch implements DispatchAPI {
     if (!routeId) return task(await this.call("run", fields), true);
     // The grant has one use. Never forward a URL or key supplied by the renderer.
     const route = this.gateway.dispatchRoutes().find(item => item.id === routeId);
-    if (!route) throw Error("Dispatch route changed");
+    if (!route || route.blocked) throw Error("Dispatch route changed");
+    const routeKey = this.gateway.dispatchRouteKey(route.id);
+    if (!digest.test(routeKey)) throw Error("Dispatch route changed");
+    const executable = fields.executor === "claude" ? claudeExecutable() : undefined;
+    if (fields.executor === "claude" && !executable) throw Error("Claude Code unavailable");
     let grant: ReturnType<Gateway["openDispatch"]>;
-    try { grant = this.gateway.openDispatch(routeId); }
+    try { grant = executable ? this.gateway.openDispatch(routeId, "claude") : this.gateway.openDispatch(routeId); }
     catch { throw Error("Dispatch route changed"); }
     try {
       const {endpoint, key, model} = grant;
       if (route.model !== model) throw Error("Dispatch route changed");
       const slot = workerLabel(route.slot);
       const provider = workerLabel(route.provider);
-      return task(await this.call("run", {...fields, endpoint, key, model, slot, provider}), true);
+      const receipt = task(await this.call("run", {...fields, endpoint, key, model, slot, provider, routeKey, executable}), true);
+      if (receipt.executor !== fields.executor) throw Error("Invalid dispatch executor");
+      return receipt;
     } finally {
       grant.close();
     }

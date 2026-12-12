@@ -206,6 +206,23 @@ export class UsageBudgetStore {
     return { slotId, spent, pending, unknown: rows.some(r => r.unpricedSuccesses > 0) };
   }
 
+  // Read-only advice. Never probe an account, reserve funds or record a skipped request.
+  // acquire still enforces the live policy, including the actual request forecast.
+  dispatchTerms(slotId: string, upstreamId: string, model: string): Pick<
+    import("../config/dispatch-api.js").DispatchRoute, "inputPrice" | "outputPrice" | "blocked"
+  > {
+    if (this.readFailed) return {blocked: "unavailable"};
+    if (this.readBalance?.(upstreamId, 0)?.exhausted) return {blocked: "exhausted"};
+    const price = this.data.policy.prices.find(p => p.upstreamId === upstreamId && p.model === model);
+    const rule = this.data.policy.slots.find(s => s.slotId === slotId);
+    if (rule?.onLimit === "stop" && rule.dailyLimit !== undefined) {
+      const current = this.totals(slotId, dayKey());
+      if (this.writeFailed || current.unknown || !price ||
+          (current.spent ?? 0) + current.pending >= rule.dailyLimit) return {blocked: "budget"};
+    }
+    return price ? {inputPrice:price.input, outputPrice:price.output} : {};
+  }
+
   report(period: StatsPeriod, routes: RoutesConfig, upstreams: UpstreamProfile[]): UsageBudgetReport {
     const cutoff = dayKey({ day: 0, week: 6, month: 29, year: 364 }[period]);
     const rows = aggregate(this.data.days.filter(day => day.date >= cutoff));

@@ -1,4 +1,4 @@
-"""Offline handoff to Feedback Lab 0.1.x. No auto-discovery of reports or profiles."""
+"""Offline handoff to Feedback Lab. No auto-discovery of reports or profiles."""
 import json
 import sys
 from pathlib import Path
@@ -12,9 +12,13 @@ def read_report(filename: str) -> bytes:
 
 
 def main(files: list[str]) -> int:
+    study = files[:1] == ["--dispatch"]
+    if study:
+        files = files[1:]
     if not 1 <= len(files) <= 4096:
         raise ValueError("expected_1_to_4096_reports")
-    path = Path(__file__).resolve().parents[1] / "apps/desktop/src/research-question.json"
+    declaration = "dispatch-research-question.json" if study else "research-question.json"
+    path = Path(__file__).resolve().parents[1] / "apps/desktop/src" / declaration
     question = Question(**json.loads(path.read_text(encoding="utf-8")))
     result = summarize(question, (read_report(name) for name in files))
     print(json.dumps(result, sort_keys=True))

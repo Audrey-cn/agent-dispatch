@@ -38,7 +38,7 @@ export function TaskRow({task, open, selected}: {
 }) {
   const lang = useLang();
   const Icon = icons[task.kind];
-  const dest = task.model || (lang === 'zh' ? '本机工具' : 'On device');
+  const dest = task.executor === 'claude' ? 'Claude Code · ' + task.model : task.model || (lang === 'zh' ? '本机工具' : 'On device');
   return <button type="button" className="job-row" data-job={task.id} onClick={open}
     aria-current={selected ? 'true' : undefined}>
     <span className="job-symbol" data-kind={task.kind}><Icon size={16}/></span>

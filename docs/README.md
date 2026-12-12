@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [ADR 0024](decisions/0024-dispatch-execution.md) | 同类任务的路线表现、受管 Claude Code 与人工验收研究 |
 | [ADR 0023](decisions/0023-mirage-mvp.md) | 工作台、并发派发、验收与中断语义 |
 | [Mirage 桌面整合](58-mirage.md) · [ADR 0022](decisions/0022-mirage-desktop.md) | 任务调度、统一用量统计、独立无头包与隔离复验 |
 | [让主 Agent 当总工](57-supervisor.md) · [ADR 0021](decisions/0021-supervisor.md) | 一次配置、跨项目复用、预告与回收 |

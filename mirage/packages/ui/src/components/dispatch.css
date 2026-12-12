@@ -59,6 +59,53 @@
 .dispatch-method, .dispatch-heading > button, .dispatch-heading > small { margin-inline-start: auto; }
 .dispatch-method { color: var(--ok); gap: 6px; }
 .dispatch-method[data-external=true] { color: var(--accent); }
+.dispatch-executor, .dispatch-confirm-executor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  font-size: 12px;
+}
+.dispatch-executor strong, .dispatch-confirm-executor strong { font-weight: 550; }
+.dispatch-confirm-executor strong { font-size: 13px; }
+.dispatch-executor-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-radius: 9px;
+  padding: 3px;
+  background: var(--soft);
+  margin-inline-start: auto;
+}
+.dispatch-executor-options label {
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.dispatch-executor-options input[type=radio] {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  height: 100%;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.dispatch-executor-options label:has(:checked) {
+  color: var(--accent);
+  background: var(--segment);
+  box-shadow: var(--shadow), 0 0 0 1px var(--line);
+}
+.dispatch-executor-options label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dispatch-executor-options label:has(:disabled) { opacity: .65; }
+.dispatch-executor-options input:disabled { cursor: not-allowed; }
+.dispatch-executor-options label:hover:has(:enabled) { color: var(--accent); }
 .dispatch-card .text-button {
   font-size: 12px;
   padding: 3px 6px;
@@ -323,4 +370,11 @@
   .dispatch-deck .route-tabs button { padding-inline: 8px; font-size: 12px; }
   .dispatch-deck .route-tabs button svg, .dispatch-version { display: none; }
   .dispatch-editor-tools { flex-wrap: wrap; }
+}
+@container (max-width: 720px) {
+  .dispatch-executor-options label { padding-inline: 7px; }
+}
+@container (max-width: 390px) {
+  .dispatch-executor-options { width: 100%; }
+  .dispatch-executor-options svg { display: none; }
 }

@@ -218,3 +218,21 @@ it("does not invent charges for missing usage or preflight counts, and resets st
   expect(saved.rows).toHaveLength(0);
   expect(saved.policy).toEqual(policy);
 });
+
+it("reads dispatch prices and existing blocks without creating requests or reservations", async () => {
+  const {mirage,update,report} = await fixture();
+  const budget = mirage.usageBudget;
+  const terms = () => budget.dispatchTerms("chat","standard","same");
+  expect(terms()).toEqual({});
+  await update({slots:[{...standard,dailyLimit:1}],prices:[]});
+  expect(terms().blocked).toBe("budget");
+  await update({slots:[{...standard,dailyLimit:1}],prices:[price("standard")]});
+  expect(terms()).toEqual({inputPrice:2,outputPrice:5});
+  const before = await report();
+  budget.setBalanceReader(() => ({remaining:0,unit:"USD",checkedAt:new Date().toISOString(),exhausted:true}));
+  expect(terms().blocked).toBe("exhausted");
+  budget.setBalanceReader(() => undefined);
+  expect(await report()).toEqual(before);
+  await update({slots:[{...standard,dailyLimit:0}],prices:[price("standard")]});
+  expect(terms().blocked).toBe("budget");
+});

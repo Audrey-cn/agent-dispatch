@@ -27,7 +27,7 @@ const upstream = createServer(async (req, res) => {
   calls.push({key:req.headers.authorization, body:JSON.parse(raw)});
   res.setHeader("Content-Type", "application/json");
   res.end(JSON.stringify({
-    model: "example-chat",
+    model: calls.at(-1).body.model,
     choices: [{message:{role:"assistant",content:"合成摘要"},finish_reason:"stop"}],
     usage: {prompt_tokens:20,completion_tokens:12,total_tokens:32},
   }));
@@ -114,12 +114,40 @@ try {
   assert.equal(stats.reviewText,1);
   assert.equal(stats.review,0);
   await assert.rejects(host.stats("all"));
+  await assert.rejects(host.quality("all"));
+  const quality = await host.quality("month");
+  assert.equal(quality.length, 3);
+  assert.ok(quality.every(q => q.accepted === 1 && q.executor === "api" && status.routes.some(r=>r.id === q.routeId)));
+  assert.ok(!JSON.stringify(quality).includes("routeKey"));
+  assert.ok(!JSON.stringify(quality).includes(input.text));
   host.close();
   host = open();
   assert.equal((await host.get(receipt.id)).state,"accepted");
   const list = await host.list();
   assert.equal(list.length,5);
   assert.ok(list.every(item=>item.artifact === undefined));
+  assert.deepEqual(await host.quality("month"), quality);
+  // Opt-in only. The native binary receives an isolated home and an in-process loopback server.
+  if (process.env.MIRAGE_SMOKE_CLAUDE === "1") {
+    assert.equal(status.claudeAvailable, true, "No compatible native Claude Code installation");
+    const cli = {...input, kind:"prompt", executor:"claude", requestId:randomUUID()};
+    const result = await host.run(cli);
+    assert.equal(result.executor, "claude");
+    assert.equal(result.state, "review", result.reason);
+    assert.equal(result.artifact, "合成摘要");
+    assert.equal(result.inputTokens,20);
+    assert.equal(result.outputTokens,12);
+    assert.equal((await host.run(cli)).id,result.id);
+    assert.equal(calls.length,4);
+    assert.equal(calls[3].body.messages.length,1);
+    assert.equal(calls[3].body.messages[0].content,cli.text);
+    assert.equal(calls[3].body.tools,undefined);
+    await host.review(result.id,false,result.artifactSha256);
+    const reports = await host.quality("month");
+    assert.equal(reports.find(q=>q.executor === "claude")?.rejected,1);
+    assert.equal(reports.length,4);
+    console.log("Native Claude Code passed isolated, metered single-turn review and duplicate protection");
+  }
   for (const file of await readdir(profile, {recursive:true,withFileTypes:true})) {
     if (!file.isFile()) continue;
     const data = await readFile(join(file.parentPath,file.name),"utf8");

@@ -85,7 +85,10 @@ def gateway():
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            requests.append((self.path, self.headers["Authorization"], body))
+            auth = self.headers.get("Authorization")
+            if self.path == "/v1/messages":
+                auth = (auth, self.headers.get("x-api-key"), self.headers.get("anthropic-version"))
+            requests.append((self.path, auth, body))
             started.set()
             release.wait(timeout=5)
             payload = json.dumps(response).encode()
@@ -115,7 +118,7 @@ def gateway():
 
 
 def test_local_history_and_conflicts(db):
-    assert success(db, op="status") == {"version": "0.10.0rc1"}
+    assert success(db, op="status") == {"version": "0.10.0rc1", "protocol": 2}
     assert not db.exists()
     request = run("count", "  \n甲\n\t\n乙")
     task = success(db, **request)
@@ -528,3 +531,219 @@ def test_review_refuses_tool_requests(db, gateway):
     assert "artifact" not in task and "artifactSha256" not in task
     assert success(db, **request) == task
     assert len(requests) == 1
+
+
+ROUTE = "a" * 64
+
+
+def quality_row(kind="prompt", executor="api", route=ROUTE, **counts):
+    row = dict(
+        routeKey=route,
+        kind=kind,
+        executor=executor,
+        accepted=0,
+        rejected=0,
+        failed=0,
+        review=0,
+        uncertain=0,
+    )
+    return row | counts
+
+
+@pytest.fixture
+def claude(db, gateway):
+    if os.name != "posix":
+        pytest.skip("The managed CLI executor needs POSIX process isolation")
+    request, _, response, *_ = gateway
+    response.clear()
+    response.update(
+        type="message",
+        role="assistant",
+        model=MODEL,
+        stop_reason="end_turn",
+        content=[{"type": "text", "text": "fixture reply"}],
+        usage=dict(
+            input_tokens=16,
+            cache_read_input_tokens=8,
+            cache_creation_input_tokens=4,
+            output_tokens=3,
+        ),
+    )
+    executable = db.parent / "fixture claude"
+    executable.write_text(
+        f"#!{sys.executable} -I\n"
+        + """
+import http.client, json, os, sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+args = sys.argv
+assert all(k in args for k in ("--bare", "--strict-mcp-config", "--no-session-persistence"))
+assert args[args.index("--max-turns")+1] == "1" and args[args.index("--tools")+1] == ""
+assert args[args.index("--permission-mode")+1] == "dontAsk"
+assert os.environ["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "1024"
+assert "MIRAGE_DISPATCH_TOKEN" not in os.environ and "fixture-bearer-only" not in str(os.environ)
+assert Path.home().resolve().parent == Path.cwd().resolve().parent and not list(Path.cwd().iterdir())
+assert not list(Path.home().iterdir())
+model = args[args.index("--model")+1]
+endpoint = urlsplit(os.environ["ANTHROPIC_BASE_URL"])
+prompt = sys.stdin.buffer.read().decode()
+assert endpoint.hostname == "127.0.0.1"
+payload = dict(model=model, stream=True, metadata={"private":"ignored"}, system="ignored",
+               messages=[dict(role="user",content=[dict(type="text",text=prompt)])],
+               tools=[{"name":"unapproved"}] if prompt=="tool" else [])
+for i in range(2 if prompt=="resend" else 1):
+    conn = http.client.HTTPConnection(endpoint.hostname,endpoint.port,timeout=3)
+    conn.request("POST", "/v1/messages?beta=true",json.dumps(payload),
+                 {"x-api-key":os.environ["ANTHROPIC_API_KEY"]})
+    res = conn.getresponse()
+    data = res.read()
+    conn.close()
+    if i or prompt=="tool":
+        assert res.status == 403
+    else:
+        assert res.status == 200 and b"fixture reply" in data
+usage = dict(input_tokens=16,cache_read_input_tokens=8,cache_creation_input_tokens=4,output_tokens=3)
+if prompt=="wrong-meter":
+    usage["output_tokens"] = 4
+detail = dict(inputTokens=16,cacheReadInputTokens=8,cacheCreationInputTokens=4,outputTokens=3)
+print(json.dumps(dict(type="result",subtype="success",is_error=False,num_turns=1,
+                      stop_reason="end_turn",permission_denials=[],result="fixture reply",
+                      usage=usage,modelUsage={model:detail})))
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o700)
+    return dict(
+        request, kind="prompt", executor="claude", executable=str(executable), routeKey=ROUTE
+    )
+
+
+def test_managed_claude_one_turn_and_executor_identity(db, gateway, claude):
+    _, requests, response, *_ = gateway
+    task = success(db, **claude)
+    assert task["state"] == "review" and task["artifact"] == "fixture reply"
+    assert task["executor"] == "claude" and task["inputTokens"] == 28 and task["outputTokens"] == 3
+    assert requests == [
+        (
+            "/v1/messages",
+            (None, TOKEN, "2023-06-01"),
+            {
+                "model": MODEL,
+                "max_tokens": 1024,
+                "stream": False,
+                "messages": [{"role": "user", "content": TEXT}],
+            },
+        )
+    ]
+    assert success(db, op="get", id=task["id"]) == task
+    assert success(db, op="list") == [brief(task)]
+    assert success(db, **dict(claude, key="new-lease")) == task
+    api = {k: v for k, v in claude.items() if k not in ("executor", "executable")}
+    assert invoke(db, api)["error"] == "key_conflict"
+    assert invoke(db, dict(claude, routeKey="b" * 64))["error"] == "key_conflict"
+    assert len(requests) == 1
+    assert not any(v in json.dumps(task) for v in (ROUTE, claude["executable"], "routeKey"))
+    assert not any(
+        v.encode() in db.read_bytes() for v in (TOKEN, claude["executable"], claude["endpoint"])
+    )
+    success(db, **decision(task, False))
+    response.clear()
+    response.update(
+        model=MODEL, choices=[{"finish_reason": "stop", "message": {"content": "api reply"}}]
+    )
+    second = success(db, **dict(api, requestId=str(uuid4())))
+    assert "executor" not in second and "routeKey" not in second
+    assert success(db, op="quality", fromMs=task["createdAt"], toMs=second["createdAt"] + 1) == [
+        quality_row(review=1),
+        quality_row(executor="claude", rejected=1),
+    ]
+
+
+@pytest.mark.parametrize(("prompt", "calls"), [("wrong-meter", 1), ("resend", 1), ("tool", 0)])
+def test_managed_cli_cannot_forge_usage_request_tools_or_repeat(db, gateway, claude, prompt, calls):
+    _, requests, *_ = gateway
+    task = success(db, **dict(claude, text=prompt))
+    assert task["state"] == "uncertain" and "artifact" not in task
+    assert len(requests) == calls
+    if calls:
+        assert task["inputTokens"] == 28 and task["outputTokens"] == 3
+    else:
+        assert "inputTokens" not in task and "outputTokens" not in task
+
+
+def test_quality_anonymous_window_and_review_outcomes(db, gateway):
+    request, requests, response, *_ = gateway
+    legacy = success(db, **request)
+    period = {
+        "op": "quality",
+        "fromMs": legacy["createdAt"],
+        "toMs": legacy["createdAt"] + 86400000,
+    }
+    assert success(db, **period) == []
+    assert success(db, **dict(request, routeKey=ROUTE)) == legacy
+    assert success(db, **period) == []
+    success(db, **run("count"))
+
+    def submit(kind="prompt", route=ROUTE):
+        return success(
+            db,
+            **dict(
+                request,
+                requestId=str(uuid4()),
+                kind=kind,
+                routeKey=route,
+                slot="private",
+                provider="private",
+            ),
+        )
+
+    accepted = submit()
+    success(db, **decision(accepted))
+    success(db, **decision(submit(), False))
+    submit()
+    submit("review")
+    submit("summarize", "c" * 64)
+    response["status"] = 403
+    assert submit()["state"] == "failed"
+    response.pop("status")
+    response["choices"][0]["message"]["content"] = TOKEN
+    assert submit()["state"] == "uncertain"
+    response["status"] = 429
+    assert submit("review")["state"] == "failed"
+    pending = submit()
+    assert pending["state"] == "pending"
+    expected = [
+        quality_row(accepted=1, rejected=1, review=1, failed=1, uncertain=1),
+        quality_row("review", review=1, failed=1),
+        quality_row("summarize", route="c" * 64, review=1),
+    ]
+    assert success(db, **period) == expected
+    success(db, op="cancel", id=pending["id"])
+    assert success(db, **period) == expected and len(requests) == 9
+    with Queue(db)._connect(write=True) as conn:
+        conn.execute("UPDATE jobs SET created_at=100 WHERE task_id=?", (accepted["id"],))
+    assert success(db, op="quality", fromMs=100000, toMs=100001) == [quality_row(accepted=1)]
+    assert success(db, op="quality", fromMs=0, toMs=100000) == []
+
+
+def test_only_managed_cli_fields_and_valid_quality_windows(db, gateway):
+    request, requests, *_ = gateway
+    for bad in [
+        dict(request, routeKey="a" * 63),
+        dict(request, routeKey="z" * 64),
+        dict(request, routeKey=TOKEN),
+        run("count", routeKey=ROUTE),
+        dict(request, executable="unused"),
+        dict(request, executor="claude"),
+        dict(request, executor="claude", executable="relative"),
+        dict(request, executor="claude", executable=str(db.parent)),
+        dict(request, executor="other", executable="unused"),
+        dict(request, executor="claude", executable="unused", argv=["unexpected"]),
+        {"op": "quality", "fromMs": 0, "toMs": 0},
+        {"op": "quality", "fromMs": True, "toMs": 100},
+        {"op": "quality", "fromMs": 0, "toMs": 368 * 86400000},
+        {"op": "quality", "fromMs": 0, "toMs": 100, "routeKey": ROUTE},
+    ]:
+        assert invoke(db, bad)["ok"] is False
+    assert not db.exists() and not requests

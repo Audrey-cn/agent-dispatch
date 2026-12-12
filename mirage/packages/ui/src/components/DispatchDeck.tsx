@@ -1,19 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useReducer, useRef, useState } from 'react';
 import {
   AlignLeft, ChartNoAxesCombined, Braces, Check, CheckCheck, CircleAlert, CircleX, Clipboard, Clock3, Cloud,
   FileOutput, History, LoaderCircle, Monitor, Play, RefreshCw, Sparkles,
-  ClipboardCheck, ListChecks, Plus, SquarePen, X,
+  ClipboardCheck, ListChecks, Plus, SquarePen, Terminal, X,
 } from 'lucide-react';
 import type { DispatchAPI, DispatchKind, DispatchRoute, DispatchTask } from '../api/client';
 import {
   checkInput, pinnedRoute, reasonText, runOnce, stateName, taskName, taskState, textLimit,
-  canReview, routeLimit, validSelection, type Runtime, type Submission, type ModelSubmission,
+  canReview, dispatchPlan, executorName, executorReady, routeLimit, validSelection,
+  type Executor, type Runtime, type Submission, type ModelSubmission,
 } from '../dispatch';
 import { useLang, type Lang } from '../i18n';
 import { Prompt } from './Workspace';
+import { RouteAdvisor } from './RouteAdvisor';
 import './dispatch.css';
 
 const kinds = ['prompt', 'review', 'summarize', 'count', 'json'] as const;
+const emptyRoutes: DispatchRoute[] = [];
 const icons = { prompt: SquarePen, review: ClipboardCheck, count: AlignLeft, json: Braces, summarize: Sparkles };
 interface EditorProps {
   // Deliberate edits only. Never carry over routes, approval, or a copied brief.
@@ -23,7 +26,7 @@ interface EditorProps {
   showQueue?: (id?: string) => void;
   showStats?: () => void;
 }
-type Receipt = {route: DispatchRoute; id?: string};
+type Receipt = {route: DispatchRoute; id?: string; executor?: Executor};
 type Review = { task: DispatchTask; accept: boolean };
 type Busy = 'refresh' | 'get' | 'run' | 'review';
 type Failure = 'read' | 'run' | 'summary' | 'review' | 'route';
@@ -121,7 +124,10 @@ function useDispatch(api: DispatchAPI) {
         : await runOnce(api, command, current);
       if (!current()) return;
       if (Array.isArray(task)) {
-        setBatch(task.map(row => ({ route: row.route, id: row.task?.id })));
+        setBatch(task.map(row => ({
+          route: row.route, id: row.task?.id,
+          executor: row.task ? row.task.executor ?? 'api' : 'routes' in command ? command.executor : undefined,
+        })));
         setDetail(task.find(row => row.task?.state === 'review')?.task ?? task.find(row => row.task)?.task);
       } else if (task) setDetail(task);
       else setFailure('route');
@@ -162,26 +168,37 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
     count: '', json: '', summarize: '', prompt: '', review: '', ...draftMemory?.current,
     ...(initialText !== undefined ? { [initialKind]: initialText } : {}),
   }));
+  const [{ executor, chosen, approval }, updatePlan] = useReducer(dispatchPlan, { executor: 'api', chosen: [undefined] });
+  const runButton = useRef<HTMLButtonElement>(null);
+  const dismiss = () => updatePlan({ type: 'dismiss' });
+  function backToEditor() {
+    dismiss();
+    // The submit button is disabled while the sheet is open, so the native dialog cannot restore focus.
+    requestAnimationFrame(() => runButton.current?.focus({ preventScroll: true }));
+  }
   function edit(text: string) {
+    dismiss();
     if (draftMemory) draftMemory.current[kind] = text;
     setDrafts(old => ({...old, [kind]:text}));
   }
-  const [chosen, choose] = useState<(DispatchRoute | undefined)[]>([undefined]);
-  const [approval, setApproval] = useState<ModelSubmission>();
   const [reject, setReject] = useState<DispatchTask>();
   const text = drafts[kind];
   const { bytes, issue } = checkInput(text);
   const external = kind !== 'count' && kind !== 'json';
-  const routes = runtime?.routes ?? [];
-  const canRun = !busy && runtime?.available && !issue && (!external || validSelection(routes, chosen));
+  const routes = runtime?.routes ?? emptyRoutes;
+  const ready = executorReady(runtime, executor);
+  const locked = busy === 'run' || !!approval;
+  const canRun = !busy && !approval && runtime?.available && !issue &&
+    (!external || (ready && validSelection(routes, chosen)));
+  const routeFailure = zh ? '执行方式、路由或单价已变更或不可用。未发送文本，请重新选择并确认。'
+    : 'The executor, route or rate changed or is unavailable. Nothing was sent. Choose again and confirm.';
   const messages: Record<Failure, string> = {
     read: zh ? '无法读取任务记录。请刷新后重试。' : 'Could not load task records. Refresh to retry.',
     run: zh ? '未能确认执行结果，请先检查任务历史。' : 'Could not confirm the result. Check task history first.',
     summary: zh ? '未能确认执行结果。请求可能已计费，重新提交前请检查历史。'
       : 'Result unconfirmed. The request may have been billed. Check history before submitting again.',
     review: zh ? '未能确认验收状态。请重新打开这条任务核对。' : 'Could not confirm the review. Reopen the task to check its status.',
-    route: zh ? '固定路由已变更或不可用，未发送文本。请重新选择并确认。'
-      : 'The pinned route changed or is unavailable. Nothing was sent. Choose a route and confirm again.',
+    route: routeFailure,
   };
   const placeholders = {
     prompt: zh ? '说明任务目标、限制条件和交付格式，然后附上需要处理的文本。' : 'Describe the task, constraints and expected format. Include the text to work on.',
@@ -191,9 +208,9 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
     summarize: zh ? '粘贴需要总结的文本。发送前请移除敏感信息。' : 'Paste text to summarize. Remove sensitive information before sending.',
   };
   const submit = () => {
-    if (!canRun) return;
+    if (!canRun || !runtime) return;
     if (external) {
-      if (validSelection(routes, chosen)) setApproval({ kind, text, routes: chosen.map(route => ({ ...route })) });
+      updatePlan({ type: 'preview', kind, text, runtime });
     } else void execute({ kind, text });
   };
   return (
@@ -203,7 +220,7 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
           {kinds.map((value) => {
             const Icon = icons[value];
             return <button key={value} data-dispatch-kind={value} aria-pressed={value === kind}
-              disabled={busy === 'run'} onClick={() => setKind(value)}>
+              disabled={locked} onClick={() => { dismiss(); setKind(value); }}>
               <Icon size={15} />{taskName(value, lang)}
             </button>;
           })}
@@ -226,7 +243,9 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
       {runtime && !runtime.available && (
         <div role="alert" className="dispatch-offline">
           <CircleAlert size={16} />
-          {zh ? '本机调度服务不可用。请刷新，或重新启动 Mirage 桌面版。'
+          {runtime.incompatible ? (zh ? '调度组件与桌面版版本不匹配，请重新安装同一版本的完整应用。'
+            : 'The Dispatch worker is out of date. Reinstall the matching desktop bundle.')
+            : zh ? '本机调度服务不可用。请刷新，或重新启动 Mirage 桌面版。'
             : 'Local dispatch is unavailable. Refresh or restart Mirage desktop.'}
         </div>
       )}
@@ -240,18 +259,26 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
                 {external ? (zh ? '通过 Mirage 调用模型' : 'Model via Mirage') : (zh ? '仅本机运行' : 'Local only')}
               </span>
             </div>
-            {external && <RoutePicker routes={routes} chosen={chosen} choose={choose} busy={busy === 'run'} />}
-            {external && runtime?.available && !routes.length && (
-              <p className="dispatch-warning" role="status">
+            {external && <>
+              <ExecutorPicker value={executor} runtime={runtime} disabled={locked}
+                choose={next => updatePlan({ type: 'executor', executor: next })} />
+              <RoutePicker routes={routes} chosen={chosen} busy={locked || !ready}
+                choose={next => updatePlan({ type: 'routes', chosen: next })} />
+              <RouteAdvisor key={kind + executor} api={api} routes={routes} bytes={bytes} kind={kind}
+                executor={executor} disabled={locked || !ready} onChoose={route => {
+                  const selected = pinnedRoute(routes, route);
+                  if (selected && ready && !locked) updatePlan({ type: 'routes', chosen: [selected] });
+                }} />
+              {runtime?.available && !routes.length && <p className="dispatch-warning" role="status">
                 {zh ? '没有可用的固定路由。请检查本机网关和模型路由，或使用本地工具。'
                   : 'No pinned route available. Check the gateway and model routes, or use a local tool.'}
-              </p>
-            )}
+              </p>}
+            </>}
             <div className="dispatch-editor">
               <textarea aria-labelledby="dispatch-input-label" aria-describedby="dispatch-storage dispatch-input-status"
                 key={kind} data-dispatch="input" placeholder={placeholders[kind]} value={text}
                 spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
-                readOnly={busy === 'run'} onChange={e => edit(e.target.value)} />
+                readOnly={locked} onChange={e => edit(e.target.value)} />
               <div id="dispatch-input-status" className="dispatch-editor-tools">
                 <span className={issue && bytes > 0 ? 'dispatch-warning' : ''}>
                   {bytes.toLocaleString(lang)} / {textLimit.toLocaleString(lang)} B
@@ -259,7 +286,7 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
                   {issue === 'invalid' && (zh ? ' · 含无效字符' : ' · Invalid character')}
                   {issue === 'empty' && bytes > 0 && (zh ? ' · 仅含空白' : ' · Whitespace only')}
                 </span>
-                <button className="text-button" disabled={!text || busy === 'run'}
+                <button className="text-button" disabled={!text || locked}
                   onClick={() => edit('')}>
                   {zh ? '清空输入' : 'Clear input'}
                 </button>
@@ -272,7 +299,7 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
                 {external && <strong>{zh ? '原文将发给所选供应商，每条路由可能单独计费。'
                   : 'Selected providers receive the full text. Each route may incur charges.'}</strong>}
               </p>
-              <button className="primary-button" data-dispatch="run" disabled={!canRun}
+              <button ref={runButton} className="primary-button" data-dispatch="run" disabled={!canRun}
                 aria-haspopup={external ? 'dialog' : undefined} onClick={submit}>
                 {busy === 'run' ? <LoaderCircle className="dispatch-spin" size={15} /> : <Play size={14} />}
                 {busy === 'run' ? (zh ? '运行中' : 'Running') : external ? (zh ? '检查并发送…' : 'Review request…') : (zh ? '本机运行' : 'Run locally')}
@@ -287,8 +314,9 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
         </div>
         <DispatchHistory history={history} current={detail?.id} busy={!!busy} failed={failure === 'read'} select={select} />
       </div>
-      {approval && <SummaryApproval input={approval} cancel={() => setApproval(undefined)} confirm={() => {
-        setApproval(undefined);
+      {approval && <SummaryApproval input={approval} cancel={backToEditor}
+        invalid={!ready || !validSelection(routes, approval.routes) ? routeFailure : undefined} confirm={() => {
+        dismiss();
         void execute(approval);
       }} />}
       {reject && <Prompt title={zh ? '驳回这份结果？' : 'Reject this result?'} close={() => setReject(undefined)}>
@@ -306,12 +334,58 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
   );
 }
 
+function sessionNote(zh: boolean) {
+  return zh ? '由本机受管的 Claude Code 执行。每条路由使用独立空白会话，仅一轮，不启用工具。'
+    : 'Managed Claude Code runs locally. Each route gets a fresh session, one turn and no tools.';
+}
+
+export function ExecutorPicker({ value, runtime, disabled, choose }: {
+  value: Executor; runtime?: Runtime; disabled: boolean; choose: (executor: Executor) => void;
+}) {
+  const lang = useLang();
+  const zh = lang === 'zh';
+  const group = useId();
+  const claude = executorReady(runtime, 'claude');
+  const note = !runtime ? (zh ? '正在检测执行方式…' : 'Checking executors…')
+    : !runtime.available ? (zh ? '请在调度服务恢复后刷新。' : 'Refresh when dispatch is available.')
+    : !claude ? (zh ? '未检测到可受管的 Claude Code。安装后请刷新。'
+      : 'No compatible Claude Code installation found. Refresh after installing it.')
+    : value === 'claude' ? sessionNote(zh)
+    : (zh ? 'Mirage 直接调用所选供应商的 API。' : 'Mirage calls the selected provider APIs directly.');
+  return (
+    <div className="dispatch-executor">
+      <div className="dispatch-heading">
+        <strong id={group}>{zh ? '执行方式' : 'Executor'}</strong>
+        <div className="dispatch-executor-options" role="radiogroup" aria-labelledby={group} aria-describedby={group + '-note'}>
+          {(['api', 'claude'] as const).map(option => (
+            <label key={option}>
+              <input type="radio" name={group} data-dispatch={'executor-' + option} value={option}
+                checked={value === option} disabled={disabled || (option === 'claude' && !claude)}
+                onChange={() => choose(option)} />
+              {option === 'claude' ? <Terminal size={14} /> : <Cloud size={14} />}
+              {executorName(option, lang)}
+            </label>
+          ))}
+        </div>
+      </div>
+      <p id={group + '-note'} aria-live="polite" data-dispatch="executor-note"
+        className={value === 'claude' && !claude ? 'dispatch-warning' : undefined}>{note}</p>
+    </div>
+  );
+}
+
 export function RoutePicker({ routes, chosen, choose, busy }: {
   routes: DispatchRoute[]; chosen: (DispatchRoute | undefined)[];
   choose: (next: (DispatchRoute | undefined)[]) => void; busy: boolean;
 }) {
   const zh = useLang() === 'zh';
-  const add = chosen.length < routeLimit && chosen.length < routes.length && validSelection(routes, chosen);
+  const add = chosen.length < routeLimit && chosen.length < routes.filter(route => !route.blocked).length &&
+    validSelection(routes, chosen);
+  const blocked = {
+    budget: zh ? '预算限制' : 'Budget limit',
+    exhausted: zh ? '额度已用尽' : 'Quota exhausted',
+    unavailable: zh ? '暂不可用' : 'Unavailable',
+  };
   return (
     <div className="dispatch-picker">
       <div className="dispatch-heading">
@@ -326,13 +400,13 @@ export function RoutePicker({ routes, chosen, choose, busy }: {
           <select data-dispatch={i ? 'route-' + (i + 1) : 'route'} value={pinnedRoute(routes, route)?.id ?? ''}
             aria-label={(zh ? '固定路由 ' : 'Pinned route ') + (i + 1)}
             disabled={!routes.length || busy} onChange={(event) => {
-              const next = routes.find(r => r.id === event.target.value);
+              const next = routes.find(r => !r.blocked && r.id === event.target.value);
               choose(chosen.map((r, j) => i === j ? next : r));
             }}>
-            <option value="">{route ? (zh ? '路由已变更，请重新选择' : 'Route changed. Choose again.')
+            <option value="">{route ? (zh ? '路由或单价已变更，请重新选择' : 'Route or rate changed. Choose again.')
               : (zh ? '选择槽位、供应商与模型' : 'Choose a slot, provider and model')}</option>
-            {routes.map(r => <option key={r.id} value={r.id} disabled={chosen.some((c, j) => i !== j && c?.id === r.id)}>
-              {[r.slot, r.provider, r.model].join(' · ')}
+            {routes.map(r => <option key={r.id} value={r.id} disabled={!!r.blocked || chosen.some((c, j) => i !== j && c?.id === r.id)}>
+              {r.blocked && '[' + blocked[r.blocked] + '] '}{[r.slot, r.provider, r.model].join(' · ')}
             </option>)}
           </select>
           {chosen.length > 1 && <button className="icon-button" data-dispatch="remove-route" disabled={busy}
@@ -356,11 +430,11 @@ export function BatchResults({ rows, current, history, busy, select, showQueue }
         <h2>{zh ? '并行派工' : 'Parallel tasks'}</h2>
         {showQueue && <button className="text-button" onClick={() => showQueue()}>{zh ? '查看执行中心' : 'Open execution center'}</button>}
       </div>
-      {rows.map(({ route, id }) => {
+      {rows.map(({ route, id, executor }) => {
         const task = current && id === current.id ? current : history.find(t => t.id === id);
         return <button type="button" key={route.id} className="dispatch-receipt" disabled={busy || !task}
           aria-pressed={!!task && task.id === current?.id} onClick={() => task && select(task)}>
-          <span><strong>{route.slot}</strong><small>{route.provider} · {route.model}</small></span>
+          <span><strong>{route.slot}</strong><small>{executorName(task ? task.executor : executor, lang)} · {route.provider} · {route.model}</small></span>
           {task ? <Status task={task} /> : id
             ? <small>{zh ? '已提交' : 'Submitted'}</small>
             : <span className="dispatch-warning">{zh ? '结果未确认' : 'Unconfirmed'}</span>}
@@ -374,8 +448,9 @@ export function BatchResults({ rows, current, history, busy, select, showQueue }
   );
 }
 
-export function SummaryApproval({ input, confirm, cancel }: {
+export function SummaryApproval({ input, confirm, cancel, invalid }: {
   input: ModelSubmission;
+  invalid?: string;
   confirm: () => void;
   cancel: () => void;
 }) {
@@ -385,6 +460,10 @@ export function SummaryApproval({ input, confirm, cancel }: {
   return (
     <Prompt title={(zh ? '确认派工 · ' : 'Confirm dispatch · ') + taskName(input.kind, lang)} close={cancel}>
       <div className="dispatch-approval">
+        <div className="dispatch-confirm-executor" data-dispatch="approved-executor">
+          <strong>{zh ? '执行方式' : 'Executor'} · {executorName(input.executor, lang)}</strong>
+          {input.executor === 'claude' && <p>{sessionNote(zh)}</p>}
+        </div>
         <p className="dispatch-offline">
           <CircleAlert size={16} />
           {zh ? 'Mirage 将向以下外部供应商发送全文，共 ' + count + ' 次，每次都可能产生费用。请先移除敏感信息。'
@@ -396,14 +475,20 @@ export function SummaryApproval({ input, confirm, cancel }: {
             <div><dt>{i + 1} · {zh ? '固定槽位' : 'Pinned slot'}</dt><dd>{route.slot}</dd></div>
             <div><dt>{zh ? '供应商' : 'Provider'}</dt><dd>{route.provider}</dd></div>
             <div><dt>{zh ? '模型' : 'Model'}</dt><dd>{route.model}</dd></div>
+            <div><dt>{zh ? '输入 / 输出单价' : 'Input / output rates'}</dt>
+              <dd>{route.inputPrice != null && route.outputPrice != null
+                ? route.inputPrice + ' / ' + route.outputPrice + (zh ? ' 美元 / 百万 token' : ' USD / 1M tokens')
+                : (zh ? '未知' : 'Unknown')}</dd>
+            </div>
           </dl>)}
         </div>
         <pre tabIndex={0} data-dispatch="request-text">{input.text}</pre>
         <p>{zh ? '每条路由仅尝试一次，不自动重试或切换路由。完整输入和结果保存在本机独立任务库，需逐项验收。'
           : 'One attempt per route. No automatic retry or failover. The separate local task library saves the full input and results. Review each result separately.'}</p>
+        {invalid && <p role="alert" className="dispatch-offline">{invalid}</p>}
         <div className="dispatch-dialog-actions">
           <button className="secondary-button" onClick={cancel}>{zh ? '返回编辑' : 'Back to editing'}</button>
-          <button className="primary-button" data-dispatch="confirm" onClick={confirm}>
+          <button className="primary-button" data-dispatch="confirm" disabled={!!invalid} onClick={confirm}>
             <Cloud size={15} />{zh ? '确认发送 ' + count + ' 次' : count === 1 ? 'Send once' : 'Send ' + count + ' requests'}
           </button>
         </div>
@@ -438,8 +523,8 @@ export function DispatchHistory({ history, current, busy, failed, select }: {
                 <span className="dispatch-kind" data-task-kind={task.kind}><Icon size={16} /></span>
                 <span className="dispatch-row-title">
                   <strong>{taskName(task.kind, lang)}</strong>
-                  {(task.slot || task.model) && <small className="dispatch-history-route">
-                    {[task.slot, task.provider, task.model].filter(Boolean).join(' · ')}
+                  {task.kind !== 'count' && task.kind !== 'json' && <small className="dispatch-history-route">
+                    {[executorName(task.executor, lang), task.slot, task.provider, task.model].filter(Boolean).join(' · ')}
                   </small>}
                   <small>{timeOf(task, lang)} · {task.id.slice(-6)}</small>
                 </span>
@@ -503,6 +588,8 @@ export function DispatchResult({ task, busy, available, review, showQueue }: {
       {ready ? <>
         <div className="dispatch-metadata">
           <strong>{taskName(task.kind, lang)}</strong>
+          {task.kind !== 'count' && task.kind !== 'json' &&
+            <span data-dispatch="result-executor">{executorName(task.executor, lang)}</span>}
           <span>{timeOf(task, lang)} · {task.id.slice(-6)}</span>
           {task.model && <span>{[task.slot, task.provider, task.model].filter(Boolean).join(' · ')}</span>}
           {task.kind !== 'count' && task.kind !== 'json' && (task.inputTokens !== undefined || task.outputTokens !== undefined) &&

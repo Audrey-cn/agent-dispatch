@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.4.5",
+    "zh": [
+      "派工可在勾选的供应商内按交付表现或参考成本推荐一路。你可以手动改选，确认后才会发送。",
+      "支持通过本机 Claude Code 在隔离会话中完成一次文本任务。执行中心和用量页区分执行方式、人工驳回与执行失败。",
+      "设置的隐私页新增独立的派工验收研究，默认关闭，分档周报仅可手动另存。"
+    ],
+    "en": [
+      "Compare delivery history or estimated costs within selected providers. Review or change the suggested route before sending.",
+      "Use local Claude Code for a single isolated text turn. View executor, review and failure counts in Usage.",
+      "Optional review research has a separate switch in Privacy. It starts off and only supports manual, banded exports."
+    ]
+  },
+  {
     "version": "0.4.4",
     "zh": [
       "工作台汇总任务、网关请求与用量。自定义任务、文本审阅和摘要可在确认后同时交给最多 3 条模型路由。",

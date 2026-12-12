@@ -41,7 +41,9 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   const response = await post(ctx, url, headers, body);
   await requireOk(response);
   if (!ctx.isStream) {
-    const result = await readJson<GenAIStreamFrame>(response);
+    const result = await readJson<GenAIStreamFrame & { modelVersion?: string }>(response);
+    ctx.onReceipt?.({ model: result.modelVersion, input: result.usageMetadata?.promptTokenCount,
+      output: result.usageMetadata?.candidatesTokenCount, cacheRead: result.usageMetadata?.cachedContentTokenCount });
     return { response: result, usage: result.usageMetadata };
   }
 

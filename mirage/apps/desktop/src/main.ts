@@ -2,7 +2,7 @@ import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './mac-update.js';
 import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
 import { createDockVisibility } from './dock-visibility.js';
-import { ResearchStore } from "./research.js";
+import { ResearchStore, dispatchStudy } from "./research.js";
 import { ResearchLink, readPair } from "./research-link.js";
 import { createHash } from "node:crypto";
 import { shouldShowHighlights, UpdateCheckError, type CheckTrace, type VerifiedDownload } from './updates.js';
@@ -692,7 +692,7 @@ function publishUpdate(state: UpdateState) {
   );
 }
 
-function setupIpc(research: ResearchStore, link: ResearchLink): void {
+function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchStore): void {
   const requireDeck = (event: Electron.IpcMainInvokeEvent) => {
     if (
       !deckWindow ||
@@ -725,15 +725,38 @@ function setupIpc(research: ResearchStore, link: ResearchLink): void {
     switch (op) {
       case "overview": return dispatch.overview();
       case "status": return dispatch.status();
+      case "quality": return dispatch.quality(args[0] as Parameters<DesktopDispatch["quality"]>[0]);
       case "stats": return dispatch.stats(args[0] as Parameters<DesktopDispatch["stats"]>[0]);
       case "list": return dispatch.list();
       case "page": return dispatch.page(args[0] as Parameters<DesktopDispatch["page"]>[0], args[1] as number);
       case "get": return dispatch.get(args[0] as string);
-      case "review": return dispatch.review(args[0] as string, args[1] as boolean, args[2] as string);
+      case "review": {
+        // Sample only a newly committed manual decision. A study error must never
+        // obscure a successful decision or trigger a second submission.
+        let observe: ReturnType<ResearchStore["begin"]>;
+        try { observe = study.begin(); } catch { /* No sample. */ }
+        return dispatch.review(args[0] as string, args[1] as boolean, args[2] as string).then(row => {
+          try {
+            if (row.state === "accepted") observe?.(true);
+            if (row.state === "failed" && row.reason === "rejected") observe?.(false);
+          } catch { /* Preserve the receipt. */ }
+          return row;
+        });
+      }
       case "cancel": return dispatch.cancel(args[0] as string);
       case "run": return dispatch.run(args[0] as Parameters<DesktopDispatch["run"]>[0]);
       default: throw Error("Unknown dispatch action");
     }
+  });
+  ipcMain.handle("mirage:study-status", event => {
+    requireLocalDeck(event);
+    return study.status();
+  });
+  ipcMain.handle("mirage:study-choose", (event, enabled: unknown) => {
+    requireLocalDeck(event);
+    if (typeof enabled !== "boolean") throw Error("Explicit choice required");
+    try { return study.choose(enabled); }
+    catch { throw Error("Could not save Dispatch study preference"); }
   });
   ipcMain.handle("mirage:research-status", event => {
     requireLocalDeck(event);
@@ -752,22 +775,26 @@ function setupIpc(research: ResearchStore, link: ResearchLink): void {
     try { return await link.change(action); }
     catch { throw Error("Research delivery unavailable"); }
   });
-  ipcMain.handle("mirage:research-export", async (event, sha: unknown) => {
-    const parent = requireLocalDeck(event);
-    if (typeof sha !== "string" || research.status().preview?.sha256 !== sha) {
-      throw Error("Refresh the report preview");
-    }
-    const result = await dialog.showSaveDialog(parent, {
-      title: L("导出本机研究周报", "Export local research report"),
-      defaultPath: "Mirage-" + sha.slice(0, 12) + ".json",
-      filters: [{ name: "JSON", extensions: ["json"] }],
-    });
-    if (result.canceled || !result.filePath) return "cancelled";
-    requireLocalDeck(event);
-    try { research.save(sha, result.filePath); }
-    catch { throw Error("Could not export research report"); }
-    return "saved";
-  });
+  function saveReport(store: ResearchStore, prefix: string) {
+    return async (event: Electron.IpcMainInvokeEvent, sha: unknown) => {
+      const parent = requireLocalDeck(event);
+      if (typeof sha !== "string" || store.status().preview?.sha256 !== sha) {
+        throw Error("Refresh the report preview");
+      }
+      const result = await dialog.showSaveDialog(parent, {
+        title: L("导出本机研究周报", "Export local research report"),
+        defaultPath: prefix + sha.slice(0, 12) + ".json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (result.canceled || !result.filePath) return "cancelled";
+      requireLocalDeck(event);
+      try { store.save(sha, result.filePath); }
+      catch { throw Error("Could not export research report"); }
+      return "saved";
+    };
+  }
+  ipcMain.handle("mirage:research-export", saveReport(research, "Mirage-"));
+  ipcMain.handle("mirage:study-export", saveReport(study, "Mirage-Dispatch-"));
   ipcMain.handle("mirage:open-cc-switch", async (event, target: unknown, model?: unknown) => {
     requireDeck(event);
     if (!mirage) return false;
@@ -907,10 +934,12 @@ if (!hasSingleInstanceLock) {
       !process.env.MIRAGE_DATA_DIR && !process.env.MIRAGE_CONFIG_PATH ? readPair(lab) : undefined;
     const research = new ResearchStore(join(lab, scope + ".sqlite3"), Date.now, pair?.binding);
     const link = new ResearchLink(lab, research, pair);
-    research.status();
-    const expireResearch = setInterval(() => research.status(), 60 * 60 * 1000);
+    const study = dispatchStudy(join(lab, scope + "-dispatch.sqlite3"));
+    const pruneResearch = () => { research.status(); study.status(); };
+    pruneResearch();
+    const expireResearch = setInterval(pruneResearch, 60 * 60 * 1000);
     expireResearch.unref();
-    app.once("will-quit", () => { clearInterval(expireResearch); link.close(); research.close(); });
+    app.once("will-quit", () => { clearInterval(expireResearch); link.close(); research.close(); study.close(); });
     mirage = createMirageServer({
       beginStreamSample: UI_DEV_URL ? undefined : () => research.begin(),
       onWorkChange: active=>updates?.work(active + (dispatch?.active ?? 0)),
@@ -951,7 +980,7 @@ if (!hasSingleInstanceLock) {
       () => { if (!isQuitting && mirage) updates.work(mirage.activeRequests + (dispatch?.active ?? 0)); },
     );
     app.once("will-quit", () => dispatch?.close());
-    setupIpc(research, link);
+    setupIpc(research, link, study);
     link.start();
     setupTray();
     const restored=updates.restore().catch(()=>{});

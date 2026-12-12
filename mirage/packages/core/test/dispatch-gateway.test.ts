@@ -75,7 +75,8 @@ function call(grant: { key: string; endpoint: string }, fields = {}, headers = {
 
 it("pins the primary account, clamps the output and meters exactly one concurrent POST without saving grant data", async () => {
   const { dir, base, hits, route, open, report, mirage, stats } = await setup();
-  expect(route).toEqual({ id: expect.stringMatching(/^[0-9a-f]{64}$/), slot: "worker", provider: "Primary", model });
+  expect(route).toEqual({ id: expect.stringMatching(/^[0-9a-f]{64}$/), poolId: expect.stringMatching(/^[0-9a-f]{64}$/),
+    slot: "worker", provider: "Primary", model });
   const grant = open();
   expect(grant.endpoint).toBe(base + "/v1/chat/completions");
   expect(grant.model).toBe(model);
@@ -235,7 +236,10 @@ it.each([400, 429, 503, 200])("never retries, falls back or echoes account data 
   expect(text).not.toContain(account);
   expect(text).not.toContain(grant.key);
   expect(JSON.stringify(mirage.inspector.list())).not.toContain(account);
-  if (status === 429) expect((await call(open())).status).toBe(429);
+  if (status === 429) {
+    expect(mirage.dispatchRoutes()[0]?.blocked).toBe("unavailable");
+    expect((await call(open())).status).toBe(429);
+  }
   expect(hits).toHaveLength(1);
   expect(report().rows).toMatchObject([{ calls: 1, upstreamId: "p" }]);
   const totals = await stats();
@@ -289,4 +293,162 @@ it("never attributes a late account failure to the replacement credential", asyn
   expect(hits).toMatchObject([{ headers: { authorization: "Bearer " + account } }]);
   const status = await fetch(base + "/admin/status", { headers: { authorization: "Bearer " + mirage.adminToken } });
   expect(await status.json()).toMatchObject({ keyAlerts: [] });
+});
+
+function messages(grant: ReturnType<ReturnType<typeof createMirageServer>["openDispatch"]>, fields = {}, headers = {}) {
+  return fetch(new URL("/v1/messages", grant.endpoint), {
+    method: "POST", body: JSON.stringify({ ...request, ...fields }),
+    headers: { "content-type": "application/json", "x-api-key": grant.key, "anthropic-version": "2023-06-01", ...headers },
+  });
+}
+
+const verified = {
+  model, choices: [{ message: { role: "assistant", content: "checked" }, finish_reason: "stop" }],
+  usage: { prompt_tokens: 20, completion_tokens: 12, total_tokens: 32, prompt_tokens_details: { cached_tokens: 6 } },
+};
+
+it("admits a single verified managed message, using the same meter, grant lifetime and budget", async () => {
+  const { mirage, route, hits, report, stats } = await setup(res => res.end(JSON.stringify(verified)));
+  const open = () => mirage.openDispatch(route.id, "claude");
+  const grant = open();
+  expect(grant.endpoint).toMatch(/\/v1\/chat\/completions$/);
+  const result = await messages(grant);
+  expect(result.status).toBe(200);
+  const message = await result.json();
+  expect(message).toMatchObject({
+    model, type: "message", role: "assistant", content: [{type:"text",text:"checked"}], stop_reason: "end_turn",
+    usage: {input_tokens:14, output_tokens:12, cache_read_input_tokens:6, cache_creation_input_tokens:0},
+  });
+  expect(JSON.stringify(message)).not.toContain(account);
+  expect((await messages(grant)).status).toBe(401);
+  expect(hits).toMatchObject([{path:"/v1/chat/completions",headers:{authorization:"Bearer " + account}}]);
+  expect(JSON.stringify(hits)).not.toContain(grant.key);
+  expect(await stats()).toMatchObject({requests:1,dispatchRequests:1,dispatchTokens:32,cachedTokens:6});
+  expect(report().rows).toMatchObject([{calls:1,measured:1}]);
+  const blocked = open();
+  mirage.usageBudget.update({revision:report().revision,policy:{
+    slots:[{slotId:"worker",dailyLimit:0,onLimit:"stop"}],prices:[{upstreamId:"p",model,input:1,output:3}],
+  }});
+  expect(mirage.dispatchRoutes()[0]?.blocked).toBe("budget");
+  expect((await messages(blocked)).status).toBe(402);
+  expect(hits).toHaveLength(1);
+});
+
+it("preserves independent cache creation and read counts for native Anthropic receipts", async () => {
+  const usage = {input_tokens:11,cache_read_input_tokens:4,cache_creation_input_tokens:5,output_tokens:12};
+  const { mirage, provider, stats } = await setup(res => res.end(JSON.stringify({
+    model, stop_reason:"end_turn", content:[{type:"text",text:"checked"}], usage,
+  })));
+  mirage.store.setUpstreams({version:1,upstreams:[{...provider,protocol:"anthropic"}]});
+  const result = await messages(mirage.openDispatch(mirage.dispatchRoutes()[0]!.id,"claude"));
+  expect(await result.json()).toMatchObject({model,usage});
+  expect(await stats()).toMatchObject({promptTokens:20,completionTokens:12,cachedTokens:4,dispatchTokens:32});
+});
+
+it("does not interchange grant protocols or allow extra Claude turns, tools or overrides", async () => {
+  const { mirage, route, open, hits } = await setup();
+  const claude = () => mirage.openDispatch(route.id,"claude");
+  expect((await messages(open())).status).toBe(403);
+  expect((await call(claude())).status).toBe(403);
+  for (const fields of [{model:"alias"},{stream:true},{messages:[...request.messages,...request.messages]},
+    {tools:[]},{system:"instructions"},{max_tokens:4096}]) {
+    const grant = claude();
+    expect((await messages(grant,fields)).status).toBe(400);
+    expect((await messages(grant)).status).toBe(401);
+  }
+  for (const headers of [{authorization:"Bearer ignored"},{"anthropic-version":"wrong"},{"x-upstream-url":"ignored"},{origin:"null"}]) {
+    expect((await messages(claude(),{},headers)).status).toBe(403);
+  }
+  expect(hits).toHaveLength(0);
+});
+
+it.each([
+  ["missing usage",{usage:undefined}], ["partial usage",{usage:{prompt_tokens:20,total_tokens:32}}],
+  ["wrong model",{model:"other"}], ["missing model",{model:undefined}],
+  ["truncation",{choices:[{message:{role:"assistant",content:"partial"},finish_reason:"length"}]}],
+] as const)("does not fabricate a successful Claude receipt for %s", async (_label, change) => {
+  const { mirage, route, stats, hits } = await setup(res => res.end(JSON.stringify({...verified,...change})));
+  const reply = await messages(mirage.openDispatch(route.id,"claude"));
+  expect(reply.status).toBe(502);
+  expect(await reply.json()).not.toHaveProperty("usage");
+  expect(hits).toHaveLength(1);
+  const totals = await stats();
+  if ("usage" in change) expect(totals).toMatchObject({dispatchUnknownUsage:1,dispatchTokens:0});
+  else expect(totals.dispatchTokens).toBe(32);
+});
+
+it("keeps private quality keys stable across restarts and key rotation, separating providers with identical names", async () => {
+  const {mirage,route,provider,backup,slot,report} = await setup();
+  const key = mirage.dispatchRouteKey(route.id);
+  const second = await setup();
+  expect(second.mirage.dispatchRouteKey(second.route.id)).toBe(key);
+  expect(second.route.poolId).not.toBe(route.poolId);
+  expect(key).toMatch(/^[a-f0-9]{64}$/);
+  mirage.store.setUpstreams({version:1,upstreams:[{...provider,apiKey:"rotated"},{...backup,name:provider.name}]});
+  mirage.store.setRoutes({version:1,defaultSlotId:"worker",slots:[slot,{...slot,slotId:"alias"},
+    {...slot,slotId:"other",targets:[{upstreamId:"b",model}]}]});
+  mirage.usageBudget.update({revision:report().revision,policy:{slots:[],prices:[{upstreamId:"p",model,input:1,output:3}]}});
+  const [current,alias,other] = mirage.dispatchRoutes();
+  expect(current).toMatchObject({inputPrice:1,outputPrice:3});
+  expect(current!.poolId).toBe(alias!.poolId);
+  expect(current!.poolId).not.toBe(other!.poolId);
+  expect(mirage.dispatchRouteKey(current!.id)).toBe(key);
+  expect(mirage.dispatchRouteKey(other!.id)).not.toBe(key);
+  expect(JSON.stringify(mirage.dispatchRoutes())).not.toContain(key);
+  mirage.usageBudget.setBalanceReader(id => id === "p" ? {
+    remaining: 0, exhausted: true, checkedAt: new Date().toISOString(), unit: "USD",
+  } : undefined);
+  expect(mirage.dispatchRoutes().map(r => r.blocked)).toEqual(["exhausted","exhausted",undefined]);
+  expect(report().rows).toEqual([]);
+});
+
+it("keeps ordinary access to providers that omit metadata required for Claude", async () => {
+  const { mirage, route, open, hits } = await setup();
+  for (let i = 0; i < 3; i++) {
+    const grant = mirage.openDispatch(route.id, "claude");
+    expect((await messages(grant)).status).toBe(502);
+  }
+  expect(mirage.dispatchRoutes()[0]?.blocked).toBeUndefined();
+  expect((await call(open())).status).toBe(200);
+  expect(hits).toHaveLength(4);
+});
+
+it("preserves a length stop when a reasoning model used all tokens before a visible answer",async()=>{
+  const { open, mirage, stats, hits } = await setup(res=>res.end(JSON.stringify({
+    ...verified, choices:[{message:{role:"assistant",content:null,reasoning_content:"private analysis"},finish_reason:"length"}],
+  })));
+  const reply = await call(open());
+  expect(reply.status).toBe(200);
+  const data = await reply.json();
+  expect(data.choices[0]).toMatchObject({finish_reason:"length",message:{content:""}});
+  expect(JSON.stringify(data)).not.toContain("private analysis");
+  expect(mirage.inspector.list()[0]?.errorMessage).toBe("Dispatch output limit reached");
+  expect(await stats()).toMatchObject({dispatchRequests:1,dispatchTokens:32});
+  expect(hits).toHaveLength(1);
+});
+
+it("reports empty output distinctly without exposing the upstream response",async()=>{
+  const { open, mirage, hits } = await setup(res=>res.end(completion(" ")));
+  const reply = await call(open());
+  expect(reply.status).toBe(502);
+  expect(mirage.inspector.list()[0]?.errorMessage).toBe("Dispatch received no visible text");
+  expect(hits).toHaveLength(1);
+});
+
+it("preserves the short-turn cap and uses only the selected service's thinking dialect",async()=>{
+  const { buildOpenAIRequest } = await import("../src/adapters/openai.js");
+  const { mirage, hits, slot } = await setup();
+  const provider = mirage.store.getUpstream("p")!;
+  const sample = (baseUrl: string) => buildOpenAIRequest("example-chat",
+    {contents:[{role:"user",parts:[{text:prompt}]}]},false,{...provider,baseUrl},{disableThinking:true},[]);
+  for (const url of ["https://token-plan-cn.xiaomimimo.com/v1","https://ark.cn-beijing.volces.com/api/v3"]) {
+    expect(sample(url).thinking).toEqual({type:"disabled"});
+  }
+  expect(sample("https://token-plan-cn.xiaomimimo.com.example.org/v1").thinking).toBeUndefined();
+  const id="qwen3-test";
+  mirage.store.setRoutes({version:1,defaultSlotId:slot.slotId,slots:[{...slot,targets:[{upstreamId:"p",model:id}]}]});
+  const lease = mirage.openDispatch(mirage.dispatchRoutes()[0]!.id);
+  expect((await call(lease,{model:id})).status).toBe(200);
+  expect(hits[0]?.body).toMatchObject({enable_thinking:false,max_tokens:512});
+  expect(hits[0]?.body).not.toHaveProperty("thinking");
 });

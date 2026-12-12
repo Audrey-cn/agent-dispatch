@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -23,7 +23,8 @@ function setup(script: string, catalog = routes) {
   const openDispatch = vi.fn(() => ({key:'lease' + grants++, endpoint:'http://127.0.0.1:1/', model:'fixture',close}));
   const events: number[] = [];
   const job = new DesktopDispatch({program:process.execPath,args:['-e',script]},dir,'sandbox',
-    {dispatchRoutes:()=>catalog,openDispatch},() => events.push(job.active));
+    {dispatchRoutes:()=>catalog, dispatchRouteKey:id => id === routeId ? 'd'.repeat(64) : 'e'.repeat(64), openDispatch},
+    () => events.push(job.active));
   return {job,openDispatch,close,events};
 }
 const summary = () => ({kind:'summarize' as const,routeId,text:'abc',requestId:randomUUID()});
@@ -46,6 +47,11 @@ it('rejects invalid payloads and periods before opening the provider', async () 
   }
   await expect(job.page('unknown' as 'all',0)).rejects.toThrow('Invalid dispatch page');
   await expect(job.stats('all' as 'day')).rejects.toThrow('Invalid reporting');
+  await expect(job.quality('all' as 'day')).rejects.toThrow('Invalid reporting');
+  for (const extra of [{executor:'api'},{executor:'shell'},{executable:'external'},{args:['--external']},
+    {kind:'count',routeId:undefined,executor:'claude'}]) {
+    await expect(job.run({...summary(),...extra} as Parameters<typeof job.run>[0])).rejects.toThrow('Invalid dispatch');
+  }
   expect(openDispatch).not.toHaveBeenCalled();
   expect(events).toEqual([]);
 });
@@ -64,13 +70,14 @@ it('passes only the host grant and avoids ambient credentials or shell arguments
   const {job,events,close} = setup(`
     const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
     if (process.env.PROVIDER_SECRET || data.key !== "lease0" || data.slot !== "worker-0" ||
+        data.routeKey !== "d".repeat(64) || "executable" in data || "executor" in data ||
         data.provider !== "Fixture" || data.model !== "fixture" ||
         data.endpoint !== "http://127.0.0.1:1/" || process.argv.length > 1) process.exit(1);
     console.log(JSON.stringify({ok:true,result:{
       id:"4".repeat(32),kind:"summarize",state:"review",createdAt:123,key:data.key
     }}));
   `);
-  const input = {...summary(),key:'spoof',endpoint:'https://example.invalid/',slot:'spoof',provider:'spoof',model:'spoof'};
+  const input = {...summary(),key:'spoof',endpoint:'https://example.invalid/',slot:'spoof',provider:'spoof',model:'spoof',routeKey:'spoof'};
   expect(await job.run(input)).not.toHaveProperty('key');
   expect(close).toHaveBeenCalledOnce();
   expect(events).toEqual([1,0]);
@@ -186,4 +193,97 @@ it('binds review to the displayed digest, serializes edits and isolates closed l
   expect(events).toEqual([1,0,1,0,1,0]);
   job.close();
   await expect(job.run(summary())).rejects.toThrow('busy');
+});
+
+it('maps validated quality rows to live route IDs without returning stable identifiers or unknown fields', async () => {
+  const {job} = setup(`
+    const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+    if (data.op !== "quality" || !(data.fromMs <= Date.now() && data.toMs > Date.now())) process.exit(1);
+    const result = ["d","f"].map((n,i)=>({
+      routeKey:n.repeat(64),executor:i ? "api":"claude",kind:i ? "review":"prompt",
+      accepted:3,rejected:2,failed:1,review:0,uncertain:1,unexpected:data.db,
+    }));
+    console.log(JSON.stringify({ok:true,result}));
+  `);
+  const values = {accepted:3,rejected:2,failed:1,review:0,uncertain:1};
+  expect(await job.quality('month')).toEqual([
+    {...values,routeId,kind:'prompt',executor:'claude'},
+    {...values,routeId:'',kind:'review',executor:'api'},
+  ]);
+});
+
+it.each([{routeKey:'raw'}, {kind:'json'}, {executor:'other'}, {review:-1}, {uncertain:0.5}])(
+  'rejects malformed quality summaries %o', async change => {
+    const row = {routeKey:'d'.repeat(64),kind:'prompt',executor:'claude',accepted:1,rejected:0,
+      failed:0,review:1,uncertain:0,...change};
+    const {job} = setup('console.log(' + JSON.stringify(JSON.stringify({ok:true,result:[row]})) + ')');
+    await expect(job.quality('week')).rejects.toThrow('Invalid dispatch quality');
+  },
+);
+
+it.skipIf(process.platform === 'win32')('resolves a fixed native Claude install and never forwards a user path', async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(),'mirage-executable-')));
+  paths.push(home);
+  vi.stubEnv('HOME',home);
+  const versions = join(home,'.local/share/claude/versions');
+  const bin = join(home,'.local/bin');
+  mkdirSync(versions,{recursive:true,mode:0o700});
+  mkdirSync(bin,{recursive:true,mode:0o700});
+  const target = join(versions,'2.1.345');
+  const launcher = join(bin,'claude');
+  const magic = Buffer.from(process.platform === 'darwin' ? 'cffaedfe' : '7f454c46','hex');
+  writeFileSync(target,magic,{mode:0o700}); // Inert fixture, never executed.
+  symlinkSync(target,launcher);
+  const {job,openDispatch,close} = setup(`
+    const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+    if (data.op === "status") console.log(JSON.stringify({ok:true,result:{version:"test",protocol:2}}));
+    else {
+      if (data.executor !== "claude" || data.executable !== ${JSON.stringify(target)} ||
+          data.routeKey !== "d".repeat(64) || "args" in data) process.exit(1);
+      console.log(JSON.stringify({ok:true,result:{id:'4'.repeat(32),kind:'summarize',state:'review',
+        createdAt:123,executor:'claude',routeKey:data.routeKey,executable:data.executable}}));
+    }
+  `);
+  const status = await job.status();
+  expect(status.claudeAvailable).toBe(true);
+  expect(JSON.stringify(status)).not.toContain(home);
+  const request = {...summary(),executor:'claude' as const};
+  const receipt = await job.run(request);
+  expect(receipt.executor).toBe('claude');
+  expect(receipt).not.toHaveProperty('executable');
+  expect(receipt).not.toHaveProperty('routeKey');
+  expect(openDispatch).toHaveBeenCalledWith(routeId,'claude');
+  expect(close).toHaveBeenCalledOnce();
+  chmodSync(target,0o777);
+  await expect(job.run(request)).rejects.toThrow('Claude Code unavailable');
+  chmodSync(target,0o700);
+  writeFileSync(target,'#!/bin/sh\nexit 0');
+  expect((await job.status()).claudeAvailable).toBe(false);
+  rmSync(launcher);
+  const outside = join(home,'untrusted');
+  writeFileSync(outside,magic,{mode:0o700});
+  symlinkSync(outside,launcher);
+  await expect(job.run(request)).rejects.toThrow('Claude Code unavailable');
+  expect(openDispatch).toHaveBeenCalledOnce();
+});
+
+it('rejects fabricated executor markers and never returns a worker path in task details', async () => {
+  const {job} = setup(`
+    console.log(JSON.stringify({ok:true,result:{id:'4'.repeat(32),kind:'prompt',state:'review',
+      createdAt:1,executor:'external',executable:'/untrusted'}}));
+  `);
+  await expect(job.get(id)).rejects.toThrow('Invalid dispatch receipt');
+});
+
+it('does not advertise a stale worker even if the headless version is unchanged',async()=>{
+  const {job,openDispatch} = setup('console.log(JSON.stringify({ok:true,result:{version:"0.10.0rc1"}}))');
+  expect(await job.status()).toEqual({available:false,incompatible:true,claudeAvailable:false,routes:[]});
+  expect(openDispatch).not.toHaveBeenCalled();
+});
+
+it('does not grant a request for a newly unavailable route',async()=>{
+  const blocked = routes.map(r=>({...r,blocked:"budget" as const}));
+  const {job,openDispatch} = setup('process.exit(1)',blocked);
+  await expect(job.run(summary())).rejects.toThrow('route changed');
+  expect(openDispatch).not.toHaveBeenCalled();
 });

@@ -17,6 +17,9 @@ export interface MirageDesktopBridge {
   highlights(legacy:boolean,ack:boolean):Promise<string|null>;
   dispatch?: DispatchAPI;
   researchDelivery?(action: DeliveryAction): Promise<ResearchStatus>;
+  studyStatus?(): Promise<ResearchStatus>;
+  studyChoose?(enabled: boolean): Promise<ResearchStatus>;
+  studyExport?(sha256: string): Promise<"saved" | "cancelled">;
   researchStatus?(): Promise<ResearchStatus>;
   researchChoose?(enabled: boolean): Promise<ResearchStatus>;
   researchExport?(sha256: string): Promise<"saved" | "cancelled">;
@@ -60,6 +63,7 @@ const api: MirageDesktopBridge = {
       status: () => ipcRenderer.invoke("mirage:dispatch", "status"),
       list: () => ipcRenderer.invoke("mirage:dispatch", "list"),
       page: (filter: Parameters<DispatchAPI["page"]>[0], offset: number) => ipcRenderer.invoke("mirage:dispatch", "page", filter, offset),
+      quality: (period: Parameters<DispatchAPI["quality"]>[0]) => ipcRenderer.invoke("mirage:dispatch", "quality", period),
       stats: (period: Parameters<DispatchAPI["stats"]>[0]) => ipcRenderer.invoke("mirage:dispatch", "stats", period),
       get: (id: string) => ipcRenderer.invoke("mirage:dispatch", "get", id),
       review: (id: string, accept: boolean, artifactSha256: string) =>
@@ -73,6 +77,9 @@ const api: MirageDesktopBridge = {
       },
     },
     researchDelivery: (action: DeliveryAction) => ipcRenderer.invoke("mirage:research-delivery",action),
+    studyStatus: () => ipcRenderer.invoke("mirage:study-status"),
+    studyChoose: (enabled: boolean) => ipcRenderer.invoke("mirage:study-choose",enabled),
+    studyExport: (sha: string) => ipcRenderer.invoke("mirage:study-export",sha),
     researchStatus: () => ipcRenderer.invoke("mirage:research-status"),
     researchChoose: (enabled: boolean) => ipcRenderer.invoke("mirage:research-choose", enabled),
     researchExport: (sha256: string) => ipcRenderer.invoke("mirage:research-export", sha256),

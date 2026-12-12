@@ -4,19 +4,29 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ResearchStatus } from "./research-types.js";
 import question from "./research-question.json" with { type: "json" };
+import dispatchQuestion from "./dispatch-research-question.json" with { type: "json" };
 import deliveryQuestion from "./research-delivery-question.json" with { type: "json" };
 
 export const WEEK = 604_800_000;
 const schema = "feedback-lab.contribution/v1";
-const { app, metric, revision, notice } = question;
 const sha256 = (s: string) => createHash("sha256").update(s, "ascii").digest("hex");
 // Match Feedback Lab's ensure_ascii=True, sorted, compact encoding. No trailing LF.
 const encode = (value: unknown) => JSON.stringify(value).replace(/[\x7f-\uffff]/g,
   char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"));
-const policy = sha256(encode([schema, app, metric, revision, notice]));
+function declare({ app, metric, revision, notice }: typeof question) {
+  const policy = sha256(encode([schema, app, metric, revision, notice]));
+  return { app, metric, revision, policy };
+}
 
-export const deliveryPolicy = sha256(encode([schema, deliveryQuestion.app, deliveryQuestion.metric,
-  deliveryQuestion.revision, deliveryQuestion.notice]));
+const gateway = declare(question);
+const dispatch = declare(dispatchQuestion);
+const delivery = declare(deliveryQuestion);
+export const deliveryPolicy = delivery.policy;
+
+/** Manual-only study in its own database. No pairing or host-supplied policy. */
+export function dispatchStudy(file: string, clock?: () => number): ResearchStore {
+  return new ResearchStore(file, clock, undefined, "dispatch");
+}
 
 type Grant = { epoch: string; first: number; latest: number; taken: number; policy: string };
 type Band = { size: "20-49" | "50"; rate: string };
@@ -28,11 +38,11 @@ function band(n: number, hits: number): Band | undefined {
   return { size: n === 50 ? "50" : "20-49", rate };
 }
 
-function preview(epoch: string, period: number, { size, rate }: Band, automatic = false) {
+function preview(study: typeof gateway, epoch: string, period: number, { size, rate }: Band) {
+  const { app, metric, revision, policy } = study;
   // Independent opaque ID per closed week, stable on repeated preview or restart.
   const report_id = createHmac("sha256", Buffer.from(epoch, "hex")).update(String(period)).digest("hex").slice(0, 32);
-  const json = encode({ app, metric, period, policy_sha256: automatic ? deliveryPolicy : policy, rate, report_id,
-    revision: automatic ? deliveryQuestion.revision : revision, schema, size });
+  const json = encode({ app, metric, period, policy_sha256: policy, rate, report_id, revision, schema, size });
   return { json, sha256: sha256(json) };
 }
 
@@ -40,7 +50,14 @@ function preview(epoch: string, period: number, { size, rate }: Band, automatic 
 export class ResearchStore {
   private db?: DatabaseSync;
 
-  constructor(private readonly file: string, private readonly clock = Date.now, private readonly pairing?: string) {}
+  private readonly study: typeof gateway;
+  private readonly pairing?: string;
+
+  constructor(private readonly file: string, private readonly clock = Date.now,
+              pairing?: string, scope: "gateway" | "dispatch" = "gateway") {
+    this.study = scope === "dispatch" ? dispatch : gateway;
+    this.pairing = scope === "gateway" ? pairing : undefined;
+  }
 
   private open(): DatabaseSync {
     if (this.db) return this.db;
@@ -52,9 +69,18 @@ export class ResearchStore {
     }
     const db = new DatabaseSync(this.file);
     try {
+      db.exec("PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON; BEGIN IMMEDIATE");
+      // Gateway stores predate this distinction and retain application_id=0.
+      // Reject swapped paths before a policy mismatch could erase another grant.
+      const expected = this.study === dispatch ? 0x4d445350 : 0; // MDSP
+      const id = db.prepare("PRAGMA application_id").get()?.application_id;
+      if (id !== expected) {
+        if (id !== 0 || db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get()) {
+          throw Error("Wrong research database");
+        }
+        db.exec(`PRAGMA application_id=${expected}`);
+      }
       db.exec(`
-        PRAGMA trusted_schema=OFF;
-        PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS consent (
           id INTEGER PRIMARY KEY CHECK (id=1), policy TEXT NOT NULL, epoch TEXT NOT NULL,
           first INTEGER NOT NULL, latest INTEGER NOT NULL, taken INTEGER NOT NULL
@@ -67,6 +93,7 @@ export class ResearchStore {
           period INTEGER NOT NULL, rank TEXT NOT NULL, hit INTEGER NOT NULL CHECK(hit IN (0,1)),
           PRIMARY KEY(period,rank)
         ) STRICT, WITHOUT ROWID;
+        COMMIT;
       `);
       this.db = db;
       return db;
@@ -100,7 +127,7 @@ export class ResearchStore {
     if (!row) return;
     // A change of purpose cannot be undone by downgrading. Nor can a clock
     // rollback re-open a sealed week for editing or a second handoff.
-    if (row.policy !== policy || !/^[a-f0-9]{64}$/.test(row.epoch) ||
+    if (row.policy !== this.study.policy || !/^[a-f0-9]{64}$/.test(row.epoch) ||
         row.first < 1 || row.latest > period || row.first > row.latest + 1 || row.taken >= period) {
       this.clear(db);
       return;
@@ -139,7 +166,7 @@ export class ResearchStore {
     if (!group) return { ...status, state: "insufficient" };
     // Reserve a qualified week for one handoff method only.
     if (db.prepare("SELECT 1 FROM delivery WHERE first<=?").get(previous)) return { ...status, state: "ready" };
-    return { ...status, state: "ready", preview: preview(grant.epoch, previous, group) };
+    return { ...status, state: "ready", preview: preview(this.study, grant.epoch, previous, group) };
   }
 
   private binding() {
@@ -190,7 +217,7 @@ export class ResearchStore {
       if (!link) return;
       const group = this.samples(db, previous).band;
       if (!group) return;
-      const report = preview(grant.epoch, previous, group, true);
+      const report = preview(delivery, grant.epoch, previous, group);
       if (ack === undefined) {
         db.prepare("UPDATE delivery SET pending=?").run(previous);
       } else {
@@ -220,7 +247,7 @@ export class ResearchStore {
       else if (!this.grant(db, period)) {
         this.clear(db);
         db.prepare("INSERT INTO consent VALUES (1,?,?,?,?, -1)")
-          .run(policy, randomBytes(32).toString("hex"), Math.ceil(now / WEEK), period);
+          .run(this.study.policy, randomBytes(32).toString("hex"), Math.ceil(now / WEEK), period);
       }
       return this.read(db, period);
     });
@@ -239,8 +266,7 @@ export class ResearchStore {
       done = true;
       this.transaction((db, _, period) => {
         if (this.grant(db, period)?.epoch !== start.epoch || start.period !== period) return;
-        // Fresh random ranks instead of local request IDs. Keep a uniform,
-        // bounded sample even if the inspector is cleared or history is disabled.
+        // Random ranks keep a uniform bounded sample without request or task IDs.
         const rank = randomBytes(16).toString("hex");
         db.prepare("INSERT INTO samples VALUES (?,?,?)").run(period, rank, Number(hit));
         db.prepare(`DELETE FROM samples WHERE period=? AND rank IN
