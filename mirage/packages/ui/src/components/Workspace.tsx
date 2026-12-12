@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   FileClock,
+  Workflow,
   Link2,
   ChevronDown,
   RotateCcw,
@@ -32,6 +33,7 @@ const navigation = [
   ['routing', Route, '模型路由', 'Model routing'],
   ['upstreams', Server, '供应商', 'Providers'],
   ['inspector', FileClock, '请求记录', 'Requests'],
+  ['dispatch', Workflow, '任务调度', 'Dispatch'],
   ['capabilities', Puzzle, '扩展能力', 'Capabilities'],
   ['ecosystem', Cable, '客户端接入', 'Clients'],
   ['settings', Settings2, '设置', 'Settings'],
@@ -57,6 +59,7 @@ export function Workspace({
   notice,
   feedback,
   hasUpdate,
+  desktop,
   shortcuts,
 }: {
   bridge?: BridgeControl;
@@ -71,6 +74,7 @@ export function Workspace({
   notice: ReactNode;
   feedback?: ReactNode;
   hasUpdate?: boolean;
+  desktop?: boolean;
   shortcuts?: {
     routes: Routes;
     jump: (id: string) => void;
@@ -82,6 +86,7 @@ export function Workspace({
   const zh = lang === 'zh',
     current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' ? 'ecosystem' : page;
   const item = navigation.find((x) => x[0] === current)!;
+  const visible = ([id]: (typeof navigation)[number]) => id !== 'dispatch' || desktop || page === 'dispatch';
   const [searching, showSearch] = useState(false);
   const [compact, setCompact] = useState(false);
   const toggleRail = () => setCompact((value) => !value);
@@ -112,11 +117,12 @@ export function Workspace({
       routing: 'route mapping 路由',
       upstreams: 'api 服务商 provider endpoint 渠道 密钥 key',
       inspector: 'inspector 日志 logs history latency 耗时 错误',
+      dispatch: 'agent dispatch 调度 计数 JSON 摘要 验收 count lines summarize review',
       capabilities: '思考 搜索 生图 reasoning search image',
       ecosystem: '接入 claude code codex gemini cli api 手动配置 manual',
       settings: '外观 语言 通知 启动 language appearance theme notifications',
     };
-    const links: JumpItem[] = navigation.map(([key, icon, cn, en]) => ({
+    const links: JumpItem[] = navigation.filter(visible).map(([key, icon, cn, en]) => ({
       key,
       icon,
       label: zh ? cn : en,
@@ -252,11 +258,11 @@ export function Workspace({
         </div>
         <nav aria-label={zh ? '控制台' : 'Console'}>
           <small>{zh ? '工作区' : 'Workspace'}</small>
-          {navigation.slice(0, 3).map(button)}
+          {navigation.slice(0, 4).filter(visible).map(button)}
           <small>{zh ? '集成' : 'Integrations'}</small>
-          {navigation.slice(3, 5).map(button)}
+          {navigation.slice(4, 6).map(button)}
           <div className="rail-space" />
-          {button(navigation[5])}
+          {button(navigation[6])}
         </nav>
         <div className="rail-status">
           <i className={'signal ' + (!port ? 'inactive' : '')} />

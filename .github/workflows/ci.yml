@@ -82,6 +82,6 @@ jobs:
           PLAN=$(uv run --no-sync agent-dispatch workflow examples/workflow.json | python -c 'import json,sys;print(json.load(sys.stdin)["plan_sha256"])')
           uv run --no-sync agent-dispatch workflow examples/workflow.json --if-plan "$PLAN" --execute
           uv run --no-sync agent-dispatch workflow examples/workflow.json --if-plan "$PLAN" --result count
-          git archive --format=zip --prefix=agent-dispatch/ -o "$RUNNER_TEMP/source.zip" HEAD
+          git archive --format=zip --prefix=agent-dispatch/ -o "$RUNNER_TEMP/source.zip" HEAD -- . ':(exclude)mirage' ':(exclude)integrations/mirage_worker.py' ':(exclude)tests/test_mirage_worker.py' ':(exclude).github/workflows/mirage.yml'
           uv build --wheel --out-dir "$RUNNER_TEMP/candidate"
           uv run --no-sync python -I integrations/check_candidate.py "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP"/candidate/*.whl

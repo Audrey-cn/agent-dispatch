@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.4.3",
+    "zh": [
+      "整合预览版新增「任务调度」。计数与 JSON 整理在本机完成，摘要由你选择模型路由并确认发送，结果可在本机验收。请求记录按相同周期显示任务、请求和用量。"
+    ],
+    "en": [
+      "Agent Dispatch preview. Count lines and format JSON locally, or approve a route for summaries. See tasks and gateway usage for the same period in the request log."
+    ]
+  },
+  {
     "version": "0.4.2",
     "zh": [
       "已配对的 Mac 可在「设置 → 隐私」单独开启周报自动回流。收件端会定期收取、去重并显示状态，最长保留 28 天。"

@@ -30,6 +30,7 @@ async function checkDock(deck) {
   assert.equal(BrowserWindow.getAllWindows().length, 2);
   assert.ok(hidden(), 'opening the tray must not bring back the deck or Dock icon');
   await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.researchChoose(true)'));
+  await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.dispatch.list()'));
   await panel.webContents.executeJavaScript('window.mirageDesktop.openDeck()');
   await eventually(visible, 'tray should reopen the deck and Dock icon');
   assert.ok(!panel.isVisible());
@@ -56,6 +57,7 @@ async function launch() {
       MIRAGE_DATA_DIR: join(root, 'data'),
       MIRAGE_UI_DEV_URL: '',
       MIRAGE_RESTART_DRY_RUN: '1',
+      MIRAGE_SMOKE_CAPTURE: process.env.MIRAGE_SMOKE_CAPTURE || '',
     };
     const electron = require('electron');
     const args = [__filename, '--user-data-dir=' + join(root, 'profile'), '--disable-gpu'];
@@ -99,6 +101,8 @@ async function smoke() {
   if (process.platform === 'darwin') {
     const { cpSync, mkdirSync } = require('node:fs');
     const resources = join(process.env.MIRAGE_DATA_DIR, '..', 'Resources');
+    cpSync(join(__dirname, '../output/dispatch-build/dist/mirage-dispatch'), join(resources, 'dispatch'),
+      { recursive: true, verbatimSymlinks: true });
     cpSync(join(__dirname, '../apps/desktop/branding'), join(resources, 'branding'), { recursive: true });
     cpSync(join(__dirname, '../packages/ui/dist'), join(resources, 'ui'), { recursive: true });
     mkdirSync(process.env.MIRAGE_DATA_DIR, { recursive: true });
@@ -169,6 +173,25 @@ async function smoke() {
   await wait('.client-manual:not([hidden])');
   await click('.client-switch button:last-child');
   await wait('.client-import:not([hidden])');
+  await click('[data-page=dispatch]');
+  await wait('[data-dispatch=input]');
+  assert.equal(await evaluate('window.mirageDesktop.dispatch.status().then(s => s.available)'), true);
+  await click('[data-dispatch-kind=count]');
+  await evaluate(`(() => {
+    const field = document.querySelector('[data-dispatch=input]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'first\\n\\nsecond');
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+  })()`);
+  await click('[data-dispatch=run]:enabled');
+  await wait('[data-dispatch=artifact]');
+  assert.equal(await evaluate("document.querySelector('[data-dispatch=artifact]').textContent"), '2');
+  await wait('[data-task-id]');
+  await click('[data-page=routing]');
+  await click('[data-page=dispatch]');
+  await click('[data-task-id]:enabled');
+  await wait('[data-dispatch=artifact]');
+  assert.equal((await evaluate('window.mirageDesktop.dispatch.list()')).length, 1);
+  assert.equal((await research()).state, 'off');
   await click('[data-page=settings]');
   await wait('.settings-links');
   assert.equal(await evaluate("document.querySelectorAll('.settings-links button').length"), 2);
@@ -331,6 +354,85 @@ async function smoke() {
   await click('[data-research=toggle]:checked:enabled');
   await wait('[data-notice=withdrawn]');
   assert.equal((await research()).state, 'off');
+  // Real desktop, real local worker, synthetic text, no external accounts.
+  const { baseUrl, adminToken } = await evaluate('window.mirageDesktop.getConnection()');
+  assert.equal(baseUrl, 'http://127.0.0.1:' + process.env.MIRAGE_PORT);
+  let hits = 0;
+  const fixture = require('node:http').createServer((req, res) => {
+    hits++;
+    req.resume();
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({
+      model: 'demo-chat',
+      choices: [{message: {role:'assistant',content:'任务已完成，等待验收。'},finish_reason:'stop'}],
+      usage: {prompt_tokens:24,completion_tokens:8,total_tokens:32},
+    }));
+  });
+  fixture.listen(0,'127.0.0.1');
+  await once(fixture,'listening');
+  try {
+    const put = async (path, data) => {
+      const result = await fetch(baseUrl + '/admin/' + path, {
+        method: 'PUT', headers: {'Content-Type':'application/json', Authorization:'Bearer ' + adminToken},
+        body: JSON.stringify(data),
+      });
+      assert.equal(result.status, 200, path);
+    };
+    const { DEFAULT_SANITIZER_FLAGS } = await import('@agy-mirage/core');
+    await put('upstreams', {version:1,upstreams:[{
+      id:'fixture',name:'本机模拟服务',protocol:'openai',networkMode:'direct',enabled:true,
+      sanitizer:DEFAULT_SANITIZER_FLAGS,apiKey:'synthetic-secret',baseUrl:'http://127.0.0.1:' + fixture.address().port,
+    }]});
+    await put('routes', {version:1,defaultSlotId:'demo',slots:[{
+      slotId:'demo',displayName:'Demo',maxTokens:8192,maxOutputTokens:512,supportsImages:false,
+      targets:[{upstreamId:'fixture',model:'demo-chat'}],
+    }]});
+    await click('[data-page=dispatch]');
+    await click('[data-dispatch-kind=summarize]');
+    await wait('[data-dispatch=route]:enabled');
+    await evaluate(`(() => {
+      const route = document.querySelector('[data-dispatch=route]');
+      route.selectedIndex = 1;
+      route.dispatchEvent(new Event('change',{bubbles:true}));
+      const text = document.querySelector('[data-dispatch=input]');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(text,'请汇总本次联调的进展。任务已完成，正在等待验收。');
+      text.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    await click('[data-dispatch=run]:enabled');
+    await wait('[data-dispatch=confirm]');
+    assert.equal(hits, 0);
+    await click('[data-dispatch=confirm]');
+    await wait('[data-dispatch=accept]:enabled');
+    assert.equal(hits, 1);
+    const capture = async name => {
+      if (!process.env.MIRAGE_SMOKE_CAPTURE) return;
+      await delay(350);
+      writeFileSync(join(process.env.MIRAGE_SMOKE_CAPTURE, name + '.png'), (await wc.capturePage()).toPNG());
+    };
+    await capture('dispatch');
+    await click('[data-dispatch=accept]:enabled');
+    await wait('[data-dispatch=stats]:enabled');
+    await click('[data-dispatch=stats]');
+    await wait('[data-dispatch-stats=ready]');
+    await click('.dispatch-figures summary');
+    await wait('.dispatch-figures[open]');
+    const snapshot = await evaluate('window.mirageDesktop.dispatch.stats("day")');
+    assert.equal(snapshot.total,2);
+    assert.equal(snapshot.accepted,2);
+    const gateway = await fetch(baseUrl + '/admin/stats?period=day', {headers: {Authorization:'Bearer ' + adminToken}});
+    const usage = await gateway.json();
+    assert.equal(usage.dispatchRequests, 1);
+    assert.equal(usage.dispatchTokens, 32);
+    assert.equal(usage.requests, 1);
+    assert.equal(usage.totalTokens, 32);
+    await capture('statistics');
+    await click('.request-overview .segmented button:nth-child(2)');
+    await wait('[data-dispatch-stats=ready]');
+    assert.equal(hits,1);
+  } finally {
+    fixture.closeAllConnections();
+    fixture.close();
+  }
   if (process.platform === 'darwin') await checkDock(window);
   app.once('quit', (_event, code) => {
     if (code === 0)

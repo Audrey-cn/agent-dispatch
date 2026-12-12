@@ -27,6 +27,7 @@ const UpstreamsVault = lazy(() => import('./components/UpstreamsVault'));
 import { ConfigImportDialog, type ImportOptions, type PendingImport } from './components/ConfigImportDialog';
 import LiveInspector from './components/LiveInspector';
 const EcosystemDeck = lazy(() => import('./components/EcosystemDeck'));
+const DispatchDeck = lazy(() => import('./components/DispatchDeck'));
 const ConfigLibrary=lazy(()=>import('./components/ConfigLibrary').then(module=>({default:module.ConfigLibrary})));
 const SettingsDeck = lazy(() => import('./components/SettingsDeck'));
 import DiagnosticsModal from './components/DiagnosticsModal';
@@ -301,6 +302,7 @@ export default function App() {
           'capabilities',
           'upstreams',
           'inspector',
+          'dispatch',
           'ecosystem',
           'settings',
         ].includes(p)
@@ -751,6 +753,7 @@ export default function App() {
   return (
     <I18nContext.Provider value={lang}>
       <Workspace
+        desktop={!!window.mirageDesktop}
         bridge={routePage && takeover && client && status && !showGuide ? { state: takeover, toggle: requestBridge, busy: switching || saving || offline, routes } : undefined}
         page={page}
         setPage={(p) => {
@@ -1034,7 +1037,14 @@ export default function App() {
           </>
         }
       >
-        {!showGuide && (
+        {!showGuide && page === 'dispatch' && (
+          <Suspense fallback={<p role="status">{L('正在载入…', 'Loading…')}</p>}>
+            <div className="main-view-stage">
+              <DispatchDeck api={window.mirageDesktop?.dispatch} showStats={() => setPage('inspector')} />
+            </div>
+          </Suspense>
+        )}
+        {!showGuide && page !== 'dispatch' && (
           <>
             {(!client || (!status && offline)) && connectionBar(t.shell.connectTitle, t.shell.connectHint)}
             {client && status && (

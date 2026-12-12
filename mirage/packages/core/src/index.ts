@@ -20,6 +20,7 @@ export * from "./capabilities/image-sidecar.js";
 export * from "./capabilities/fast-tier.js";
 export * from "./capabilities/mcp-server.js";
 export * from "./config/takeover.js";
+export type * from "./config/dispatch-api.js";
 export { ccSwitchImportUrl } from "./config/cc-switch-link.js";
 export * from "./server.js";
 export { localAccessKey } from "./config/access.js";

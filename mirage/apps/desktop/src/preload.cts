@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 
+import type { DispatchAPI } from "@agy-mirage/core";
 import type {DesktopPrefs,UpdateState} from './update-types.js';
 import type { DeliveryAction, ResearchStatus } from "./research-types.js";
 declare const location: { readonly protocol: string };
@@ -14,6 +15,7 @@ export interface MirageDesktopBridge {
   installUpdate(version:string):Promise<UpdateState|undefined>;
   cancelUpdate():Promise<void>;
   highlights(legacy:boolean,ack:boolean):Promise<string|null>;
+  dispatch?: DispatchAPI;
   researchDelivery?(action: DeliveryAction): Promise<ResearchStatus>;
   researchStatus?(): Promise<ResearchStatus>;
   researchChoose?(enabled: boolean): Promise<ResearchStatus>;
@@ -53,6 +55,14 @@ const api: MirageDesktopBridge = {
   cancelUpdate:()=>ipcRenderer.invoke("mirage:cancel-update"),
   highlights:(legacy,ack)=>ipcRenderer.invoke("mirage:highlights",legacy,ack),
   ...(location.protocol === "file:" && {
+    dispatch: {
+      status: () => ipcRenderer.invoke("mirage:dispatch", "status"),
+      list: () => ipcRenderer.invoke("mirage:dispatch", "list"),
+      stats: (period: Parameters<DispatchAPI["stats"]>[0]) => ipcRenderer.invoke("mirage:dispatch", "stats", period),
+      get: (id: string) => ipcRenderer.invoke("mirage:dispatch", "get", id),
+      review: (id: string, accept: boolean) => ipcRenderer.invoke("mirage:dispatch", "review", id, accept),
+      run: (input: Parameters<DispatchAPI["run"]>[0]) => ipcRenderer.invoke("mirage:dispatch", "run", input),
+    },
     researchDelivery: (action: DeliveryAction) => ipcRenderer.invoke("mirage:research-delivery",action),
     researchStatus: () => ipcRenderer.invoke("mirage:research-status"),
     researchChoose: (enabled: boolean) => ipcRenderer.invoke("mirage:research-choose", enabled),

@@ -392,6 +392,8 @@ export interface StreamMetrics {
 }
 
 export interface InspectorRecord extends StreamMetrics {
+  /** Set by the trusted single-use gateway only. Ordinary requests have no source marker. */
+  source?: "dispatch";
   clientKeyId?: string;
   clientName?: string;
   continuity?: TaskContinuity;

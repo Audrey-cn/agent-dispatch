@@ -60,6 +60,7 @@ import {
 } from "./router/topology.js";
 import { UpstreamCircuitBreaker, type CircuitBreakerOptions } from "./router/circuit-breaker.js";
 import { UpstreamKeyPool } from "./router/key-pool.js";
+import { createDispatchGateway } from "./router/dispatch-gateway.js";
 import { parseModelEffort } from "./sanitizer/effort.js";
 import {
   DEFAULT_SANITIZER_FLAGS, type AuxiliaryRole, type GenAIPart, type GenAIRequestBody, type GenAIStreamFrame,
@@ -161,13 +162,13 @@ function applyLocalCors(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader("access-control-allow-headers", "content-type, authorization, x-admin-token, x-mirage-admin-token");
 }
 
-async function readBody(req: IncomingMessage): Promise<unknown> {
+async function readBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > MAX_BODY_BYTES) {
+    if (size > limit) {
       req.resume();
       throw new UpstreamError(413, "Request body too large");
     }
@@ -305,6 +306,12 @@ export function createMirageServer(options: MirageServerOptions = {}) {
   balances.sync(store.getUpstreams().upstreams);
   usageBudget.setBalanceReader((id,index)=>balances.read(id,index));
   const keyPool = new UpstreamKeyPool({ dataDir: store.dataDir });
+  function recordInference(record: InspectorRecord) {
+    inspector.push(record);
+    usageStats.record(record);
+    errorLogs.recordIfNotable(record);
+  }
+  const dispatchGateway = createDispatchGateway({ store, usageBudget, keyPool, circuitBreaker, record: recordInference });
   const active = new Set<AbortController>();
   // The desktop keeps a read-only inspector stream open for its entire lifetime.
   // Only model calls, probes and mutations should block an update.
@@ -687,9 +694,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
             !ctx.audits.some(event => event.continuation?.extra || event.rule === "tool_arguments_retry");
           try { finishSample(hit); } catch { /* Optional research must not affect inference. */ }
         }
-        inspector.push(record);
-        usageStats.record(record);
-        errorLogs.recordIfNotable(record);
+        recordInference(record);
       }
     }
   }
@@ -1228,6 +1233,11 @@ export function createMirageServer(options: MirageServerOptions = {}) {
           (req.headers.origin && req.headers.origin !== "null" && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.origin))) {
         throw new UpstreamError(403, "Mirage accepts local HTTP requests only");
       }
+      const taskKey = /^Bearer +(mrd_.+)$/i.exec(header(req, "authorization") ?? "")?.[1];
+      if (taskKey) {
+        const result = await dispatchGateway.handle(req, taskKey, signal, () => readBody(req, 1024 * 1024));
+        return json(res, 200, result);
+      }
       applyLocalCors(req, res);
       if (req.method === "OPTIONS") {
         res.writeHead(204).end();
@@ -1384,6 +1394,11 @@ export function createMirageServer(options: MirageServerOptions = {}) {
   const server = createServer((req, res) => { void handle(req, res); });
   return {
     server, store, inspector, takeover, versions, usageBudget, adminToken, bridgeToken, mcpToken, clientToken, host: HOST,
+    dispatchRoutes: dispatchGateway.routes,
+    openDispatch(routeId: string) {
+      if (!server.listening || restarting) throw new Error("Mirage is unavailable");
+      return dispatchGateway.open(routeId, listeningPort());
+    },
     get activeRequests() { return pendingWork; },
     // Close admission atomically with the final idle check, before launching the installer.
     beginRestart() {
@@ -1411,6 +1426,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       if (!options.sandbox) balances.start();
     },
     async stop(): Promise<void> {
+      dispatchGateway.clear();
       versions.stop();
       balances.stop();
       tasks.clear();

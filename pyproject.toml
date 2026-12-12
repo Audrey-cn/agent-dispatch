@@ -31,7 +31,11 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_dispatch", "modules/feedback-lab/src/feedback_lab"]
 
+[tool.hatch.build.targets.sdist]
+exclude = ["/mirage", "/integrations/mirage_worker.py", "/tests/test_mirage_worker.py", "/.github/workflows/mirage.yml"]
+
 [tool.ruff]
+extend-exclude = ["mirage"]
 line-length = 100
 target-version = "py311"
 

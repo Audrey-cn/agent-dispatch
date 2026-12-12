@@ -1,5 +1,9 @@
 # 项目全景与对话交接
 
+## 2026-12-12 · Mirage 桌面整合预览
+
+在 Agent Dispatch 单仓保留无头发行方式，引入 Mirage 桌面与网关。第一阶段已接本机计数、JSON、经用户确认的摘要、验收与统一统计。现有首页和首图保持原样。后续图标以首图男性调度员为原型，面板按执行路径组织。客户端接管适配另行推进。详见[使用与复验](docs/58-mirage.md)和[架构及视觉方向](docs/decisions/0022-mirage-desktop.md)。
+
 ## 2026-12-12 · Agent Dispatch 0.10.0rc1
 
 项目面向已有 Agent 宿主。主模型提出目标和验收标准，调度器负责筛选、预检、预留、回收和成本证据。以 Token 统一比较执行量。质量、主模型占用、实际扣减与等待分别衡量。一套规则集已测得组间差异，长期收益未知。参见[原始 36 项](docs/20-design-audit.md)、[修订方案](docs/21-roadmap.md)和[队列 v5 决策](docs/decisions/0012-batch-scheduling.md)。

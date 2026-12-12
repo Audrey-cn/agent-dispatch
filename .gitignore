@@ -42,3 +42,6 @@ secrets/
 *.jsonl
 *.pem
 *.key
+
+# Local verification logs and packaging workspaces
+/.log/

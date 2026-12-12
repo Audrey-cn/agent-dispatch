@@ -13,14 +13,14 @@ const isWin = process.platform === "win32";
 const npmCmd = isWin ? "npm.cmd" : "npm";
 const npxCmd = isWin ? "npx.cmd" : "npx";
 
-const defaultFlags =
-  process.platform === "darwin"
-    ? ["--mac", "--arm64", "--x64", "-c.mac.identity=null"]
-    : process.platform === "win32"
-      ? ["--win", "--x64"]
-      : ["--linux", "--x64"];
-
-const builderFlags = args.length ? args : defaultFlags;
+const platform = {darwin: "--mac", win32: "--win", linux: "--linux"}[process.platform];
+const arch = "--" + process.arch;
+const builderFlags = args.length ? args : [platform, arch];
+if (!platform || !["--arm64", "--x64"].includes(arch) ||
+    builderFlags.some(arg => (/^--(mac|linux|win)$/.test(arg) && arg !== platform) ||
+                             (/^--(arm64|x64|ia32|armv7l|universal)$/.test(arg) && arg !== arch))) {
+  throw Error("Build on the target platform and architecture. The bundled Dispatch worker is native.");
+}
 const hasMacFlag = builderFlags.includes("--mac");
 if (hasMacFlag && !builderFlags.some(a => a.startsWith("-c.mac.identity="))) {
   builderFlags.push("-c.mac.identity=null");
@@ -28,6 +28,8 @@ if (hasMacFlag && !builderFlags.some(a => a.startsWith("-c.mac.identity="))) {
 
 console.log("[mirage-pack] Building monorepo...");
 execFileSync(npmCmd, ["run", "build"], { cwd: root, stdio: "inherit", shell: isWin });
+
+execFileSync(process.execPath, [join(root, "scripts/build-dispatch.mjs")], {cwd: root, stdio: "inherit"});
 
 console.log("[mirage-pack] Staging @agy-mirage/core into apps/desktop/node_modules...");
 rmSync(stagedCore, { recursive: true, force: true });
@@ -43,5 +45,5 @@ try {
     { cwd: root, stdio: "inherit", shell: isWin },
   );
 } finally {
-  rmSync(join(desktopDir, "node_modules"), { recursive: true, force: true });
+  rmSync(stagedCore, { recursive: true, force: true });
 }

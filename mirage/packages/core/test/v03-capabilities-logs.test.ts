@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CapabilityStore, ErrorLogStore, UsageStatsStore, type InspectorRecord } from "../src/index.js";
+import { CapabilityStore, ErrorLogStore, statsWindow, UsageStatsStore, type InspectorRecord } from "../src/index.js";
 
 describe("v0.3 CapabilityStore & ErrorLogStore", () => {
   it("persists probed capabilities across restarts and preserves manual user overrides", () => {
@@ -139,6 +139,47 @@ it("preserves legacy usage totals without inventing outcomes for past traffic", 
     expect(stats.query("week")).toMatchObject({ requests: 2, success: 1, errors: 1, outcomes: { cancelled: 1 } });
     expect(stats.query("week").outcomes?.unknown).toBeUndefined();
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("uses local midnights for all rolling windows, including daylight-saving transitions", () => {
+  for (const now of [new Date(2026, 2, 8, 22, 30), new Date(2026, 10, 1, 2, 15)]) {
+    const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+    for (const [period, days] of [["day", 1], ["week", 7], ["month", 30], ["year", 365]] as const) {
+      expect(statsWindow(period, now)).toEqual({
+        fromMs: new Date(y, m, d + 1 - days).getTime(), toMs: new Date(y, m, d + 1).getTime(),
+      });
+    }
+  }
+});
+
+it("merges legacy and Dispatch buckets once within the same half-open calendar window", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mirage-dispatch-stats-"));
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date(2026, 2, 8, 22, 30));
+    const timestamp = (day: number) => new Date(2026, 2, day).toISOString();
+    const usage = { promptTokenCount: 2, candidatesTokenCount: 1, totalTokenCount: 3 };
+    const ordinary = { ...request(), usage };
+    new UsageStatsStore(dir).record(ordinary);
+    const stats = new UsageStatsStore(dir);
+    expect(stats.query("day")).not.toHaveProperty("dispatchRequests");
+    expect(stats.query("day")).not.toHaveProperty("dispatchTokens");
+    const dispatch = { ...ordinary, isStream: false, source: "dispatch" as const, responseState: "answer" as const };
+    for (const day of [1, 2, 8, 9]) stats.record({ ...dispatch, id: "day-" + day, timestamp: timestamp(day) });
+    stats.record({ ...dispatch, id: "missing", timestamp: timestamp(7), usage: undefined });
+    const reloaded = new UsageStatsStore(dir);
+    expect(reloaded.query("day")).toMatchObject({ requests: 2, totalTokens: 6, dispatchRequests: 1, dispatchTokens: 3 });
+    expect(reloaded.query("week")).toMatchObject({
+      requests: 4, totalTokens: 9, dispatchRequests: 3, dispatchTokens: 6, dispatchUnknownUsage: 1,
+      daily: [{ date: "2026-03-02" }, { date: "2026-03-07" }, { date: "2026-03-08" }],
+    });
+    expect(reloaded.query("month")).toMatchObject({ requests: 5, totalTokens: 12, dispatchRequests: 4, dispatchTokens: 9 });
+    reloaded.clear();
+    expect(reloaded.query("week")).not.toHaveProperty("dispatchRequests");
+  } finally {
+    vi.useRealTimers();
     rmSync(dir, { recursive: true, force: true });
   }
 });

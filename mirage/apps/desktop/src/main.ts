@@ -1,3 +1,4 @@
+import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './mac-update.js';
 import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
 import { createDockVisibility } from './dock-visibility.js';
@@ -26,6 +27,7 @@ import {
 type MirageServer = ReturnType<typeof createMirageServer>;
 
 let updates: UpdateController;
+let dispatch: DesktopDispatch | undefined;
 // Do not query login items or read the prefs file on every download progress event.
 let updatePrefs: DesktopPrefs;
 
@@ -439,6 +441,17 @@ async function requestQuit(): Promise<void> {
   if (quitPromptOpen || installing) return;
   quitPromptOpen = true;
   try {
+    if (dispatch?.active) {
+      const choice = await dialog.showMessageBox({
+        type: "warning",
+        message: L("任务仍在执行，确定要退出吗？", "Quit while a task is running?"),
+        detail: L("已发出的请求可能产生费用。中断后请先核实执行状态，系统不会自动重发。",
+          "Requests already sent may incur charges. Check the task status after interruption. It will not be retried automatically."),
+        buttons: [L("继续运行", "Keep running"), L("退出", "Quit")],
+        defaultId: 0, cancelId: 0,
+      });
+      if (choice.response !== 1) return;
+    }
     if (mirage) {
       let isBridged = false;
       try {
@@ -641,7 +654,7 @@ async function applyVerifiedUpdate(data: VerifiedDownload): Promise<"installing"
       return "saved";
     }
     if (process.platform === "darwin") stage = await stageUpdate(data, app.getVersion(), target);
-    if (!mirage.beginRestart()) return "waiting";
+    if (dispatch?.active || !mirage.beginRestart()) return "waiting";
     locked = true;
     if (stage) await launchSwap(target, stage);
     else await launchWindowsUpdate(data, app.getVersion());
@@ -696,6 +709,20 @@ function setupIpc(research: ResearchStore, link: ResearchLink): void {
     }
     return deckWindow;
   };
+  // Only the installed local deck can operate the private queue.
+  ipcMain.handle("mirage:dispatch", (event, op: unknown, ...args: unknown[]) => {
+    requireLocalDeck(event);
+    if (installing || isQuitting || quitPromptOpen || !dispatch) throw Error("Dispatch unavailable");
+    switch (op) {
+      case "status": return dispatch.status();
+      case "stats": return dispatch.stats(args[0] as Parameters<DesktopDispatch["stats"]>[0]);
+      case "list": return dispatch.list();
+      case "get": return dispatch.get(args[0] as string);
+      case "review": return dispatch.review(args[0] as string, args[1] as boolean);
+      case "run": return dispatch.run(args[0] as Parameters<DesktopDispatch["run"]>[0]);
+      default: throw Error("Unknown dispatch action");
+    }
+  });
   ipcMain.handle("mirage:research-status", event => {
     requireLocalDeck(event);
     return link.status();
@@ -874,7 +901,7 @@ if (!hasSingleInstanceLock) {
     app.once("will-quit", () => { clearInterval(expireResearch); link.close(); research.close(); });
     mirage = createMirageServer({
       beginStreamSample: UI_DEV_URL ? undefined : () => research.begin(),
-      onWorkChange: active=>updates?.work(active),
+      onWorkChange: active=>updates?.work(active + (dispatch?.active ?? 0)),
       port: PORT,
       watch: true,
       adminToken: process.env.MIRAGE_ADMIN_TOKEN,
@@ -906,6 +933,12 @@ if (!hasSingleInstanceLock) {
       install:applyVerifiedUpdate,canReplace:async()=>!!await installTarget(),report:recordUpdateIssue,
     });
     updates.work(mirage.activeRequests);
+    dispatch = new DesktopDispatch(
+      dispatchWorker(app.isPackaged, process.resourcesPath, join(__dirname, "../../../..")),
+      app.getPath("userData"), DATA_DIR, mirage,
+      () => { if (!isQuitting && mirage) updates.work(mirage.activeRequests + (dispatch?.active ?? 0)); },
+    );
+    app.once("will-quit", () => dispatch?.close());
     setupIpc(research, link);
     link.start();
     setupTray();

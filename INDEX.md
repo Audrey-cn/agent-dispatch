@@ -4,6 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [桌面整合](docs/58-mirage.md) · [ADR 0022](docs/decisions/0022-mirage-desktop.md) | Mirage 桌面项目位于 `mirage/`，单次执行器位于 `integrations/mirage_worker.py`。无头发行物省略桌面工程。 |
 | [派工预告](src/agent_dispatch/briefing.py)、[宿主测试](tests/test_agent.py)、[跨目录演练](integrations/supervisor_rehearsal.py) | [主 Agent 跨项目使用](docs/57-supervisor.md) · [ADR 0021](docs/decisions/0021-supervisor.md) |
 | [有限修复](src/agent_dispatch/json_repair.py)、[恢复建议](src/agent_dispatch/recovery.py)、[测试](tests/test_json_repair.py) | [原文、纠错与复验](docs/54-json-repair.md) |
 | [日常报告](src/agent_dispatch/savings.py)、[测试](tests/test_savings.py)、[离线演练](integrations/savings_rehearsal.py) | [日常与同题口径](docs/55-savings.md) · [成本预留及画像](docs/56-economy.md) |

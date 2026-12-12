@@ -54,7 +54,15 @@ export interface DailyModelStats {
   totalLatencyMs: number;
 }
 
-export interface DailyUsageBucket {
+/** Local Dispatch usage already included in requests and totalTokens. */
+interface DispatchUsage {
+  dispatchRequests?: number;
+  dispatchTokens?: number;
+  /** Requests without a measured token count. dispatchTokens only sums known usage. */
+  dispatchUnknownUsage?: number;
+}
+
+export interface DailyUsageBucket extends DispatchUsage {
   date: string; // YYYY-MM-DD (local time)
   requests: number;
   success: number;
@@ -76,7 +84,7 @@ interface UsageStatsFile {
   days: Record<string, DailyUsageBucket>;
 }
 
-export interface AggregatedUsageStats {
+export interface AggregatedUsageStats extends DispatchUsage {
   period: StatsPeriod;
   requests: number;
   success: number;
@@ -119,12 +127,11 @@ function localDateKey(date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-function periodCutoff(period: StatsPeriod, now = new Date()): string {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (period === "week") d.setDate(d.getDate() - 6);
-  else if (period === "month") d.setDate(d.getDate() - 29);
-  else if (period === "year") d.setDate(d.getDate() - 364);
-  return localDateKey(d);
+/** Rolling local calendar days, including today. The next local midnight is exclusive. */
+export function statsWindow(period: StatsPeriod, now = new Date()): { fromMs: number; toMs: number } {
+  const previous = { day: 0, week: 6, month: 29, year: 364 }[period];
+  const midnight = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset).getTime();
+  return { fromMs: midnight(-previous), toMs: midnight(1) };
 }
 
 function emptyBucket(date: string): DailyUsageBucket {
@@ -212,6 +219,11 @@ export class UsageStatsStore {
     bucket.cachedTokens = (bucket.cachedTokens ?? 0) + cached;
     bucket.completionTokens += completion;
     bucket.totalTokens += total;
+    if (entry.source === "dispatch") {
+      bucket.dispatchRequests = (bucket.dispatchRequests ?? 0) + 1;
+      bucket.dispatchTokens = (bucket.dispatchTokens ?? 0) + total;
+      if (!entry.usage) bucket.dispatchUnknownUsage = (bucket.dispatchUnknownUsage ?? 0) + 1;
+    }
     const latency = Math.max(0, Math.round(entry.totalMs || 0));
     bucket.totalLatencyMs += latency;
 
@@ -259,9 +271,11 @@ export class UsageStatsStore {
   }
 
   query(period: StatsPeriod): AggregatedUsageStats {
-    const cutoff = periodCutoff(period);
+    const { fromMs, toMs } = statsWindow(period);
+    const firstDay = localDateKey(new Date(fromMs));
+    const afterLastDay = localDateKey(new Date(toMs));
     const matching = Object.values(this.state.days)
-      .filter(b => b.date >= cutoff)
+      .filter(b => b.date >= firstDay && b.date < afterLastDay)
       .sort((a, b) => a.date.localeCompare(b.date));
 
     let requests = 0;
@@ -272,6 +286,9 @@ export class UsageStatsStore {
     let cachedTokens = 0;
     let completionTokens = 0;
     let totalTokens = 0;
+    let dispatchRequests = 0;
+    let dispatchTokens = 0;
+    let dispatchUnknownUsage = 0;
     let totalLatencyMs = 0;
     const fixes: Record<string, number> = {};
     const outcomes: UsageOutcomes = {};
@@ -288,6 +305,9 @@ export class UsageStatsStore {
       cachedTokens += b.cachedTokens ?? 0;
       completionTokens += b.completionTokens;
       totalTokens += b.totalTokens;
+      dispatchRequests += b.dispatchRequests ?? 0;
+      dispatchTokens += b.dispatchTokens ?? 0;
+      dispatchUnknownUsage += b.dispatchUnknownUsage ?? 0;
       totalLatencyMs += b.totalLatencyMs;
       let dayFixes = 0;
       for (const [rule, count] of Object.entries(b.fixes)) {
@@ -339,6 +359,8 @@ export class UsageStatsStore {
       cacheHitRate: promptTokens > 0 ? Math.min(100, Math.round((cachedTokens / promptTokens) * 100)) : 0,
       completionTokens,
       totalTokens,
+      ...(dispatchRequests ? { dispatchRequests, dispatchTokens } : {}),
+      ...(dispatchUnknownUsage ? { dispatchUnknownUsage } : {}),
       partialUsageRequests: matching.reduce((sum, day) => sum + (day.partialUsageRequests ?? 0), 0),
       ...(firstOutputSamples ? { firstOutputSamples, avgFirstOutputMs: Math.round(firstOutputTotalMs / firstOutputSamples) } : {}),
       avgLatencyMs: requests ? Math.round(totalLatencyMs / requests) : 0,

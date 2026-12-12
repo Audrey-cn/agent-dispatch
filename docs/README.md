@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [Mirage 桌面整合](58-mirage.md) · [ADR 0022](decisions/0022-mirage-desktop.md) | 任务调度、统一用量统计、独立无头包与隔离复验 |
 | [让主 Agent 当总工](57-supervisor.md) · [ADR 0021](decisions/0021-supervisor.md) | 一次配置、跨项目复用、预告与回收 |
 | [本机修复](54-json-repair.md) · [用量报告](55-savings.md) · [派工成本](56-economy.md) | 有限纠错、首过与最终交付、估算与实测 |
 | [命令速查](quick-reference.md) · [使用指南](18-agent.md) | 从初始化到首单、试跑与模板管理 |

@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { MirageAdminClient, RecordEntry, RedactedErrorLogEntry, StatsPeriod, UsageStats } from '../api/client';
+import { DispatchOverview } from './DispatchOverview';
 import { HistoryBrowser } from './HistoryBrowser';
 import { BillingDetails, UsageBudgetPanel } from './UsageBudgetPanel';
 import { fill, protocolLabel, useI18n } from '../i18n.js';
@@ -394,6 +395,7 @@ function UsageOverview({
   records,
   model,
   limited,
+  gatewayReady,
 }: {
   period: StatsPeriod;
   setPeriod: (period: StatsPeriod) => void;
@@ -401,6 +403,7 @@ function UsageOverview({
   records: RecordEntry[];
   model: string;
   limited: boolean;
+  gatewayReady: boolean;
 }) {
   const { t, lang } = useI18n();
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
@@ -507,6 +510,7 @@ function UsageOverview({
           <small>{fill(t.inspector.failovers, { n: stats.failovers })}</small>
         </div>
       </div>
+      <DispatchOverview period={period} stats={stats} limited={!gatewayReady} />
       <div className="request-analysis">
         {outcomes && (
           <details className="disclosure">
@@ -691,7 +695,7 @@ function RequestRow({
       <span className="request-model">
         <strong title={r.targetModel}>{r.targetModel || r.slotId}</strong>
         <small title={r.upstreamName + ' · ' + r.slotId}>
-          {r.upstreamName} · {r.slotId}
+          {r.source === 'dispatch' && 'Dispatch · '}{r.upstreamName} · {r.slotId}
         </small>
       </span>
       <span className={'request-result request-' + result.tone}>
@@ -992,8 +996,8 @@ export function RecordManager({
                 <strong>{L('清空请求并重置统计…', 'Clear and reset statistics…')}</strong>
                 <small>
                   {L(
-                    '清空全部实时请求和所有时间段的累计数据。',
-                    'Remove all live requests and statistics for every reporting period.',
+                    '清空全部实时请求和网关累计数据，保留调度任务。',
+                    'Clear all live requests and gateway statistics. Keep Dispatch tasks.',
                   )}
                 </small>
               </span>
@@ -1022,8 +1026,8 @@ export function RecordManager({
     reset: {
       title: L('清空请求并重置统计？', 'Clear requests and reset statistics?'),
       detail: L(
-        '将删除全部实时请求和所有时间段的累计数据，包括今日预算已用金额。保留异常日志、单价与预算设置。此操作无法撤销。',
-        'All live requests and statistics for every reporting period, including today’s spend, will be deleted. Error logs, prices and budget settings will be kept. This cannot be undone.',
+        '将删除全部实时请求和所有时间段的累计数据，包括今日预算已用金额。保留调度任务、异常日志、单价与预算设置。此操作无法撤销。',
+        'All live requests and statistics for every reporting period, including today’s spend, will be deleted. Dispatch tasks, error logs, prices and budget settings will be kept. This cannot be undone.',
       ),
     },
   };
@@ -1191,6 +1195,7 @@ export default function LiveInspector({
         records={records}
         model={model}
         limited={stats === null}
+        gatewayReady={stats?.period === period}
       />
       {client && <UsageBudgetPanel client={client} period={period} records={records} />}
       <section className="request-feed" aria-label={L('请求列表', 'Request list')}>
