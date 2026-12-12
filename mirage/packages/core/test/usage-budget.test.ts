@@ -1,0 +1,220 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { afterEach, expect, it } from "vitest";
+import { createMirageServer, DEFAULT_SANITIZER_FLAGS, type ModelSlot } from "../src/index.js";
+import { UsageBudgetStore } from "../src/inspector/usage-budget.js";
+import type { BudgetPolicy, UsageBudgetReport } from "../src/inspector/usage-budget-types.js";
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+const price = (upstreamId: string) => ({ upstreamId, model: "same", input: 2, output: 5, cached: 1 });
+const standard = { slotId: "chat", onLimit: "stop" as const };
+const target = (upstreamId: string) => ({ upstreamId, model: "same" });
+const requestBody = { model: "chat", messages: [{ role: "user", content: "hello" }], max_tokens: 30 };
+
+async function fixture(options: Partial<ModelSlot> = {}, keys: string[] = []) {
+  const root = await mkdtemp(join(tmpdir(), "mirage-meter-"));
+  const hits: string[] = [];
+  const responses = new Map<string, number>();
+  const mock = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume request */ }
+    const account = String(req.headers.authorization).replace("Bearer mock-", "");
+    hits.push(account);
+    res.setHeader("Content-Type", "application/json");
+    const status = responses.get(account) ?? 200;
+    if (status >= 400) {
+      res.writeHead(status, { "retry-after": "60" }).end(JSON.stringify({ error: "unavailable" }));
+      return;
+    }
+    res.end(JSON.stringify({
+      choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      usage: status === 204 ? undefined : {
+        prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 30 },
+      },
+    }));
+  });
+  mock.listen(0, "127.0.0.1");
+  await once(mock, "listening");
+  const addr = mock.address();
+  if (!addr || typeof addr === "string") throw Error("No mock");
+  const mirage = createMirageServer({ sandbox: true, port: 0, dataDir: root, maxTransientRetries: 0,
+    configPath: join(root, "config.json"), ccSwitchLiveStatePath: join(root, "live.json") });
+  cleanups.push(async () => {
+    await mirage.stop();
+    mock.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const upstreams = ["standard", "expensive", "vision", "other"].map(id => ({
+    id, name: id, apiKey: "mock-" + id, protocol: "openai", enabled: true, networkMode: "direct",
+    ...(id === "standard" && keys.length ? { apiKeys: [id, ...keys].map(k => "mock-" + k) } : {}),
+    baseUrl: "http://127.0.0.1:" + addr.port, sanitizer: { ...DEFAULT_SANITIZER_FLAGS },
+  }));
+  mirage.store.setUpstreams({ version: 1, upstreams });
+  const routes = { version: 1, defaultSlotId: "chat", slots: [{
+    slotId: "chat", displayName: "Chat", maxTokens: 65536, maxOutputTokens: 256, supportsImages: true,
+    targets: [target("standard"), target("expensive")], ...options,
+  }] };
+  mirage.store.setRoutes(routes);
+  await mirage.start();
+  const url = "http://127.0.0.1:" + mirage.port;
+  const headers = { authorization: "Bearer " + mirage.adminToken, "content-type": "application/json" };
+  const report = async () => await (await fetch(url + "/admin/usage-budget", { headers })).json() as UsageBudgetReport;
+  const update = async (policy: BudgetPolicy, revision?: string) => fetch(url + "/admin/usage-budget", {
+    method: "PUT", headers, body: JSON.stringify({ policy, revision: revision ?? (await report()).revision }),
+  });
+  const invoke = async (body: unknown = requestBody) => fetch(url + "/v1/chat/completions", {
+    method: "POST", headers: { ...headers, authorization: "Bearer " + mirage.clientToken },
+    body: JSON.stringify(body),
+  });
+  const calls = () => mirage.inspector.list().at(-1)?.billing;
+  return { root, hits, responses, report, update, invoke, calls, mirage, url, headers, routes };
+}
+
+it("keeps an unauthorized paid backup off the wire even after exhausting the primary", async () => {
+  const { hits, responses, update, invoke, calls, report, mirage } = await fixture();
+  responses.set("standard", 429);
+  const prices = [price("standard"), price("expensive")];
+  expect((await update({ prices, slots: [{ ...standard, allowedBackups: [] }] })).status).toBe(200);
+  expect((await invoke()).status).toBe(402);
+  expect(hits).toEqual(["standard"]);
+  expect(calls()).toMatchObject([{ statusCode: 429, role: "primary" }, { skipped: "pool", role: "backup" }]);
+  expect((await report()).rows.find(r => r.upstreamId === "expensive")).toMatchObject({ skipped: 1, calls: 0 });
+  await update({ prices, slots: [{ ...standard, allowedBackups: ["expensive"] }] });
+  expect((await invoke()).status).toBe(200);
+  expect(hits).toEqual(["standard", "expensive"]);
+  expect(calls()).toMatchObject([{ role: "backup", backup: true, estimatedUsd: 0.00027 }]);
+  mirage.usageBudget.setBalanceReader(id => id === "expensive" ? {
+    remaining: 0, exhausted: true, checkedAt: new Date().toISOString(), unit: "USD",
+  } : undefined);
+  expect((await invoke()).status).toBe(402);
+  expect(calls()?.at(-1)?.skipped).toBe("exhausted");
+  expect(hits).toEqual(["standard", "expensive"]);
+});
+
+it("preserves backup restrictions when the primary was disabled before resolution", async () => {
+  const { hits, invoke, update, mirage, calls } = await fixture();
+  const accounts = mirage.store.getUpstreams();
+  accounts.upstreams[0]!.enabled = false;
+  mirage.store.setUpstreams(accounts);
+  await update({ slots: [{ ...standard, allowedBackups: [] }], prices: [] });
+  expect((await invoke()).status).toBe(402);
+  expect(calls()?.[0]?.skipped).toBe("pool");
+  expect(hits).toEqual([]);
+});
+
+it("requires explicit backup authorization after a plan returns HTTP 402", async () => {
+  const { hits, responses, invoke, update, calls } = await fixture();
+  responses.set("standard", 402);
+  expect((await invoke()).status).toBe(402);
+  expect(hits).toEqual(["standard"]);
+  expect(calls()?.at(-1)?.skipped).toBe("pool");
+  await update({ slots: [{ ...standard, allowedBackups: ["expensive"] }], prices: [] });
+  expect((await invoke()).status).toBe(200);
+  expect(hits).toEqual(["standard", "standard", "expensive"]);
+});
+
+it("does not let concurrent requests reserve the same remaining budget", async () => {
+  const { mirage, update, report } = await fixture();
+  const target = { upstream: mirage.store.getUpstream("standard")!, model: "same" };
+  await update({ prices: [price("standard")], slots: [{ ...standard, dailyLimit: .0003 }] });
+  const meter = mirage.usageBudget.meter("chat", 256, []);
+  const settle = meter(target, {}, 32);
+  expect((await report()).today[0]?.pending).toBeGreaterThan(0);
+  expect(() => meter(target, {}, 32)).toThrow(/Daily cost limit/);
+  settle(503);
+  const retry = meter(target, {}, 32);
+  const usage = { promptTokenCount: 50, candidatesTokenCount: 10, totalTokenCount: 60 };
+  retry(200, usage);
+  retry(200, usage);
+  expect((await report()).today[0]).toMatchObject({ pending: 0, spent: .00015 });
+});
+
+it("separates a vision relay, primary 429 and paid fallback using the same model ID", async () => {
+  const { hits, responses, update, invoke, calls, report, root, mirage } = await fixture({
+    synergy: { enabled: true, auxiliaryRoles: [{ id: "eyes", kind: "vision", target: target("vision"), visionMode: "relay" }] },
+  });
+  responses.set("standard", 429);
+  await update({ prices: [price("vision"), { ...price("expensive"), output: 10 }], slots: [] });
+  const response = await invoke({ model: "chat", messages: [{ role: "user", content: [
+    { type: "text", text: "Identify this shape" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAEC" } },
+  ] }] });
+  expect(response.status).toBe(200);
+  expect(hits).toEqual(["vision", "standard", "expensive"]);
+  expect(calls()).toMatchObject([
+    { role: "vision:eyes", estimatedUsd: 0.00027 },
+    { role: "primary", statusCode: 429 },
+    { role: "backup", estimatedUsd: 0.00037 },
+  ]);
+  const summary = await report();
+  expect(summary.rows).toHaveLength(3);
+  expect(summary.today[0]?.spent).toBeCloseTo(0.00064);
+  expect(summary.rows.find(r => r.upstreamId === "standard")?.estimatedUsd).toBeUndefined();
+  expect(new UsageBudgetStore(root).report("day", mirage.store.getRoutes(), mirage.store.getUpstreams().upstreams)).toEqual(summary);
+  expect(await readFile(join(root, "usage-budget.json"), "utf8")).not.toMatch(/mock-standard|mock-vision|AAEC|Identify this shape/);
+});
+
+it("separates rotated keys, keeps aliases stable and distinguishes missing prices from explicit zero", async () => {
+  const { responses, hits, invoke, update, report, calls } = await fixture({}, ["second"]);
+  responses.set("standard", 401);
+  expect((await invoke()).status).toBe(200);
+  const first = await report();
+  expect(hits).toEqual(["standard", "second"]);
+  expect(new Set(first.rows.map(r => r.keyAlias)).size).toBe(2);
+  expect(first.rows.every(r => r.estimatedUsd === undefined)).toBe(true);
+  expect(first.today[0]?.unknown).toBe(true);
+  await update({ prices: [{ ...price("standard"), input: 0, output: 0, cached: 0 }], slots: [] });
+  expect((await invoke()).status).toBe(200);
+  expect(calls()?.[0]?.estimatedUsd).toBe(0);
+  expect((await report()).rows).toHaveLength(2);
+  expect(JSON.stringify(first)).not.toContain("mock-");
+});
+
+it("checks projected spend, enforces daily limits, and prevents stale policy writes", async () => {
+  const { report, hits, invoke, update, calls } = await fixture({ targets: [target("standard")] });
+  const revision = (await report()).revision;
+  const policy = { prices: [price("standard")], slots: [{ ...standard, dailyLimit: 0.0003 }] };
+  expect((await update(policy, revision)).status).toBe(200);
+  expect((await update({ slots: [], prices: [] }, revision)).status).toBe(409);
+  expect((await invoke()).status).toBe(200);
+  expect((await invoke()).status).toBe(402);
+  expect(hits).toEqual(["standard"]);
+  expect(calls()?.[0]?.skipped).toBe("limit");
+  expect((await update({ slots: [{ ...standard, dailyLimit: -1 }], prices: [] })).status).toBe(400);
+  expect((await report()).policy).toEqual(policy);
+});
+
+it("allows the primary under backups-only policy and denies an unpriced fallback", async () => {
+  const { hits, responses, invoke, update, calls } = await fixture();
+  responses.set("standard", 503);
+  await update({ slots: [{ ...standard, onLimit: "no-backups", dailyLimit: 1 }], prices: [] });
+  expect((await invoke()).status).toBe(402);
+  expect(hits).toEqual(["standard"]);
+  expect(calls()?.at(-1)?.skipped).toBe("unpriced");
+});
+
+it("does not invent charges for missing usage or preflight counts, and resets stats independently of policy", async () => {
+  const { hits, responses, invoke, update, report, calls, url, headers } = await fixture({ targets: [target("standard")] });
+  responses.set("standard", 204);
+  const policy = { prices: [price("standard")], slots: [{ ...standard, dailyLimit: 1 }] };
+  await update(policy);
+  const count = await fetch(url + "/v1/messages/count_tokens", { method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": (await (await fetch(url + "/admin/client-key", { headers })).json() as { key:string }).key },
+    body: JSON.stringify(requestBody) });
+  expect(count.status).toBe(200);
+  expect((await report()).rows).toHaveLength(0);
+  expect((await invoke()).status).toBe(200);
+  expect(calls()?.[0]?.estimatedUsd).toBeUndefined();
+  expect((await invoke()).status).toBe(402);
+  expect(calls()?.[0]?.skipped).toBe("unknown-usage");
+  expect(hits).toEqual(["standard"]);
+  await fetch(url + "/admin/inspector?resetStats=1", { headers, method: "DELETE" });
+  const saved = await report();
+  expect(saved.rows).toHaveLength(0);
+  expect(saved.policy).toEqual(policy);
+});

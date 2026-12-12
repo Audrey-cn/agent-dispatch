@@ -1,0 +1,58 @@
+.workspace-dialog:has(.config-import) {
+  width: min(570px, 93vw);
+}
+.workspace-dialog .config-import {
+  max-height: 60vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.workspace-dialog .config-import .import-changes {
+  padding: 12px 0;
+  display: grid;
+  gap: 8px;
+}
+.import-changes + .import-changes { border-top: 1px solid var(--line); }
+.import-changes h3 { margin: 0; font-size: 14px; }
+.import-changes > div { display: grid; grid-template-columns: minmax(82px, 30%) minmax(0, 1fr); gap: 12px; }
+.import-changes strong { font-weight: 500; color: var(--muted); }
+.import-changes [data-action=deleted] strong { color: var(--danger); }
+.import-actions, .batch-actions, .repair-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.batch-actions { margin: 0 0 12px; font-size: 12px; }
+.batch-actions .text-button { padding: 5px; font-size: 12.5px; }
+.repair-actions { justify-content: flex-start; padding: 9px 12px; font-size: 13px; }
+.repair-actions .text-button { font-size: 12px; }
+.account-review { display: grid; gap: 12px; }
+.account-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(95px, 34%);
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.account-row label { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.account-row input { flex: none; }
+.account-row select { max-width: 100%; font-size: 12px; }
+.account-row small { display: block; font-size: 12px; margin-top: 3px; }
+.account-row > small { text-align: right; }
+.provider-repair { display: grid; gap: 9px; margin: 10px 0; font-size: 13px; }
+.provider-repair:empty { display: none; }
+@media (max-width: 850px) {
+  .workspace .providers-page .provider-health-col:has(.mini-tag) {
+    display: flex;
+    grid-column: 2 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+}
+.provider-repair label { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.provider-repair .local-exception { display: flex; align-items: center; gap: 8px; }

@@ -1,0 +1,15 @@
+{
+  "name": "@agy-mirage/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "agy-mirage": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@agy-mirage/core": "*"
+  }
+}

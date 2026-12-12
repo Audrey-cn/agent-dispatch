@@ -1,0 +1,227 @@
+.rh-panel {
+  width: min(920px, 92vw);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px 16px;
+  background: var(--surface, #ffffff);
+  color: var(--text, #1c1c1e);
+  border: 1px solid var(--line, #d8d8dc);
+  border-radius: 10px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+}
+
+.rh-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rh-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.rh-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted, #6e6e73);
+}
+
+.rh-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line, #d8d8dc);
+}
+
+.rh-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted, #6e6e73);
+}
+
+.rh-select,
+.rh-input {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--text, #1c1c1e);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--line, #d8d8dc);
+  border-radius: 6px;
+  outline: none;
+}
+
+.rh-select:focus,
+.rh-input:focus {
+  border-color: var(--accent, #0a84ff);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #0a84ff) 18%, transparent);
+}
+
+.rh-input {
+  min-width: 120px;
+}
+
+.rh-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rh-table-wrap {
+  overflow: auto;
+  border: 1px solid var(--line, #d8d8dc);
+  border-radius: 8px;
+  min-height: 120px;
+  max-height: 46vh;
+}
+
+.rh-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.rh-table th {
+  position: sticky;
+  top: 0;
+  padding: 7px 10px;
+  text-align: left;
+  font-weight: 600;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #6e6e73);
+  background: color-mix(in srgb, var(--surface, #ffffff) 92%, var(--muted, #6e6e73));
+  border-bottom: 1px solid var(--line, #d8d8dc);
+}
+
+.rh-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line, #d8d8dc) 55%, transparent);
+  white-space: nowrap;
+}
+
+.rh-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.rh-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--accent, #0a84ff) 5%, transparent);
+}
+
+.rh-model {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rh-empty {
+  padding: 24px !important;
+  text-align: center;
+  color: var(--muted, #6e6e73);
+}
+
+.rh-badge {
+  display: inline-block;
+  min-width: 34px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.rh-badge-ok {
+  color: #1c7c3c;
+  background: rgba(28, 124, 60, 0.12);
+}
+
+.rh-badge-bad {
+  color: #b3261e;
+  background: rgba(179, 38, 30, 0.12);
+}
+
+.rh-more {
+  display: flex;
+  justify-content: center;
+}
+
+.rh-error {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  color: #b3261e;
+  background: rgba(179, 38, 30, 0.08);
+  border: 1px solid rgba(179, 38, 30, 0.22);
+  border-radius: 6px;
+}
+
+.rh-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--surface, #ffffff) 88%, var(--muted, #6e6e73));
+  border: 1px solid var(--line, #d8d8dc);
+  border-radius: 8px;
+}
+
+.rh-confirm p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.rh-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.rh-danger {
+  color: #b3261e;
+}
+
+.rh-danger-fill {
+  color: #ffffff;
+  background: #b3261e;
+  border-color: #b3261e;
+}
+
+.rh-danger-fill:hover {
+  background: #8c1d18;
+  border-color: #8c1d18;
+}
+
+.rh-spin {
+  animation: rh-rot 0.9s linear infinite;
+}
+
+@keyframes rh-rot {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+.rh-panel {
+  overflow: auto;
+}
+.rh-panel .rh-table-wrap {
+  min-height: 100px;
+}
+.rh-table td,
+.rh-table th {
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,152 @@
+.request-inspector .usage-budget {
+  border-radius: 14px;
+  overflow: visible;
+}
+.usage-budget > summary {
+  padding: 13px 16px;
+  border-radius: 14px;
+  font-size: 14px;
+  justify-content: space-between;
+}
+.usage-budget > .disclosure-body {
+  padding: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.budget-nav,
+.budget-fields {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.budget-nav .segmented button {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+.budget-table {
+  overflow: auto;
+  max-height: 330px;
+}
+.budget-table table {
+  width: 100%;
+  min-width: 540px;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.budget-table caption {
+  text-align: left;
+  padding-block: 3px 10px;
+  color: var(--text);
+  font-weight: 550;
+}
+.budget-table :is(td, th) {
+  white-space: normal;
+  padding: 9px 7px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  cursor: auto;
+  vertical-align: top;
+  text-transform: none;
+  border-bottom: 1px solid var(--line);
+}
+.budget-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+.budget-table :is(td, th):nth-child(2) {
+  width: 20%;
+}
+.budget-table :is(td, th):nth-child(4) {
+  width: 10%;
+}
+.budget-table :is(td, th):nth-child(n + 4) {
+  text-align: right;
+}
+.budget-table small,
+.budget-editor p,
+.usage-budget > .disclosure-body > p:not(.success, .error) {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.budget-editor,
+.budget-editor form,
+.budget-allowlist {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.budget-editor {
+  border-block: 1px solid var(--line);
+  padding-block: 15px;
+}
+.budget-editor form > button {
+  justify-self: start;
+}
+.budget-editor .text-button {
+  margin-left: 12px;
+}
+.budget-fields > * {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 130px;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.budget-fields :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  padding: 7px 10px;
+  background-color: var(--soft);
+  border-radius: 8px;
+}
+.budget-fields select {
+  padding-right: 28px;
+  text-overflow: ellipsis;
+}
+.budget-fields strong {
+  font-weight: 600;
+  font-size: 15px;
+}
+.budget-allowlist label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.budget-allowlist input {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  accent-color: var(--brand);
+}
+.budget-allowlist > div {
+  display: none;
+}
+.budget-allowlist:has(input[name='restricted']:checked) > div {
+  display: grid;
+  gap: 8px;
+  padding-inline-start: 22px;
+}
+.billing-trace > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 8px 0;
+  gap: 3px 12px;
+  align-items: baseline;
+  border-top: 1px solid var(--line);
+}
+.billing-trace > div > span {
+  grid-column: 1/-1;
+}
+.billing-trace > div > strong {
+  font-weight: 550;
+}

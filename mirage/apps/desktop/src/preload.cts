@@ -1,0 +1,81 @@
+import { contextBridge, ipcRenderer } from "electron";
+
+import type {DesktopPrefs,UpdateState} from './update-types.js';
+export interface MirageDesktopBridge {
+  platform: NodeJS.Platform;
+  openCcSwitch(app:string, model?:string):Promise<boolean>;
+  version():Promise<string>;
+  getUpdateState(): Promise<UpdateState | null>;
+  checkUpdate():Promise<UpdateState|{error:string}>;
+  downloadUpdate(version:string):Promise<UpdateState|undefined>;
+  remindLater(version:string):Promise<void>;
+  installUpdate(version:string):Promise<UpdateState|undefined>;
+  cancelUpdate():Promise<void>;
+  highlights(legacy:boolean,ack:boolean):Promise<string|null>;
+  getConnection(): Promise<{ baseUrl: string; adminToken: string; port: number; mode: "deck" | "tray" }>;
+  showTray(): Promise<void>;
+  manageBridge(): Promise<void>;
+  setLanguage(lang:"zh"|"en"): Promise<void>;
+  routesChanged(restart?: boolean): Promise<void>;
+  openDeck(): Promise<void>;
+  hideWindow(): Promise<void>;
+  quitApp(): Promise<void>;
+  getPrefs(): Promise<DesktopPrefs>;
+  setPrefs(patch: Partial<DesktopPrefs>): Promise<DesktopPrefs>;
+  onNavigate(cb: (page: string) => void): () => void;
+  onOpenDiagnostics(cb: () => void): () => void;
+  onRefreshState(cb: () => void): () => void;
+  onUpdateAvailable(cb: (info: UpdateState) => void): () => void;
+}
+
+// Native notifications can open the first window before React subscribes.
+let pendingPage: string | undefined;
+let navigate: ((page: string) => void) | undefined;
+let pendingDiagnostics=false;
+let diagnostics:(()=>void)|undefined;
+ipcRenderer.on("mirage:navigate", (_event,page:string)=>{if(navigate)navigate(page);else pendingPage=page});
+ipcRenderer.on("mirage:open-diagnostics",()=>{if(diagnostics)diagnostics();else pendingDiagnostics=true});
+const api: MirageDesktopBridge = {
+  platform: process.platform,
+  openCcSwitch: (app, model) => ipcRenderer.invoke("mirage:open-cc-switch", app, model),
+  version: () => ipcRenderer.invoke("mirage:version"),
+  getUpdateState: () => ipcRenderer.invoke("mirage:get-update-state"),
+  checkUpdate: () => ipcRenderer.invoke("mirage:check-update"),
+  downloadUpdate: version => ipcRenderer.invoke("mirage:download-update",version),
+  remindLater: version => ipcRenderer.invoke("mirage:update-later",version),
+  installUpdate: version => ipcRenderer.invoke("mirage:install-update",version),
+  cancelUpdate:()=>ipcRenderer.invoke("mirage:cancel-update"),
+  highlights:(legacy,ack)=>ipcRenderer.invoke("mirage:highlights",legacy,ack),
+  getConnection: () => ipcRenderer.invoke("mirage:get-connection"),
+  showTray: () => ipcRenderer.invoke("mirage:show-tray"),
+  manageBridge: () => ipcRenderer.invoke("mirage:manage"),
+  routesChanged: (restart?: boolean) => ipcRenderer.invoke("mirage:routes-changed", restart),
+  setLanguage: lang => ipcRenderer.invoke("mirage:language", lang),
+  openDeck: () => ipcRenderer.invoke("mirage:open-deck"),
+  hideWindow: () => ipcRenderer.invoke("mirage:hide-window"),
+  quitApp: () => ipcRenderer.invoke("mirage:quit-app"),
+  getPrefs: () => ipcRenderer.invoke("mirage:get-prefs"),
+  setPrefs: (patch: Partial<DesktopPrefs>) => ipcRenderer.invoke("mirage:set-prefs", patch),
+  onNavigate: cb => {
+    navigate=cb;
+    if(pendingPage){cb(pendingPage);pendingPage=undefined}
+    return ()=>{if(navigate===cb)navigate=undefined};
+  },
+  onOpenDiagnostics: cb => {
+    diagnostics=cb;
+    if(pendingDiagnostics){pendingDiagnostics=false;cb()}
+    return ()=>{if(diagnostics===cb)diagnostics=undefined};
+  },
+  onRefreshState: cb => {
+    const handler = () => cb();
+    ipcRenderer.on("mirage:refresh-state", handler);
+    return () => ipcRenderer.removeListener("mirage:refresh-state", handler);
+  },
+  onUpdateAvailable: cb => {
+    const handler = (_event: Electron.IpcRendererEvent, info: UpdateState) => cb(info);
+    ipcRenderer.on("mirage:update-available", handler);
+    return () => ipcRenderer.removeListener("mirage:update-available", handler);
+  },
+};
+
+contextBridge.exposeInMainWorld("mirageDesktop", api);

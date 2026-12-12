@@ -1,0 +1,55 @@
+[
+  {
+    "version": "0.4.0",
+    "zh": [
+      "重新布局路由、供应商和请求记录。用快速跳转找到槽位，分别测试单条路由与协同编排。",
+      "同一服务地址可保留多个账号。为客户端单独授权槽位，核对首次成功请求，按需撤销密钥。",
+      "按账号、槽位和角色核对用量，设置每日预算和备援名单。费用按填写的单价估算，余额查询可选。",
+      "恢复前可比较配置差异。通过加密文件或 WebDAV 手动迁移供应商、槽位和编排，新设备需补齐密钥。请求历史默认关闭。"
+    ],
+    "en": [
+      "Jump directly to a slot in the redesigned console. Test a single route or check the roles in an orchestration separately.",
+      "Keep multiple accounts at the same endpoint. Give each client access to selected slots, verify its first successful request and revoke its key independently.",
+      "Track usage by account, slot and role. Set daily budgets and permitted fallback providers. Cost estimates use your prices. Balance checks are optional.",
+      "Compare versions before restoring. Transfer providers, slots and orchestration via an encrypted file or WebDAV. Add keys on the new device. Request history stays off by default."
+    ]
+  },
+  {
+    "version": "0.3.14",
+    "zh": [
+      "在 Mac 上关闭主窗口后，Mirage 会隐藏 Dock 图标，菜单栏和本地网关继续运行。最小化窗口仍保留 Dock 图标。",
+      "从菜单栏打开控制台或点击通知，Dock 图标会随主窗口一起恢复。登录时自动启动只显示菜单栏图标。",
+      "桌面和控制台换上了青蓝色折叠 V 图标，Mac 菜单栏同步使用单色版本。"
+    ],
+    "en": [
+      "On Mac, closing the main window hides Mirage from the Dock while the menu bar and gateway stay active. Minimizing keeps the Dock icon visible.",
+      "Reopen the console from the menu bar or a notification to bring back the Dock icon. At login, Mirage starts in the menu bar.",
+      "The desktop app and console now share a folded blue and cyan V, with a monochrome version for the Mac menu bar."
+    ]
+  },
+  {
+    "version": "0.3.13",
+    "zh": [
+      "网关空闲三分钟后，Mirage 会下载并校验新版。新请求到来时暂停，空闲后断点续传。",
+      "安装前由你确认。网关忙时可以预约在请求结束后安装，也可随时取消等待。",
+      "升级后首次打开主窗口即可查看新功能。「关于与更新」保留离线更新记录。",
+      "调整了配置变更提醒和状态标签，深浅主题下都更容易辨认。macOS 版启动时会刷新 Dock 图标。"
+    ],
+    "en": [
+      "Mirage downloads and verifies updates after three idle minutes. Downloads pause for gateway requests and resume when idle.",
+      "You decide when to install. If the gateway is busy, queue the update for when requests finish or cancel the wait.",
+      "See highlights on the first launch after an upgrade. Browse release history offline in About & updates.",
+      "Configuration warnings and status labels are easier to read in both light and dark themes. Mirage refreshes its Dock icon on macOS at launch."
+    ]
+  },
+  {
+    "version": "0.3.12",
+    "zh": ["协同编排可按主模型、备援和辅助位自动计算上下文窗口。","新增动态响应、限流冷却和工具回执统计。","客户端接入页面支持复制模型 ID 和推理档位。"],
+    "en": ["Orchestration can calculate context limits across primary, backup and auxiliary models.","Added adaptive response budgets, quota cooldowns and tool receipt metrics.","Copy model IDs and reasoning variants from Client access."]
+  },
+  {
+    "version": "0.3.11",
+    "zh": ["路由与编排共用编辑器，单路由和协同链路可分别测试。","设置重新分组，更新通知可直接打开更新详情。"],
+    "en": ["Routes and orchestrations share an editor with separate tests for single routes and chains.","Settings were reorganized and update notifications now open the update details."]
+  }
+]

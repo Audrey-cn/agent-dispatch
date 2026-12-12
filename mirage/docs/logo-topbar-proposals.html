@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mirage · 品牌徽标与态变流光顶栏视觉提案（3 套方案对比）</title>
+  <style>
+    :root {
+      --bg: #f8f8fa;
+      --card: #ffffff;
+      --card-elev: #f3f4f7;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --text: #14161a;
+      --muted: #68707d;
+      --topbar-canvas: #ffffff;
+      --pill-bg: rgba(15, 23, 42, 0.05);
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 14px 36px -18px rgba(15, 23, 42, 0.14);
+    }
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0b0b0d;
+      --card: #121215;
+      --card-elev: #19191e;
+      --border: rgba(255, 255, 255, 0.085);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f4f4f6;
+      --muted: #989ea8;
+      --topbar-canvas: #121215;
+      --pill-bg: rgba(255, 255, 255, 0.06);
+      --shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 48px -24px rgba(0, 0, 0, 0.72);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "PingFang SC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+      padding: 32px 24px 72px;
+    }
+    .wrap { max-width: 1100px; margin: 0 auto; display: grid; gap: 28px; }
+    .hero {
+      display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+      padding-bottom: 18px; border-bottom: 1px solid var(--border);
+    }
+    .hero h1 { margin: 0; font-size: 24px; letter-spacing: -0.03em; font-weight: 680; }
+    .hero p { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+    .hero-actions { display: flex; gap: 10px; align-items: center; }
+    .btn {
+      border: 1px solid var(--border-strong); background: var(--card); color: var(--text);
+      border-radius: 9px; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 7px; transition: background 0.18s ease, transform 0.14s ease;
+    }
+    .btn:hover { background: var(--card-elev); }
+    .btn:active { transform: scale(0.98); }
+
+    .proposal {
+      background: var(--card); border: 1px solid var(--border); border-radius: 18px;
+      box-shadow: var(--shadow); overflow: hidden;
+    }
+    .proposal-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+      padding: 18px 22px; border-bottom: 1px solid var(--border);
+    }
+    .proposal-tag {
+      display: inline-flex; align-items: center; gap: 8px;
+    }
+    .badge {
+      font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      padding: 3px 8px; border-radius: 999px; background: var(--pill-bg); color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .proposal-head h2 { margin: 0; font-size: 16px; font-weight: 660; letter-spacing: -0.02em; }
+    .proposal-head p { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+
+    /* Interactive Morphing Topbar Stage */
+    .stage-label {
+      padding: 12px 22px 8px; font-size: 11px; color: var(--muted);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .topbar-frame {
+      margin: 0 22px 20px; border-radius: 14px; overflow: hidden;
+      border: 1px solid var(--border-strong); background: var(--topbar-canvas);
+      box-shadow: 0 12px 32px -18px rgba(0, 0, 0, 0.55);
+    }
+    .morph-bar {
+      position: relative; height: 74px; padding: 0 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      cursor: pointer; user-select: none; overflow: hidden;
+      background: var(--topbar-canvas);
+    }
+    .morph-bar .bg-layer {
+      position: absolute; inset: 0; pointer-events: none;
+      transition: opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1), transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .morph-bar .bg-official { opacity: 1; transform: scale(1); }
+    .morph-bar .bg-mirage { opacity: 0; transform: scale(1.03); }
+    .morph-bar.bridged .bg-official { opacity: 0; transform: scale(1.03); }
+    .morph-bar.bridged .bg-mirage { opacity: 1; transform: scale(1); }
+
+    /* Proposal A Gradients: Orbital Glass */
+    .bar-a .bg-official {
+      background:
+        radial-gradient(520px 160px at 8% 50%, rgba(66, 133, 244, 0.34), transparent 72%),
+        radial-gradient(380px 140px at 26% 18%, rgba(161, 66, 244, 0.22), transparent 68%),
+        radial-gradient(280px 120px at 42% 90%, rgba(52, 168, 83, 0.14), transparent 70%),
+        linear-gradient(90deg, rgba(66, 133, 244, 0.14) 0%, rgba(161, 66, 244, 0.06) 38%, transparent 72%);
+    }
+    .bar-a .bg-mirage {
+      background:
+        radial-gradient(540px 170px at 9% 50%, rgba(34, 211, 238, 0.34), transparent 70%),
+        radial-gradient(400px 150px at 28% 20%, rgba(59, 130, 246, 0.28), transparent 68%),
+        radial-gradient(260px 120px at 46% 85%, rgba(16, 185, 129, 0.18), transparent 72%),
+        linear-gradient(90deg, rgba(6, 182, 212, 0.16) 0%, rgba(37, 99, 235, 0.08) 42%, transparent 76%);
+    }
+
+    /* Proposal B Gradients: Refract Monolith */
+    .bar-b .bg-official {
+      background:
+        repeating-linear-gradient(90deg, rgba(255,255,255,0.025) 0 1px, transparent 1px 28px),
+        linear-gradient(108deg, rgba(66, 133, 244, 0.24) 0%, rgba(234, 67, 53, 0.10) 20%, rgba(251, 188, 4, 0.09) 34%, transparent 62%);
+    }
+    html[data-theme="light"] .bar-b .bg-official {
+      background:
+        repeating-linear-gradient(90deg, rgba(15,23,42,0.03) 0 1px, transparent 1px 28px),
+        linear-gradient(108deg, rgba(66, 133, 244, 0.18) 0%, rgba(234, 67, 53, 0.08) 20%, rgba(251, 188, 4, 0.08) 34%, transparent 62%);
+    }
+    .bar-b .bg-mirage {
+      background:
+        repeating-linear-gradient(90deg, rgba(255,255,255,0.03) 0 1px, transparent 1px 28px),
+        linear-gradient(104deg, rgba(99, 102, 241, 0.30) 0%, rgba(56, 189, 248, 0.22) 22%, rgba(45, 212, 191, 0.12) 40%, transparent 68%);
+    }
+    html[data-theme="light"] .bar-b .bg-mirage {
+      background:
+        repeating-linear-gradient(90deg, rgba(15,23,42,0.03) 0 1px, transparent 1px 28px),
+        linear-gradient(104deg, rgba(79, 70, 229, 0.20) 0%, rgba(14, 165, 233, 0.15) 24%, rgba(20, 184, 166, 0.10) 42%, transparent 68%);
+    }
+
+    /* Proposal C Gradients: Zero-G Horizon */
+    .bar-c .bg-official {
+      background:
+        radial-gradient(460px 120px at 14% 112%, rgba(66, 133, 244, 0.44), transparent 70%),
+        radial-gradient(320px 100px at 30% 112%, rgba(168, 85, 247, 0.28), transparent 72%),
+        linear-gradient(90deg, rgba(66, 133, 244, 0.12) 0%, transparent 64%);
+    }
+    .bar-c .bg-mirage {
+      background:
+        radial-gradient(500px 128px at 14% 115%, rgba(14, 165, 233, 0.50), transparent 70%),
+        radial-gradient(340px 110px at 32% 112%, rgba(16, 185, 129, 0.30), transparent 72%),
+        linear-gradient(90deg, rgba(14, 165, 233, 0.14) 0%, transparent 68%);
+    }
+
+    .bar-left { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; min-width: 0; }
+    .logo-slot { position: relative; width: 40px; height: 40px; flex: none; }
+    .logo-slot .emblem {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      transition: opacity 0.38s cubic-bezier(0.22, 1, 0.36, 1), transform 0.44s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .logo-slot .emblem-official { opacity: 1; transform: scale(1) rotate(0deg); }
+    .logo-slot .emblem-mirage { opacity: 0; transform: scale(0.82) rotate(-14deg); }
+    .morph-bar.bridged .emblem-official { opacity: 0; transform: scale(0.82) rotate(14deg); }
+    .morph-bar.bridged .emblem-mirage { opacity: 1; transform: scale(1) rotate(0deg); }
+
+    .bar-copy { position: relative; min-width: 0; }
+    .bar-title { font-size: 14.5px; font-weight: 670; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; }
+    .bar-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .state-chip {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+      background: rgba(66, 133, 244, 0.16); color: #60a5fa;
+      transition: background 0.3s ease, color 0.3s ease;
+    }
+    .morph-bar.bridged .state-chip { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+    html[data-theme="light"] .state-chip { color: #2563eb; }
+    html[data-theme="light"] .morph-bar.bridged .state-chip { color: #059669; }
+
+    .bar-right { position: relative; z-index: 2; display: flex; align-items: center; gap: 12px; flex: none; }
+    .quota-mini {
+      display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted);
+      padding: 5px 10px; border-radius: 999px; background: var(--pill-bg); border: 1px solid var(--border);
+      font-variant-numeric: tabular-nums;
+    }
+    .switch-pill {
+      position: relative; width: 46px; height: 26px; border-radius: 999px; border: 1px solid var(--border-strong);
+      background: rgba(120, 120, 136, 0.28); transition: background 0.32s ease, border-color 0.32s ease;
+      flex: none;
+    }
+    .switch-pill::after {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%;
+      background: #ffffff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .morph-bar.bridged .switch-pill {
+      background: linear-gradient(135deg, #06b6d4, #2563eb); border-color: transparent;
+    }
+    .morph-bar.bridged .switch-pill::after { transform: translateX(20px); }
+
+    /* Logo Specimen Strip */
+    .specimens {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+      padding: 0 22px 22px;
+    }
+    .spec-box {
+      border: 1px solid var(--border); border-radius: 12px; background: var(--card-elev);
+      padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    }
+    .spec-meta strong { display: block; font-size: 12.5px; }
+    .spec-meta small { display: block; font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .sizes { display: flex; align-items: center; gap: 14px; }
+    .sz { display: grid; justify-items: center; gap: 5px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    @media (max-width: 780px) {
+      .specimens { grid-template-columns: 1fr; }
+      .quota-mini { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .morph-bar .bg-layer, .logo-slot .emblem, .switch-pill::after { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div>
+        <h1>Mirage · 品牌徽标与态变流光顶栏提案</h1>
+        <p>点击任意方案中的整条顶栏或右侧滑块，实时体验「Antigravity 官方态 ↔ Mirage 幻影接管态」流光切换动效</p>
+      </div>
+      <div class="hero-actions">
+        <button class="btn" id="toggleAll">一键切换全部 3 套状态</button>
+        <button class="btn" id="toggleTheme">切换浅色 / 深色</button>
+      </div>
+    </header>
+
+    <!-- 方案 A: Orbital Glass -->
+    <section class="proposal">
+      <div class="proposal-head">
+        <div>
+          <div class="proposal-tag"><span class="badge">方案 A · 推荐</span><h2>Orbital Glass · 反重力液态光环</h2></div>
+          <p>Apple 级液态玻璃双轨道悬浮环 + 折光晶核；顶栏以低饱和网状极光从左向右自然溶入底色，最贴近 macOS 旗舰独立工具质感。</p>
+        </div>
+      </div>
+      <div class="stage-label"><span>交互预览 · 点击顶栏切换状态</span><span id="stateLabelA">当前：官方原生态</span></div>
+      <div class="topbar-frame">
+        <div class="morph-bar bar-a" data-proposal="A">
+          <div class="bg-layer bg-official"></div>
+          <div class="bg-layer bg-mirage"></div>
+          <div class="bar-left">
+            <div class="logo-slot">
+              <div class="emblem emblem-official">
+                <svg width="38" height="38" viewBox="0 0 64 64" fill="none">
+                  <defs>
+                    <linearGradient id="ag-sq-a" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#222738"/><stop offset="100%" stop-color="#11131a"/>
+                    </linearGradient>
+                    <linearGradient id="ag-star-a" x1="16" y1="14" x2="48" y2="50" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#60A5FA"/><stop offset="45%" stop-color="#A78BFA"/><stop offset="80%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#FBBF24"/>
+                    </linearGradient>
+                  </defs>
+                  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#ag-sq-a)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+                  <path d="M32 13C33.6 24.4 39.6 30.4 51 32C39.6 33.6 33.6 39.6 32 51C30.4 39.6 24.4 33.6 13 32C24.4 30.4 30.4 24.4 32 13Z" fill="url(#ag-star-a)"/>
+                  <circle cx="46" cy="18" r="2.8" fill="#FDE68A"/>
+                </svg>
+              </div>
+              <div class="emblem emblem-mirage">
+                <svg width="38" height="38" viewBox="0 0 64 64" fill="none">
+                  <defs>
+                    <linearGradient id="ma-sq" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#0d2336"/><stop offset="55%" stop-color="#0b1526"/><stop offset="100%" stop-color="#090d16"/>
+                    </linearGradient>
+                    <linearGradient id="ma-ring" x1="10" y1="16" x2="54" y2="48" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#67E8F9"/><stop offset="50%" stop-color="#3B82F6"/><stop offset="100%" stop-color="#34D399"/>
+                    </linearGradient>
+                    <linearGradient id="ma-core" x1="22" y1="16" x2="42" y2="48" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#ECFEFF"/><stop offset="45%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#2563EB"/>
+                    </linearGradient>
+                  </defs>
+                  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#ma-sq)" stroke="rgba(103,232,249,0.34)" stroke-width="1.5"/>
+                  <ellipse cx="32" cy="32" rx="22" ry="10.5" transform="rotate(-24 32 32)" stroke="url(#ma-ring)" stroke-width="2.6" opacity="0.5"/>
+                  <polygon points="32,14 44,32 32,50 20,32" fill="url(#ma-core)" opacity="0.94"/>
+                  <polygon points="32,14 44,32 32,34" fill="#ffffff" opacity="0.34"/>
+                  <path d="M11.8 40.5C17.2 44.8 29.6 42.6 40.8 37.6C48.4 34.2 53.2 29.5 52.3 25.4" stroke="url(#ma-ring)" stroke-width="3" stroke-linecap="round"/>
+                </svg>
+              </div>
+            </div>
+            <div class="bar-copy">
+              <div class="bar-title"><span class="t-text">Antigravity 官方原生态</span><span class="state-chip">官方直连</span></div>
+              <div class="bar-sub s-text">当前未接管 · 使用原有官方登录与订阅额度（点击切换 Mirage 接管）</div>
+            </div>
+          </div>
+          <div class="bar-right">
+            <div class="quota-mini q-text">Google AI Ultra · 原生路由</div>
+            <div class="switch-pill" aria-hidden="true"></div>
+          </div>
+        </div>
+      </div>
+      <div class="specimens">
+        <div class="spec-box">
+          <div class="spec-meta"><strong>Mirage · Orbital Glass 徽标</strong><small>双轨道玻璃环 + 悬浮折光棱晶</small></div>
+          <div class="sizes">
+            <div class="sz">
+              <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+                <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#ma-sq)" stroke="rgba(103,232,249,0.38)" stroke-width="1.5"/>
+                <ellipse cx="32" cy="32" rx="22" ry="10.5" transform="rotate(-24 32 32)" stroke="url(#ma-ring)" stroke-width="2.6" opacity="0.5"/>
+                <polygon points="32,14 44,32 32,50 20,32" fill="url(#ma-core)"/>
+                <polygon points="32,14 44,32 32,34" fill="#fff" opacity="0.34"/>
+                <path d="M11.8 40.5C17.2 44.8 29.6 42.6 40.8 37.6C48.4 34.2 53.2 29.5 52.3 25.4" stroke="url(#ma-ring)" stroke-width="3" stroke-linecap="round"/>
+              </svg>
+              <span>64px App</span>
+            </div>
+            <div class="sz">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <ellipse cx="12" cy="12" rx="9" ry="4.2" transform="rotate(-24 12 12)" opacity="0.55"/>
+                <polygon points="12,4 16.8,12 12,20 7.2,12" fill="currentColor"/>
+              </svg>
+              <span>18px 托盘</span>
+            </div>
+          </div>
+        </div>
+        <div class="spec-box">
+          <div class="spec-meta"><strong>Antigravity Official 徽标</strong><small>四色星芒原生识别，零割裂感</small></div>
+          <div class="sizes">
+            <div class="sz">
+              <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+                <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#ag-sq-a)" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
+                <path d="M32 13C33.6 24.4 39.6 30.4 51 32C39.6 33.6 33.6 39.6 32 51C30.4 39.6 24.4 33.6 13 32C24.4 30.4 30.4 24.4 32 13Z" fill="url(#ag-star-a)"/>
+                <circle cx="46" cy="18" r="2.8" fill="#FDE68A"/>
+              </svg>
+              <span>64px 官方</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 方案 B: Refract Monolith -->
+    <section class="proposal">
+      <div class="proposal-head">
+        <div>
+          <div class="proposal-tag"><span class="badge">方案 B · 精密硬件感</span><h2>Refract Monolith · 精密光学棱镜</h2></div>
+          <p>Linear / 精密光学仪器风格：黑曜石三角棱镜折射出三道纯净光谱（对应 OpenAI / Anthropic / GenAI 三大协议），顶栏带有克制的微网格与光束折射层次。</p>
+        </div>
+      </div>
+      <div class="stage-label"><span>交互预览 · 点击顶栏切换状态</span><span id="stateLabelB">当前：官方原生态</span></div>
+      <div class="topbar-frame">
+        <div class="morph-bar bar-b" data-proposal="B">
+          <div class="bg-layer bg-official"></div>
+          <div class="bg-layer bg-mirage"></div>
+          <div class="bar-left">
+            <div class="logo-slot">
+              <div class="emblem emblem-official">
+                <svg width="38" height="38" viewBox="0 0 64 64" fill="none">
+                  <rect x="2" y="2" width="60" height="60" rx="15" fill="#171920" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+                  <path d="M32 14C33.5 25 39 30.5 50 32C39 33.5 33.5 39 32 50C30.5 39 25 33.5 14 32C25 30.5 30.5 25 32 14Z" fill="url(#ag-star-a)"/>
+                </svg>
+              </div>
+              <div class="emblem emblem-mirage">
+                <svg width="38" height="38" viewBox="0 0 64 64" fill="none">
+                  <defs>
+                    <linearGradient id="mb-sq" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#1b1d2b"/><stop offset="100%" stop-color="#0d0e14"/>
+                    </linearGradient>
+                    <linearGradient id="mb-tri" x1="18" y1="14" x2="46" y2="50" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="rgba(255,255,255,0.32)"/><stop offset="50%" stop-color="rgba(99,102,241,0.22)"/><stop offset="100%" stop-color="rgba(56,189,248,0.14)"/>
+                    </linearGradient>
+                  </defs>
+                  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#mb-sq)" stroke="rgba(165,180,252,0.32)" stroke-width="1.5"/>
+                  <path d="M8 35L27 31" stroke="#F8FAFC" stroke-width="2.4" stroke-linecap="round"/>
+                  <path d="M37 29L56 21" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round"/>
+                  <path d="M38 32L56 32" stroke="#818CF8" stroke-width="2.2" stroke-linecap="round"/>
+                  <path d="M37 35L56 43" stroke="#34D399" stroke-width="2.2" stroke-linecap="round"/>
+                  <polygon points="32,14 48,47 16,47" fill="url(#mb-tri)" stroke="rgba(255,255,255,0.72)" stroke-width="1.8" stroke-linejoin="round"/>
+                  <polygon points="32,14 48,47 32,38" fill="#ffffff" opacity="0.14"/>
+                </svg>
+              </div>
+            </div>
+            <div class="bar-copy">
+              <div class="bar-title"><span class="t-text">Antigravity 官方原生态</span><span class="state-chip">官方直连</span></div>
+              <div class="bar-sub s-text">当前未接管 · 使用原有官方登录与订阅额度（点击切换 Mirage 接管）</div>
+            </div>
+          </div>
+          <div class="bar-right">
+            <div class="quota-mini q-text">Google AI Ultra · 原生路由</div>
+            <div class="switch-pill" aria-hidden="true"></div>
+          </div>
+        </div>
+      </div>
+      <div class="specimens">
+        <div class="spec-box">
+          <div class="spec-meta"><strong>Mirage · Refract Monolith 徽标</strong><small>一束纯白光折射 OpenAI / Anthropic / GenAI 三光谱</small></div>
+          <div class="sizes">
+            <div class="sz">
+              <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+                <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#mb-sq)" stroke="rgba(165,180,252,0.36)" stroke-width="1.5"/>
+                <path d="M8 35L27 31" stroke="#F8FAFC" stroke-width="2.4" stroke-linecap="round"/>
+                <path d="M37 29L56 21" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M38 32L56 32" stroke="#818CF8" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M37 35L56 43" stroke="#34D399" stroke-width="2.2" stroke-linecap="round"/>
+                <polygon points="32,14 48,47 16,47" fill="url(#mb-tri)" stroke="rgba(255,255,255,0.75)" stroke-width="1.8" stroke-linejoin="round"/>
+              </svg>
+              <span>64px App</span>
+            </div>
+            <div class="sz">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+                <polygon points="12,4 20,19 4,19"/>
+                <path d="M2 13L9 11.5M15 11L22 8.5M15.5 13L22 14.5" stroke-linecap="round"/>
+              </svg>
+              <span>18px 托盘</span>
+            </div>
+          </div>
+        </div>
+        <div class="spec-box">
+          <div class="spec-meta"><strong>适配风格</strong><small>极客硬件仪器感，暗色/浅色下光谱辨识度极高</small></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 方案 C: Zero-G Horizon -->
+    <section class="proposal">
+      <div class="proposal-head">
+        <div>
+          <div class="proposal-tag"><span class="badge">方案 C · 最贴近反重力基因</span><h2>Zero-G Horizon · 星际反重力视界</h2></div>
+          <p>直接呼应 Antigravity“反重力”视觉语言：悬浮引力核与底部弯曲星轨视界弧光，顶栏采用从左下角升起的大气层弧光渐变，极具空间纵深感。</p>
+        </div>
+      </div>
+      <div class="stage-label"><span>交互预览 · 点击顶栏切换状态</span><span id="stateLabelC">当前：官方原生态</span></div>
+      <div class="topbar-frame">
+        <div class="morph-bar bar-c" data-proposal="C">
+          <div class="bg-layer bg-official"></div>
+          <div class="bg-layer bg-mirage"></div>
+          <div class="bar-left">
+            <div class="logo-slot">
+              <div class="emblem emblem-official">
+                <svg width="38" height="38" viewBox="0 0 64 64" fill="none">
+                  <rect x="2" y="2" width="60" height="60" rx="15" fill="#151822" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+                  <path d="M32 14C33.5 25 39 30.5 50 32C39 33.5 33.5 39 32 50C30.5 39 25 33.5 14 32C25 30.5 30.5 25 32 14Z" fill="url(#ag-star-a)"/>
+                </svg>
+              </div>
+              <div class="emblem emblem-mirage">
+                <svg width="38" height="38" viewBox="0 0 64 64" fill="none">
+                  <defs>
+                    <linearGradient id="mc-sq" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#0b1d2e"/><stop offset="100%" stop-color="#0a0d14"/>
+                    </linearGradient>
+                    <radialGradient id="mc-orb" cx="38%" cy="32%" r="65%">
+                      <stop offset="0%" stop-color="#E0F2FE"/><stop offset="45%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#0284C7"/>
+                    </radialGradient>
+                    <linearGradient id="mc-arc" x1="10" y1="44" x2="54" y2="44" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.15"/><stop offset="50%" stop-color="#67E8F9"/><stop offset="100%" stop-color="#34D399" stop-opacity="0.2"/>
+                    </linearGradient>
+                  </defs>
+                  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#mc-sq)" stroke="rgba(56,189,248,0.34)" stroke-width="1.5"/>
+                  <circle cx="32" cy="25" r="11" fill="url(#mc-orb)"/>
+                  <circle cx="46" cy="18" r="3.2" fill="#34D399"/>
+                  <path d="M11 45C19 37.5 45 37.5 53 45" stroke="url(#mc-arc)" stroke-width="3.2" stroke-linecap="round"/>
+                  <path d="M17 50C24 45.2 40 45.2 47 50" stroke="url(#mc-arc)" stroke-width="1.8" stroke-linecap="round" opacity="0.6"/>
+                </svg>
+              </div>
+            </div>
+            <div class="bar-copy">
+              <div class="bar-title"><span class="t-text">Antigravity 官方原生态</span><span class="state-chip">官方直连</span></div>
+              <div class="bar-sub s-text">当前未接管 · 使用原有官方登录与订阅额度（点击切换 Mirage 接管）</div>
+            </div>
+          </div>
+          <div class="bar-right">
+            <div class="quota-mini q-text">Google AI Ultra · 原生路由</div>
+            <div class="switch-pill" aria-hidden="true"></div>
+          </div>
+        </div>
+      </div>
+      <div class="specimens">
+        <div class="spec-box">
+          <div class="spec-meta"><strong>Mirage · Zero-G Horizon 徽标</strong><small>悬浮引力球 + 卫星点 + 星轨视界弧光</small></div>
+          <div class="sizes">
+            <div class="sz">
+              <svg width="52" height="52" viewBox="0 0 64 64" fill="none">
+                <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#mc-sq)" stroke="rgba(56,189,248,0.36)" stroke-width="1.5"/>
+                <circle cx="32" cy="25" r="11" fill="url(#mc-orb)"/>
+                <circle cx="46" cy="18" r="3.2" fill="#34D399"/>
+                <path d="M11 45C19 37.5 45 37.5 53 45" stroke="url(#mc-arc)" stroke-width="3.2" stroke-linecap="round"/>
+                <path d="M17 50C24 45.2 40 45.2 47 50" stroke="url(#mc-arc)" stroke-width="1.8" stroke-linecap="round" opacity="0.6"/>
+              </svg>
+              <span>64px App</span>
+            </div>
+            <div class="sz">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="12" cy="9.5" r="4" fill="currentColor"/>
+                <path d="M4 17.5C8 14 16 14 20 17.5" stroke-linecap="round"/>
+              </svg>
+              <span>18px 托盘</span>
+            </div>
+          </div>
+        </div>
+        <div class="spec-box">
+          <div class="spec-meta"><strong>适配风格</strong><small>与 Antigravity 反重力世界观最自然融合，简洁耐看</small></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    function syncBar(bar, bridged) {
+      bar.classList.toggle("bridged", bridged);
+      const id = bar.dataset.proposal;
+      bar.querySelector(".t-text").textContent = bridged ? "Mirage 幻影网关已接管" : "Antigravity 官方原生态";
+      bar.querySelector(".state-chip").textContent = bridged ? "幻影接管中" : "官方直连";
+      bar.querySelector(".s-text").textContent = bridged
+        ? "全协议转译 · 多模态视觉解锁 · 免重启热切换"
+        : "当前未接管 · 使用原有官方登录与订阅额度（点击切换 Mirage 接管）";
+      bar.querySelector(".q-text").textContent = bridged ? "本地网关 · :18765 已激活" : "Google AI Ultra · 原生路由";
+      const lbl = document.getElementById("stateLabel" + id);
+      if (lbl) lbl.textContent = bridged ? "当前：Mirage 幻影接管态" : "当前：官方原生态";
+    }
+    document.querySelectorAll(".morph-bar").forEach(bar => {
+      bar.addEventListener("click", () => syncBar(bar, !bar.classList.contains("bridged")));
+    });
+    let allBridged = false;
+    document.getElementById("toggleAll").addEventListener("click", () => {
+      allBridged = !allBridged;
+      document.querySelectorAll(".morph-bar").forEach(bar => syncBar(bar, allBridged));
+    });
+    document.getElementById("toggleTheme").addEventListener("click", () => {
+      const html = document.documentElement;
+      html.dataset.theme = html.dataset.theme === "dark" ? "light" : "dark";
+    });
+  </script>
+</body>
+</html>

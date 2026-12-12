@@ -1,0 +1,61 @@
+{
+  "export": {
+    "fields": [
+      "version",
+      "exportedAt",
+      "upstreams",
+      "routes"
+    ],
+    "rawValuesFound": false
+  },
+  "reimport": {
+    "status": 200,
+    "preservedKeys": 2,
+    "header": true,
+    "query": true
+  },
+  "freshDevice": {
+    "status": 200,
+    "slotCount": 1,
+    "active": true,
+    "keyPresent": false,
+    "hasHeaderMask": true,
+    "queryIsMask": true
+  },
+  "invalidRef": {
+    "status": 400,
+    "original": true
+  },
+  "twoAccounts": {
+    "preview": 2,
+    "markedDuplicate": 0,
+    "imported": 1,
+    "skipped": 1,
+    "keys": [
+      1
+    ]
+  },
+  "client": {
+    "withPlaceholder": 401,
+    "withLocalKey": 200
+  },
+  "keyRotation": {
+    "request": 200,
+    "blocked": [
+      [
+        "a",
+        401
+      ]
+    ],
+    "afterRenamingOtherProvider": []
+  },
+  "externalConfig": {
+    "before": "bridged",
+    "after": "external_drift",
+    "routeSaved": 200,
+    "mirageChanged": true,
+    "unchangedExternal": true,
+    "previousRestored": true,
+    "mirageRouteAfterRestore": "Changed"
+  }
+}

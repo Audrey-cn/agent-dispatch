@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build all workspaces
+        run: npm run build
+      - name: Run unit test suite
+        run: npm test
+      - name: Launch Electron and verify update navigation
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            # npm extracts Electron without the owner and mode Chromium requires on Ubuntu.
+            helper=node_modules/electron/dist/chrome-sandbox
+            sudo chown root:root "$helper"
+            sudo chmod 4755 "$helper"
+            xvfb-run -a node scripts/smoke-desktop.cjs
+          else
+            node scripts/smoke-desktop.cjs
+          fi

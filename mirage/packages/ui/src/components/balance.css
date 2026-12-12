@@ -1,0 +1,212 @@
+.bal-root {
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+  max-width: 1150px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  padding: 16px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  box-sizing: border-box;
+}
+.bal-root * {
+  box-sizing: border-box;
+}
+.bal-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.bal-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  flex: 1;
+}
+.bal-empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+}
+.bal-grid {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 14px;
+}
+.bal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 480px;
+  overflow: auto;
+}
+.bal-item {
+  text-align: left;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.bal-item:hover {
+  border-color: var(--muted);
+}
+.bal-item.is-sel {
+  border-color: var(--accent);
+}
+.bal-item.is-low {
+  background: rgba(220, 80, 80, 0.06);
+}
+.bal-item-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bal-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bal-idx {
+  color: var(--muted);
+  font-size: 11px;
+}
+.bal-item-bot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+}
+.bal-val {
+  color: var(--text);
+}
+.bal-status.is-low {
+  color: var(--accent);
+}
+.bal-status.is-stale {
+  color: var(--muted);
+}
+.bal-reset {
+  color: var(--muted);
+  font-size: 11px;
+}
+.bal-detail {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 12px;
+  min-height: 320px;
+}
+.bal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bal-form-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.bal-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.bal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bal-field > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.bal-field input {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  width: 100%;
+}
+.bal-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.bal-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bal-help {
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 11px;
+}
+.bal-help summary {
+  cursor: pointer;
+}
+.bal-help p {
+  margin: 6px 0 0;
+}
+.bal-msg {
+  color: var(--accent);
+  font-size: 12px;
+}
+.bal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+@media (max-width: 800px) {
+  .bal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.bal-root > summary {
+  cursor: pointer;
+  font-weight: 550;
+  font-size: 13px;
+}
+.bal-root[open] > summary {
+  margin-bottom: 12px;
+}
+.bal-grid {
+  grid-template-columns: minmax(160px, 32%) minmax(0, 1fr);
+}
+.bal-field,
+.bal-item,
+.bal-name,
+.bal-detail,
+.bal-form,
+.bal-row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bal-list > button {
+  display: grid;
+  height: auto;
+  white-space: normal;
+}
+@container (max-width:570px) {
+  .bal-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bal-list {
+    max-height: 160px;
+  }
+}

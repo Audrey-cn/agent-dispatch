@@ -1,0 +1,96 @@
+import { expect, it, vi } from 'vitest';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createHash } from 'node:crypto';
+import { appendFile, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { windowsSwapScript } from '../../../apps/desktop/src/windows-update';
+
+// Test the real waiting and restart helper without changing an installed application.
+it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed'])(
+  'runs a Windows handoff fixture: %s',
+  async (outcome) => {
+    const root = await mkdtemp(join(tmpdir(), 'Mirage test '));
+    const source = join(root, 'fixture.cs');
+    const installer = join(root, 'Setup fixture.exe');
+    const old = join(root, 'Previous.exe');
+    const log = join(root, 'calls.txt');
+    const compiler = join(process.env.SystemRoot!, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+    const parent = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true });
+    try {
+      // Launch a real executable, like NSIS. A .cmd association can reinterpret /S
+      // and file names containing spaces before the fixture ever sees the arguments.
+      await writeFile(
+        source,
+        `
+        using System;
+        using System.IO;
+        class Fixture {
+          static int Main(string[] args) {
+            File.AppendAllText(Environment.GetEnvironmentVariable("MIRAGE_LOG"),
+              String.Join(" ", args) + Environment.NewLine);
+            return Environment.GetEnvironmentVariable("MIRAGE_OUTCOME") == "failed" ? 1 : 0;
+          }
+        }`,
+      );
+      execFileSync(compiler, ['/nologo', '/target:exe', '/out:' + installer, source], { windowsHide: true });
+      await copyFile(installer, old);
+      const body = await readFile(installer);
+      const child = spawn(
+        'powershell.exe',
+        [
+          '-NoLogo',
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          windowsSwapScript.replace(
+            '} catch {',
+            '} catch { [Console]::Error.WriteLine($_.Exception.Message)',
+          ),
+        ],
+        {
+          windowsHide: true,
+          cwd: root,
+          env: {
+            ...process.env,
+            // A parent shell may not expose the Windows PowerShell utility module.
+            PSModulePath: root,
+            MIRAGE_PARENT: String(parent.pid),
+            MIRAGE_INSTALLER: installer,
+            MIRAGE_DIGEST: createHash('sha256').update(body).digest('hex'),
+            MIRAGE_ORIGINAL: old,
+            MIRAGE_LOG: log,
+            MIRAGE_OUTCOME: outcome,
+          },
+        },
+      );
+      let diagnostic = '';
+      child.stderr.on('data', (chunk) => (diagnostic += String(chunk)));
+      const closed = once(child, 'exit');
+      const ready = await Promise.race([
+        once(child.stdout, 'data').then(([data]) => String(data)),
+        closed.then(() => 'exited'),
+      ]);
+      expect(ready).toContain('READY');
+      await expect(readFile(log)).rejects.toMatchObject({ code: 'ENOENT' });
+      if (outcome === 'modified') await appendFile(installer, 'changed');
+      parent.kill();
+      expect((await closed)[0], diagnostic).toBe(outcome === 'ok' ? 0 : 4);
+      const args = '/S --updated --force-run';
+      const expected =
+        outcome === 'ok'
+          ? [args]
+          : outcome === 'failed'
+            ? [args, '--mirage-install-failed']
+            : ['--mirage-install-failed'];
+      await vi.waitFor(async () =>
+        expect((await readFile(log, 'utf8')).trim().split(/\r?\n/)).toEqual(expected),
+      );
+    } finally {
+      if (!parent.killed) parent.kill();
+      await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    }
+  },
+  30000,
+);

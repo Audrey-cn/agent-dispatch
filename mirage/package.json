@@ -1,0 +1,35 @@
+{
+  "name": "agy-mirage-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Mirage (agy-mirage) — Universal GenAI Gateway for Antigravity Desktop / CLI",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "npm run build --workspace=@agy-mirage/core && npm run build --workspace=@agy-mirage/cli && npm run build --workspace=@agy-mirage/ui && npm run build --workspace=@agy-mirage/desktop",
+    "build:core": "npm run build --workspace=@agy-mirage/core && npm run build --workspace=@agy-mirage/cli",
+    "typecheck": "tsc -b packages/core packages/cli apps/desktop && npm run typecheck --workspace=@agy-mirage/ui",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "cli": "tsx packages/cli/src/index.ts",
+    "dev:ui": "npm run dev --workspace=@agy-mirage/ui",
+    "predev:sandbox": "npm run build --workspace=@agy-mirage/core",
+    "dev:sandbox": "node scripts/dev-sandbox.mjs",
+    "start:desktop": "npm run build && npm run start --workspace=@agy-mirage/desktop",
+    "dist:mac": "node scripts/package-desktop.mjs --mac --arm64 --x64",
+    "dist:win": "node scripts/package-desktop.mjs --win --x64",
+    "dist:linux": "node scripts/package-desktop.mjs --linux --x64"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2"
+  }
+}

@@ -1,0 +1,38 @@
+.eco-page .client-keys {display: grid; gap: 12px}
+.client-key-heading, .client-key-heading strong, .client-key-row strong, .client-actions,
+.client-step > strong, .client-issued > strong {display: flex; align-items: center; flex-wrap: wrap; gap: 8px}
+.client-key-heading {justify-content: space-between}
+.client-key-heading > div:first-child {flex: 1 1 260px}
+.client-key-heading strong {font-size: 14px}
+.client-key-heading svg:first-child {color: inherit}
+.client-key-heading strong svg {color: var(--accent)}
+.client-keys p, .workspace-dialog .client-guide p {margin: 4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.55}
+.client-key-row {display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) auto; gap: 12px; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; overflow-wrap: anywhere}
+.client-key-row strong {font-size: 13px}
+.client-key-row code {font-size: 11px; color: var(--muted); font-weight: normal}
+.client-actions button, .client-key-row button {font-size: 12px; min-height: 30px}
+.workspace button.client-remove, .workspace-dialog button.client-remove {color: var(--danger)}
+.client-keys .client-success, .workspace-dialog .client-success {color: var(--ok)}
+.client-keys [role=alert], .client-keys .client-warning, .workspace-dialog .client-guide [role=alert] {color: var(--warn)}
+.workspace-dialog:has(.client-guide) {width: min(496px, 93vw); max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain}
+.workspace-dialog:has(.client-guide) > section, .client-guide, .client-step {display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px}
+.client-step {gap: 9px; min-width: 0; padding: 5px 0 2px; overflow-wrap: anywhere; font-size: 13px}
+.client-step + .client-step {border-top: 1px solid var(--line); padding-top: 14px}
+.client-step b {display: grid; place-content: center; color: var(--accent); background: var(--hero); width: 22px; height: 22px; font-size: 12px; border-radius: 50%}
+.workspace-dialog .client-step p {margin: 0}
+.client-step > label {display: grid; gap: 6px; font-size: 12px; color: var(--muted)}
+.client-step > label input {min-width: 0; width: 100%; background: var(--input); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; color: var(--text); font-size: 13px}
+.client-slot-options, .client-model-options {max-height: 158px; overflow-y: auto; border-radius: 9px}
+.client-slot-options {border: 1px solid var(--line)}
+.client-slot-options label {display: flex; align-items: center; gap: 10px; padding: 8px 10px; font-size: 13px; cursor: pointer}
+.client-slot-options label + label {border-top: 1px solid var(--line)}
+.client-slot-options input {accent-color: var(--brand); width: 14px; height: 14px; flex-shrink: 0}
+.client-slot-options small {display: block; margin-top: 2px; color: var(--muted); overflow-wrap: anywhere; font-size: 11px}
+.client-model-options {display: flex; flex-wrap: wrap; gap: 6px}
+.client-model-options button {min-width: 0; max-width: 100%; font-size: 12px; overflow-wrap: anywhere}
+.client-issued {padding: 12px; background: var(--hero); border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 7px; justify-items: start}
+.client-issued button {margin-top: 4px}
+@media(max-width: 690px) {
+  .client-key-row {grid-template-columns: minmax(0,1fr) auto; gap: 6px}
+  .client-key-row > button {grid-column: 2; grid-row: 1 / 3}
+}

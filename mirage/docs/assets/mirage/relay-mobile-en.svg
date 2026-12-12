@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 284" width="900" height="284">
+  <title>Local demo with vision relay, a rate limit and a successful fallback</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="0.5">
+      <stop stop-color="#04101f"/><stop offset=".48" stop-color="#092039"/><stop offset="1" stop-color="#061426"/>
+    </linearGradient>
+    <linearGradient id="wave" gradientUnits="userSpaceOnUse" x1="0" x2="900">
+      <stop stop-color="#56b3ff" stop-opacity="0"/><stop offset=".16" stop-color="#52efff"/>
+      <stop offset=".49" stop-color="#79a6ff"/><stop offset=".8" stop-color="#45ffe5"/><stop offset="1" stop-color="#0ae3ee" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#007fe6" stop-opacity=".36"/><stop offset="1" stop-color="#0063b9" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="900" height="284" rx="30" fill="url(#bg)"/>
+  <g transform="translate(0 18)">
+  <ellipse cx="453" cy="74" rx="449" ry="107" fill="url(#halo)"/>
+  <g fill="none" stroke="url(#wave)" stroke-width="1.25">
+    <path d="M-12 98 Q92 47.6 150 70 C260 91 320 16.8 450 70 S655 123.2 750 70 Q825 49 912 98" opacity=".26"/>
+    <path d="M-12 94 Q92 50.8 150 70 C260 88 320 24.4 450 70 S655 115.6 750 70 Q825 52 912 94" opacity=".26"/>
+    <path d="M-12 90 Q92 54 150 70 C260 85 320 32 450 70 S655 108 750 70 Q825 55 912 90" opacity=".26"/>
+    <path d="M-12 86 Q92 57.2 150 70 C260 82 320 39.6 450 70 S655 100.4 750 70 Q825 58 912 86" opacity=".26"/>
+    <path d="M-12 82 Q92 60.4 150 70 C260 79 320 47.2 450 70 S655 92.8 750 70 Q825 61 912 82" opacity=".26"/>
+    <path d="M-12 78 Q92 63.6 150 70 C260 76 320 54.8 450 70 S655 85.2 750 70 Q825 64 912 78" opacity=".26"/>
+    <path d="M-12 74 Q92 66.8 150 70 C260 73 320 62.4 450 70 S655 77.6 750 70 Q825 67 912 74" opacity=".26"/>
+    <path d="M-12 70 Q92 70 150 70 C260 70 320 70 450 70 S655 70 750 70 Q825 70 912 70" opacity=".96"/>
+    <path d="M-12 66 Q92 73.2 150 70 C260 67 320 77.6 450 70 S655 62.4 750 70 Q825 73 912 66" opacity=".26"/>
+    <path d="M-12 62 Q92 76.4 150 70 C260 64 320 85.2 450 70 S655 54.8 750 70 Q825 76 912 62" opacity=".26"/>
+    <path d="M-12 58 Q92 79.6 150 70 C260 61 320 92.8 450 70 S655 47.2 750 70 Q825 79 912 58" opacity=".26"/>
+    <path d="M-12 54 Q92 82.8 150 70 C260 58 320 100.4 450 70 S655 39.6 750 70 Q825 82 912 54" opacity=".26"/>
+    <path d="M-12 50 Q92 86 150 70 C260 55 320 108 450 70 S655 32 750 70 Q825 85 912 50" opacity=".26"/>
+    <path d="M-12 46 Q92 89.2 150 70 C260 52 320 115.6 450 70 S655 24.4 750 70 Q825 88 912 46" opacity=".26"/>
+    <path d="M-12 42 Q92 92.4 150 70 C260 49 320 123.2 450 70 S655 16.8 750 70 Q825 91 912 42" opacity=".26"/>
+  </g>
+  <g fill="none" stroke="#ecffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m322 63 8 7-8 7m293-14 8 7-8 7"/>
+  </g>
+  <g text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,system-ui,sans-serif">
+    <g transform="translate(150 70)">
+      <g transform="scale(1.45)"><circle r="39" fill="#06172c" stroke="#65e4ff" stroke-opacity=".24" stroke-width="1.5"/>
+      <circle r="32" stroke="#65e4ff" stroke-width="2" fill="#65e4ff" fill-opacity=".1"/>
+      <g stroke="#65e4ff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M-20 0Q0-30 20 0 Q0 30-20 0Z"/><circle r="6.5"/></g>
+      </g><text y="107" fill="#f5f9ff" font-size="40" font-weight="600">Vision</text>
+      <text y="155" fill="#65e4ff" font-size="34" font-weight="500" letter-spacing="0.7">Image to text</text>
+    </g>
+    <g transform="translate(450 70)">
+      <g transform="scale(1.45)"><circle r="39" fill="#06172c" stroke="#ffc580" stroke-opacity=".24" stroke-width="1.5"/>
+      <circle r="32" stroke="#ffc580" stroke-width="2" fill="#ffc580" fill-opacity=".1"/>
+      <g stroke="#ffc580" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle r="16"/><path d="M-4.5-6V6M4.5-6V6"/></g>
+      </g><text y="107" fill="#f5f9ff" font-size="40" font-weight="600">Rate limit</text>
+      <text y="155" fill="#ffc580" font-size="34" font-weight="500" letter-spacing="0.7">HTTP 429</text>
+    </g>
+    <g transform="translate(750 70)">
+      <g transform="scale(1.45)"><circle r="39" fill="#06172c" stroke="#56edcc" stroke-opacity=".24" stroke-width="1.5"/>
+      <circle r="32" stroke="#56edcc" stroke-width="2" fill="#56edcc" fill-opacity=".1"/>
+      <g stroke="#56edcc" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M-14 0-4 10 15-10"/></g>
+      </g><text y="107" fill="#f5f9ff" font-size="40" font-weight="600">Fallback</text>
+      <text y="155" fill="#56edcc" font-size="34" font-weight="500" letter-spacing="0.7">HTTP 200</text>
+    </g>
+  </g>
+  </g>
+</svg>

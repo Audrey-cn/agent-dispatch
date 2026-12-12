@@ -1,0 +1,218 @@
+.capabilities-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  container-type: inline-size;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.cap-group > h2 {
+  margin: 0 0 9px 2px;
+  font-size: 16px;
+  font-weight: 620;
+  line-height: 1.35;
+}
+
+.cap-group-surface {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.cap-group .cap-accordion {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.cap-group .cap-accordion + .cap-accordion {
+  border-top: 1px solid var(--line);
+}
+
+.cap-group .cap-accordion-head {
+  position: relative;
+  gap: 14px;
+  padding: 13px 18px;
+  border-radius: 13px;
+}
+
+.cap-group .cap-accordion-head:has(.cap-toggle[aria-expanded="true"]) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.cap-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  text-align: start;
+  background: none;
+  border: 0;
+  color: var(--text);
+  padding: 0;
+  gap: 12px;
+  scroll-margin-top: 28px;
+}
+
+/* Extend the trigger across the row, keeping quick actions independent. */
+.cap-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+
+.cap-toggle:focus-visible {
+  outline: 0;
+}
+
+.cap-toggle:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.workspace .cap-toggle:active:not(:disabled) {
+  transform: none;
+}
+
+.cap-group .cap-accordion-head .secondary-button {
+  position: relative;
+  padding: 5px 10px;
+  min-height: 29px;
+  font-size: 12px;
+}
+
+.cap-group .cap-icon-box {
+  background: var(--soft);
+  color: var(--muted);
+  border: none;
+  border-radius: 10px;
+}
+
+.cap-toggle[aria-expanded="true"] .cap-icon-box,
+.cap-toggle:hover .cap-icon-box {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.cap-group .cap-head-text strong { font-size: 14px; font-weight: 600; }
+.cap-group .cap-head-text small { font-size: 12px; white-space: normal; line-height: 1.4; }
+
+.cap-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 31%;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: end;
+}
+
+.cap-status.active { color: var(--text); }
+.cap-status.active::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: none;
+}
+
+.cap-group .cap-accordion-body {
+  padding: 16px 18px 18px;
+  background: transparent;
+  font-size: 13px;
+}
+
+.cap-group .form-grid { margin-top: 0; }
+.cap-group .form-grid label { min-width: 0; font-size: 12.5px; color: var(--text); font-weight: 500; }
+.cap-group .form-grid :is(input, select) { max-width: 100%; font-size: 13px; }
+.cap-group .cap-footer-bar { justify-content: flex-end; }
+.cap-group .cap-footer-bar > :first-child { margin-right: auto; }
+.cap-group .cap-footer-bar > :only-child { margin-left: auto; margin-right: 0; }
+.cap-group .cap-footer-bar > span { flex: 1 1 220px; }
+.cap-group .cap-guide-box { padding: 0 0 14px; border: none; background: transparent; margin: 0; }
+.cap-group .ext-pill { background: none; border: none; padding: 3px 4px; font-size: 12px; }
+.cap-group .ext-pill:hover { text-decoration: underline; }
+
+.cap-group .cap-subpanel,
+.cap-group .cap-compat-item,
+.cap-group .sub-row,
+.cap-group .guard-table {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.cap-group .cap-subpanel + .cap-subpanel,
+.cap-group .sub-row + .sub-row {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.cap-group .cap-subpanel .mini-tag { max-width: 45%; white-space: normal; text-align: end; }
+.cap-group .cap-subpanel > div:first-child > div { min-width: 0; }
+.cap-group .sub-row > div { min-width: 0; flex-wrap: wrap; }
+.cap-group .cap-probe-toolbar > div { min-width: 0; max-width: 100%; }
+.cap-group .cap-probe-toolbar select { max-width: 100%; }
+.cap-probe-result { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+
+.cap-help { margin-bottom: 12px; }
+.cap-help summary {
+  cursor: pointer;
+  color: var(--accent);
+  width: fit-content;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.cap-help[open] summary { margin-bottom: 12px; }
+.cap-group .cap-compat-item small,
+.cap-group .guard-continuation small,
+.cap-group .cap-help p { font-size: 12px; line-height: 1.6; }
+
+.cap-group .guard-table-head,
+.cap-group .guard-table-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(135px, 1.75fr) minmax(90px, 1fr) minmax(80px, 1fr) 86px;
+  padding: 11px 0;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.cap-group .guard-table-head { background: none; }
+.cap-group .guard-table-row > * { min-width: 0; }
+.cap-group .guard-table-row > select { width: 100%; }
+.cap-group .guard-continuation label { flex-wrap: wrap; min-width: 0; }
+.cap-group .guard-table-row .mini-tag { white-space: normal; text-align: right; }
+.cap-group .guard-continuation { color: var(--muted); }
+.cap-empty { display: flex; align-items: center; gap: 16px; justify-content: space-between; }
+.workspace-dialog:has(.cap-search-report) { width: min(560px, 93vw); }
+.cap-search-report { display: grid; min-width: 0; gap: 12px; overflow-wrap: anywhere; }
+.cap-report-actions { display: flex; gap: 8px; justify-content: end; }
+
+@container (max-width: 660px) {
+  .cap-group .cap-accordion-head { padding-inline: 14px; gap: 10px; }
+  .cap-group .cap-accordion-body { padding-inline: 14px; }
+  .cap-group .guard-table-row,
+  .cap-group .guard-table-head { column-gap: 6px; }
+  .cap-group .cap-head-text small { font-size: 12px; }
+}
+
+@container (max-width: 550px) {
+  .cap-group .cap-accordion-head { flex-wrap: wrap; }
+  .cap-group .cap-toggle { flex-basis: calc(100% - 30px); }
+  .cap-group .cap-chevron { order: 1; }
+  .cap-group .cap-status { order: 2; margin-left: 46px; max-width: 70%; }
+  .cap-group .cap-accordion-head .secondary-button { order: 3; margin-left: auto; }
+  .cap-group .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .cap-group .guard-table { overflow-x: auto; }
+  .cap-group .guard-table-head,
+  .cap-group .guard-table-row { min-width: 520px; }
+}

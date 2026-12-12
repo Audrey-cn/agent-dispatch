@@ -1,0 +1,85 @@
+{
+  "name": "@agy-mirage/desktop",
+  "version": "0.4.0",
+  "description": "Mirage (agy-mirage) — Universal GenAI Gateway & Hot-Switch Control Deck for Antigravity",
+  "homepage": "https://github.com/Audrey-cn/agy-mirage",
+  "author": {
+    "name": "Audrey-cn",
+    "email": "audrey-cn@users.noreply.github.com"
+  },
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "desktopName": "mirage.desktop",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac"
+  },
+  "dependencies": {
+    "@agy-mirage/core": "*"
+  },
+  "devDependencies": {
+    "electron": "35.7.5"
+  },
+  "build": {
+    "appId": "com.audrey.agy-mirage",
+    "productName": "Mirage",
+    "electronVersion": "35.7.5",
+    "directories": {
+      "output": "../../release"
+    },
+    "files": [
+      "dist/**/*",
+      "node_modules/@agy-mirage/core/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "extraResources": [
+      {
+        "from": "branding",
+        "to": "branding",
+        "filter": ["*.png", "icon.ico"]
+      },
+      {
+        "from": "../../packages/ui/dist",
+        "to": "ui"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "branding/icon.icns"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "branding/icon.ico"
+    },
+    "linux": {
+      "executableName": "mirage",
+      "syncDesktopName": true,
+      "maintainer": "Audrey-cn <audrey-cn@users.noreply.github.com>",
+      "artifactName": "Mirage-${version}-linux-${arch}.${ext}",
+      "category": "Development",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "branding/icon.png"
+    },
+    "portable": { "artifactName": "Mirage.${version}.exe" },
+    "nsis": {
+      "artifactName": "Mirage.Setup.${version}.exe",
+      "installerIcon": "branding/icon.ico",
+      "uninstallerIcon": "branding/icon.ico"
+    }
+  }
+}
