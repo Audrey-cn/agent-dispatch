@@ -1,0 +1,7 @@
+{
+  "schema": "agent-dispatch.acceptance/v1",
+  "checks": [
+    {"path": ["replay"], "equals": 1},
+    {"path": [], "equals": {"start": 0, "replay": 1, "repeat": 2}}
+  ]
+}

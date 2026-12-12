@@ -70,6 +70,27 @@ uv run --no-sync python integrations/mirage_feedback.py --mirage-root "$MIRAGE_C
 - SV9 首轮 784 项通过，签名器虽成功退出，但 [OpenSSL 旧算法组件的加载警告](https://cryptography.io/en/46.0.0/openssl/) 进入标准错误，导致一项严格输出断言失败。签名工具和相关独立 CLI 进程现在默认设置 `CRYPTOGRAPHY_OPENSSL_NO_LEGACY=1`，保留原始验签和错误流断言。复测 785 项通过，直接导入库的测试进程仍报告一条警告。仅为该测试进程使用相同设置后再跑一次，785 项通过且没有警告（43.14 秒）。未更改系统设置。
 - 整个测试过程没有配置真实订阅或触发付费模型。上线还需要实际发布源、独立信任根和密钥维护。详见[稳定通道](10-stable.md)。
 
+## 2026-12-12 · 监督与回收复验
+
+```bash
+uv sync --locked --extra mcp
+uv run --no-sync pytest -q --cov=agent_dispatch --cov-report=term-missing
+uv run --no-sync python integrations/supervised_dispatch.py
+```
+
+| 环境 | 最终测试结果 | 整链演练 |
+| --- | --- | --- |
+| 本机 macOS，Python 3.11 | 基础环境 1,022 通过、4 项可选依赖跳过。带 MCP 1,026 通过，覆盖率 97% | 通过 |
+| SV9 macOS，Python 3.14 | 1,026 通过 | 通过 |
+| SV1 WSL，Python 3.12 | 1,026 通过 | 通过 |
+| SV1 原生 Windows，Python 3.14 | 可移植子集 706 通过、11 项 POSIX 文件与权限测试跳过 | 通过 |
+
+- 新增[整链演练](11-supervision.md)写入持续集成配置。四个环境均观察到周额度耗尽时零请求、一次返工后验收、思考超限后核销和 429 冷却。合计四次回环请求。每台测试机使用独立的临时目录和锁定依赖，POSIX 远端测试进程设置 `CRYPTOGRAPHY_OPENSSL_NO_LEGACY=1`。原生 Windows 仅运行可移植子集，CLI 进程测试在 WSL 与 macOS 进行。
+- `test_windows`、`test_supervision` 覆盖读数过期与回拨、并发刷新、跨轮预算和旧进程隔离。首次跨平台运行暴露了一个旧指纹测试依赖当前数据类字段的问题，使用 `623f6d3` 独立重算了样例绑定的旧指纹并固定为断言。
+- `test_cli_events` 和 `test_streaming` 复现零宽字符、重复工具回执、等待权限、思考超限、断流与终止事件缺失。另在本机用合成 CLI 连跑 120 次快速退出，全部通过。
+- `test_acceptance` 与 `test_waiting` 覆盖根值和局部验收、返工消息边界、合并等待与授权范围。`test_bridge` 使用真实 stdio 客户端验证重启后凭事件版本取回变化，未调用外部模型。
+- 以上测试均不计入 20 组真实配对。未测主模型协调消耗、实际账户扣额或真实节省率。
+
 ## 持续验收目标（含未实现项）
 
 | 情况 | 独立验收条件 |

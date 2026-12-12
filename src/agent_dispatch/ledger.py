@@ -60,7 +60,7 @@ def _terminal_attempts(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         snapshot.get("retry_on_reject") is True
         and snapshot["kind"] != "local"
         and first.get("state") == "failed"
-        and first.get("reason") in ("missing_artifact", "digest_mismatch")
+        and first.get("reason") in ("missing_artifact", "digest_mismatch", "check_failed")
     )
     if len(attempts) == 2 and (not retryable or first["attempt_id"] == attempts[1]["attempt_id"]):
         raise ValueError("ledger_invalid_attempts")

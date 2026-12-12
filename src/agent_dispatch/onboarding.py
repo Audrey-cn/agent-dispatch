@@ -25,6 +25,8 @@ def initialize(
     max_parallel: int = 1,
     max_attempts: int = 5,
     limit_field: str | None = None,
+    progress_timeout: float | None = None,
+    reasoning_limit: int | None = None,
 ) -> dict[str, object]:
     preset = provider(name)
     endpoint = preset.endpoint(workspace_id)
@@ -35,7 +37,7 @@ def initialize(
         raise ValueError("invalid_model_group")
     if not 1 <= len(capabilities) <= 16:
         raise ValueError("invalid_capabilities")
-    settings = {
+    settings: dict[str, Any] = {
         "version": 1,
         "kind": "api",
         "pool": pool,
@@ -47,6 +49,11 @@ def initialize(
         "max_parallel": max_parallel,
         "max_attempts": max_attempts,
     }
+    if progress_timeout is not None or reasoning_limit is not None:
+        settings["supervision"] = {
+            "progress_timeout": progress_timeout,
+            "reasoning_limit": reasoning_limit,
+        }
     directory = output or Path(".")
     files: dict[str, object] = {}
     rows: list[dict[str, Any]] = []

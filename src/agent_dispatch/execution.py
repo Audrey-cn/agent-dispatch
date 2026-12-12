@@ -12,3 +12,5 @@ class Execution:
     usage: dict[str, int] | None = None
     model: str | None = None
     tool_receipt: str | None = None
+    progress: dict[str, int] | None = None
+    retry_after: int | None = None

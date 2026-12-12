@@ -37,6 +37,12 @@ def add_provider_commands(commands: "argparse._SubParsersAction[argparse.Argumen
     init.add_argument("--max-tokens", type=int, default=4096)
     init.add_argument("--limit-field", choices=LIMIT_FIELDS, help="实际发送的输出上限字段")
     init.add_argument("--timeout", type=int, default=60)
+    init.add_argument(
+        "--progress-timeout", type=float, help="流式有效正文停滞上限，秒。与思考字符上限一起提供"
+    )
+    init.add_argument(
+        "--reasoning-limit", type=int, help="流式思考字符上限，须同时提供 --progress-timeout"
+    )
     init.add_argument("--max-parallel", type=int, default=1)
     init.add_argument("--max-attempts", type=int, default=5)
     init.add_argument("--output", type=Path)
@@ -101,6 +107,8 @@ def provider_command(args: argparse.Namespace) -> tuple[object, bool] | None:
             max_parallel=limits["max_parallel"],
             max_attempts=limits["max_attempts"],
             limit_field=args.limit_field,
+            progress_timeout=args.progress_timeout,
+            reasoning_limit=args.reasoning_limit,
         )
         if use_template:
             result["pack"] = {**pack.reference(), "template": template}

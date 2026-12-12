@@ -8,7 +8,14 @@ from .queue import Job, Queue
 
 
 def _contract(job: Job) -> tuple[object, ...]:
-    return job.brief, job.context, job.capability, job.expected_sha256, job.retry_on_reject
+    return (
+        job.brief,
+        job.context,
+        job.capability,
+        job.expected_sha256,
+        job.retry_on_reject,
+        job.acceptance,
+    )
 
 
 def _side(queue: Queue, task: str, job: Job) -> dict[str, Any]:

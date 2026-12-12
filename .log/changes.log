@@ -22,3 +22,7 @@
 2026-12-12 | src/agent_dispatch/, pyproject.toml, uv.lock, integrations/sign_pack.py | 增加签名稳定通道、兼容更新、待确认差异和单独缓存，保留手工与离线入口
 2026-12-12 | integrations/, tests/, docs/ | 双版本 Mirage 合成统计契约验证、签名与订阅故障测试，记录复现方法
 2026-12-12 | README.md, INDEX.md, PROJECT_PANORAMA.md | 更新订阅操作、跨设备验证范围和发布前限制
+2026-12-12 | src/agent_dispatch/, tests/ | 任务库 v3 增加账户与多窗口暂停、显式观测和刷新、API 429 同池冷却及旧认领保护
+2026-12-12 | src/agent_dispatch/, tests/ | 增加流式 API 和自定义 CLI 监督、工具回执条件、JSON 独立验收、定向返工、分项诊断与有限调序
+2026-12-12 | src/agent_dispatch/, tests/, examples/, integrations/, .github/workflows/ | 统一紧凑回执与按事件版本合并等待，增加独立临时库四请求演练
+2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 记录队列升级、兼容性、接口和四环境验收范围

@@ -5,7 +5,6 @@ import io
 import json
 import os
 import sys
-from dataclasses import asdict
 from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
@@ -159,10 +158,8 @@ def test_registry_to_real_transport_stub_limit_and_exact_approval(fake, capsys, 
 def test_preserve_v1_default_and_pin_new_limit_field(fake):
     example = Path(__file__).resolve().parents[1] / "examples/api.binding.json"
     binding = read_binding(example)
-    old = asdict(binding)
-    for key in ("limit_field", "context_profile", "session", "preferences"):
-        del old[key]
-    assert binding.fingerprint == digest(json.dumps(old, sort_keys=True))
+    # Frozen against the pre-supervision v1 implementation (623f6d3).
+    assert binding.fingerprint == "5f08ba5dbfd49e9b7fb44f696b2028b126798e9729b4d21df536d9278864d962"
     base = json.loads(example.read_bytes())
     for field in ("max_tokens", "max_completion_tokens"):
         Path("test").write_text(json.dumps({**base, "limit_field": field}))

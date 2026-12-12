@@ -11,6 +11,20 @@ from typing import Any, TypedDict
 from .queue import Queue
 
 _MIN_SAMPLES = 5
+# Account, permission and transport failures still consume time and reservations.
+# Only the first attempt determines whether we observed a model quality sample.
+_INFRA_FAILURES = frozenset(
+    {
+        "rate_limited",
+        "auth_error",
+        "spawn_failed",
+        "redirect",
+        "permission_required",
+        "tool_failed",
+        "missing_tool_receipt",
+        "network_error",
+    }
+)
 _TOKENS = (
     "prompt_tokens",
     "completion_tokens",
@@ -44,11 +58,32 @@ _ACTIONS = {
     "other": "核对执行记录与失败阶段，再决定是否需要修订配置。",
 }
 
+# Keep the starter v1 distribution frozen. These diagnoses require v3 runtime evidence.
+_DIAGNOSTICS = {
+    **_ACTIONS,
+    "reasoning_limit": "思考字符数超限，核对上游是否已停止和是否扣费，再考虑缩小任务。",
+    "progress_timeout": "未在时限内取得有效进展，先核对上游状态。心跳和思考内容不算交付。",
+    "tool_failed": "工具报告失败，核对首个失败回执、输入位置、权限和外部效果。",
+    "missing_tool_receipt": "缺少必需工具回执，核实实际操作与执行记录，禁止仅凭正文通过。",
+    "cli_failed": "执行器明确报告失败，请核对执行条件与已有外部效果。",
+    "check_failed": "核对未通过的 JSON 检查编号和数据类型，保留原验收条件。",
+}
+PROGRESS_FIELDS = (
+    "first_byte_ms",
+    "first_output_ms",
+    "last_progress_ms",
+    "reasoning_chars",
+    "output_chars",
+    "tool_receipts",
+)
+
 _FIELDS = """
 j.task_id, j.state, json_extract(j.spec, '$.capability') AS capability,
        json_extract(j.spec, '$.route') AS route, json_extract(j.spec, '$.kind') AS kind,
        json_extract(j.spec, '$.binding_hash') AS binding_hash, a.pool,
        a.state AS attempt_state, a.reason, a.elapsed_ns,
+       CASE WHEN json_type(a.observation, '$.progress') = 'object'
+            THEN json_extract(a.observation, '$.progress') END AS progress,
        json_type(a.observation, '$.model') = 'text' AS model_reported,
        json_extract(a.observation, '$.model') != json_extract(j.spec, '$.requested_model')
          AS mismatch,
@@ -111,7 +146,7 @@ def advice(
             and group["binding_hash"] == binding_hash
         ):
             return _suggest(
-                group["accepted"] + group["failed"],
+                group["accepted"] + group["failed"] - group.get("excluded_from_advice", 0),
                 group["first_pass"],
                 unresolved=bool(group["uncertain"] or group["review"] or group["in_progress"]),
                 mismatch=bool(group["model_mismatches"]),
@@ -126,8 +161,11 @@ class _Group:
     observed: Counter[str] = field(default_factory=Counter)
     coverage: Counter[str] = field(default_factory=Counter)
     first_pass: int = 0
+    excluded: int = 0
     attempts: int = 0
     model_reports: int = 0
+    progress_totals: Counter[str] = field(default_factory=Counter)
+    progress_samples: Counter[str] = field(default_factory=Counter)
 
     def _measure(self, field: str, value: object) -> None:
         if type(value) is int and 0 <= value < 2**63:
@@ -159,17 +197,25 @@ class _Group:
     def add(self, rows: list[sqlite3.Row]) -> None:
         state = rows[0]["state"]
         self.states[state] += 1
+        self.excluded += int(state == "failed" and rows[0]["reason"] in _INFRA_FAILURES)
         self.first_pass += int(state == "accepted" and len(rows) == 1)
         self.attempts += len(rows)
         for row in rows:
             self._measure("elapsed_ns", row["elapsed_ns"])
+            if row["progress"]:
+                progress = json.loads(row["progress"])
+                for key in PROGRESS_FIELDS:
+                    value = progress.get(key)
+                    if type(value) is int and 0 <= value < 2**63:
+                        self.progress_totals[key] += value
+                        self.progress_samples[key] += 1
             self._usage(row)
             self.model_reports += int(bool(row["model_reported"]))
             if row["mismatch"]:
                 self.diagnostics["model_mismatch"] += 1
             if row["attempt_state"] in ("failed", "uncertain"):
                 reason = row["reason"]
-                self.diagnostics[reason if reason in _ACTIONS else "other"] += 1
+                self.diagnostics[reason if reason in _DIAGNOSTICS else "other"] += 1
 
     def _sum(self, name: str) -> int | None:
         return self.observed[name] if self.coverage[name] == self.attempts else None
@@ -177,7 +223,7 @@ class _Group:
     def summary(self) -> dict[str, Any]:
         tasks = self.states.total()
         accepted, failed = self.states["accepted"], self.states["failed"]
-        samples = accepted + failed
+        samples = accepted + failed - self.excluded
         in_progress = self.states["pending"] + self.states["running"] + self.states["cancelling"]
         unresolved = bool(self.states["uncertain"] or self.states["review"] or in_progress)
         total = self._sum("total_tokens")
@@ -187,6 +233,7 @@ class _Group:
             "accepted": accepted,
             "first_pass": self.first_pass,
             "failed": failed,
+            "excluded_from_advice": self.excluded,
             "cancelled": self.states["cancelled"],
             "review": self.states["review"],
             "uncertain": self.states["uncertain"],
@@ -202,8 +249,12 @@ class _Group:
             "measured_cost": None,
             "model_mismatches": self.diagnostics["model_mismatch"],
             "model_reports": self.model_reports,
+            "progress": {
+                k: {"samples": n, "mean": self.progress_totals[k] / n}
+                for k, n in self.progress_samples.items()
+            },
             "diagnostics": [
-                {"code": code, "count": count, "action": _ACTIONS[code]}
+                {"code": code, "count": count, "action": _DIAGNOSTICS[code]}
                 for code, count in self.diagnostics.most_common()
             ],
             "advice": _suggest(

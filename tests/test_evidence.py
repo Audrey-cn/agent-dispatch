@@ -219,3 +219,16 @@ def test_quality_thresholds_ignore_other_bindings_pools_and_capabilities(
     assert advice(summary, **{**EXACT, "binding_hash": "b" * 64})["samples"] == 1
     assert advice(summary, **{**EXACT, "binding_hash": "c" * 64})["samples"] == 0
     assert report(queue) == summary
+
+
+def test_infrastructure_failures_are_charged_without_distorting_model_quality(queue):
+    for i, reason in enumerate(
+        ("rate_limited", "permission_required", "auth_error", "spawn_failed", "redirect")
+    ):
+        _finish(queue, _task(queue, i), Execution(error=reason, usage=USAGE))
+    group = _group(queue)
+    assert group["failed"] == group["attempts"] == group["excluded_from_advice"] == 5
+    assert group["advice"] == {"priority_delta": 0, "reason": "insufficient_samples", "samples": 0}
+    assert len(group["diagnostics"]) == 5
+    _finish(queue, _task(queue, "ok"))
+    assert _group(queue)["tokens_per_accepted"] == 6 * USAGE["total_tokens"]

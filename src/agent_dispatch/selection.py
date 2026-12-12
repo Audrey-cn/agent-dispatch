@@ -127,6 +127,7 @@ class Selection:
         context: str | None = None,
         origin: str = "cli",
         expected_sha256: str | None = None,
+        acceptance: str | None = None,
         retry_on_reject: bool = False,
     ) -> str:
         if self.scope == "inherit" and context is None:
@@ -147,6 +148,7 @@ class Selection:
                 or old.brief != text
                 or old.context != context
                 or old.expected_sha256 != expected_sha256
+                or old.acceptance != acceptance
                 or old.retry_on_reject != retry_on_reject
             ):
                 raise ValueError("key_conflict")
@@ -170,6 +172,7 @@ class Selection:
             binding=selected,
             origin=origin,
             expected_sha256=expected_sha256,
+            acceptance=acceptance,
             retry_on_reject=retry_on_reject,
         )
         # Save the ranking that led to this choice. Never persist environment

@@ -66,6 +66,7 @@ def test_mcp_real_stdio_roundtrip_and_restart(tmp_path):
                     "run_task",
                     "inspect_task",
                     "cancel_task",
+                    "wait_tasks",
                 }
                 info = (await client.call_tool("dispatch_info", {})).structuredContent
                 assert info["kind"] == "local"
@@ -82,6 +83,13 @@ def test_mcp_real_stdio_roundtrip_and_restart(tmp_path):
                     await client.call_tool("inspect_task", {**lookup, "include_artifact": True})
                 ).structuredContent
                 assert record["untrusted_artifact"] == "2" and record["state"] == "accepted"
+                changes = (
+                    await client.call_tool(
+                        "wait_tasks",
+                        {"after": {first["task_id"]: first["revision"]}, "timeout_seconds": 0},
+                    )
+                ).structuredContent
+                assert changes["changed"] == [run]
                 assert (await client.call_tool("run_task", lookup)).isError
 
     asyncio.run(scenario())

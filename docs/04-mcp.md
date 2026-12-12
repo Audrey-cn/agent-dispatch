@@ -17,9 +17,10 @@ uv run --no-sync pytest -q tests/test_bridge.py tests/test_registry.py
 | submit_task | `{"key":"trial-1","text":"first\n\nsecond"}` | 只保存文本并返回 task_id。继承模式另需 context 字符串 |
 | run_task | `{"task_id":"返回的ID"}` | 等待一次任务运行，返回摘要 |
 | inspect_task | `{"task_id":"返回的ID","include_artifact":true}` | 取回 untrusted_artifact，本地示例为 2 |
+| wait_tasks | `{"after":{"返回的ID":1},"timeout_seconds":15}` | 按各自的 revision 合并等待最多 32 单，超时不执行、不重放 |
 | cancel_task | `{"task_id":"返回的ID"}` | 请求取消，仍须核对最终状态 |
 
-服务重启后可用原数据库与相同绑定取回任务。调用方不能通过工具传入文件路径、命令、目标地址、额度池、返工许可或审批结果。仅使用单条外部路线时，操作者启动服务时同时指定 `--capability`、`--profile` 与 `--binding`。外部候选进入 review，由独立验收方使用 CLI 核对。宿主应在派工前展示执行方与额度池，在确认交付前检查状态。
+服务重启后可用原数据库与相同绑定取回任务。调用方不能通过工具传入文件路径、命令、目标地址、额度池、返工许可或审批结果。仅使用单条外部路线时，操作者启动服务时同时指定 `--capability`、`--profile` 与 `--binding`。默认外部候选进入 review，由独立验收方使用 CLI 核对。操作者可在启动时用 `--acceptance FILE` 固定检查，完整根值一致时可自动通过。宿主应在派工前展示执行方与额度池，在确认交付前检查状态。
 
 也可以使用[已登记资源](06-routing.md)。用下列参数启动后，调用方只允许在指定池中按固定能力和资料范围派工。默认使用静态顺序，只有操作者可以在启动时加 `--adaptive`。
 
@@ -29,6 +30,8 @@ uv run --no-sync pytest -q tests/test_bridge.py tests/test_registry.py
 ```
 
 `dispatch_info` 返回当前首选，暂无合格者时路线为 null。预览不会占位。`submit_task` 建单时重新筛选，宿主要在 `run_task` 前核对实际锁定的路线与模型。资源登记文件变更后，旧服务拒绝新的预览、提交与执行，需要重启。原授权内的查询与取消仍可用于收尾。已有运行不会自动中止。额度策略保存在同一数据库中，认领时再次检查。
+
+返回的[紧凑回执](11-supervision.md)包括 `revision`、`next_action` 和逐次证据。使用 `wait_tasks` 时把每张任务最新收到的 `revision` 传给 `after`，初次用 0。等待 0 到 30 秒。批次内混入越权任务会整批拒绝。预算变化不增加事件版本，冷却结束后主动 `inspect_task`。等待期间需要已有执行者，服务不会自动启动后台任务。
 
 当前面向同一信任域的本地宿主。持有任务 ID 且使用同一绑定的 MCP 客户端能访问该任务。它不能直接操作 CLI 来源的工单。不要把共享库当作多租户权限隔离。中断客户端等待无法证明外部操作已终止，按[恢复流程](03-operations.md)处理。
 

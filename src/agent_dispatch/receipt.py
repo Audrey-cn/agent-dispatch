@@ -1,0 +1,141 @@
+"""Bounded task handoff. Only evidence needed for the next decision leaves this module."""
+
+from typing import Any
+
+from .evidence import _DIAGNOSTICS, PROGRESS_FIELDS
+
+_NEXT = {
+    "pending": "run",
+    "running": "wait",
+    "cancelling": "wait",
+    "review": "review",
+    "uncertain": "reconcile",
+    "accepted": "deliver",
+    "cancelled": "stop",
+    "failed": "investigate",
+}
+_KNOWN = set(_DIAGNOSTICS) | {
+    "reserved",
+    "submitted",
+    "verified",
+    "approved",
+    "count_mismatch",
+    "retry_scheduled",
+    "invalid_config",
+    "invalid_command",
+    "missing_environment",
+    "independent_review_required",
+    "cancel_requested",
+    "cancelled",
+    "reconciled_without_acceptance",
+    "execution_error",
+    "pool_exhausted",
+    "pool_cooldown",
+    "retry_budget_exhausted",
+    "window_future",
+    "window_expired",
+    "window_exhausted",
+    "window_unknown",
+    "window_reset_due",
+    "window_refreshing",
+    "quota_expired",
+    "quota_future",
+    "quota_unknown",
+    "quota_reset_due",
+    "quota_reserve",
+}
+
+
+def _count(value: object) -> int | None:
+    return value if type(value) is int and 0 <= value < 2**63 else None
+
+
+def _sum(values: list[int | None]) -> int | None:
+    if not values or None in values:
+        return None
+    return sum(value for value in values if value is not None)
+
+
+def receipt(record: dict[str, Any]) -> dict[str, Any]:
+    attempts = []
+    durations = []
+    tokens = []
+    for a in record["attempts"]:
+        ob = a["observation"] or {}
+        elapsed = _count(a["elapsed_ns"])
+        usage = ob.get("usage") or {}
+        total = (
+            0
+            if record["kind"] == "local"
+            else _count(usage.get("total_tokens"))
+            if record["kind"] == "api"
+            else None
+        )
+        if total is not None and total < sum(
+            _count(usage.get(k)) or 0 for k in ("prompt_tokens", "completion_tokens")
+        ):
+            total = None
+        tokens.append(total)
+        durations.append(elapsed)
+        row = {
+            "state": a["state"],
+            "reason": a["reason"] if a["reason"] in _KNOWN else "other" if a["reason"] else None,
+            "elapsed_ns": elapsed,
+            "total_tokens": total,
+        }
+        if a["state"] == "uncertain":
+            row["attempt_id"] = a["attempt_id"]
+        if ob.get("reported_success") is not None:
+            row["reported_success"] = ob["reported_success"]
+        if ob.get("exit_code") is not None:
+            row["exit_code"] = ob["exit_code"]
+        if ob.get("tool_receipt") in ("ok", "failed"):
+            row["tool_receipt"] = ob["tool_receipt"]
+        if ob.get("model") and record["requested_model"]:
+            row["model_matches"] = ob["model"] == record["requested_model"]
+        if ob.get("verification"):
+            row["verification"] = ob["verification"]
+        if ob.get("retry_after") is not None:
+            row["retry_after"] = _count(ob["retry_after"])
+        if ob.get("progress"):
+            row["progress"] = {
+                k: _count(ob["progress"][k]) for k in PROGRESS_FIELDS if k in ob["progress"]
+            }
+        attempts.append(row)
+    reason = record["events"][-1]["reason"]
+    action = _NEXT[record["state"]]
+    if record.get("blocked_by"):
+        action = (
+            "wait"
+            if record["blocked_by"] in ("pool_busy", "pool_cooldown", "window_refreshing")
+            else "check_budget"
+        )
+    if reason == "permission_required" and record["state"] == "failed":
+        action = "request_permission"
+    return {
+        "schema": "agent-dispatch.receipt/v1",
+        **{
+            k: record[k]
+            for k in (
+                "task_id",
+                "state",
+                "kind",
+                "route",
+                "pool",
+                "requested_model",
+                "artifact_sha256",
+                "context_bytes",
+                "acceptance",
+                "blocked_by",
+                "cooldown_until",
+            )
+            if k in record
+        },
+        "reason": reason if reason in _KNOWN else "other",
+        "revision": len(record["events"]),
+        "next_action": action,
+        "attempts": len(attempts),
+        "elapsed_ns": _sum(durations),
+        "total_tokens": _sum(tokens),
+        "evidence": attempts,
+    }

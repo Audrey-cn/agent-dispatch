@@ -29,7 +29,7 @@ python -c "print('first'); print('second')" | agent-dispatch submit --stdin --ke
 
 绑定文件具有执行权限，必须由操作者提供和审查，不接受模型输出生成的命令或服务器地址。跟踪的示例均不可直接用于真实服务。将个人副本保存在已忽略的 `profiles/` 下。按需要选择一种绑定。
 
-- [API](../examples/api.binding.json) 使用完整的 Chat Completions URL。仅接受 HTTPS 或本机回环 HTTP。通过 `key_env` 引用 Bearer 环境变量。单轮非流式请求，禁用代理、重定向与自动跟随工具。仅接收正常停止的文本。响应体上限 1 MiB，交付文本上限 64 KiB。保存请求模型与返回模型，两者可能不同。
+- [API](../examples/api.binding.json) 使用完整的 Chat Completions URL。仅接受 HTTPS 或本机回环 HTTP。通过 `key_env` 引用 Bearer 环境变量。默认单轮非流式，可按绑定启用[流式监督](11-supervision.md)，禁用代理、重定向与自动跟随工具。仅接收正常停止的文本。响应体上限 1 MiB，交付文本上限 64 KiB。保存请求模型与返回模型，两者可能不同。
 - [CLI](../examples/cli.binding.json) 使用固定绝对路径和参数数组。接受标准输入中的纯文本，标准输出只写交付文本，退出码 77 约定为需要授权。交付上限 64 KiB。默认使用独立临时 HOME、TMPDIR、工作目录与精简环境。通过 `env_names` 显式传递所需变量。检测到原样回显会丢弃正文。不会过滤所有变形或编码后的敏感内容。仅用于可信、已限定工具权限的程序。临时目录无法阻止程序访问其他文件、联网或脱离进程组。
 - [会话预设](05-sessions.md) 适合已安装的 Codex 和 Claude Code。它将 CLI 绑定中的 `env_names` 替换为 `session`，只接受可执行文件路径，内核生成固定参数。使用 `setup` 可固定空状态或继承策略。选择继承时另传 `submit --context`，详见[向导](05-sessions.md)。原有两类 CLI 仍支持相对路径 `preferences`，不与新模式混用。通用绑定禁止从环境传入 HOME、CODEX_HOME、CLAUDE_CONFIG_DIR、XDG 与其他受保留的状态路径。
 - 各类绑定都要显式声明模型、超时秒数、池名、允许并发和累计尝试上限。配置固定后只存绑定摘要和必要标识，运行时重新核对。摘要不锁定环境变量内容、可执行文件字节或供应商的实际路由。
@@ -60,14 +60,15 @@ B=profiles/api.local.json
 "$D" inspect "$JOB" --show-artifact
 ```
 
-没有预设答案的外部候选进入 `review`。默认检查只返回状态与证据，显式取回的正文始终按不可信数据对待。检查候选后，将同一份产物的 `artifact_sha256` 赋给 `SHA`，选择 `review "$JOB" --accept "$SHA"` 或 `review "$JOB" --reject "$SHA"`。也可在建单前用 `--expect-sha256` 指定独立已知答案，按 UTF-8 原文精确比较，换行也计入。
+用 `--acceptance examples/acceptance.json` 可固定[本地 JSON 检查](11-supervision.md)。完整根值完全匹配可通过，局部条件通过后仍需复核。没有预设答案的外部候选进入 `review`。默认检查只返回状态与证据，显式取回的正文始终按不可信数据对待。检查候选后，将同一份产物的 `artifact_sha256` 赋给 `SHA`，选择 `review "$JOB" --accept "$SHA"` 或 `review "$JOB" --reject "$SHA"`。也可在建单前用 `--expect-sha256` 指定独立已知答案，按 UTF-8 原文精确比较，换行也计入。
 
-只有外部任务明确可安全重放时，才能在提交时加 `--retry-on-reject`。它允许空交付或摘要不符时使用同一绑定再试一次。第二轮单独预留。额度池忙时任务仍待执行，额度耗尽时保留失败记录。异常、超时、人工拒绝和不确定操作均不自动重试。
+只有外部任务明确可安全重放时，才能在提交时加 `--retry-on-reject`。它允许空交付、摘要或 JSON 验收不符时使用同一绑定再试一次。第二轮单独预留。额度池忙时任务仍待执行，额度耗尽时保留失败记录。异常、超时、人工拒绝和不确定操作均不自动重试。
 
 ## 3. 回收与恢复
 
 | 状态或命令 | 处理方式 |
 | --- | --- |
+| `receipt ID`、`wait ID@版本` | 获取紧凑证据或仅等待有事件变化的工单，不启动执行器。详见[操作指南](11-supervision.md) |
 | `list`、`inspect ID` | 查看最近任务、各次尝试、上游声明、工具回执字段、摘要与独立验收事件。当前纯文本执行器没有工具回执时返回 null |
 | `pending` | 用 `run ID` 显式执行。当前没有常驻队列消费者 |
 | `cancel ID` | 排队或复核中可以取消。运行中标记 cancelling，等待适配器观察停止信号 |

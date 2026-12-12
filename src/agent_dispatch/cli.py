@@ -9,6 +9,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
+from .acceptance import read_contract
 from .demo import demo_ledger, run_demo
 from .inheritance import MODES, WARNING
 from .operations import add_operations, operation, selection_for, selection_options
@@ -20,6 +21,7 @@ from .registry import load_registry
 from .routing import plan
 from .selection import Selection
 from .setup import choices, configure
+from .window_commands import add_window_commands, window_command
 from .worker import LOCAL_PROFILE, prepare_text, read_binding, read_config, run_job
 
 
@@ -35,6 +37,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     add_operations(commands)
+    add_window_commands(commands)
     doctor = commands.add_parser("doctor", help="检查 PATH 和可选绑定，不运行 Agent，不连接服务")
     checks = doctor.add_mutually_exclusive_group()
     checks.add_argument(
@@ -74,9 +77,11 @@ def _parser() -> argparse.ArgumentParser:
     submit.add_argument(
         "--retry-on-reject",
         action="store_true",
-        help="声明外部任务可安全重放，空结果或摘要不符时最多再执行一次",
+        help="声明外部任务可安全重放，空结果、摘要或验收条件不符时最多再执行一次",
     )
-    submit.add_argument("--expect-sha256", help="事先给出的准确交付物摘要")
+    criteria = submit.add_mutually_exclusive_group()
+    criteria.add_argument("--expect-sha256", help="事先给出的准确交付物摘要")
+    criteria.add_argument("--acceptance", type=Path, help="固定本地 JSON 验收条件，不发送给模型")
     for command in (preview, submit):
         group = command.add_mutually_exclusive_group()
         group.add_argument("--local-only", action="store_true", help="仅允许本地程序")
@@ -94,6 +99,7 @@ def _parser() -> argparse.ArgumentParser:
         "--binding", type=Path, help="由操作者固定执行器，不接受来自任务的命令或地址"
     )
     server.add_argument("--capability", default="count")
+    server.add_argument("--acceptance", type=Path, help="由操作者固定的 JSON 验收条件")
     for command in (submit, run, server):
         command.add_argument("--registry", type=Path, help="使用已登记的本地资源库")
     for command in (submit, server):
@@ -108,6 +114,12 @@ def _parser() -> argparse.ArgumentParser:
     inspect.add_argument("--show-artifact", action="store_true", help="显示候选或已验收正文")
     ledger = commands.add_parser("ledger", help="导出 UAEK 终态成本账本")
     ledger.add_argument("task_id")
+    commands.add_parser(
+        "receipt", help="紧凑任务回执，含预算阻塞、进展、验收和下一步"
+    ).add_argument("task_id")
+    wait = commands.add_parser("wait", help="合并等待任务事件，仅返回变更回执，不启动执行器")
+    wait.add_argument("cursors", nargs="+", metavar="ID@REV")
+    wait.add_argument("--timeout", type=float, default=15, help="最长等待秒数，0 至 30")
     cancel = commands.add_parser("cancel", help="取消排队或待复核任务，或请求停止运行中的任务")
     cancel.add_argument("task_id")
     review = commands.add_parser("review", help="按摘要核对并裁决待复核产物")
@@ -141,7 +153,9 @@ def _submission_input(args: argparse.Namespace, inherit: bool) -> tuple[str, str
 
 def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     cmd = args.command
-    managed = pack_command(args) or provider_command(args) or operation(args)
+    managed = (
+        pack_command(args) or window_command(args) or provider_command(args) or operation(args)
+    )
     if managed is not None:
         return managed
     if cmd == "doctor":
@@ -184,6 +198,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         )
         return body, receipt.outcome == "accepted"
     if cmd == "submit":
+        acceptance = read_contract(args.acceptance)
         policy = selection_for(args)
         if policy is not None:
             text, context = _submission_input(args, policy.scope == "inherit")
@@ -195,6 +210,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
                 context=context,
                 retry_on_reject=args.retry_on_reject,
                 expected_sha256=args.expect_sha256,
+                acceptance=acceptance,
             )
             record = queue.inspect(task)
             if policy.scope == "inherit":
@@ -211,6 +227,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
             route_id=args.route,
             pool=args.pool,
             expected_sha256=args.expect_sha256,
+            acceptance=acceptance,
             retry_on_reject=args.retry_on_reject,
             binding=selected,
         )
@@ -227,7 +244,17 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         return {"pools": queue.pools()}, True
     if cmd == "recover":
         return {"uncertain": queue.recover()}, True
+    if cmd == "wait":
+        import asyncio
+
+        from .waiting import parse_cursors, wait_for_changes
+
+        return asyncio.run(wait_for_changes(queue, parse_cursors(args.cursors), args.timeout)), True
     task = args.task_id
+    if cmd == "receipt":
+        from .receipt import receipt as task_receipt
+
+        return task_receipt(queue.inspect(task, with_gate=True)), True
     if cmd == "ledger":
         from .ledger import task_ledger
 
@@ -279,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.capability,
                 read_binding(args.binding) if args.binding else None,
                 selection=policy,
+                acceptance=read_contract(args.acceptance),
             )
             return 0
         result, success = _dispatch(args)

@@ -58,6 +58,38 @@ def read_config(path: Path) -> object:
 
 
 @dataclass(frozen=True)
+class Supervision:
+    progress_timeout: float
+    reasoning_limit: int
+
+    @classmethod
+    def parse(cls, data: object, timeout: float, *, cli: bool) -> "Supervision":
+        required = False
+        if cli and isinstance(data, dict) and "require_tool_receipt" in data:
+            data = dict(data)
+            required = data.pop("require_tool_receipt")
+            if type(required) is not bool:
+                raise ValueError("invalid_supervision")
+        if (
+            not isinstance(data, dict)
+            or data.keys() != {"progress_timeout", "reasoning_limit"}
+            or type(data["progress_timeout"]) not in (float, int)
+            or not 0 < data["progress_timeout"] <= timeout
+            or type(data["reasoning_limit"]) is not int
+            or not 1 <= data["reasoning_limit"] <= 1_000_000
+        ):
+            raise ValueError("invalid_supervision")
+        if required:
+            return ToolSupervision(float(data["progress_timeout"]), data["reasoning_limit"])
+        return cls(float(data["progress_timeout"]), data["reasoning_limit"])
+
+
+@dataclass(frozen=True)
+class ToolSupervision(Supervision):
+    require_tool_receipt: bool = True
+
+
+@dataclass(frozen=True)
 class Binding:
     route: str
     kind: str
@@ -74,14 +106,18 @@ class Binding:
     preferences: str = field(default="", repr=False)
     context_profile: ContextProfile | None = None
     limit_field: str = "max_tokens"
+    supervision: Supervision | None = None
 
     @property
     def inherits(self) -> bool:
         return self.context_profile is not None and self.context_profile.mode == "inherit"
 
     def session_info(self) -> dict[str, object]:
+        extra: dict[str, object] = (
+            {"supervision": asdict(self.supervision)} if self.supervision else {}
+        )
         if self.kind != "cli":
-            return {}
+            return extra
         mode = "curated" if self.preferences else "empty" if self.session else "custom"
         context = (
             self.context_profile.info()
@@ -89,6 +125,7 @@ class Binding:
             else {"context_mode": mode, "context_required": False}
         )
         return {
+            **extra,
             **context,
             "client": self.session.client if self.session else "generic",
             "state_directory": "per_attempt",
@@ -99,6 +136,8 @@ class Binding:
     @property
     def fingerprint(self) -> str:
         spec = asdict(self)
+        if self.supervision is None:
+            del spec["supervision"]
         if self.limit_field == "max_tokens":
             del spec["limit_field"]
         # Preserve the identity of existing v1 bindings without new options.
@@ -153,6 +192,10 @@ def parse_binding(data: object, directory: Path) -> Binding:
     if not isinstance(data, dict) or data.get("kind") not in ("cli", "api"):
         raise ValueError("invalid_binding")
     kind = data["kind"]
+    if "supervision" in data:
+        if "session" in data:
+            raise ValueError("invalid_supervision")
+        fields.add("supervision")
     if kind == "api":
         fields.update(("endpoint", "key_env", "max_tokens"))
         if "limit_field" in data:
@@ -185,6 +228,10 @@ def parse_binding(data: object, directory: Path) -> Binding:
         timeout=float(data["timeout"]),
         limits=Pool(data["max_parallel"], data["max_attempts"]),
     )
+    if "supervision" in data:
+        common["supervision"] = Supervision.parse(
+            data["supervision"], common["timeout"], cli=kind == "cli"
+        )
     if kind == "api":
         validate_api(data["endpoint"], data["model"], data["key_env"], data["max_tokens"])
         return Binding(
@@ -247,6 +294,7 @@ def prepare_job(
     pool: str | None = None,
     binding: Binding | None = None,
     expected_sha256: str | None = None,
+    acceptance: str | None = None,
     retry_on_reject: bool = False,
 ) -> Job:
     """Preflight and snapshot at submission. Credentials are never queued."""
@@ -261,6 +309,7 @@ def prepare_job(
         pool=pool,
         binding=binding,
         expected_sha256=expected_sha256,
+        acceptance=acceptance,
         retry_on_reject=retry_on_reject,
     )
 
@@ -276,6 +325,7 @@ def prepare_text(
     pool: str | None = None,
     binding: Binding | None = None,
     expected_sha256: str | None = None,
+    acceptance: str | None = None,
     retry_on_reject: bool = False,
     origin: str = "cli",
 ) -> Job:
@@ -306,6 +356,7 @@ def prepare_text(
         binding_hash=binding.fingerprint if binding else None,
         requested_model=binding.model if binding else None,
         expected_sha256=expected_sha256,
+        acceptance=acceptance,
         retry_on_reject=retry_on_reject,
     )
 
@@ -349,23 +400,33 @@ def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:
             )
             result = run_cli(
                 binding.argv,
-                prompt,
+                prompt + claim.correction,
                 timeout=binding.timeout,
                 cancelled=cancelled,
                 env_names=binding.env_names,
                 session=binding.session,
+                **(asdict(binding.supervision) if binding.supervision else {}),
             )
         else:
-            result = run_api(
+            api_args = (
                 binding.endpoint,
                 binding.model,
                 binding.key_env,
-                claim.job.brief,
+                claim.job.brief + claim.correction,
+            )
+            options: dict[str, Any] = dict(
                 timeout=binding.timeout,
                 max_tokens=binding.max_tokens,
                 limit_field=binding.limit_field,
                 cancelled=cancelled,
             )
+            if binding.supervision:
+                from .streaming import run_stream_api
+
+                options.update(asdict(binding.supervision))
+                result = run_stream_api(*api_args, **options)
+            else:
+                result = run_api(*api_args, **options)
     except Exception:
         # An interrupted executor may already have consumed budget. Never replay here.
         result = Execution(error="execution_error")

@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import closing, suppress
 from ipaddress import ip_address
 from time import monotonic
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from .environment import RESERVED
@@ -138,13 +139,28 @@ def _parse(body: bytes, secret: str) -> Execution:
     return Execution(artifact=artifact, reported_success=True, usage=usage, model=model)
 
 
-def _receive(response: http.HTTPResponse, limit: int = _MAX_RESPONSE) -> bytes | Execution:
+class _Stream(Protocol):
+    deadline: float
+
+    def progress_deadline(self) -> float: ...
+
+    def receive(self, response: http.HTTPResponse, limit: int) -> Execution: ...
+
+
+def _receive(
+    response: http.HTTPResponse, limit: int = _MAX_RESPONSE, stream: _Stream | None = None
+) -> bytes | Execution:
     if response.status != 200:
         error = "redirect" if 300 <= response.status < 400 else "http_error"
         if response.status in (401, 403):
             error = "auth_error"
         elif response.status == 429:
             error = "rate_limited"
+            values = response.headers.get_all("Retry-After", [])
+            if len(values) == 1 and re.fullmatch(r"[0-9]{1,5}", values[0].strip(" \t")):
+                seconds = int(values[0])
+                if seconds <= 86400:
+                    return Execution(reported_success=False, error=error, retry_after=seconds)
         return Execution(reported_success=False, error=error)
     # http.client tolerates malformed lengths and prioritizes chunking over Content-Length.
     lengths = response.headers.get_all("Content-Length", [])
@@ -161,6 +177,8 @@ def _receive(response: http.HTTPResponse, limit: int = _MAX_RESPONSE) -> bytes |
     expected = response.length
     if expected is not None and expected > limit:
         return Execution(error="response_too_large")
+    if stream is not None:
+        return stream.receive(response, limit)
     body = response.read(limit + 1)
     if len(body) > limit:
         return Execution(error="response_too_large")
@@ -169,7 +187,7 @@ def _receive(response: http.HTTPResponse, limit: int = _MAX_RESPONSE) -> bytes |
     return body
 
 
-def run_api(
+def _prepare_api(
     endpoint: str,
     model: str,
     key_env: str,
@@ -178,9 +196,9 @@ def run_api(
     timeout: float,
     max_tokens: int,
     cancelled: Callable[[], bool],
-    limit_field: str = "max_tokens",
-) -> Execution:
-    """Bound wall time, including DNS and trickle responses. Cancellation is local only."""
+    limit_field: str,
+    stream: bool,
+) -> tuple[str, bytes] | Execution:
     try:
         validate_api(endpoint, model, key_env, max_tokens)
     except ValueError:
@@ -198,14 +216,43 @@ def run_api(
     if not re.fullmatch(r"[!-~]{1,8192}", secret):
         return Execution(error="missing_credential")
 
-    payload = json.dumps(
-        {
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            limit_field: max_tokens,
-            "stream": False,
-        }
-    ).encode()
+    body: dict[str, object] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        limit_field: max_tokens,
+        "stream": stream,
+    }
+    if stream:
+        body["stream_options"] = {"include_usage": True}
+    return secret, json.dumps(body).encode()
+
+
+def run_api(
+    endpoint: str,
+    model: str,
+    key_env: str,
+    prompt: str,
+    *,
+    timeout: float,
+    max_tokens: int,
+    cancelled: Callable[[], bool],
+    limit_field: str = "max_tokens",
+) -> Execution:
+    """Bound wall time, including DNS and trickle responses. Cancellation is local only."""
+    request = _prepare_api(
+        endpoint,
+        model,
+        key_env,
+        prompt,
+        timeout=timeout,
+        max_tokens=max_tokens,
+        cancelled=cancelled,
+        limit_field=limit_field,
+        stream=False,
+    )
+    if isinstance(request, Execution):
+        return request
+    secret, payload = request
     received = _request(endpoint, secret, timeout=timeout, cancelled=cancelled, payload=payload)
     result = _parse(received, secret) if isinstance(received, bytes) else received
     if result.error not in ("cancelled", "timeout") and cancelled():
@@ -221,6 +268,7 @@ def _request(
     cancelled: Callable[[], bool],
     payload: bytes | None = None,
     limit: int = _MAX_RESPONSE,
+    stream: _Stream | None = None,
 ) -> bytes | Execution:
     """Bounded, non-redirecting transport. Only public GETs may omit credentials."""
     url = urlsplit(endpoint)
@@ -232,11 +280,19 @@ def _request(
         headers = {"Authorization": f"Bearer {secret}"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
+    if stream is not None:
+        headers["Accept"] = "text/event-stream"
     connection = http.HTTPSConnection if url.scheme == "https" else http.HTTPConnection
-    deadline = monotonic() + timeout
+    deadline = stream.deadline if stream else monotonic() + timeout
     stopped, done = threading.Event(), threading.Event()
     result: bytes | Execution = Execution(error="network_error")
     transport: socket.socket | None = None
+
+    def due() -> float:
+        return min(deadline, stream.progress_deadline()) if stream else deadline
+
+    def expired() -> Execution:
+        return Execution(error="progress_timeout" if due() < deadline else "timeout")
 
     def send() -> None:
         nonlocal transport, result
@@ -249,13 +305,13 @@ def _request(
                     return
                 if url.scheme == "http" and not ip_address(transport.getpeername()[0]).is_loopback:
                     return
-                if stopped.is_set() or monotonic() >= deadline:
-                    result = Execution(error="timeout")
+                if stopped.is_set() or monotonic() >= due():
+                    result = expired()
                     return
                 path = url.path + ("?" + url.query if url.query else "")
                 conn.request("GET" if payload is None else "POST", path, payload, headers)
                 with conn.getresponse() as response:
-                    result = _receive(response, limit)
+                    result = _receive(response, limit, stream)
         except TimeoutError:
             result = Execution(error="timeout")
         except (OSError, http.HTTPException, ValueError, OverflowError):
@@ -266,11 +322,11 @@ def _request(
     # Poll on the caller thread so the cancellation hook can use its own database connection.
     threading.Thread(target=send, daemon=True).start()
     try:
-        while not done.wait(min(0.05, max(0.0, deadline - monotonic()))):
+        while not done.wait(min(0.05, max(0.0, due() - monotonic()))):
             if cancelled():
                 return Execution(error="cancelled")
-            if monotonic() >= deadline:
-                return Execution(error="timeout")
+            if monotonic() >= due():
+                return expired()
         return result
     finally:
         stopped.set()

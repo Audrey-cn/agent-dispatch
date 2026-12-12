@@ -35,4 +35,5 @@ jobs:
           uv run --no-sync pytest -q --cov=agent_dispatch --cov-report=term-missing
           uv run --no-sync agent-dispatch plan examples/profile.json --capability summarize
           uv run --no-sync agent-dispatch demo --scenario recover
+          uv run --no-sync python integrations/supervised_dispatch.py
           uv run --no-sync agent-dispatch submit --workspace examples --brief brief.txt --key ci

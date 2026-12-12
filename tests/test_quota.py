@@ -298,6 +298,7 @@ def test_v1_upgrade_preserves_historical_work_and_unknown_claims(tmp_path):
     original = job()
     spec = asdict(original)
     del spec["context"]
+    del spec["acceptance"]
     db = sqlite3.connect(path)
     try:
         db.executescript(_SCHEMA)

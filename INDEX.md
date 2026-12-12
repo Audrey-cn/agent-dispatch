@@ -5,6 +5,13 @@
 | 文件 | 责任 |
 | --- | --- |
 | [cli.py](src/agent_dispatch/cli.py) 与 [bridge.py](src/agent_dispatch/bridge.py) | 命令行和可选 MCP |
+| [窗口读数](src/agent_dispatch/windows.py) 与 [管理命令](src/agent_dispatch/window_commands.py) | 账户别名、窗口暂停、预览、手工观测与显式刷新 |
+| [streaming.py](src/agent_dispatch/streaming.py) 与 [sse.py](src/agent_dispatch/sse.py) | 流式响应边界、进展和思考字符上限 |
+| [cli_events.py](src/agent_dispatch/cli_events.py) | 自定义 CLI 的事件、有效正文、工具回执与停止条件 |
+| [acceptance.py](src/agent_dispatch/acceptance.py) 与 [验收样例](examples/acceptance.json) | 声明式 JSON 检查、固定反例与最小返工提示 |
+| [receipt.py](src/agent_dispatch/receipt.py) 与 [waiting.py](src/agent_dispatch/waiting.py) | CLI 和 MCP 的紧凑证据、下一步与合并等待 |
+| [整链演练](integrations/supervised_dispatch.py)、[操作说明](docs/11-supervision.md) 和 [ADR 0009](docs/decisions/0009-supervised-execution.md) | 临时队列、回环服务与四次请求结果 |
+| [多窗口](tests/test_windows.py)、[认领边界](tests/test_supervision.py)、[SSE](tests/test_streaming.py)、[CLI 事件](tests/test_cli_events.py)、[验收](tests/test_acceptance.py) 与 [合并等待](tests/test_waiting.py) | 新接口的故障注入、授权与恢复 |
 | [分发格式](schemas/pack-v1.schema.json) 与 [packs.py](src/agent_dispatch/packs.py) | 版本兼容、条目依赖、模板约束与初始包 |
 | [pack_store.py](src/agent_dispatch/pack_store.py) 与 [pack_commands.py](src/agent_dispatch/pack_commands.py) | 差异、指定摘要拉取、只追加归档与 CLI |
 | [updates.py](src/agent_dispatch/updates.py) 与 [update_cache.py](src/agent_dispatch/update_cache.py) | 单一稳定订阅、检查间隔、影响判断、提醒、独立事务缓存 |

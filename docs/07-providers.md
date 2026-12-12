@@ -19,6 +19,8 @@ mkdir -p profiles
 
 省略 `--output` 可先预览。指定后只写新目录，拒绝覆盖。内含 `profile.json`、每个模型一份 `model-NN.binding.json` 和可直接用于 `recommend`、`submit`、`run`、`mcp` 的 `resources.local.json`。示例未设置环境变量时应显示 `missing_credential`。请勿给虚构模型配置真实密钥。
 
+若服务支持单选 SSE、结束标志和流式用量请求，可以同时传入 `--progress-timeout 10 --reasoning-limit 5000`。要把余额或订阅观测接到同池选择与认领，另行配置 `windows bind` 和显式 `windows refresh`。详见[派工监督](11-supervision.md)。
+
 一次最多提交 32 个不同的 `--model`，按输入次序设置优先级。`--capability` 可重复，组内模型共享这份能力声明。能力不同时分开配置。`--route-prefix` 可区分同一供应商的多个账户。一个真实预算池应在所有宿主中使用同一私有数据库和同一个 `--pool`，不要根据供应商品牌或密钥数量自动判断池数。
 
 默认并发 1、累计尝试上限 5、单次超时 60 秒，输出上限参数为 4096。按需设置 `--max-parallel`、`--max-attempts`、`--timeout` 和 `--max-tokens`。同一池的累计上限自首次认领起固定，**首次正式运行前务必核对**。与所有本地任务一样，建单只保存输入，执行才调用模型。
