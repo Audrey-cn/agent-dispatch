@@ -65,8 +65,12 @@ it.each(['en', 'zh'] as const)('keeps routing, health and recovery visible in %s
   expect(html).toContain('data-page="routing" aria-current="page"');
   expect(html).not.toContain('tray-trigger');
   expect(html).not.toContain('class="language"');
-  expect(html.indexOf('gateway-panel')).toBeLessThan(html.indexOf('route-tabs'));
-  expect(html.indexOf('route-tabs')).toBeLessThan(html.indexOf('new-route'));
+  // Section navigation has its own segmented control above the routing workspace.
+  const main = html.slice(html.indexOf('<main'));
+  expect(main).toContain('gateway-panel');
+  expect(main).toContain('new-route');
+  expect(main.indexOf('gateway-panel')).toBeLessThan(main.indexOf('route-tabs'));
+  expect(main.indexOf('route-tabs')).toBeLessThan(main.indexOf('new-route'));
   expect(html).toContain('bridge-action" disabled');
   for (const name of lang === 'zh'
     ? ['体检', '配置文件损坏', '全部槽位', '协同编排']
@@ -131,5 +135,23 @@ it.each(['zh', 'en'] as const)('shows a compact bridge only when Antigravity is 
     expect(html).toContain('bridge-action');
     expect(html).toContain('rail-status');
     if (status === 'external_drift') expect(html).toContain('role="alert"');
+  }
+});
+
+it.each(['en', 'zh'] as const)('keeps the portrait and global actions separate from section controls in %s', lang => {
+  for (const page of ['home', 'dispatch', 'queue', 'dispatch-tools', 'routing', 'upstreams', 'capabilities',
+    'ecosystem', 'cc-switch', 'client-manual', 'inspector', 'settings'] as const) {
+    const html = renderToStaticMarkup(h(Workspace, {
+      page, desktop:true, setPage:noop, port:1234, lang, issue:false, diagnose:noop, children:null, mac:true, notice:null,
+    }));
+    const bar = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+    expect(bar.match(/data-agent-banner="dispatch"/g)).toHaveLength(1);
+    expect(bar).toContain('<h1>');
+    expect(bar).toContain('class="jump-trigger"');
+    expect(bar).toContain('class="diag-trigger"');
+    expect(bar).not.toContain('data-section-page');
+    if (['dispatch', 'queue', 'dispatch-tools', 'routing', 'upstreams', 'capabilities'].includes(page)) {
+      expect(html.slice(html.indexOf('</header>'), html.indexOf('<main'))).toContain('data-section-page="' + page + '"');
+    }
   }
 });

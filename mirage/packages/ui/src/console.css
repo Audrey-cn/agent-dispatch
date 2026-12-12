@@ -266,25 +266,88 @@
 .jump-list small {overflow: hidden; white-space: nowrap; text-overflow: ellipsis}
 .jump-list small {max-width: 48%}
 
-/* Keep the active bridge in the title bar. Leave the drag region free. */
+/* The header never depends on which lazy-loaded view has mounted. */
 .workspace svg.lucide {stroke-width:1.72;flex:none}
 .rail nav button {gap:12px;border-radius:9px;font-weight:480}
 .rail nav button[aria-current]{font-weight:580}
-.deskbar {position:relative;z-index:5;background:color-mix(in srgb,var(--surface) 60%,var(--canvas));gap:10px}
-.silk{flex:1;height:100%;pointer-events:none;min-width:0;background:radial-gradient(ellipse at 53% 100%,#3598fa12,transparent 67%);margin-inline:-5px}
-.silk svg{width:100%;height:100%}
-[data-theme=light] .silk svg{opacity:.7}
-.jump-trigger{min-width:175px;background:var(--canvas);border-color:var(--line)}
-.bridge-menu{position:relative;padding-left:13px;margin-left:5px}
-.bridge-menu:before {content:'';width:1px;height:17px;background:var(--line);position:absolute;left:0;top:7px}
-.deskbar .connection-chip {height:30px;color:var(--quiet);font-size:12px;font-weight:500;gap:7px;padding:4px 8px;letter-spacing:.01em}
-.deskbar .connection-chip svg:first-child{color:var(--ok)}
-.deskbar button[aria-expanded=true].connection-chip{background:var(--soft);color:var(--text)}
-.connection-drop {position:absolute;left:12px;top:calc(100% + 8px);display:grid;width:246px;z-index:11;padding:14px 14px 7px;border:1px solid var(--line);border-radius:13px;background:var(--surface);box-shadow:0 12px 34px #0002,0 2px 6px #0001;gap:10px}
+.deskbar {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) min(39%, 332px) minmax(0,1fr);
+  gap: 10px;
+  padding-inline: max(10px, calc(var(--desk-inset) - 8px));
+  position: relative;
+  z-index: 5;
+  container: masthead / inline-size;
+  background: color-mix(in srgb,var(--surface) 60%,var(--canvas));
+}
+.desk-identity, .desk-utilities, .desk-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.desk-heading { min-width: 0; }
+.workspace .desk-heading h1 { overflow: hidden; text-overflow: ellipsis; }
+.desk-notice { color: var(--muted); font-size: 12px; gap: 6px; }
+.desk-notice:empty { display: none; }
+.deskbar .desk-notice .pending { padding: 0 3px; height: 23px; font-size: 12px; }
+.desk-utilities { justify-content: flex-end; }
+.deskbar .diag-trigger { justify-content: center; }
+.dispatch-masthead {
+  height: 100%;
+  position: relative;
+  pointer-events: none;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 24% 76%, transparent);
+}
+/* Use only the portrait half of the original Dispatch cover, at every width. */
+.dispatch-masthead img {
+  position: absolute;
+  height: 100%;
+  max-width: none;
+  width: 208%;
+  right: 0;
+  object-fit: cover;
+  object-position: 73% 39%;
+}
+@container masthead (width < 1060px) {
+  .desk-utilities { gap: 5px; }
+  .deskbar button.jump-trigger { min-width: 0; width: min(180px, 100%); }
+  .jump-trigger kbd { display: none; }
+}
+@container masthead (width < 810px) {
+  .deskbar button.jump-trigger { width: 34px; height: 34px; padding: 0; justify-content: center; }
+  .jump-trigger span { display: none; }
+  .desk-identity { gap: 5px; }
+}
+@container masthead (width < 535px) {
+  .deskbar .diag-trigger span { display: none; }
+  .deskbar button.diag-trigger { padding-inline: 4px; gap: 3px; }
+}
+.desk-context {
+  grid-area: sections;
+  width: min(100%, 1330px);
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 20px var(--desk-inset) 12px;
+}
+.desk-context ~ main .desk-content { padding-top: 3px; }
+.desk-sections { flex-wrap: wrap; }
+.desk-sections button[aria-current] svg { color: var(--accent); }
+.bridge-menu { position:relative; margin-left:auto; }
+.bridge-menu button { display:flex; align-items:center; gap:7px; white-space:nowrap; }
+.bridge-menu .connection-chip {height:32px;color:var(--quiet);font-size:12px;font-weight:500;padding:4px 8px;letter-spacing:.01em;border-radius:8px}
+.bridge-menu .connection-chip svg:first-child {color:var(--ok)}
+.bridge-menu .connection-chip:is(:hover,[aria-expanded=true]) {background:var(--soft);color:var(--text)}
+.connection-drop {position:absolute;right:0;top:calc(100% + 8px);display:grid;width:246px;z-index:11;padding:14px 14px 7px;border:1px solid var(--line);border-radius:13px;background:var(--surface);box-shadow:0 12px 34px #0002,0 2px 6px #0001;gap:10px}
 .connection-drop b{font-size:14px;font-weight:600}
 .connection-drop span{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);gap:12px}
 .connection-drop strong{font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.deskbar .connection-drop button{border-top:1px solid var(--line);color:var(--accent);border-radius:5px;justify-content:flex-start;font-size:12px}
+.bridge-menu .connection-drop button{padding:9px 4px;border-top:1px solid var(--line);color:var(--accent);border-radius:5px;justify-content:flex-start;font-size:12px}
 .route-toolbar{margin:0 0 18px;align-items:center}
 .route-tabs{background:var(--soft);border-radius:10px}
 .route-tabs button{border-radius:7px;padding-inline:14px}
@@ -292,21 +355,14 @@
 .icon-actions button.inline-test:hover {color:var(--accent);background:var(--hero)}
 
 .workspace {--quiet: color-mix(in srgb,var(--muted) 90%,var(--text))}
-.deskbar{isolation:isolate}
-.deskbar .bridge-menu {-webkit-app-region:no-drag;}
-.connection-drop {-webkit-app-region:no-drag;}
-.deskbar:has(.connection-drop){z-index:8}
-.deskbar button.connection-chip{cursor:pointer}
-.silk{margin-inline:0;mask-image:linear-gradient(to right,transparent,#000 20% 75%,transparent)}
-.silk svg{opacity:.78}
-.connection-drop {z-index:11}
 .workspace .inline-test {cursor:pointer;border-radius:7px}
 .workspace :is(.cap-report-summary,.test-modal-caps,.mini-tag) svg {display:inline-block;vertical-align:middle}
 @media(max-width:1040px){
  .providers-page .provider-row{gap:7px}.providers-page .provider-health-col{min-width:0}
- .bridge-menu{padding-left:8px;margin-left:0}.deskbar button.jump-trigger{min-width:145px}
 }
-@media(max-width:940px){.deskbar{gap:5px;padding-inline:11px}.deskbar button.jump-trigger{min-width:115px}.deskbar .connection-chip{font-size:11.5px}}
-@media(max-width:750px){.deskbar button.jump-trigger{min-width:30px}.deskbar .jump-trigger span,.deskbar .jump-trigger kbd{display:none}}
-@media(max-width:545px){.workspace .deskbar:has(.connection-chip) h1, .bridge-menu:before{display:none}}
-@media(max-height:680px){.desk-content{padding-block:14px}.route-toolbar{margin-bottom:13px}}
+@media(max-height:680px){
+  .desk-content{padding-block:14px}
+  .desk-context{padding-block:11px 8px}
+  .desk-context ~ main .desk-content{padding-top:2px}
+  .route-toolbar{margin-bottom:13px}
+}

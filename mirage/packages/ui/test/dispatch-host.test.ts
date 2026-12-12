@@ -162,6 +162,9 @@ it('gives each model its own grant, coalesces identical in-flight requests and r
 
 it('limits lists to summary fields, sanitizes event details and separates review tasks from review state', async () => {
   const {job} = setup(fixture);
+  await expect(job.page('all',0,'invalid')).rejects.toThrow('Invalid dispatch page');
+  // This legacy fixture returns an untargeted page even on a targeted lookup.
+  await expect(job.page('review',20,'f'.repeat(32))).rejects.toThrow('Invalid dispatch page');
   const page = await job.page('review',20);
   expect(page.total).toBe(21);
   expect(page).not.toHaveProperty('db');

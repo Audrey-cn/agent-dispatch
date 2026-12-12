@@ -300,16 +300,33 @@ def _task(db: sqlite3.Connection, task: str, *, detail: bool = True) -> dict[str
     return result
 
 
-def _page(queue: Queue, category: str, offset: int, limit: int = 20) -> dict[str, Any]:
+def _page(
+    queue: Queue, category: str, offset: int, limit: int = 20, *, task: str | None = None
+) -> dict[str, Any]:
     # Read the count, membership and receipts from one consistent snapshot.
     predicate = _FILTERS[category]
     with queue._connect(write=True) as db:
         total = db.execute(f"SELECT count(*) FROM jobs WHERE {predicate}").fetchone()[0]
+        if task is not None:
+            target = db.execute(
+                f"SELECT created_at,rowid FROM jobs WHERE ({predicate}) AND task_id=?", (task,)
+            ).fetchone()
+            if target is None:
+                return {"items": [], "total": total, "offset": None}
+            # Count only filtered rows ahead of this one in the exact page order.
+            ahead = db.execute(
+                f"SELECT count(*) FROM jobs WHERE ({predicate}) AND (created_at,rowid) > (?,?)",
+                tuple(target),
+            ).fetchone()[0]
+            offset = ahead // limit * limit
         rows = db.execute(
             f"SELECT task_id FROM jobs WHERE {predicate} ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?",
             (limit, offset),
         ).fetchall()
-        return {"items": [_task(db, row[0], detail=False) for row in rows], "total": total}
+        result = {"items": [_task(db, row[0], detail=False) for row in rows], "total": total}
+        if task is not None:
+            result["offset"] = offset
+        return result
 
 
 def _cancel(queue: Queue, task: str) -> None:
@@ -392,6 +409,8 @@ def _dispatch(data: Any) -> object:
     if op not in _FIELDS:
         raise ValueError
     fields = _FIELDS[op] | {"op", "db"}
+    if op == "page" and "id" in data:
+        fields.add("id")
     if op == "run" and isinstance(data.get("kind"), str) and data["kind"] in _PREFIX:
         fields.update(("model", "endpoint", "key"))
         fields.update({"slot", "provider", "routeKey"} & data.keys())
@@ -443,7 +462,7 @@ def _dispatch(data: Any) -> object:
     if op == "list":
         return _page(queue, "all", 0, 30)["items"]
     if op == "page":
-        return _page(queue, data["filter"], data["offset"])
+        return _page(queue, data["filter"], data["offset"], task=data.get("id"))
     if op == "run":
         task = _run(queue, job, binding, data)
     else:

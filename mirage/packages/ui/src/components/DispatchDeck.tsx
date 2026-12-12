@@ -609,7 +609,7 @@ export function DispatchHistory({ history, current, busy, failed, select }: {
                   {task.kind !== 'count' && task.kind !== 'json' && <small className="dispatch-history-route">
                     {[executorName(task.executor, lang), task.slot, task.provider, task.model].filter(Boolean).join(' · ')}
                   </small>}
-                  <small>{timeOf(task, lang)} · {task.id.slice(-6)}</small>
+                  <small>{timeOf(task, lang)} · #{task.id.slice(-8)}</small>
                 </span>
                 <Status task={task} />
               </button>
@@ -674,7 +674,7 @@ export function DispatchResult({ task, busy, available, review, showQueue, check
           <strong>{taskName(task.kind, lang)}</strong>
           {task.kind !== 'count' && task.kind !== 'json' &&
             <span data-dispatch="result-executor">{executorName(task.executor, lang)}</span>}
-          <span>{timeOf(task, lang)} · {task.id.slice(-6)}</span>
+          <span>{timeOf(task, lang)} · #{task.id.slice(-8)}</span>
           {task.model && <span>{[task.slot, task.provider, task.model].filter(Boolean).join(' · ')}</span>}
           {task.kind !== 'count' && task.kind !== 'json' && (task.inputTokens !== undefined || task.outputTokens !== undefined) &&
             <span>{zh ? '输入 / 输出' : 'In / out'} · {task.inputTokens ?? '—'} / {task.outputTokens ?? '—'} tokens</span>}

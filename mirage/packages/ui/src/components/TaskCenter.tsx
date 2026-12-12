@@ -30,7 +30,7 @@ export function JobDetail({ task, compose, disabled, decide }: {
   const token = (n?: number) => n === undefined ? '—' : n.toLocaleString();
   const run = (action: Action) => decide({action,task});
   return <article data-queue-detail={task.id} className="job-panel job-detail">
-    <header><h3>{taskName(task.kind,lang)}</h3><StateLabel task={task}/></header>
+    <header><h3 tabIndex={-1}>{taskName(task.kind,lang)}</h3><StateLabel task={task}/></header>
     <div className="job-detail-body">
       <div className="job-facts">
         <span>{dateLabel(task.createdAt,lang)} · <code title={task.id}>#{task.id.slice(-8)}</code></span>
@@ -88,28 +88,40 @@ export default function TaskCenter({ api, filter: initial, taskId, compose, show
   const zh = useLang() === 'zh';
   const t = (a: string,b: string) => zh ? a : b;
   const [filter,setFilter] = useState(initial);
-  const [offset,setOffset] = useState(0);
+  const [start,setStart] = useState(0);
+  // Keep a direct link pinned across refreshes, even if new jobs push it onto another page.
+  const anchor = useRef(taskId);
+  const center = useRef<HTMLDivElement>(null);
+  const [focusDetail,setFocusDetail] = useState<string>();
   const [page,setPage] = useState<Paged>();
-  const [selected,select] = useState(taskId);
+  const offset = page?.offset ?? start;
+  const [selected,select] = useState<string>();
   const [detail,setDetail] = useState<DispatchTask>();
   const [busy,setBusy] = useState(false);
   const entered = useRef(false);
   const [prompt,setPrompt] = useState<Decision>();
-  const [problem,setProblem] = useState<'list'|'detail'|'decision'>();
+  const [problem,setProblem] = useState<'list'|'detail'|'decision'|'missing'>();
   const [revision, refresh] = useDispatchRevision(api);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let current = true;
     setLoading(true);
-    void api.page(filter, offset).then(result => {
+    const id = anchor.current;
+    void api.page(filter, start, id).then(result => {
       if (!current) return;
-      if (offset && !result.items.length) {
-        setOffset(Math.max(0, offset - size));
+      if (id && (result.offset == null || !result.items.some(row => row.id === id))) {
+        setPage(undefined);
+        select(undefined);
+        setProblem('missing');
+        return;
+      }
+      if (!id && start && !result.items.length) {
+        setStart(Math.max(0, start - size));
         return;
       }
       setPage(result);
-      setProblem(old => old === 'list' ? undefined : old);
-      select(old => result.items.some(row => row.id === old) ? old : result.items[0]?.id);
+      setProblem(old => old === 'list' || old === 'missing' ? undefined : old);
+      select(old => id ?? (result.items.some(row => row.id === old) ? old : result.items[0]?.id));
     }, () => {
       if (!current) return;
       setProblem('list');
@@ -117,12 +129,13 @@ export default function TaskCenter({ api, filter: initial, taskId, compose, show
       select(undefined);
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [api,filter,offset,revision]);
+  }, [api,filter,start,revision]);
   useEffect(() => {
     let current = true;
     if (!selected) { setDetail(undefined); return; }
     void api.get(selected).then(data => {
       if (!current) return;
+      if (data.id !== selected) { setDetail(undefined); setProblem('detail'); return; }
       setDetail(data);
       setProblem(old => old === 'detail' ? undefined : old);
     }, () => {
@@ -133,9 +146,11 @@ export default function TaskCenter({ api, filter: initial, taskId, compose, show
     return () => { current = false; };
   }, [api,selected,revision]);
   const change = (next: DispatchFilter, start: number) => {
-    if (filter === next && offset === start) return;
-    setLoading(true); setPage(undefined); select(undefined);
-    setProblem(undefined); setFilter(next); setOffset(start);
+    if (filter === next && offset === start && !anchor.current && !problem) return;
+    anchor.current = undefined;
+    setFocusDetail(undefined);
+    setLoading(true); setPage(undefined); select(undefined); setDetail(undefined);
+    setProblem(undefined); setFilter(next); setStart(start); refresh();
   };
   const perform = async ({task, action}: Decision) => {
     if (entered.current) return;
@@ -156,8 +171,24 @@ export default function TaskCenter({ api, filter: initial, taskId, compose, show
   };
   const total = page?.total ?? 0;
   const empty = !loading && page && total === 0;
-  const active = detail && detail.id === selected ? detail : undefined;
-  return <div className="task-center" data-center={loading ? 'loading' : 'ready'}>
+  const active = detail && detail.id === selected && page?.items.some(row => row.id === selected) ? detail : undefined;
+  const currentRow = () => center.current?.querySelector<HTMLButtonElement>('.job-row[aria-current]');
+  useEffect(() => {
+    if (selected && !loading) currentRow()?.scrollIntoView({block:'nearest'});
+  }, [selected,offset,loading]);
+  useEffect(() => {
+    if (focusDetail && active?.id === focusDetail) {
+      center.current?.querySelector<HTMLElement>('.job-detail h3')?.focus();
+      setFocusDetail(undefined);
+    }
+  }, [focusDetail,active]);
+  return <div ref={center} className="task-center" data-center={loading ? 'loading' : 'ready'}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !prompt && (event.target as HTMLElement).closest('.job-detail')) {
+        event.preventDefault();
+        currentRow()?.focus();
+      }
+    }}>
     <div className="job-top">
       <div className="job-tabs" role="group" aria-label={t('任务状态','Task status')}>
         {filters.map(([id,cn,en]) => <button key={id} type="button" data-filter={id} aria-pressed={filter === id}
@@ -169,7 +200,10 @@ export default function TaskCenter({ api, filter: initial, taskId, compose, show
         <button type="button" className="primary-button" onClick={() => compose()}><Plus size={15}/>{t('新建任务','New task')}</button>
       </div>
     </div>
-    {problem && <div role="alert" className="job-notice">
+    {problem === 'missing' ? <div role="alert" className="job-notice">
+      {t('未找到指定的任务，未选择其他记录。','Task not found. No other record was selected.')}
+      <button type="button" onClick={() => change('all',0)}>{t('查看全部','View all')}</button>
+    </div> : problem && <div role="alert" className="job-notice">
       {problem === 'decision' ? t('状态或内容可能已变化。请重新核对任务。','This task may have changed. Check the latest receipt.') :
         t('无法加载任务，请刷新后重试。','Unable to load tasks. Refresh to try again.')}
       <button type="button" onClick={() => { setProblem(undefined); refresh(); }}>{t('刷新','Refresh')}</button>
@@ -190,7 +224,15 @@ export default function TaskCenter({ api, filter: initial, taskId, compose, show
         </header>
         <div className="job-scroll" key={filter+offset}>
           {page?.items.map(task => <TaskRow key={task.id} task={task} selected={task.id === selected}
-            open={() => { if(!busy) { setProblem(undefined); select(task.id); if (task.id === selected) refresh(); } }}/>)}
+            open={keyboard => {
+              if (busy || loading) return;
+              // A manual selection supersedes the incoming link. Filtered lists advance on review.
+              anchor.current = filter === 'all' ? task.id : undefined;
+              setFocusDetail(keyboard ? task.id : undefined);
+              setProblem(undefined);
+              select(task.id);
+              if (task.id === selected) refresh();
+            }}/>)}
         </div>
       </section>
       {active ? <JobDetail key={active.id} task={active} disabled={busy || loading} decide={decide} compose={compose}/> :

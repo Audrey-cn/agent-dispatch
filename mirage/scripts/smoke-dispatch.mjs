@@ -91,6 +91,8 @@ try {
   assert.notEqual(calls.find(c => c.body.model === "example-critic").body.messages[0].content, input.text);
   const queue = await host.page("review",0);
   assert.equal(queue.total,3);
+  assert.deepEqual(await host.page("review",20,queue.items[1].id), {...queue,offset:0});
+  assert.deepEqual(await host.page("review",0,"0".repeat(32)), {items:[],total:3,offset:null});
   const overview = await host.overview();
   assert.equal(overview.routeCount, 3);
   assert.equal(overview.waiting, 3);

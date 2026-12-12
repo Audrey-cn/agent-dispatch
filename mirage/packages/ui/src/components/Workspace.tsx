@@ -95,7 +95,7 @@ export function Workspace({
     ['upstreams','capabilities'].includes(current) ? 'routing' : current;
   const childrenOf: Page[] = group === 'dispatch' ? ['dispatch','queue','dispatch-tools'] :
     group === 'routing' ? ['routing','upstreams','capabilities'] : [];
-  const item = navigation.find((x) => x[0] === current)!;
+  const item = navigation.find((x) => x[0] === group)!;
   const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue', 'dispatch-tools'].includes(id) || desktop || page === id;
   const [searching, showSearch] = useState(false);
   const [compact, setCompact] = useState(false);
@@ -288,90 +288,72 @@ export function Workspace({
       </aside>
       <div className="workspace-body">
         <header className="deskbar drag-region">
-          <button
-            className="fold-rail"
-            aria-expanded={!compact}
-            aria-label={compact ? (zh ? '展开侧栏' : 'Expand sidebar') : zh ? '收起侧栏' : 'Collapse sidebar'}
-            onClick={toggleRail}
-          >
-            <PanelLeft size={17} />
-          </button>
-          {childrenOf.length ? <div className="desk-sections" role="group" aria-label={zh ? '当前工作区' : 'Current section'}>
-            {childrenOf.map(id => {
-              const [, , cn, en] = navigation.find(([key]) => key === id)!;
-              return <button key={id} type="button" data-section-page={id} data-page={id === group ? undefined : id}
-                aria-current={id === current ? 'page' : undefined} onClick={() => setPage(id)}>
-                {id === 'dispatch' ? (zh ? '新建任务' : 'New task') : id === 'routing' ? (zh ? '模型路由' : 'Routes') : (zh ? cn : en)}
-              </button>;
-            })}
-          </div> : <h1>{zh ? item[2] : item[3]}</h1>}
-          {bridge?.state.status === 'bridged' && !bridge.state.configInvalid && (
-            <BridgeMenu bridge={bridge} zh={zh} />
-          )}
-          {current === 'ecosystem' && <div className="dispatch-masthead" aria-hidden="true">
-            <img src={dispatchArt} alt="" data-agent-banner="dispatch" />
-          </div>}
-          <Ribbon />
-          {notice}
-          <button
-            className="jump-trigger"
-            onClick={() => showSearch(true)}
-            aria-keyshortcuts={mac ? 'Meta+k' : 'Control+k'}
-            aria-haspopup="dialog"
-          >
-            <Search size={14} />
-            <span>{zh ? '搜索与跳转' : 'Quick jump'}</span>
-            <kbd>{mac ? '⌘ K' : 'Ctrl K'}</kbd>
-          </button>
-          {port && (
-            <button className="diag-trigger" onClick={diagnose}>
-              <Stethoscope size={16} />
-              {zh ? '体检' : 'Health'}
-              {issue && <i className="signal caution" />}
+          <div className="desk-identity">
+            <button
+              type="button"
+              className="fold-rail"
+              aria-expanded={!compact}
+              aria-label={compact ? (zh ? '展开侧栏' : 'Expand sidebar') : zh ? '收起侧栏' : 'Collapse sidebar'}
+              onClick={toggleRail}
+            >
+              <PanelLeft size={17} />
             </button>
-          )}
+            <div className="desk-heading">
+              <h1>{zh ? item[2] : item[3]}</h1>
+              <div className="desk-notice" role="status">{notice}</div>
+            </div>
+          </div>
+          <div className="dispatch-masthead" aria-hidden="true">
+            <img src={dispatchArt} alt="" draggable={false} data-agent-banner="dispatch" />
+          </div>
+          <div className="desk-utilities">
+            <button
+              type="button"
+              className="jump-trigger"
+              aria-label={zh ? '搜索与跳转' : 'Quick jump'}
+              onClick={() => showSearch(true)}
+              aria-keyshortcuts={mac ? 'Meta+k' : 'Control+k'}
+              aria-haspopup="dialog"
+            >
+              <Search size={15} />
+              <span>{zh ? '搜索与跳转' : 'Quick jump'}</span>
+              <kbd>{mac ? '⌘ K' : 'Ctrl K'}</kbd>
+            </button>
+            {port && (
+              <button type="button" className="diag-trigger" onClick={diagnose}
+                aria-label={issue ? (zh ? '体检，有待处理项' : 'Health, needs attention') : (zh ? '体检' : 'Health')}>
+                <Stethoscope size={16} />
+                <span>{zh ? '体检' : 'Health'}</span>
+                {issue && <i className="signal caution" />}
+              </button>
+            )}
+          </div>
         </header>
+        {childrenOf.length > 0 && (
+          <div className="desk-context">
+            <div className="desk-sections route-tabs" role="group" aria-label={zh ? item[2] : item[3]}>
+              {childrenOf.map(id => {
+                const [, Icon, cn, en] = navigation.find(([key]) => key === id)!;
+                return (
+                  <button key={id} type="button" data-section-page={id} data-page={id === group ? undefined : id}
+                    aria-current={id === current ? 'page' : undefined} onClick={() => setPage(id)}>
+                    <Icon size={15} />
+                    {id === 'dispatch' ? (zh ? '新建任务' : 'New task') : id === 'routing' ? (zh ? '路由配置' : 'Routes') : (zh ? cn : en)}
+                  </button>
+                );
+              })}
+            </div>
+            {bridge?.state.status === 'bridged' && !bridge.state.configInvalid && (
+              <BridgeMenu bridge={bridge} zh={zh} />
+            )}
+          </div>
+        )}
         <div className="workspace-feedback">{feedback}</div>
         <main ref={main}>
           <div className="desk-content">{children}</div>
         </main>
         {searching && <QuickJump items={items()} close={() => showSearch(false)} />}
       </div>
-    </div>
-  );
-}
-
-function Ribbon() {
-  return (
-    <div className="silk" aria-hidden="true">
-      <svg viewBox="0 0 390 62" preserveAspectRatio="none" fill="none">
-        <defs>
-          <linearGradient id="fold" x1="0" y1="0" x2="1" y2="0">
-            <stop stopColor="#65a1ff" stopOpacity="0" />
-            <stop offset=".24" stopColor="#548af0" stopOpacity=".6" />
-            <stop offset=".48" stopColor="#5989ff" />
-            <stop offset=".64" stopColor="#57ddf8" />
-            <stop offset=".94" stopColor="#3498ff" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path
-          fill="url(#fold)"
-          opacity=".35"
-          d="M-10 41 C53 34 96 1 151 19 C214 40 219 66 280 35 S344 24 401 18 C311 7 297 33 266 41 C211 55 187 14 140 13 C76 11 59 37 -10 41Z"
-        />
-        <path
-          fill="url(#fold)"
-          opacity=".26"
-          d="M0 37 C85 -1 147 36 194 43 C272 57 271 -3 397 28 C296 -26 252 66 179 37 C82 -3 34 24 0 37Z"
-        />
-        <path
-          stroke="url(#fold)"
-          strokeWidth="1"
-          opacity=".58"
-          d="M0 44 C79 22 115 -9 187 32 S260 12 398 26"
-        />
-        <path stroke="url(#fold)" opacity=".37" d="M0 36 C102 9 80 22 170 39 S273 7 398 29" />
-      </svg>
     </div>
   );
 }

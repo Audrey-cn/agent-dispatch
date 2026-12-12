@@ -525,6 +525,41 @@ def test_pages_partition_history_and_cancel_only_unstarted(db, gateway):
     ]
 
 
+def test_page_locates_selected_task_within_filtered_history(db):
+    queue = Queue(db)
+    ids = [
+        queue.submit(
+            prepare_text(text=TEXT, key=str(uuid4()), profile=LOCAL_PROFILE, capability="count")
+        )
+        for _ in range(30)
+    ]
+    # The oldest row sorts first by timestamp. All other ties use descending rowid.
+    with queue._connect(write=True) as conn:
+        conn.execute("UPDATE jobs SET created_at=100+(task_id=?)", (ids[0],))
+    queue.cancel(ids[0])
+    history = success(db, op="list")
+    assert [item["id"] for item in history] == [ids[0], *ids[:0:-1]]
+
+    def locate(task, category="all"):
+        return success(db, op="page", filter=category, offset=40, id=task)
+
+    for position, start in [(20, 0), (21, 20), (30, 20)]:
+        assert locate(history[position - 1]["id"]) == {
+            "items": history[start : start + 20],
+            "total": 30,
+            "offset": start,
+        }
+    # Filtering out the newest row moves item 21 onto page one.
+    assert locate(history[20]["id"], "active") == {
+        "items": history[1:21],
+        "total": 29,
+        "offset": 0,
+    }
+    assert locate(ids[0], "active") == {"items": [], "total": 29, "offset": None}
+    assert locate(uuid4().hex) == {"items": [], "total": 30, "offset": None}
+    assert success(db, op="page", filter="all", offset=20) == {"items": history[20:], "total": 30}
+
+
 def test_new_fields_and_filters_are_allowlisted(db, gateway):
     request, requests, _, _, _ = gateway
     for invalid in [
@@ -535,6 +570,10 @@ def test_new_fields_and_filters_are_allowlisted(db, gateway):
         dict(request, provider=1),
         dict(request, routeId="untrusted"),
         dict(request, kind="review", slot="x" * 257),
+        {"op": "page", "offset": 0, "filter": "all", "id": "A" * 32},
+        {"op": "page", "offset": 0, "filter": "all", "id": "a" * 31},
+        {"op": "page", "offset": 0, "filter": "all", "id": None},
+        {"op": "page", "offset": -1, "filter": "all", "id": uuid4().hex},
         {"op": "page", "offset": -1, "filter": "all"},
         {"op": "page", "offset": 2**53, "filter": "all"},
         {"op": "page", "offset": True, "filter": "all"},

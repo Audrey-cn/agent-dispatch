@@ -55,7 +55,8 @@ export interface DispatchAPI {
   get(id: string): Promise<DispatchTask>;
   run(input: { kind: DispatchKind; text: string; requestId: string; executor?: "claude"; routeId?: string }): Promise<DispatchTask>;
   review(id: string, accept: boolean, artifactSha256: string): Promise<DispatchTask>;
-  page(filter: DispatchFilter, offset: number): Promise<{items: DispatchTask[]; total: number}>;
+  /** An explicit ID resolves its page in one snapshot. Null offset means no matching row. */
+  page(filter: DispatchFilter, offset: number, id?: string): Promise<{items: DispatchTask[]; total: number; offset?: number | null}>;
   cancel(id: string): Promise<DispatchTask>;
   onChange(listener: () => void): () => void;
 }

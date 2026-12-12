@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Braces, ChevronRight, Cpu, FileCheck2, Inbox, Plus, RefreshCw, Route, Sparkles } from 'lucide-react';
 import type { DispatchAPI, DispatchFilter, DispatchKind, DispatchStats, DispatchTask, MirageAdminClient, UsageStats } from '../api/client';
-import dispatchArt from '../../../../../docs/assets/dispatch.jpg';
 import { useLang } from '../i18n';
 import type { Page } from './Workspace';
 import { TaskRow, useDispatchRevision } from './TaskRows';
@@ -41,17 +40,19 @@ export function HomeView({ snapshot, loading, reload, compose, showQueue, naviga
   ];
   return (
     <div className="dispatch-home" data-home={loading ? 'loading' : 'ready'}>
-      <section className="desk-hero">
-        <div className="desk-hero-art" aria-hidden="true" style={{backgroundImage:'url(' + dispatchArt + ')'}} />
-        <div className="desk-hero-content">
+      <section className="home-intro">
+        <div>
           <span className="dispatch-wordmark" lang="en"><i aria-hidden="true"/>AGENT DISPATCH</span>
           <h2>{heading}</h2>
-          <div className="hero-actions">
-            <button type="button" data-home-action="create" onClick={() => compose()}><Plus size={16}/>{t('新建任务','New task')}</button>
-            <button type="button" data-home-action="queue" onClick={() => showQueue(undefined,hasWaiting ? 'review' : 'all')}>
-              {hasWaiting ? t('前往验收','Review now') : t('执行与验收','Tasks & review')}<ArrowRight size={14}/>
-            </button>
-          </div>
+        </div>
+        <div className="hero-actions">
+          <button type="button" className="secondary-button" data-home-action="queue"
+            onClick={() => showQueue(undefined, hasWaiting ? 'review' : 'all')}>
+            {hasWaiting ? t('前往验收','Review now') : t('执行与验收','Tasks & review')}<ArrowRight size={14}/>
+          </button>
+          <button type="button" className="primary-button" data-home-action="create" onClick={() => compose()}>
+            <Plus size={16}/>{t('新建任务','New task')}
+          </button>
         </div>
       </section>
       {!loading && (!canRun || !today || waiting === undefined || !tasks) &&

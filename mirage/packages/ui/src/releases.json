@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.5.4",
+    "zh": [
+      "从任务历史打开执行记录时，自动定位到对应页。找不到目标会明确提示，避免误选其他任务。",
+      "工作台、历史列表和验收详情共用短编号，方便核对同名任务。用键盘打开详情后可按 Esc 返回所选行。"
+    ],
+    "en": [
+      "Opening a task from history takes you to its page. A missing task now shows a notice instead of selecting another result.",
+      "Match similar tasks using the same short ID in the overview, history and review. Open details by keyboard and press Esc to return to the selected row."
+    ]
+  },
+  {
+    "version": "0.5.3",
+    "zh": [
+      "各工作区共用同一幅顶栏头像。切换页面时，标题、搜索和体检保持原位。",
+      "任务调度和模型路由的子页面移到顶栏下方。工作台直接显示待验收任务，右侧可新建任务或前往验收。"
+    ],
+    "en": [
+      "All workspaces share a portrait header. Titles, quick jump and health checks stay in place as you switch pages.",
+      "Find Dispatch and Model routing tabs below the header. The overview puts tasks awaiting review next to the actions for reviewing or starting a task."
+    ]
+  },
+  {
     "version": "0.5.2",
     "zh": [
       "客户端接入使用 22 款独立海报。恢复已接管的客户端可从列表顶部发起，仅添加的模型可在本行恢复。",

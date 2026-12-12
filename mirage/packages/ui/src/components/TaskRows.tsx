@@ -34,18 +34,23 @@ export function StateLabel({task}: {task: DispatchTask}) {
 }
 
 export function TaskRow({task, open, selected}: {
-  task: DispatchTask; open: () => void; selected?: boolean;
+  task: DispatchTask; open: (keyboard: boolean) => void; selected?: boolean;
 }) {
   const lang = useLang();
   const Icon = icons[task.kind];
   const dest = task.executor === 'claude' ? 'Claude Code · ' + task.model : task.model || (lang === 'zh' ? '本机工具' : 'On device');
-  return <button type="button" className="job-row" data-job={task.id} onClick={open}
+  return <button type="button" className="job-row" data-job={task.id} onClick={event => open(event.detail === 0)}
     aria-current={selected ? 'true' : undefined}>
     <span className="job-symbol" data-kind={task.kind}><Icon size={16}/></span>
     <span className="job-description">
-      <strong>{taskName(task.kind, lang)}</strong>
-      <small title={[task.provider,task.slot,dest].filter(Boolean).join(' · ')}>{dest} · {dateLabel(task.createdAt, lang)}</small>
+      <span className="job-name">
+        <strong>{taskName(task.kind, lang)}</strong>
+        <StateLabel task={task}/>
+      </span>
+      <small className="job-meta" title={[task.provider,task.slot,dest,dateLabel(task.createdAt,lang)].filter(Boolean).join(' · ')}>
+        <span>{dest} · {dateLabel(task.createdAt, lang)}</span>
+        <code title={task.id}>#{task.id.slice(-8)}</code>
+      </small>
     </span>
-    <StateLabel task={task}/>
   </button>;
 }

@@ -227,14 +227,24 @@ export class DesktopDispatch implements DispatchAPI {
     return result;
   }
   async list() { return (await this.call<DispatchTask[]>("list")).map(row => task(row)); }
-  async page(filter: Parameters<DispatchAPI["page"]>[0], offset: number) {
+  async page(filter: Parameters<DispatchAPI["page"]>[0], offset: number, id?: string) {
     if (!["all", "active", "review", "accepted", "problems"].includes(filter) ||
-        !Number.isSafeInteger(offset) || offset < 0) throw Error("Invalid dispatch page");
-    const {items, total} = await this.call<{items: DispatchTask[]; total: number}>("page", {filter, offset});
+        !Number.isSafeInteger(offset) || offset < 0 ||
+        (id !== undefined && (typeof id !== "string" || !taskId.test(id)))) throw Error("Invalid dispatch page");
+    const result = await this.call<Awaited<ReturnType<DispatchAPI["page"]>>>("page", {filter, offset, id});
+    const {items, total, offset: located} = result;
     if (!Array.isArray(items) || items.length > 20 || !Number.isSafeInteger(total) || total < items.length) {
       throw Error("Invalid dispatch page");
     }
-    return {items: items.map(row => task(row)), total};
+    const rows = items.map(row => task(row));
+    if (id === undefined) return {items: rows, total};
+    // Never turn a stale or malformed lookup into an actionable unrelated receipt.
+    if (located === null && !rows.length) return {items: [], total, offset: null};
+    if (typeof located !== "number" || !Number.isSafeInteger(located) || located < 0 ||
+        located % 20 || located + rows.length > total || !rows.some(row => row.id === id)) {
+      throw Error("Invalid dispatch page");
+    }
+    return {items: rows, total, offset: located};
   }
   async get(id: string) {
     if (typeof id !== "string" || !taskId.test(id)) throw Error("Invalid task");

@@ -741,7 +741,7 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
       case "quality": return dispatch.quality(args[0] as Parameters<DesktopDispatch["quality"]>[0]);
       case "stats": return dispatch.stats(args[0] as Parameters<DesktopDispatch["stats"]>[0]);
       case "list": return dispatch.list();
-      case "page": return dispatch.page(args[0] as Parameters<DesktopDispatch["page"]>[0], args[1] as number);
+      case "page": return dispatch.page(args[0] as Parameters<DesktopDispatch["page"]>[0], args[1] as number, args[2] as string | undefined);
       case "get": return dispatch.get(args[0] as string);
       case "review": {
         // Sample only a newly committed manual decision. A study error must never
