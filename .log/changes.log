@@ -9,3 +9,7 @@
 2026-12-12 | integrations/, docs/ | 合成上游验证真实 CLI 的本地会话写入、请求工具和提示传递
 2026-12-12 | src/agent_dispatch/, tests/, integrations/ | 发现配置元数据，选择空状态或继承，固定用户指令与 Skill，CLI 和 MCP 按任务传入完整会话
 2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 记录上下文占用提示、隐私边界与双模式实测
+2026-12-12 | src/agent_dispatch/, tests/ | 登记可信资源、限制同池自动选择和资料范围，CLI 与 MCP 固定实际路线，支持 UTF-8 管道任务书
+2026-12-12 | src/agent_dispatch/, tests/ | 升级 SQLite v2，认领时核对时效预算，防止旧进程绕过额度检查和已关闭窗口重新开放
+2026-12-12 | src/agent_dispatch/, tests/ | 按组合统计验收与成本覆盖，有限调序、配对比较、个人策略备份和恢复预检
+2026-12-12 | integrations/, docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 增加直连和受管 CLI 配对实验，记录升级、操作与跨平台证据

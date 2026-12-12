@@ -88,6 +88,10 @@ def _read_text(workspace: Path, relative_path: str, kind: _Input) -> str:
         raw = _snapshot(workspace, parts, kind)
     except (OSError, UnicodeError):
         raise ValueError(f"{kind}_unavailable") from None
+    return _decode(raw, kind)
+
+
+def _decode(raw: bytes, kind: _Input) -> str:
     invalid_text = "invalid_brief_text" if kind == "brief" else "invalid_context"
     try:
         text = raw.decode("utf-8")
@@ -96,6 +100,12 @@ def _read_text(workspace: Path, relative_path: str, kind: _Input) -> str:
     if not text.strip() or "\x00" in text:
         raise ValueError(invalid_text)
     return text
+
+
+def decode_brief(raw: bytes) -> str:
+    if len(raw) > MAX_BRIEF_BYTES:
+        raise ValueError("brief_too_large")
+    return _decode(raw, "brief")
 
 
 def read_brief(workspace: Path, relative_path: str) -> str:

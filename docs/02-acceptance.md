@@ -16,6 +16,27 @@
 - `tests/test_ledger.py` 覆盖终态导出和多次尝试。用独立 UAEK 工具复算了首次失败后成功、再次失败、中途取消等模拟记录。尚无真实扣费验证。
 - `tests/test_discovery.py` 验证目录、手填 ID、缺失额度、拒绝跳转和不完整响应。`tests/test_sessions.py` 与 `tests/test_preferences.py` 验证环境隔离、指纹变动、偏好越界和密钥回显。
 - [真实 CLI 对照](05-sessions.md)使用单独的本地模拟服务，不进入默认 pytest，也不计入真实任务的降本样本。Windows 原生仅验证 API、模型目录和偏好文本等可移植子集，未验证原生 CLI 进程控制。
+- `tests/test_stdin.py` 验证真实管道传递 UTF-8 字节与换行、拒绝超限和混合输入。`tests/test_http_api.py` 用同一组 API 契约覆盖文件、管道和资源库管道入口。原生 Windows 仅跑两种管道入口，工作区文件入口仍拒绝缺少安全文件描述符的平台。
+- `tests/test_registry.py` 覆盖登记漂移、同池切换、锁定、资料范围、重复提交、选路依据与长驻 MCP 的变更拒绝。`tests/test_quota.py` 覆盖最后一次预留竞争、重置与回拨、重试和跨版本认领拦截。
+- `tests/test_evidence.py` 和 `tests/test_comparison.py` 核对失败与取消保留、跨窗口返工、已知小计与未知总量。`tests/test_backup.py` 检查防覆盖、差异预览、摘要和受限备份。
+
+## 直连与受管 CLI 配对实验
+
+显式运行下列脚本会启动一次已安装的真实客户端。请事先审阅可执行文件和[会话预设](05-sessions.md)，按开发约定记录目标、额度池和预期时间。脚本使用临时配置、假密钥和回环模拟模型 `dispatch-fixture`。直连超时 10 秒，CLI 超时 25 秒。
+
+```bash
+client=codex  # 或 claude
+.venv/bin/python integrations/check_pair.py "$client" "$(command -v "$client")"
+```
+
+同一任务书分别固定到直连和空状态 CLI，比较两份已独立核验的产物。要求两次上游请求都指向指定模型、没有工具声明、无凭据混入正文，且 `demo-pool` 预算三次保留一次后两条路线均被排除。该轮检查只做第三次预检，实际认领拒绝由队列专项测试单独覆盖。
+
+| 2026-12-12 最终复验 | 直连 / CLI 耗时（秒） | 直连 / CLI 请求体（字节） | 验收 |
+| --- | --- | --- | --- |
+| Linux x86_64 / WSL · Codex | 0.016 / 0.769 | 166 / 22,349 | 各一次通过，零返工 |
+| macOS x86_64 · Claude Code | 0.009 / 0.655 | 166 / 991 | 各一次通过，零返工 |
+
+请求体含协议字段和客户端指令。只有固定答复与合成任务，不能按字节推算 Token、质量或收费。两组 `token_reduction_ratio` 均为 null，均不计入真实任务试点。
 
 ## 持续验收目标（含未实现项）
 

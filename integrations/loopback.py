@@ -111,7 +111,7 @@ def mock_provider(token: str) -> Iterator[MockProvider]:
 
         def do_POST(self) -> None:
             path = self.path.partition("?")[0]
-            if path not in ("/v1/responses", "/v1/messages"):
+            if path not in ("/v1/responses", "/v1/messages", "/v1/chat/completions"):
                 self.send_error(404)
                 return
             authorized = (
@@ -136,6 +136,13 @@ def mock_provider(token: str) -> Iterator[MockProvider]:
             service.calls.append((self.path, request))
             responses = path == "/v1/responses"
             result, events = (_responses if responses else _messages)(request["model"])
+            if path == "/v1/chat/completions":
+                result = {
+                    "model": request["model"],
+                    "choices": [
+                        {"finish_reason": "stop", "message": {"role": "assistant", "content": TEXT}}
+                    ],
+                }
             if request.get("stream", responses):
                 content_type = "text/event-stream"
                 body = "".join(

@@ -12,3 +12,5 @@
 | [会话配置与验证](05-sessions.md) | CLI 预设、偏好迁移和真实客户端对照 |
 | [ADR 0003](decisions/0003-session-isolation.md) | 会话存储、用户偏好、权限与进程边界 |
 | [ADR 0004](decisions/0004-context-choice.md) | 按绑定选择空状态或继承，按任务传递会话 |
+| [同池派工指南](06-routing.md) | 登记、预检、预算、排序、配对报告和策略备份 |
+| [ADR 0005](decisions/0005-selection-budget.md) | 同池选择、认领时预算检查与有界排序 |

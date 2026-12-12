@@ -1,0 +1,192 @@
+"""Select only before submission. Each job remains on its pinned binding for its lifetime."""
+
+from dataclasses import dataclass
+from typing import Any
+
+from .evidence import advice, report
+from .queue import Job, Queue
+from .registry import SCOPES, Registry
+from .routing import identifier, plan
+from .worker import Binding, prepare_text
+
+
+@dataclass(frozen=True)
+class Selection:
+    registry: Registry
+    pool: str
+    capability: str
+    scope: str = "brief"
+    route: str | None = None
+    adaptive: bool = False
+
+    def __post_init__(self) -> None:
+        if not identifier(self.pool):
+            raise ValueError("pool_required")
+        if self.scope not in SCOPES:
+            raise ValueError("invalid_scope")
+        if not identifier(self.capability) or (
+            self.route is not None and not identifier(self.route)
+        ):
+            raise ValueError("invalid_selection")
+
+    def _exclusion(self, route: str) -> str | None:
+        ref = self.registry.entries.get(route)
+        if not ref:
+            return "unregistered"
+        if ref.scope != self.scope:
+            return "scope_mismatch"
+        return None
+
+    def choose(self, queue: Queue) -> tuple[dict[str, Any], Binding | None]:
+        result = plan(self.registry.profile, self.capability, pool=self.pool, route_id=self.route)
+        candidates, excluded = result["candidates"], result["excluded"]
+        assert isinstance(candidates, list) and isinstance(excluded, list)
+        stats = None
+        eligible: list[dict[str, Any]] = []
+        resolved: dict[str, Binding] = {}
+        for row in candidates:
+            name = row["id"]
+            reason = self._exclusion(name)
+            if reason:
+                excluded.append({"id": name, "reason": reason})
+                continue
+            info, binding = self.registry.status(queue, name)
+            if binding is None:
+                excluded.append({"id": name, "reason": info["reason"]})
+                continue
+            if stats is None:
+                stats = report(queue)
+            adjustment = advice(
+                stats,
+                capability=self.capability,
+                route=name,
+                pool=self.pool,
+                binding_hash=binding.fingerprint,
+            )
+            resolved[name] = binding
+            eligible.append(
+                {
+                    **row,
+                    **binding.session_info(),
+                    "model": binding.model,
+                    "scope": self.scope,
+                    "advice": adjustment,
+                    "suggested_priority": row["priority"] + adjustment["priority_delta"],
+                    "budget": info["budget"],
+                }
+            )
+        suggested = sorted(
+            eligible, key=lambda r: (r["suggested_priority"], r["priority"], r["id"])
+        )
+        ordered = suggested if self.adaptive else eligible
+        selected = resolved[ordered[0]["id"]] if ordered else None
+        return {
+            "preview": True,
+            "pool": self.pool,
+            "capability": self.capability,
+            "scope": self.scope,
+            "adaptive": self.adaptive,
+            "default": eligible[0]["id"] if eligible else None,
+            "selected": selected.route if selected else None,
+            "suggested": suggested[0]["id"] if suggested else None,
+            "candidates": ordered,
+            "excluded": excluded,
+        }, selected
+
+    def authorized(self, job: Job) -> None:
+        """Recheck policy before using a saved task, independent of current headroom."""
+        row = self.registry.routes.get(job.route)
+        ref = self.registry.entries.get(job.route)
+        if (
+            not row
+            or not ref
+            or not row["enabled"]
+            or self.pool != job.pool
+            or self.pool != row["pool"]
+            or job.kind != row["kind"]
+            or self.capability != job.capability
+            or self.capability not in row["capabilities"]
+            or self.route not in (None, job.route)
+            or ref.scope != self.scope
+            or ref.fingerprint != job.binding_hash
+            or ref.model != job.requested_model
+            or (self.scope == "inherit") != (job.context is not None)
+        ):
+            raise ValueError("outside_selection")
+
+    def binding_for(self, job: Job) -> Binding:
+        self.authorized(job)
+        return self.registry.resolve(job.route)
+
+    def submit(
+        self,
+        queue: Queue,
+        *,
+        key: str,
+        text: str,
+        context: str | None = None,
+        origin: str = "cli",
+        expected_sha256: str | None = None,
+        retry_on_reject: bool = False,
+    ) -> str:
+        if self.scope == "inherit" and context is None:
+            raise ValueError("context_required")
+        if self.scope != "inherit" and context is not None:
+            raise ValueError("context_not_allowed")
+
+        # A second submission with the same intent must work even if all
+        # reservations were consumed or another route now ranks first.
+        def existing() -> str | None:
+            previous = queue.lookup(key)
+            if previous is None:
+                return None
+            task, old = previous
+            self.authorized(old)
+            if (
+                old.origin != origin
+                or old.brief != text
+                or old.context != context
+                or old.expected_sha256 != expected_sha256
+                or old.retry_on_reject != retry_on_reject
+            ):
+                raise ValueError("key_conflict")
+            return task
+
+        if task := existing():
+            return task
+        preview, selected = self.choose(queue)
+        if not selected:
+            if task := existing():
+                return task
+            raise ValueError("no_eligible_route")
+        job = prepare_text(
+            key=key,
+            text=text,
+            context=context,
+            profile=self.registry.profile,
+            capability=self.capability,
+            pool=self.pool,
+            route_id=selected.route,
+            binding=selected,
+            origin=origin,
+            expected_sha256=expected_sha256,
+            retry_on_reject=retry_on_reject,
+        )
+        # Save the ranking that led to this choice. Never persist environment
+        # checks, endpoint paths or personal context as routing evidence.
+        decision = {
+            name: preview[name]
+            for name in ("scope", "adaptive", "default", "suggested", "selected")
+        }
+        decision["pinned"] = self.route is not None
+        decision["candidates"] = [
+            {k: row[k] for k in ("id", "priority", "suggested_priority", "advice")}
+            for row in preview["candidates"]
+        ]
+        try:
+            return queue.submit(job, decision=decision)
+        except ValueError as exc:
+            # A concurrent submitter may have pinned a different eligible route.
+            if str(exc) == "key_conflict" and (task := existing()):
+                return task
+            raise

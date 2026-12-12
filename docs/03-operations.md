@@ -1,5 +1,7 @@
 # 提交、执行和回收
 
+以下介绍单条固定路线。需要多个候选、时效预算、数据库升级或策略恢复时，先看[同池派工指南](06-routing.md)。
+
 ## 1. 选择路线与授权范围
 
 在仓库根目录完成 `uv sync --locked` 后设 `D=.venv/bin/agent-dispatch`。以下命令使用默认数据库，也可以在子命令前统一指定 `--db`。数据库之间互不共享占位和幂等键。只使用可信、本机、私有的数据库目录。新库为 0600，POSIX 上拒绝他人所有、组或其他用户可访问的旧库。
@@ -11,7 +13,17 @@
 "$D" plan examples/profile.json --capability summarize --pool demo-pool --route mock-cli
 ```
 
-`submit` 只读取操作者指定工作区内的相对文件，拒绝链接、穿越、特殊文件、非 UTF-8、NUL、空白和超过 64 KiB 的任务书。提交保存内容快照，之后修改源文件不改变已排队的任务。对相同键使用不同内容或设置会得到 `key_conflict`。键和路线 ID 最多 64 个字符，使用字母、数字、点、下划线和短横线，以 ASCII 字母或数字开头。
+文件方式 `submit --workspace DIR --brief FILE` 只读取操作者指定工作区内的相对文件，拒绝链接、穿越、特殊文件、非 UTF-8、NUL、空白和超过 64 KiB 的任务书。提交保存内容快照，之后修改源文件不改变已排队的任务。对相同键使用不同内容或设置会得到 `key_conflict`。键和路线 ID 最多 64 个字符，使用字母、数字、点、下划线和短横线，以 ASCII 字母或数字开头。
+
+### 通过管道提交
+
+宿主也可以用 `submit --stdin --key trial-1` 从标准输入交付 UTF-8 任务书。将输入管道写完并关闭。禁止与 `--workspace`、`--brief` 或 `--context` 混用。大小上限和文本校验与文件方式一致，保留原始换行。下例只调用本地计数，适用于原生 Windows、Linux 和 macOS。在项目虚拟环境中执行。
+
+```bash
+python -c "print('first'); print('second')" | agent-dispatch submit --stdin --key pipe-count
+```
+
+外部直连 API 也支持管道方式，保留固定绑定或 `--registry`、`--pool` 和 `--capability` 等授权参数。建议宿主直接向子进程写入 UTF-8 字节，避免 shell 转码。不要把个人正文放进命令行参数。原生 Windows 不支持依赖 POSIX 文件描述符的工作区读取、资料继承和受管 CLI 进程控制，这些操作可使用 WSL。
 
 ## 2. 外部执行配置
 
@@ -63,6 +75,7 @@ B=profiles/api.local.json
 | `uncertain` | 外部操作可能已发生。先按原尝试核对进程、供应商记录与副作用。不得盲目重发 |
 | `resolve ID --confirmed-stopped ATTEMPT_ID` | 核实已停止且已对账后，按原尝试 ID 关闭为 failed，释放并发槽，保留消耗。不会将未知结果认作已验收 |
 | `pools` | 查看每个池的并发占位 held、累计预留 reserved_total 和本地上限 |
+| `quota POOL` | 查看该池可选的时效快照。显式未知、到期和预留不足会阻止新的认领，固定路线同样受限 |
 | `ledger ID` | 导出已终结且有真实尝试的 UAEK v1 账本。未开始即取消没有可导出的尝试。API 输入包含缓存，无法拆分时留空。CLI 调用次数、费用与未测用量保持未知 |
 
 同一库中，池首次预留时固定 `max_parallel` 与 `max_attempts`。后者按执行尝试计数，包含失败和返工，当前无周期重置。不同绑定对同名池给出不一致上限将被拒绝。该约束无法计量 Agent 内部请求次数、其他数据库和绕过调度器的支出。

@@ -2,7 +2,10 @@
 
 import hashlib
 import http.client
+import io
 import json
+import os
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -262,8 +265,8 @@ def test_timeout_no_implicit_retry(api):
     assert len(api.requests) == 1
 
 
-@pytest.fixture
-def cli(api, tmp_path, capsys):
+@pytest.fixture(params=["stdin", "registry-stdin"] + (["file"] if os.name == "posix" else []))
+def cli(api, tmp_path, capsys, request, monkeypatch):
     (tmp_path / "brief").write_text(REQUEST, encoding="utf-8")
     config = {
         "version": 1,
@@ -291,20 +294,26 @@ def cli(api, tmp_path, capsys):
     profile = tmp_path / "profile.json"
     profile.write_text(json.dumps({"version": 1, "routes": [route]}), encoding="utf-8")
     db = tmp_path / "jobs.sqlite"
+    registry = tmp_path / "registry.json"
+    if request.param == "registry-stdin":
+        from agent_dispatch.registry import register
+
+        register(profile, [binding_path], registry)
 
     def invoke(command, *args, code=0):
         argv = ["--db", str(db), command, *args]
         if command == "submit":
+            if request.param == "file":
+                argv.extend(["--workspace", str(tmp_path), "--brief", "brief"])
+            else:
+                monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(REQUEST.encode())))
+                argv.append("--stdin")
+            if request.param != "registry-stdin":
+                argv.extend(["--profile", str(profile)])
             argv.extend(
                 [
-                    "--workspace",
-                    str(tmp_path),
-                    "--brief",
-                    "brief",
                     "--key",
                     "case1",
-                    "--profile",
-                    str(profile),
                     "--capability",
                     "summarize",
                     "--pool",
@@ -312,7 +321,10 @@ def cli(api, tmp_path, capsys):
                 ]
             )
         if command in ("submit", "run"):
-            argv.extend(["--binding", str(binding_path)])
+            if request.param == "registry-stdin":
+                argv.extend(["--registry", str(registry)])
+            else:
+                argv.extend(["--binding", str(binding_path)])
         assert main(argv) == code
         out, err = capsys.readouterr()
         assert TOKEN not in out + err

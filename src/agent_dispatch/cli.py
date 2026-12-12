@@ -10,11 +10,15 @@ from pathlib import Path
 
 from .demo import demo_ledger, run_demo
 from .discovery import discover_models
-from .inheritance import MODES
+from .inheritance import MODES, WARNING
+from .operations import add_operations, operation, selection_for, selection_options
+from .preflight import MAX_BRIEF_BYTES, decode_brief, read_brief, read_context
 from .queue import Queue
+from .registry import load_registry
 from .routing import plan
+from .selection import Selection
 from .setup import choices, configure
-from .worker import LOCAL_PROFILE, prepare_job, read_binding, read_config, run_job
+from .worker import LOCAL_PROFILE, prepare_text, read_binding, read_config, run_job
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -28,6 +32,7 @@ def _parser() -> argparse.ArgumentParser:
         help="队列数据库路径，放在子命令前",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    add_operations(commands)
     doctor = commands.add_parser("doctor", help="检查 PATH 和可选绑定，不运行 Agent，不连接服务")
     checks = doctor.add_mutually_exclusive_group()
     checks.add_argument(
@@ -52,8 +57,12 @@ def _parser() -> argparse.ArgumentParser:
     demo.add_argument("--format", choices=("receipt", "ledger"), default="receipt")
 
     submit = commands.add_parser("submit", help="预检、保存任务书快照并幂等建单，默认仅限本地")
-    submit.add_argument("--workspace", required=True, type=Path, help="可信工作区根目录")
-    submit.add_argument("--brief", required=True, help="工作区内的相对文件路径")
+    submit.add_argument("--workspace", type=Path, help="使用 --brief 时必需的可信工作区根目录")
+    source = submit.add_mutually_exclusive_group(required=True)
+    source.add_argument("--brief", help="工作区内的相对文件路径")
+    source.add_argument(
+        "--stdin", action="store_true", help="从管道读取 UTF-8 任务书，禁止附带会话"
+    )
     submit.add_argument(
         "--context", help="仅继承模式必填，工作区内完整会话文本相对路径，原文进入任务库"
     )
@@ -83,6 +92,11 @@ def _parser() -> argparse.ArgumentParser:
         "--binding", type=Path, help="由操作者固定执行器，不接受来自任务的命令或地址"
     )
     server.add_argument("--capability", default="count")
+    for command in (submit, run, server):
+        command.add_argument("--registry", type=Path, help="使用已登记的本地资源库")
+    for command in (submit, server):
+        selection_options(command)
+    server.add_argument("--pool", help="使用资源库时由操作者固定额度池")
     recent = commands.add_parser("list", help="最近任务")
     recent.add_argument("--limit", type=int, default=25)
     commands.add_parser("pools", help="本地额度池预留总数与占位")
@@ -105,8 +119,29 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _submission_input(args: argparse.Namespace, inherit: bool) -> tuple[str, str | None]:
+    if not inherit and args.context is not None:
+        raise ValueError("context_not_allowed")
+    if inherit and args.context is None:
+        raise ValueError("context_required")
+    if args.stdin:
+        if args.workspace is not None or args.context is not None:
+            raise ValueError("stdin_conflicting_input")
+        if sys.stdin is None or sys.stdin.isatty():
+            raise ValueError("stdin_pipe_required")
+        return decode_brief(sys.stdin.buffer.read(MAX_BRIEF_BYTES + 1)), None
+    if args.workspace is None:
+        raise ValueError("workspace_required")
+    text = read_brief(args.workspace, args.brief)
+    context = read_context(args.workspace, args.context) if args.context is not None else None
+    return text, context
+
+
 def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     cmd = args.command
+    managed = operation(args)
+    if managed is not None:
+        return managed
     if cmd == "doctor":
         known = ("claude", "codex", "hermes", "agy", "gemini", "opencode", "pi")
         matches = [name for name in known if shutil.which(name)]
@@ -150,11 +185,27 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         )
         return body, receipt.outcome == "accepted"
     if cmd == "submit":
+        policy = selection_for(args)
+        if policy is not None:
+            text, context = _submission_input(args, policy.scope == "inherit")
+            queue = Queue(args.db)
+            task = policy.submit(
+                queue,
+                key=args.key,
+                text=text,
+                context=context,
+                retry_on_reject=args.retry_on_reject,
+                expected_sha256=args.expect_sha256,
+            )
+            record = queue.inspect(task)
+            if policy.scope == "inherit":
+                record["warning"] = WARNING
+            return record, True
         selected = read_binding(args.binding) if args.binding else None
-        job = prepare_job(
-            workspace=args.workspace,
-            brief=args.brief,
-            context=args.context,
+        text, context = _submission_input(args, bool(selected and selected.inherits))
+        job = prepare_text(
+            text=text,
+            context=context,
             key=args.key,
             profile=read_config(args.profile) if args.profile else LOCAL_PROFILE,
             capability=args.capability,
@@ -183,7 +234,18 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
 
         return task_ledger(queue.inspect(task)), True
     if cmd == "run":
-        run_job(queue, task, read_binding(args.binding) if args.binding else None)
+        if args.registry:
+            if args.binding:
+                raise ValueError("conflicting_selection")
+            registry = load_registry(args.registry)
+            job = queue.get_job(task)
+            ref = registry.entries.get(job.route)
+            if not job.pool or not ref:
+                raise ValueError("unregistered")
+            saved = Selection(registry, job.pool, job.capability, ref.scope)
+            run_job(queue, task, saved.binding_for(job))
+        else:
+            run_job(queue, task, read_binding(args.binding) if args.binding else None)
     elif cmd == "cancel":
         queue.cancel(task)
     elif cmd == "review":
@@ -205,11 +267,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "mcp":
             from .bridge import serve
 
+            policy = selection_for(args)
+            if policy is None and args.pool is not None:
+                raise ValueError("registry_required")
             serve(
                 Queue(args.db),
                 read_config(args.profile) if args.profile else LOCAL_PROFILE,
                 args.capability,
                 read_binding(args.binding) if args.binding else None,
+                selection=policy,
             )
             return 0
         result, success = _dispatch(args)

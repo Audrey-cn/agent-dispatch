@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from . import quota
 from .execution import Execution
 from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
 from .routing import identifier
@@ -139,26 +140,34 @@ def _row(db: sqlite3.Connection, task: str) -> sqlite3.Row:
     return row
 
 
-def _capacity_available(db: sqlite3.Connection, name: str, limits: Pool) -> bool:
-    db.execute(
-        "INSERT OR IGNORE INTO pools VALUES (?,?,?)",
-        (name, limits.max_parallel, limits.max_attempts),
-    )
+def _pool_status(db: sqlite3.Connection, name: str, limits: Pool) -> dict[str, Any]:
+    if not identifier(name):
+        raise ValueError("invalid_pool")
     current = db.execute(
         "SELECT max_parallel,max_attempts FROM pools WHERE pool=?", (name,)
     ).fetchone()
-    if tuple(current) != (limits.max_parallel, limits.max_attempts):
-        raise ValueError("pool_limits_changed")
     total, held = db.execute(
         "SELECT count(*),count(*) FILTER(WHERE state IN ('running','uncertain')) "
         "FROM attempts WHERE pool=?",
         (name,),
     ).fetchone()
-    if total >= limits.max_attempts:
-        return False
-    if held >= limits.max_parallel:
-        raise ValueError("pool_busy")
-    return True
+    snapshot = quota.status(db, name, time.time())
+    reason = snapshot["reason"]
+    if current and tuple(current) != (limits.max_parallel, limits.max_attempts):
+        reason = "pool_limits_changed"
+    elif total >= limits.max_attempts:
+        reason = "pool_exhausted"
+    elif not reason and held >= limits.max_parallel:
+        reason = "pool_busy"
+    return {
+        "pool": name,
+        "max_parallel": current["max_parallel"] if current else limits.max_parallel,
+        "max_attempts": current["max_attempts"] if current else limits.max_attempts,
+        "reserved_total": total,
+        "held": held,
+        "quota": snapshot,
+        "reason": reason,
+    }
 
 
 def _verdict(job: Job, obs: Execution, cancelling: bool) -> tuple[str, str]:
@@ -214,8 +223,12 @@ class Queue:
                 for statement in _SCHEMA.split(";"):
                     if statement.strip():
                         db.execute(statement)
-            elif (app, version) != (1094995012, 1):
+                version = 1
+            elif app != 1094995012 or version not in (1, 2):
                 raise ValueError("unsupported_db_version")
+            if version == 1:
+                db.execute("ALTER TABLE jobs ADD COLUMN decision TEXT")
+                quota.upgrade_v1(db)
 
     @contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -229,7 +242,7 @@ class Queue:
         finally:
             db.close()  # Automatically roll back on exceptions.
 
-    def submit(self, job: Job) -> str:
+    def submit(self, job: Job, *, decision: dict[str, object] | None = None) -> str:
         fields = asdict(job)
         if job.context is None:
             # Older queues compare the serialized job byte for byte on resubmission.
@@ -245,11 +258,52 @@ class Queue:
                 return str(row["task_id"])
             task = uuid4().hex
             db.execute(
-                "INSERT INTO jobs(task_id,submit_key,spec,state,created_at) VALUES (?,?,?,'pending',?)",
-                (task, job.key, spec, time.time()),
+                "INSERT INTO jobs(task_id,submit_key,spec,state,created_at,decision) "
+                "VALUES (?,?,?,'pending',?,?)",
+                (task, job.key, spec, time.time(), json.dumps(decision) if decision else None),
             )
             _event(db, task, "pending", "submitted")
             return task
+
+    def lookup(self, key: str) -> tuple[str, Job] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT task_id,spec FROM jobs WHERE submit_key=?", (key,)).fetchone()
+            if row is None:
+                return None
+            return row["task_id"], Job(**json.loads(row["spec"]))
+
+    def set_quota(
+        self,
+        pool: str,
+        *,
+        remaining: int | None,
+        reserve: int,
+        source: str,
+        observed_at: float,
+        valid_until: float,
+        reset_at: float | None = None,
+    ) -> dict[str, Any]:
+        with self._connect(write=True) as db:
+            return quota.record(
+                db,
+                pool,
+                remaining=remaining,
+                reserve=reserve,
+                source=source,
+                observed_at=observed_at,
+                valid_until=valid_until,
+                reset_at=reset_at,
+                now=time.time(),
+            )
+
+    def quota(self, pool: str) -> dict[str, Any]:
+        with self._connect(write=True) as db:
+            return quota.status(db, pool, time.time())
+
+    def pool_status(self, pool: str, limits: Pool) -> dict[str, Any]:
+        """Non-reserving preview. claim() rechecks under the writer lock."""
+        with self._connect(write=True) as db:
+            return _pool_status(db, pool, limits)
 
     def get_job(self, task: str) -> Job:
         with self._connect() as db:
@@ -263,24 +317,37 @@ class Queue:
             if row["state"] != "pending":
                 raise ValueError("not_pending")
             job = Job(**json.loads(row["spec"]))
-            if job.pool and limits is None:
-                raise ValueError("missing_pool_limits")
-            if job.pool and limits and not _capacity_available(db, job.pool, limits):
-                # Another job may have spent the last slot after our first rejection.
-                # Commit the final state before telling the caller there is no budget.
+            reason = None
+            if job.pool:
+                if limits is None:
+                    raise ValueError("missing_pool_limits")
+                reason = _pool_status(db, job.pool, limits)["reason"]
+                if reason in ("pool_busy", "pool_limits_changed"):
+                    raise ValueError(reason)
+                if not reason:
+                    db.execute(
+                        "INSERT OR IGNORE INTO pools VALUES (?,?,?)",
+                        (job.pool, limits.max_parallel, limits.max_attempts),
+                    )
+                    db.execute(
+                        "UPDATE quota_snapshots SET charged=charged+1 WHERE pool=?", (job.pool,)
+                    )
+            if reason:
+                # The budget can change between a rejection and reclaiming its retry.
                 if db.execute("SELECT 1 FROM attempts WHERE task_id=?", (task,)).fetchone():
-                    _event(db, task, "failed", "retry_budget_exhausted")
+                    code = "retry_budget_exhausted" if reason == "pool_exhausted" else reason
+                    _event(db, task, "failed", code)
             else:
                 claim = Claim(task, uuid4().hex, job)
                 now = time.time()
                 db.execute(
-                    "INSERT INTO attempts(attempt_id,task_id,pool,state,started_at,deadline) "
-                    "VALUES (?,?,?,'running',?,?)",
+                    "INSERT INTO attempts(attempt_id,task_id,pool,state,started_at,deadline,claim_version) "
+                    "VALUES (?,?,?,'running',?,?,2)",
                     (claim.attempt_id, task, job.pool, now, now + timeout + 5),
                 )
                 _event(db, task, "running", "reserved")
                 return claim
-        raise ValueError("pool_exhausted")
+        raise ValueError(reason)
 
     def cancelled(self, claim: Claim) -> bool:
         with self._connect() as db:
@@ -304,9 +371,17 @@ class Queue:
             raw = evidence.pop("artifact")
             evidence["artifact_sha256"] = digest(raw) if raw is not None else None
             changed = db.execute(
-                "UPDATE attempts SET state=?,reason=?,observation=?,elapsed_ns=? "
+                "UPDATE attempts SET state=?,reason=?,observation=?,elapsed_ns=?,settled_at=? "
                 "WHERE task_id=? AND attempt_id=? AND state='running'",
-                (state, reason, json.dumps(evidence), elapsed_ns, task, claim.attempt_id),
+                (
+                    state,
+                    reason,
+                    json.dumps(evidence),
+                    elapsed_ns,
+                    time.time() if state != "uncertain" else None,
+                    task,
+                    claim.attempt_id,
+                ),
             )
             if changed.rowcount != 1:
                 raise ValueError("stale_attempt")
@@ -329,7 +404,13 @@ class Queue:
                     "FROM pools WHERE pool=?",
                     (job.pool, job.pool),
                 ).fetchone()
-                if count == 1 and available and available[0]:
+                if (
+                    count == 1
+                    and available
+                    and available[0]
+                    and job.pool
+                    and quota.status(db, job.pool, time.time())["reason"] is None
+                ):
                     _event(db, task, "pending", "retry_scheduled")
                     return True
             _event(db, task, state, reason)
@@ -391,8 +472,9 @@ class Queue:
         """Operator has reconciled effects and confirmed the worker has stopped."""
         with self._connect(write=True) as db:
             changed = db.execute(
-                "UPDATE attempts SET state='failed' WHERE task_id=? AND attempt_id=? AND state='uncertain'",
-                (task, attempt),
+                "UPDATE attempts SET state='failed',settled_at=? "
+                "WHERE task_id=? AND attempt_id=? AND state='uncertain'",
+                (time.time(), task, attempt),
             )
             if changed.rowcount != 1:
                 raise ValueError("not_uncertain")
@@ -407,6 +489,7 @@ class Queue:
                 "SELECT * FROM attempts WHERE task_id=? ORDER BY rowid", (task,)
             ):
                 data = dict(attempt)
+                del data["claim_version"]
                 data["observation"] = (
                     json.loads(data["observation"]) if data["observation"] else None
                 )
@@ -432,6 +515,8 @@ class Queue:
                     )
                 ],
             }
+            if row["decision"]:
+                result["decision"] = json.loads(row["decision"])
             if job.context is not None:
                 result["context_bytes"] = len(job.context.encode())
                 result["context_sha256"] = digest(job.context)

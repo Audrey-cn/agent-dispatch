@@ -5,8 +5,13 @@
 | 文件 | 责任 |
 | --- | --- |
 | [cli.py](src/agent_dispatch/cli.py) 与 [bridge.py](src/agent_dispatch/bridge.py) | 命令行和可选 MCP |
+| [operations.py](src/agent_dispatch/operations.py) | 资源、额度、证据与迁移管理命令 |
+| [registry.py](src/agent_dispatch/registry.py) 与 [selection.py](src/agent_dispatch/selection.py) | 可信资源登记、预检、授权、同池排序与锁定 |
+| [quota.py](src/agent_dispatch/quota.py) | 尝试预算快照、重置与旧版写入保护 |
+| [evidence.py](src/agent_dispatch/evidence.py) 与 [comparison.py](src/agent_dispatch/comparison.py) | 近期质量、诊断建议、有限调序与配对统计 |
+| [backup.py](src/agent_dispatch/backup.py) | 个人策略导出、差异预览及新目录恢复 |
 | [routing.py](src/agent_dispatch/routing.py) | 候选筛选、排序和排除原因 |
-| [preflight.py](src/agent_dispatch/preflight.py) | 限定目录的任务书与会话快照读取 |
+| [preflight.py](src/agent_dispatch/preflight.py) | 限定目录的任务书与会话快照读取、管道输入校验 |
 | [worker.py](src/agent_dispatch/worker.py) | 执行绑定、预检、任务构建及调度 |
 | [queue.py](src/agent_dispatch/queue.py) | SQLite 状态、预留、验收、取消和失联恢复 |
 | [execution.py](src/agent_dispatch/execution.py) | 传输回执数据 |
@@ -16,7 +21,7 @@
 | [inheritance.py](src/agent_dispatch/inheritance.py) | 用户指令、Skill 全文校验及按任务传入会话 |
 | [preferences.py](src/agent_dispatch/preferences.py) | 受限个人偏好和技能摘要渲染 |
 | [discovery.py](src/agent_dispatch/discovery.py) | 兼容 API 的同源模型目录查询 |
-| [integrations](integrations/) | 单独启动真实 CLI 与本地模拟服务做历史对照 |
+| [integrations](integrations/) | 单独启动真实 CLI 与本地模拟服务做历史对照及 API 配对验证 |
 | [ledger.py](src/agent_dispatch/ledger.py) | UAEK 终态账本及未知用量处理 |
 | [demo.py](src/agent_dispatch/demo.py) 与 [runtime.py](src/agent_dispatch/runtime.py) | 独立内存演示 |
 | [examples](examples/) | 本地任务书、无凭据清单和不可直用的外部绑定模板 |

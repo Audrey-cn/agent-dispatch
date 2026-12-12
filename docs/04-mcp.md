@@ -4,7 +4,7 @@
 
 ```bash
 uv sync --locked --extra mcp
-uv run --no-sync pytest -q tests/test_bridge.py
+uv run --no-sync pytest -q tests/test_bridge.py tests/test_registry.py
 ```
 
 宿主启动项目虚拟环境内的 `agent-dispatch`，参数为 `--db`、私有 SQLite 文件绝对路径、`mcp`。请在宿主配置中使用本机绝对路径。服务通过 stdio 通信，不监听网络端口。基础版 `uv sync --locked` 可能移除可选依赖，启用 MCP 的环境继续使用带 extra 的命令。
@@ -13,13 +13,22 @@ uv run --no-sync pytest -q tests/test_bridge.py
 
 | 工具 | 输入示例 | 结果 |
 | --- | --- | --- |
-| dispatch_info | `{}` | 固定能力、路线、模型、额度池与复核要求。CLI 还返回客户端、会话策略和可选偏好摘要 |
+| dispatch_info | `{}` | 固定能力、额度池与复核要求，当前预计的路线和模型。CLI 还返回客户端、会话策略和可选偏好摘要 |
 | submit_task | `{"key":"trial-1","text":"first\n\nsecond"}` | 只保存文本并返回 task_id。继承模式另需 context 字符串 |
 | run_task | `{"task_id":"返回的ID"}` | 等待一次任务运行，返回摘要 |
 | inspect_task | `{"task_id":"返回的ID","include_artifact":true}` | 取回 untrusted_artifact，本地示例为 2 |
 | cancel_task | `{"task_id":"返回的ID"}` | 请求取消，仍须核对最终状态 |
 
-服务重启后可用原数据库与相同绑定取回任务。调用方不能通过工具传入文件路径、命令、目标地址、额度池、返工许可或审批结果。外部路线仅在操作者启动服务时同时指定 `--capability`、`--profile` 与 `--binding` 后生效。外部候选进入 review，由独立验收方使用 CLI 核对。宿主应在派工前展示执行方与额度池，在确认交付前检查状态。
+服务重启后可用原数据库与相同绑定取回任务。调用方不能通过工具传入文件路径、命令、目标地址、额度池、返工许可或审批结果。仅使用单条外部路线时，操作者启动服务时同时指定 `--capability`、`--profile` 与 `--binding`。外部候选进入 review，由独立验收方使用 CLI 核对。宿主应在派工前展示执行方与额度池，在确认交付前检查状态。
+
+也可以使用[已登记资源](06-routing.md)。用下列参数启动后，调用方只允许在指定池中按固定能力和资料范围派工。默认使用静态顺序，只有操作者可以在启动时加 `--adaptive`。
+
+```bash
+.venv/bin/agent-dispatch --db profiles/practice.sqlite3 mcp \
+  --registry profiles/resources.local.json --pool demo-pool --capability summarize --scope brief
+```
+
+`dispatch_info` 返回当前首选，暂无合格者时路线为 null。预览不会占位。`submit_task` 建单时重新筛选，宿主要在 `run_task` 前核对实际锁定的路线与模型。资源登记文件变更后，旧服务拒绝新的预览、提交与执行，需要重启。原授权内的查询与取消仍可用于收尾。已有运行不会自动中止。额度策略保存在同一数据库中，认领时再次检查。
 
 当前面向同一信任域的本地宿主。持有任务 ID 且使用同一绑定的 MCP 客户端能访问该任务。它不能直接操作 CLI 来源的工单。不要把共享库当作多租户权限隔离。中断客户端等待无法证明外部操作已终止，按[恢复流程](03-operations.md)处理。
 

@@ -1,0 +1,239 @@
+"""Read-only route evidence. A suggestion never grants consent or triggers another attempt."""
+
+import json
+import sqlite3
+from collections import Counter
+from dataclasses import dataclass, field
+from itertools import groupby
+from operator import itemgetter
+from typing import Any, TypedDict
+
+from .queue import Queue
+
+_MIN_SAMPLES = 5
+_TOKENS = (
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "cached_tokens",
+    "reasoning_tokens",
+)
+_ACTIONS = {
+    "missing_artifact": "检查任务书是否送达、输出预算与最终文本，核实是否只有思考内容。",
+    "digest_mismatch": "对照原始验收样本核对内容、编码和换行，保留原验收标准。",
+    "rejected": "对照验收意见核对任务拆分、执行能力与交付物。",
+    "permission_required": "检查无头模式所需权限，无法满足时交回操作者，保持现有授权范围。",
+    "truncated": "核对输出上限与思考用量，评估能否缩小任务。",
+    "rate_limited": "核对共享池消耗、服务限流和重置窗口，暂停新增委托。",
+    "auth_error": "检查凭据是否有效以及绑定账户是否有权使用请求模型。",
+    "redirect": "检查服务地址是否准确，不向跳转地址转发凭据。",
+    "http_error": "在上游核实请求状态、模型可用性和协议支持。",
+    "content_filtered": "交回宿主复核任务范围和服务支持情况。",
+    "unsupported_tool_call": "该路线仅接收文本，核对任务是否依赖工具。",
+    "spawn_failed": "检查可信程序是否可启动及其运行环境是否完整。",
+    "timeout": "核查超时前的进展、上游执行记录和本机进程状态。",
+    "nonzero_exit": "检查退出原因与无头调用参数，核对执行器是否产生副作用。",
+    "receipt_lost": "核查进程是否已结束和上游扣额，记录核销结果。",
+    "network_error": "检查网络状态和上游请求记录。",
+    "invalid_response": "检查上游协议、响应完整性与停止原因。",
+    "invalid_output": "检查文本编码及敏感内容回显，避免记录原始输出。",
+    "output_limit": "检查输出通道和交付物体积，避免接受被截断的内容。",
+    "response_too_large": "检查响应大小和任务输出约束。",
+    "model_mismatch": "核对请求模型、服务别名与实际路由，确认后再调整顺序。",
+    "invalid_usage": "核对供应商用量字段与缓存、思考用量的包含关系。",
+    "other": "核对执行记录与失败阶段，再决定是否需要修订配置。",
+}
+
+_FIELDS = """
+j.task_id, j.state, json_extract(j.spec, '$.capability') AS capability,
+       json_extract(j.spec, '$.route') AS route, json_extract(j.spec, '$.kind') AS kind,
+       json_extract(j.spec, '$.binding_hash') AS binding_hash, a.pool,
+       a.state AS attempt_state, a.reason, a.elapsed_ns,
+       json_type(a.observation, '$.model') = 'text' AS model_reported,
+       json_extract(a.observation, '$.model') != json_extract(j.spec, '$.requested_model')
+         AS mismatch,
+       CASE WHEN json_type(a.observation, '$.usage') = 'object'
+            THEN json_extract(a.observation, '$.usage') END AS usage
+"""
+
+# A task has at most one retry. Bound the first scan before touching jobs.spec
+# (which may include a full conversation). Load *all* attempts of the selected
+# tasks, even when a retry lies on the boundary or followed unrelated work.
+_QUERY = f"""
+WITH recent AS (
+    SELECT task_id, max(seq) AS latest
+    FROM (SELECT task_id, rowid AS seq FROM attempts ORDER BY rowid DESC LIMIT ?)
+    GROUP BY task_id ORDER BY latest DESC LIMIT ?
+)
+SELECT {_FIELDS}
+FROM recent JOIN jobs j USING(task_id) JOIN attempts a USING(task_id)
+ORDER BY recent.latest DESC, a.rowid
+"""
+
+
+class Advice(TypedDict):
+    priority_delta: int
+    samples: int
+    reason: str
+
+
+def _suggest(samples: int, first_pass: int, *, unresolved: bool, mismatch: bool) -> Advice:
+    delta = 0
+    if unresolved:
+        reason = "unresolved"
+    elif mismatch:
+        reason = "model_mismatch"
+    elif samples < _MIN_SAMPLES:
+        reason = "insufficient_samples"
+    elif first_pass == samples:
+        reason, delta = "consistent_first_pass", -1
+    elif first_pass * 5 < samples * 4:
+        reason, delta = "low_first_pass", 1
+    else:
+        reason = "hold"
+    return {"priority_delta": delta, "samples": samples, "reason": reason}
+
+
+def advice(
+    summary: dict[str, Any],
+    *,
+    capability: str,
+    route: str,
+    pool: str | None,
+    binding_hash: str | None,
+) -> Advice:
+    """Look up a bounded delta for an already eligible candidate in a local report."""
+    for group in summary["groups"]:
+        if (
+            group["capability"] == capability
+            and group["route"] == route
+            and group["pool"] == pool
+            and group["binding_hash"] == binding_hash
+        ):
+            return _suggest(
+                group["accepted"] + group["failed"],
+                group["first_pass"],
+                unresolved=bool(group["uncertain"] or group["review"] or group["in_progress"]),
+                mismatch=bool(group["model_mismatches"]),
+            )
+    return _suggest(0, 0, unresolved=False, mismatch=False)
+
+
+@dataclass
+class _Group:
+    states: Counter[str] = field(default_factory=Counter)
+    diagnostics: Counter[str] = field(default_factory=Counter)
+    observed: Counter[str] = field(default_factory=Counter)
+    coverage: Counter[str] = field(default_factory=Counter)
+    first_pass: int = 0
+    attempts: int = 0
+    model_reports: int = 0
+
+    def _measure(self, field: str, value: object) -> None:
+        if type(value) is int and 0 <= value < 2**63:
+            self.observed[field] += value
+            self.coverage[field] += 1
+
+    def _usage(self, row: sqlite3.Row) -> None:
+        if row["kind"] == "local":
+            for name in _TOKENS:
+                self._measure(name, 0)
+        elif row["kind"] == "api" and row["usage"] is not None:
+            raw = json.loads(row["usage"])
+            known = {key: raw[key] for key in _TOKENS if key in raw}
+            if (
+                any(type(v) is not int or not 0 <= v < 2**63 for v in known.values())
+                or known.get("cached_tokens", 0) > known.get("prompt_tokens", 2**63)
+                or known.get("reasoning_tokens", 0) > known.get("completion_tokens", 2**63)
+                or (
+                    "total_tokens" in known
+                    and known["total_tokens"]
+                    < known.get("prompt_tokens", 0) + known.get("completion_tokens", 0)
+                )
+            ):
+                self.diagnostics["invalid_usage"] += 1
+                return
+            for key, value in known.items():
+                self._measure(key, value)
+
+    def add(self, rows: list[sqlite3.Row]) -> None:
+        state = rows[0]["state"]
+        self.states[state] += 1
+        self.first_pass += int(state == "accepted" and len(rows) == 1)
+        self.attempts += len(rows)
+        for row in rows:
+            self._measure("elapsed_ns", row["elapsed_ns"])
+            self._usage(row)
+            self.model_reports += int(bool(row["model_reported"]))
+            if row["mismatch"]:
+                self.diagnostics["model_mismatch"] += 1
+            if row["attempt_state"] in ("failed", "uncertain"):
+                reason = row["reason"]
+                self.diagnostics[reason if reason in _ACTIONS else "other"] += 1
+
+    def _sum(self, name: str) -> int | None:
+        return self.observed[name] if self.coverage[name] == self.attempts else None
+
+    def summary(self) -> dict[str, Any]:
+        tasks = self.states.total()
+        accepted, failed = self.states["accepted"], self.states["failed"]
+        samples = accepted + failed
+        in_progress = self.states["pending"] + self.states["running"] + self.states["cancelling"]
+        unresolved = bool(self.states["uncertain"] or self.states["review"] or in_progress)
+        total = self._sum("total_tokens")
+        return {
+            "tasks": tasks,
+            "attempts": self.attempts,
+            "accepted": accepted,
+            "first_pass": self.first_pass,
+            "failed": failed,
+            "cancelled": self.states["cancelled"],
+            "review": self.states["review"],
+            "uncertain": self.states["uncertain"],
+            "in_progress": in_progress,
+            "retries": self.attempts - tasks,
+            "elapsed_ns": self._sum("elapsed_ns"),
+            "usage": {name: self._sum(name) for name in _TOKENS},
+            "observed": dict(self.observed),
+            "coverage": dict(self.coverage),
+            "tokens_per_accepted": total / accepted
+            if total is not None and accepted and not unresolved
+            else None,
+            "measured_cost": None,
+            "model_mismatches": self.diagnostics["model_mismatch"],
+            "model_reports": self.model_reports,
+            "diagnostics": [
+                {"code": code, "count": count, "action": _ACTIONS[code]}
+                for code, count in self.diagnostics.most_common()
+            ],
+            "advice": _suggest(
+                samples,
+                self.first_pass,
+                unresolved=unresolved,
+                mismatch=bool(self.diagnostics["model_mismatch"]),
+            ),
+        }
+
+
+def report(queue: Queue, *, limit: int = 200) -> dict[str, Any]:
+    """Aggregate recent attempted jobs in a single SQLite read snapshot."""
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise ValueError("invalid_limit")
+    identity = ("capability", "route", "pool", "binding_hash", "kind")
+    groups: dict[tuple[str | None, ...], _Group] = {}
+    with queue._connect() as db:
+        cursor = db.execute(_QUERY, (limit * 2, limit))
+        for _, attempts in groupby(cursor, key=itemgetter("task_id")):
+            rows = list(attempts)
+            key = tuple(rows[0][name] for name in identity)
+            groups.setdefault(key, _Group()).add(rows)
+    return {
+        "schema": "agent-dispatch.evidence/v1",
+        "limit": limit,
+        "tasks": sum(group.states.total() for group in groups.values()),
+        "attempts": sum(group.attempts for group in groups.values()),
+        "groups": [
+            {**dict(zip(identity, key, strict=True)), **group.summary()}
+            for key, group in groups.items()
+        ],
+    }

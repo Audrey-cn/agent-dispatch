@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import stat
 import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -42,7 +43,12 @@ def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def read_config(path: Path) -> object:
     try:
-        with path.open("rb") as f:
+        # A stale registration may now point to a pipe. Don't let one local
+        # resource stall preflight of every other route before timeouts apply.
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError
             data = f.read(256 * 1024 + 1)
         if len(data) > 256 * 1024:
             raise ValueError
@@ -116,8 +122,18 @@ class Binding:
                 raise ValueError("missing_environment")
 
 
-def read_binding(path: Path) -> Binding:
-    return parse_binding(read_config(path), path.parent)
+def read_binding(path: Path, *, expected_scope: str | None = None) -> Binding:
+    data = read_config(path)
+    if expected_scope is not None and isinstance(data, dict):
+        # Check scope *before* resolving any personal document references.
+        context = data.get("context")
+        if isinstance(context, dict) and context.get("mode") == "inherit":
+            if expected_scope != "inherit":
+                raise ValueError("registration_changed")
+        if "preferences" in data:
+            if expected_scope != ("curated" if "session" in data else "custom-curated"):
+                raise ValueError("registration_changed")
+    return parse_binding(data, path.parent)
 
 
 def parse_binding(data: object, directory: Path) -> Binding:
