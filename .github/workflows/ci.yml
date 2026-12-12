@@ -63,4 +63,5 @@ jobs:
           uv run --no-sync agent-dispatch skill --output .agent-dispatch/skills/agent-dispatch
           uv run --no-sync python integrations/supervised_dispatch.py
           uv run --no-sync python integrations/guarded_pool_stress.py
+          uv run --no-sync python integrations/cascade_stress.py
           uv run --no-sync agent-dispatch submit --workspace examples --brief brief.txt --key ci

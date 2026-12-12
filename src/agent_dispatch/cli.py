@@ -13,6 +13,7 @@ from .acceptance import read_contract
 from .agent_commands import add_agent_commands, agent_command
 from .batch import add_batch_commands, batch_command
 from .batch_results import add_batch_results, batch_results_command
+from .cascade import add_cascade_commands, cascade_command
 from .contract_tests import add_contract_tests, contract_test_command
 from .delegation import add_delegation_commands, delegation_command
 from .demo import demo_ledger, run_demo
@@ -54,10 +55,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.5.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.6.0")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
     add_contract_tests(commands)
+    add_cascade_commands(commands)
     add_profile_commands(commands)
     add_shared_pool_commands(commands)
     extend = commands.add_parser("extend-pool", help="预览原池累计次数追加，确认原上限后才可写入")
@@ -204,6 +206,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         ), True
     managed = (
         agent_command(args, _submission_input)
+        or cascade_command(args)
         or contract_test_command(args)
         or profile_command(args)
         or shared_pool_command(args)

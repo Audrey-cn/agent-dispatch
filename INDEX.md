@@ -4,6 +4,11 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [接管入口](src/agent_dispatch/cascade.py)、[审批与任务书](src/agent_dispatch/cascade_plan.py)、[同库复算](src/agent_dispatch/cascade_store.py)、[示例](examples/cascade.json)、[测试](tests/test_cascade.py) | [局部返工与接管](docs/36-cascade.md) · [ADR 0016](docs/decisions/0016-cascade.md) |
+| [预算统计与配对](src/agent_dispatch/cascade_cost.py)、[测试](tests/test_cascade_cost.py) | [总成本与计量缺口](docs/37-cascade-cost.md) |
+| [审计工具组装](integrations/engineering_delivery.py)、[测试](tests/test_engineering_delivery.py) | [工程交付](docs/38-engineering-delivery.md) · [真实接管试点](docs/41-cascade-pilot.md) |
+| [项目 MCP](src/agent_dispatch/project_bridge.py)、[接管测试](tests/test_cascade_mcp.py) | [限定三项 MCP 工具](docs/39-cascade-mcp.md) |
+| [三宿主并发](integrations/cascade_stress.py) | [组合派工压力复验](docs/40-cascade-stress.md) |
 | [共池压力脚本](integrations/guarded_pool_stress.py) | 双进程争用、换绑前的旧凭据和累计上限，见[本地复验](docs/32-shared-pools.md#本地复验) |
 | [画像](src/agent_dispatch/model_profiles.py)、[命令](src/agent_dispatch/profile_commands.py)、[测试](tests/test_model_profiles.py) | [选路与首过率](docs/31-model-profiles.md) · [ADR 0015](docs/decisions/0015-verifiable-dispatch.md) |
 | [共池声明](src/agent_dispatch/shared_pools.py)、[凭据核对](src/agent_dispatch/pool_identity.py)、[执行快照](src/agent_dispatch/environment.py)、[测试](tests/test_shared_pools.py) | [绑定、换绑和额度复核](docs/32-shared-pools.md) |

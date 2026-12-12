@@ -113,28 +113,29 @@ def _parse(body: bytes, secret: str) -> Execution:
     choice = choices[0]
     finish = choice.get("finish_reason")
     message = choice.get("message")
-    if finish in ("length", "content_filter"):
-        error = "truncated" if finish == "length" else "content_filtered"
-        return Execution(error=error, usage=usage, model=model)
     if finish in ("tool_calls", "function_call") or (
         isinstance(message, dict) and (message.get("tool_calls") or message.get("function_call"))
     ):
         return Execution(error="unsupported_tool_call", usage=usage, model=model)
+    if finish == "content_filter":
+        return Execution(error="content_filtered", usage=usage, model=model)
     if (
-        finish != "stop"
+        finish not in ("stop", "length")
         or not isinstance(message, dict)
         or message.get("role", "assistant") != "assistant"
         or message.get("refusal")
-        or "content" not in message
+        or ("content" not in message and finish == "stop")
     ):
         return invalid
-    content = message["content"]
+    content = message.get("content")
     if content is not None and (
         not isinstance(content, str) or secret in content or re.search(r"[\ud800-\udfff]", content)
     ):
         return invalid
     if content and len(content.encode()) > _MAX_ARTIFACT:
         return Execution(error="output_limit", usage=usage, model=model)
+    if finish == "length":
+        return Execution(error="truncated", usage=usage, model=model)
     artifact = content if content and content.strip() else None
     return Execution(artifact=artifact, reported_success=True, usage=usage, model=model)
 

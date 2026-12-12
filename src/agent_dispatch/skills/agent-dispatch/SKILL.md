@@ -16,6 +16,9 @@ description: 使用已配置的 Agent Dispatch 将可独立验收的子任务派
 
 ## 多任务
 
+- 已获准重放、每部分有独立完整检查时，用 `cascade FILE` 核对阶段与总预算。只按批准摘要运行 `cascade FILE --if-plan SHA --execute --compact`。出现失联、身份冲突或额度阻塞时先核对原单，禁止擅自换池或新建计划绕过限制。
+- 固定接管 MCP 用 `inspect_planned_cascade`、`run_planned_cascade` 和 `read_planned_part`。CLI 加 `--part ID` 只取验收通过的一份。接管仍可能失败。复盘用 `cascade-compare`，分别报告失败、返工、接管和未测的宿主费用。
+
 - 需要解释选路时用 CLI `profiles --type TYPE` 核对同类任务的自动首过、失败和消耗。`pool-guard audit` 只作本地核对。发现凭据变化或共池归属不明时交操作人确认，不自行换绑。
 - 规则先用 `check-acceptance` 复核正反例。已指定受信参考时，在派工前用 `patch-plan` 固定比较方式，收件后用 `patch-verify` 复验。复盘用 `study diagnose` 分开列出失败和缺失的计量。
 

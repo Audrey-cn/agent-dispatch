@@ -16,6 +16,12 @@ printf '{"b":2,"a":1}' | uv run --no-sync agent-dispatch ask --type json --key f
 
 **[安装包与一次配置指南](docs/18-agent.md)** · [后台派工](docs/12-background.md) · [视觉接力](docs/13-vision.md) · [隔离补丁检查](docs/14-patch-check.md) · [三组配对评估](docs/15-trials.md) · [路线探测](docs/16-probe.md) · [免费档](docs/17-free.md)
 
+**0.6.0**　[局部返工与主模型接管](docs/36-cascade.md) · [组合成本](docs/37-cascade-cost.md) · [固定计划 MCP](docs/39-cascade-mcp.md) · [工程交付实测](docs/41-cascade-pilot.md)
+
+`cascade` 先让每一部分独立验收，再按批准的阶段只处理未通过项。`--compact` 看异常和下一步，`--part ID` 只回收一个通过项。`cascade-compare` 核对同合同的两条路线。适用于可重放、可精确验收的纯文本 API 请求。默认不改变普通队列和既有路线。
+
+无需账户即可用 `uv run --no-sync python integrations/cascade_stress.py` 做[三宿主压力测试](docs/40-cascade-stress.md)。另见[可离线运行的审计工具](docs/38-engineering-delivery.md)。本次真实试点靠一次局部返工完成交付，另一次限额测试的主模型接管仍未通过，真实总成本节省未知。
+
 **0.5.0**　[模型画像和调序](docs/31-model-profiles.md) · [本机共池和换绑](docs/32-shared-pools.md) · [工程补丁复验](docs/33-engineering-checks.md) · [规则正反例](docs/34-contract-tests.md) · [三组实测](docs/35-pilot-diagnostics.md)
 
 在仓库根目录用 `uv run --no-sync agent-dispatch check-acceptance --suite examples/contract-cases.json` 复核 20 组规则，无需模型账户。已配置项目可用 `profiles --type TYPE --adaptive` 预览排序、`pool-guard audit` 检查重复映射。默认不改变顺序或合并账户。若要启用共池保护，先升级同库所有宿主。试点有 3 组质量回退，实际节省未知。

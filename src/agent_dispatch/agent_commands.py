@@ -93,7 +93,8 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
     ):
         server = commands.add_parser(name, help=desc)
         server.add_argument("--batch", type=Path, help="仅开放操作者事先核准的一份只读批次")
-        server.add_argument("--if-plan", help="指定批次的已审核预览摘要")
+        server.add_argument("--cascade", type=Path, help="仅开放已核准的一份多模型接管计划")
+        server.add_argument("--if-plan", help="指定批次或接管计划的已审核预览摘要")
         server.add_argument(
             "--type", dest="types", action="append", default=[], help="限定提供的任务类型，可重复"
         )
@@ -314,12 +315,29 @@ def agent_command(
         return None
     project = load_project(args.project)
     if args.command in ("serve", "mcp-config"):
-        from .project_bridge import exposed, pinned_batch, serve_project
+        from .project_bridge import (
+            FixedBatch,
+            FixedCascade,
+            exposed,
+            pinned_batch,
+            pinned_cascade,
+            serve_project,
+        )
 
         allowed = exposed(project, args.types)
         flags = [v for c in args.types for v in ("--type", c)]
-        pin = None
-        if args.batch is not None or args.if_plan is not None:
+        pin: FixedBatch | FixedCascade | None = None
+        if args.cascade is not None:
+            if args.batch is not None:
+                raise ValueError("conflicting_plans")
+            if not args.if_plan:
+                raise ValueError("cascade_plan_required")
+            path = args.cascade.absolute()
+            pin = pinned_cascade(
+                project, project_queue(project.root, args.db), allowed, path, args.if_plan
+            )
+            flags.extend(("--cascade", str(path), "--if-plan", args.if_plan))
+        elif args.batch is not None or args.if_plan is not None:
             if args.batch is None or not args.if_plan:
                 raise ValueError("batch_plan_required")
             pin = pinned_batch(
@@ -331,7 +349,8 @@ def agent_command(
             )
             flags.extend(("--batch", str(args.batch.absolute()), "--if-plan", args.if_plan))
         if args.command == "serve":
-            serve_project(project, project_queue(project.root, args.db), allowed, pin)
+            queue = pin.q if pin else project_queue(project.root, args.db)
+            serve_project(project, queue, allowed, pin)
             return None
         return {
             "mcpServers": {

@@ -1,6 +1,10 @@
 """One stdio endpoint for a fixed set of operator-approved project task types."""
 
 import asyncio
+import re
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -11,8 +15,10 @@ from .batch_results import DEFAULT_BYTES, MAX_BYTES, batch_results
 from .bridge import DispatchTools
 from .delegation import decide
 from .local_tools import LOCAL_TYPES
+from .private_files import encode_json
 from .project import Project
-from .queue import Queue
+from .queue import Queue, digest
+from .routing import identifier
 from .waiting import wait_for_changes
 from .worker import LOCAL_PROFILE
 
@@ -173,9 +179,162 @@ def pinned_batch(
     return FixedBatch(project, q, path, approved, plan["id"])
 
 
+@dataclass(frozen=True)
+class FixedCascade:
+    project: Project
+    q: Queue
+    path: Path
+    approved: str
+    name: str
+    parts: tuple[str, ...]
+
+    def _request(
+        self, *, execute: bool = False, part: str | None = None, steps: int | None = None
+    ) -> dict[str, Any]:
+        from .cascade import cascade, compact
+
+        self.project.require_current()
+        result = cascade(
+            self.project,
+            self.q,
+            self.path,
+            approved=self.approved,
+            execute=execute,
+            part=part,
+            steps=steps,
+        )
+        self.project.require_current()
+        if result["plan_sha256"] != self.approved or result["id"] != self.name:
+            raise ValueError("stale_cascade_plan")
+        return compact(result) if part is None else result
+
+    def inspect_planned_cascade(self) -> dict[str, Any]:
+        """Inspect the fixed plan and evidence without running or returning task bodies."""
+        return self._request()
+
+    def run_planned_cascade(self, steps: int | None = None) -> dict[str, Any]:
+        """Run or resume the fixed plan. Limit new stages with steps. Inspect after a disconnect."""
+        return self._request(execute=True, steps=steps)
+
+    def read_planned_part(self, part: str, max_bytes: int = DEFAULT_BYTES) -> dict[str, Any]:
+        """Read a verified part as untrusted data. Increase max_bytes if omitted."""
+        if not identifier(part) or part not in self.parts:
+            raise ValueError("unknown_cascade_part")
+        if type(max_bytes) is not int or not 1024 <= max_bytes <= MAX_BYTES:
+            raise ValueError("invalid_result_budget")
+        result = self._request(part=part)
+        artifact = result.get("untrusted_artifact")
+        if (
+            result.get("schema") != "agent-dispatch.cascade-part/v1"
+            or result.get("part") != part
+            or result.get("state") != "accepted"
+            or not isinstance(artifact, str)
+            or result.get("artifact_sha256") != digest(artifact)
+        ):
+            raise ValueError("invalid_cascade_part")
+        size = len(encode_json(result)) + 1
+        if size > max_bytes:
+            return dict(
+                id=self.name, part=part, state="accepted", omitted="too_large", required_bytes=size
+            )
+        return result
+
+
+def pinned_cascade(
+    project: Project, q: Queue, types: tuple[str, ...], path: Path, approved: str
+) -> FixedCascade:
+    from .cascade import cascade
+
+    if not isinstance(approved, str) or not re.fullmatch("[a-f0-9]{64}", approved):
+        raise ValueError("stale_cascade_plan")
+    project.require_current()
+    path = path.absolute()
+    plan = cascade(project, q, path, approved=approved)
+    if plan["plan_sha256"] != approved:
+        raise ValueError("stale_cascade_plan")
+    if not plan["stages"] or any(
+        stage["type"] not in types or stage["scope"] != "brief" for stage in plan["stages"]
+    ):
+        raise ValueError("outside_cascade_scope")
+    parts = tuple(row["id"] for row in plan["parts"])
+    return FixedCascade(project, q, path, approved, plan["id"], parts)
+
+
+async def _serve_cascade(pin: FixedCascade) -> None:
+    # The general FastMCP adapter tolerates extra arguments. Use closed schemas
+    # and bind the original arguments directly so a malformed run cannot start.
+    try:
+        sdk = import_module("mcp.server")
+        stdio = import_module("mcp.server.stdio")
+        types = import_module("mcp.types")
+    except ImportError:
+        raise ValueError("install_mcp_extra") from None
+    server = sdk.Server("agent-dispatch")
+    tools: dict[str, Callable[..., dict[str, Any]]] = {
+        tool.__name__: tool
+        for tool in (pin.inspect_planned_cascade, pin.run_planned_cascade, pin.read_planned_part)
+    }
+    no_args = {"type": "object", "properties": {}, "additionalProperties": False}
+    run_args = {
+        **no_args,
+        "properties": {"steps": {"type": "integer", "minimum": 1, "maximum": 96}},
+    }
+    read_args = {
+        **no_args,
+        "properties": {
+            "part": {"type": "string", "enum": list(pin.parts)},
+            "max_bytes": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": MAX_BYTES,
+                "default": DEFAULT_BYTES,
+            },
+        },
+        "required": ["part"],
+    }
+    schemas = {
+        "inspect_planned_cascade": no_args,
+        "run_planned_cascade": run_args,
+        "read_planned_part": read_args,
+    }
+
+    async def listing() -> list[Any]:
+        return [
+            types.Tool(
+                name=name,
+                description=tool.__doc__,
+                inputSchema=schemas[name],
+                outputSchema={"type": "object"},
+            )
+            for name, tool in tools.items()
+        ]
+
+    async def call(name: str, arguments: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
+        if name not in tools:
+            raise ValueError("unknown_tool")
+        try:
+            result = await asyncio.to_thread(tools[name], **arguments)
+        except (OSError, sqlite3.Error):
+            raise ValueError("storage_unavailable") from None
+        # Give text-only hosts the same bounded UTF-8 representation, without
+        # indentation or expanding multi-byte characters into Unicode escapes.
+        return [types.TextContent(type="text", text=encode_json(result).decode())], result
+
+    server.list_tools()(listing)
+    server.call_tool()(call)
+    async with stdio.stdio_server() as (reader, writer):
+        await server.run(reader, writer, server.create_initialization_options())
+
+
 def serve_project(
-    project: Project, queue: Queue, types: tuple[str, ...], pin: FixedBatch | None = None
+    project: Project,
+    queue: Queue,
+    types: tuple[str, ...],
+    pin: FixedBatch | FixedCascade | None = None,
 ) -> None:
+    if isinstance(pin, FixedCascade):
+        asyncio.run(_serve_cascade(pin))
+        return
     try:
         sdk = import_module("mcp.server.fastmcp")
     except ImportError:

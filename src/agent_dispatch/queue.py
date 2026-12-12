@@ -284,7 +284,7 @@ def _pool_status(
 
 
 def _verdict(
-    job: Job, obs: Execution, cancelling: bool, evidence: dict[str, Any]
+    job: Job, obs: Execution, cancelling: bool, evidence: dict[str, Any], *, row_hints: bool = False
 ) -> tuple[str, str]:
     # A later failure or permission prompt cannot undo earlier tool effects.
     if (
@@ -325,7 +325,7 @@ def _verdict(
             return "failed", "invalid_vision_evidence"
         return "review", "independent_review_required"
     if job.acceptance:
-        result = acceptance.verify(job.acceptance, obs.artifact)
+        result = acceptance.verify(job.acceptance, obs.artifact, row_hints=row_hints)
         evidence["verification"] = result
         if not result["passed"]:
             return "failed", "check_failed"
@@ -518,6 +518,9 @@ class Queue:
             if permit is None and admission.node(db, task):
                 raise ValueError("batch_required")
             job = Job(**json.loads(row["spec"]))
+            chain = json.loads(row["decision"]).get("cascade") if row["decision"] else None
+            if chain is not None and (not permit or permit != chain):
+                raise ValueError("cascade_required")
             reason = None
             capacity = 1
             if job.pool:
@@ -566,6 +569,14 @@ class Queue:
                 now = time.time()
                 if job.pool:
                     pool_identity.permit(db, claim.attempt_id)
+                if chain is not None:
+                    # Released by the INSERT trigger, or by rolling back this claim.
+                    updated = db.execute(
+                        "UPDATE cascade_steps SET permit=? WHERE task=? AND plan_sha=? AND spec_sha=?",
+                        (claim.attempt_id, task, chain, digest(row["spec"])),
+                    )
+                    if updated.rowcount != 1:
+                        raise ValueError("cascade_evidence_changed")
                 db.execute(
                     "INSERT INTO attempts(attempt_id,task_id,pool,state,started_at,deadline,claim_version) "
                     "VALUES (?,?,?,'running',?,?,5)",
@@ -592,7 +603,13 @@ class Queue:
                 raise ValueError("stale_attempt")
             job = Job(**json.loads(row["spec"]))
             evidence = asdict(observed)
-            state, reason = _verdict(job, observed, row["state"] == "cancelling", evidence)
+            state, reason = _verdict(
+                job,
+                observed,
+                row["state"] == "cancelling",
+                evidence,
+                row_hints=bool(row["decision"] and json.loads(row["decision"]).get("cascade")),
+            )
             if job.kind == "api":
                 _track_route(db, _identity(job, row["decision"]), observed)
             mismatch = bool(

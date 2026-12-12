@@ -103,9 +103,10 @@ def summary(contract: str) -> dict[str, Any]:
     }
 
 
-def verify(contract: str, artifact: str) -> dict[str, Any]:
+def verify(contract: str, artifact: str, *, row_hints: bool = False) -> dict[str, Any]:
     checks = json.loads(contract)["checks"]
     failed = []
+    hints: dict[str, Any] = {}
     try:
         if len(artifact.encode()) > MAX_BRIEF_BYTES:
             raise ValueError
@@ -116,9 +117,28 @@ def verify(contract: str, artifact: str) -> dict[str, Any]:
                 failed.append({"check": n, "reason": "missing_path"})
             elif encode_json(value) != encode_json(check["equals"]):
                 failed.append({"check": n, "reason": "value_mismatch"})
+                expected = check["equals"]
+                if (
+                    row_hints
+                    and not check["path"]
+                    and isinstance(expected, list)
+                    and isinstance(value, list)
+                ):
+                    # An insertion shifts later rows. Only point to individual
+                    # positions if the candidate has the expected cardinality.
+                    if len(expected) != len(value):
+                        hints["length_mismatch"] = True
+                    else:
+                        rows = [
+                            i
+                            for i, (x, y) in enumerate(zip(expected, value, strict=True), 1)
+                            if encode_json(x) != encode_json(y)
+                        ]
+                        hints.update(mismatch_rows=rows[:8], more_rows=len(rows) > 8)
     except (ValueError, RecursionError, OverflowError):
         failed = [{"reason": "invalid_json"}]
-    return {**summary(contract), "passed": not failed, "failed": failed}
+        hints = {}
+    return {**summary(contract), "passed": not failed, "failed": failed, **hints}
 
 
 def correction(evidence: str) -> str:

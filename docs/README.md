@@ -2,6 +2,11 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [多模型接管](36-cascade.md) · [ADR 0016](decisions/0016-cascade.md) | 按独立部分验收、只返工失败项、多阶段审批与额度 |
+| [总成本与配对比较](37-cascade-cost.md) | 主模型、返工、接管、失败开销与缺测 |
+| [独立审计应用](38-engineering-delivery.md) · [真实试点](41-cascade-pilot.md) | 从四个数据模块组装软件、核对原计划与失败案例 |
+| [固定计划 MCP](39-cascade-mcp.md) | 按授权接管和定量读取，不开放外部计划 |
+| [三宿主实测](40-cascade-stress.md) | 同库并发、断开恢复、失败计量与总预算 |
 | [模型画像与自动调序](31-model-profiles.md) · [ADR 0015](decisions/0015-verifiable-dispatch.md) | 自动首过、有限调序和委派质量下限 |
 | [共池与换绑](32-shared-pools.md) | 本地重复映射检查、账户确认、凭据漂移和额度重查 |
 | [工程补丁复验](33-engineering-checks.md) | 固定基线与参考，按字节或 Python 语法树独立核对 |

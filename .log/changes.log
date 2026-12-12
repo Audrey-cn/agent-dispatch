@@ -48,3 +48,7 @@
 2026-12-12 | src/agent_dispatch/, integrations/guarded_pool_stress.py, tests/ | 多凭据本地共池审计、确认与换绑、旧进程隔离、调用期凭据快照和双进程争用验证
 2026-12-12 | src/agent_dispatch/, examples/contract-cases.json, tests/ | 独立参考补丁复算、正反例检查、连续试点分组诊断与失败计量
 2026-12-12 | .github/workflows/ci.yml, docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 新命令、三组实测与质量回退、账户关系未知、ADR 0015
+2026-12-12 | src/agent_dispatch/, examples/, tests/ | 0.6.0 固定多模型阶段、同库认领、局部返工、主模型接管和严格交付核对，失败数组仅反馈有限行号
+2026-12-12 | src/agent_dispatch/, tests/ | 累计次数、输入字节、最大输出预留、主模型上限、已报告用量暂停及同合同配对复算，固定计划 MCP
+2026-12-12 | integrations/, tests/, docs/ | 三宿主并发、四模块审计应用、三组实测和独立限额接管失败，记录未知用量与未完成验收
+2026-12-12 | .github/workflows/ci.yml, README.md, INDEX.md, PROJECT_PANORAMA.md, docs/ | 使用与升级、跨平台复验与 ADR 0016
