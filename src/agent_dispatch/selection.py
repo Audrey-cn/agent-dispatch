@@ -1,6 +1,8 @@
 """Select only before submission. Each job remains on its pinned binding for its lifetime."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 from .evidence import advice, report
@@ -8,6 +10,16 @@ from .queue import Job, Queue
 from .registry import SCOPES, Registry
 from .routing import identifier, plan
 from .worker import Binding, prepare_text
+
+
+def history_reader(queue: Queue) -> Callable[[], dict[str, Any]]:
+    """Lazily share one historical snapshot within a single status read."""
+
+    @cache
+    def read() -> dict[str, Any]:
+        return report(queue)
+
+    return read
 
 
 @dataclass(frozen=True)
@@ -37,7 +49,12 @@ class Selection:
             return "scope_mismatch"
         return None
 
-    def choose(self, queue: Queue) -> tuple[dict[str, Any], Binding | None]:
+    def choose(
+        self,
+        queue: Queue,
+        *,
+        history: Callable[[], dict[str, Any]] | None = None,
+    ) -> tuple[dict[str, Any], Binding | None]:
         result = plan(self.registry.profile, self.capability, pool=self.pool, route_id=self.route)
         candidates, excluded = result["candidates"], result["excluded"]
         assert isinstance(candidates, list) and isinstance(excluded, list)
@@ -55,7 +72,7 @@ class Selection:
                 excluded.append({"id": name, "reason": info["reason"]})
                 continue
             if stats is None:
-                stats = report(queue)
+                stats = history() if history is not None else report(queue)
             adjustment = advice(
                 stats,
                 capability=self.capability,

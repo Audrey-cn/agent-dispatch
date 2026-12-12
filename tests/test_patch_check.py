@@ -1,4 +1,4 @@
-"""Only synthetic review jobs, throwaway commits and independent static assertions."""
+"""Synthetic review jobs, throwaway commits and independently trusted local tests."""
 
 import argparse
 import difflib
@@ -29,20 +29,7 @@ def diff(path=CODE, old=ORIGINAL, new="def count():\n    return 1\n"):
     )
 
 
-@pytest.fixture(scope="module")
-def source(tmp_path_factory):
-    repo = tmp_path_factory.mktemp("source")
-    (repo / "src").mkdir(parents=True)
-    (repo / CODE).write_bytes(ORIGINAL.encode())
-    (repo / RULES).write_bytes(JSON.encode())
-    (repo / "notes.txt").write_bytes(b"before\n")
-    (repo / "tests").mkdir()
-    (repo / "tests/test_demo.py").write_bytes(b"assert True\n")
-    (repo / "big.txt").write_bytes(b"x" * (256 * 1024 + 1))
-    (repo / "broken.py").write_bytes(b"def broken(:\n    return 0\n")
-    if os.name == "posix":
-        (repo / "link.py").symlink_to(CODE)
-
+def _repository_git(repo):
     def git(*args):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -64,6 +51,24 @@ def source(tmp_path_factory):
             stderr=subprocess.PIPE,
         )
 
+    return git
+
+
+@pytest.fixture(scope="module")
+def source(tmp_path_factory):
+    repo = tmp_path_factory.mktemp("source")
+    (repo / "src").mkdir(parents=True)
+    (repo / CODE).write_bytes(ORIGINAL.encode())
+    (repo / RULES).write_bytes(JSON.encode())
+    (repo / "notes.txt").write_bytes(b"before\n")
+    (repo / "tests").mkdir()
+    (repo / "tests/test_demo.py").write_bytes(b"assert True\n")
+    (repo / "big.txt").write_bytes(b"x" * (256 * 1024 + 1))
+    (repo / "broken.py").write_bytes(b"def broken(:\n    return 0\n")
+    if os.name == "posix":
+        (repo / "link.py").symlink_to(CODE)
+
+    git = _repository_git(repo)
     git("init", "-q")
     git("add", ".")
     git("commit", "-qm", "baseline")
@@ -341,3 +346,205 @@ def test_no_git_never_report_pass(fixture, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     with pytest.raises(ValueError, match="git_required"):
         check_patch(f.queue, task, f.repo, f.base, [CODE])
+
+
+TRUSTED_TEST = "tests/test_counter.py"
+TRUSTED_SUITE = """import os
+import unittest
+from pathlib import Path
+from src.demo import count
+
+
+class CountTests(unittest.TestCase):
+    def test_original_problem(self):
+        self.assertEqual(count(), 1)
+
+    def test_regression(self):
+        self.assertNotIn("PRIVATE_TEST_SENTINEL", os.environ)
+        self.assertFalse(Path("notes.txt").exists())
+        self.assertTrue(Path(os.environ["HOME"]).is_dir())
+        self.assertNotIn("private", Path("src/demo.py").read_text())
+        print("private output")
+"""
+
+
+@pytest.fixture
+def trusted(fixture, tmp_path):
+    f = fixture
+    repo = tmp_path / "trusted"
+    (repo / "src").mkdir(parents=True)
+    (repo / "tests").mkdir()
+    (repo / "notes.txt").write_bytes(b"should never get copied\n")
+
+    git = _repository_git(repo)
+
+    def commit(code=ORIGINAL, suite=TRUSTED_SUITE):
+        (repo / CODE).write_bytes(code.encode())
+        (repo / TRUSTED_TEST).write_bytes(suite.encode())
+        git("add", ".")
+        git("commit", "--allow-empty", "-qm", "trusted fixture")
+        return git("rev-parse", "HEAD").decode().strip()
+
+    git("init", "-q")
+    return SimpleNamespace(repo=repo, queue=f.queue, submit=f.submit, git=git, commit=commit)
+
+
+def test_reference_compares_trusted_blobs_and_only_replays_committed_checks(
+    trusted, monkeypatch, capsys
+):
+    from agent_dispatch.cli import main
+
+    f = trusted
+    base = f.commit()
+    reference = f.commit(ORIGINAL.replace("0", "1"))
+    (f.repo / CODE).write_text('raise RuntimeError("dirty source")\n')
+    (f.repo / TRUSTED_TEST).write_text('raise RuntimeError("dirty tests")\n')
+    before = f.git("status", "--porcelain")
+    monkeypatch.setenv("PRIVATE_TEST_SENTINEL", "should not appear in child")
+    task = f.submit(diff())
+    args = [
+        "--db",
+        str(f.queue.path),
+        "patch-check",
+        task,
+        "--repo",
+        str(f.repo),
+        "--base",
+        base,
+        "--allow",
+        CODE,
+        "--reference",
+        reference,
+        "--trusted-test",
+        TRUSTED_TEST,
+    ]
+    assert main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    behavior = report["behavior"]
+    assert report["code_executed"] is True and report["candidate_executed"] is False
+    assert report["static_passed"] and behavior["passed"]
+    assert behavior["reference"] == reference and behavior["test_sha256"] == digest(TRUSTED_SUITE)
+    assert behavior["source_matches_reference"] and behavior["tests_unchanged"]
+    assert behavior["reason"] == "fix_reproduced" and behavior["resolved"] == [1]
+    assert behavior["introduced"] == behavior["remaining"] == []
+    assert len(behavior["cases"]) == 2
+    assert behavior["cases"][0]["before"] == "failure"
+    assert behavior["cases"][0]["after"] == behavior["cases"][1]["before"] == "passed"
+    assert "private" not in repr(behavior) and "test_original_problem" not in repr(behavior)
+    assert f.git("status", "--porcelain") == before
+    assert f.queue.inspect(task)["state"] == "review"
+
+
+@pytest.mark.parametrize("different_test", [False, True])
+def test_reference_rejects_changed_test_or_mismatched_candidate_before_execution(
+    trusted, tmp_path, different_test
+):
+    from agent_dispatch.cli import main
+
+    f = trusted
+    marker = tmp_path / "sentinel"
+    suite = f"open({str(marker)!r}, 'w').close()\n" + TRUSTED_SUITE
+    base = f.commit(suite=suite)
+    target = ORIGINAL.replace("0", "1")
+    ref = f.commit(target, suite + "# altered\n" if different_test else suite)
+    candidate = target if different_test else target + f"open({str(marker)!r}, 'w').close()\n"
+    task = f.submit(diff(new=candidate))
+    args = [
+        "--db",
+        str(f.queue.path),
+        "patch-check",
+        task,
+        "--repo",
+        str(f.repo),
+        "--base",
+        base,
+        "--allow",
+        CODE,
+        "--reference",
+        ref,
+        "--trusted-test",
+        TRUSTED_TEST,
+    ]
+    assert main(args) == 1
+    assert not marker.exists()
+    result = check_patch(
+        f.queue, task, f.repo, base, [CODE], reference=ref, trusted_test=TRUSTED_TEST
+    )
+    assert not marker.exists() and result["static_passed"] and not result["code_executed"]
+    assert result["behavior"]["reason"] == (
+        "test_changed" if different_test else "reference_mismatch"
+    )
+
+
+@pytest.mark.parametrize(
+    "suite,reason",
+    [
+        (TRUSTED_SUITE.replace("count(), 1", "count(), 0"), "regression"),
+        (TRUSTED_SUITE.replace("count(), 1", "count(), 2"), "unresolved"),
+        (TRUSTED_SUITE.replace("count(), 1", "count() > -1, True"), "not_reproduced"),
+        ("assert True\n", "invalid_suite"),
+        (
+            TRUSTED_SUITE.replace("class CountTests", "@unittest.skip('skip')\nclass CountTests"),
+            "invalid_suite",
+        ),
+        ("raise RuntimeError('bad load')\n", "invalid_suite"),
+        ("raise SystemExit(0)\n", "invalid_suite"),
+    ],
+)
+def test_behavior_fails_closed_without_reproduced_fix(trusted, suite, reason):
+    f = trusted
+    base = f.commit(suite=suite)
+    ref = f.commit(ORIGINAL.replace("0", "1"), suite)
+    task = f.submit(diff())
+    report = check_patch(
+        f.queue, task, f.repo, base, [CODE], reference=ref, trusted_test=TRUSTED_TEST
+    )
+    assert report["static_passed"] and report["behavior"]["reason"] == reason
+    assert not report["behavior"]["passed"] and f.queue.inspect(task)["state"] == "review"
+
+
+@pytest.mark.parametrize(
+    "ref, test",
+    [
+        ("a" * 40, None),
+        (None, TRUSTED_TEST),
+        ("HEAD", TRUSTED_TEST),
+        ("a" * 40, "../tests/test_bad.py"),
+        ("a" * 40, "tests/test_*.py"),
+        ("a" * 40, "tests/test_foo/bar.py"),
+        ("a" * 40, "src/demo.py"),
+    ],
+)
+def test_reference_requires_explicit_trusted_commit_and_test(fixture, ref, test):
+    f = fixture
+    with pytest.raises(ValueError, match="invalid_behavior_policy"):
+        check_patch(
+            f.queue, f.submit(diff()), f.repo, f.base, [CODE], reference=ref, trusted_test=test
+        )
+
+
+def test_stop_when_the_reference_discovers_different_cases(trusted):
+    f = trusted
+    suite = TRUSTED_SUITE + "\nif count():\n    del CountTests.test_original_problem\n"
+    base = f.commit(suite=suite)
+    ref = f.commit(ORIGINAL.replace("0", "1"), suite)
+    report = check_patch(
+        f.queue, f.submit(diff()), f.repo, base, [CODE], reference=ref, trusted_test=TRUSTED_TEST
+    )
+    assert report["behavior"]["reason"] == "case_set_changed"
+    assert not report["behavior"]["passed"]
+
+
+def test_stalled_suite_is_not_retried(trusted, monkeypatch):
+    f = trusted
+    suite = "import time\ntime.sleep(10)\n" + TRUSTED_SUITE
+    base = f.commit(suite=suite)
+    ref = f.commit(ORIGINAL.replace("0", "1"), suite)
+    monkeypatch.setattr("agent_dispatch.patch_behavior._TIMEOUT", 0.3)
+    report = check_patch(
+        f.queue, f.submit(diff()), f.repo, base, [CODE], reference=ref, trusted_test=TRUSTED_TEST
+    )
+    assert not report["behavior"]["passed"]
+    assert report["behavior"]["reason"] == "suite_timeout"
+    assert report["behavior"]["stopped_at"] == "baseline"
+    assert "reference_elapsed_ns" not in report["behavior"]

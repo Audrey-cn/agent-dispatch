@@ -95,7 +95,7 @@ class Registry:
         elif not ref:
             info["reason"] = "unregistered"
         else:
-            pool = queue.pool_status(row["pool"], ref.limits)
+            pool = queue.pool_status(row["pool"], ref.limits, binding_hash=ref.fingerprint)
             info["budget"] = pool
             if pool["reason"]:
                 info["reason"] = pool["reason"]

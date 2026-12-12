@@ -14,6 +14,11 @@ def add_patch_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
     cmd.add_argument("task_id")
     cmd.add_argument("--repo", type=Path, required=True, help="受信 Git 仓库根目录")
     cmd.add_argument("--base", required=True, help="基线提交的完整对象 ID")
+    cmd.add_argument("--reference", help="已独立审核并允许运行的参考提交完整 ID")
+    cmd.add_argument(
+        "--trusted-test",
+        help="显式授权执行两个受信提交中相同的 tests/test_*.py，须指定精确路径",
+    )
     cmd.add_argument(
         "--allow",
         action="append",
@@ -58,5 +63,7 @@ def patch_command(args: argparse.Namespace) -> tuple[object, bool] | None:
         args.allow,
         expected=_pairs(args.expect_file),
         contracts={k: Path(v) for k, v in _pairs(args.accept_json).items()},
+        reference=args.reference,
+        trusted_test=args.trusted_test,
     )
-    return report, report["static_passed"]
+    return report, report["static_passed"] and report.get("behavior", {}).get("passed", True)

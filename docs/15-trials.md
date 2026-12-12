@@ -56,3 +56,17 @@ D=.venv/bin/agent-dispatch
 - `metrics` 各项保留总量 `total`、已知小计 `known_total` 和缺项案例比例 `missing_ratio`。每份合格交付的 `per_accepted` 将该组全部尝试的消耗除以合格数，缺失数据或没有合格结果时为 `null`。`pairs` 另算两组共同通过案例的总量差，用 C 减 A 和 C 减 B。
 - `relative_main_reduction` 根据 A、C 每份合格交付的主模型可比用量计算。A 的分母为零或缺少完整用量时不算降幅。单看降幅会掩盖严重失误、人工介入和其他池支出。
 - 先处理任何严重错误和质量回退。真实样本不足 20 组、预算未核实、用量和计时缺失或返回模型不符时不推荐进入下一轮。相对 A 的挑战目标为 40%，还要求 C 比 B 降低单位主模型用量或单位端到端历时。`review_pilot` 仅建议人工复盘，不授权扩大自动派工。
+
+## 离线复跑 20 组队列关联演练
+
+在源码仓库运行，第二条额外向 C 注入四种预设故障。可加 `--output` 和一个新文件名，另存脱敏后的完整报告。演练会自动清理临时队列和记录文件。
+
+```bash
+uv run --no-sync python integrations/trial_rehearsal.py
+uv run --no-sync python integrations/trial_rehearsal.py --inject
+uv run --no-sync pytest -q tests/test_trial_rehearsal.py
+```
+
+[演练脚本](../integrations/trial_rehearsal.py)取[压力测试](19-stress.md)的前 20 个源码模块，先用语法树固定验收清单，再按 ABC、BCA、CAB 顺序轮换。A 在进程内提取，B 另起本地 CLI 模拟手工派发，C 通过派工队列和回环服务执行。60 条结果逐条录入，C 的验收和尝试次数按工单 ID 从原队列只读复算。
+
+正常演练三组各通过 20 项。故障演练中，C 有 1 项返工后通过，1 项二次错误，1 项未获重试许可，1 项丢回执后核销，最终通过 17 项，报告提示复盘 3 项回退。两次均为 `synthetic`。只测本机运行耗时，包含 B 的进程启动和 C 的回环等待。未测主模型、现金、池耗和人工介入均保留未知。不得据此估算生产节省或记入 20 组正式工程试点。

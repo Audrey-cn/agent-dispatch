@@ -16,9 +16,11 @@ printf '{"b":2,"a":1}' | uv run --no-sync agent-dispatch ask --type json --key f
 
 **[安装包与一次配置指南](docs/18-agent.md)** · [后台派工](docs/12-background.md) · [视觉接力](docs/13-vision.md) · [隔离补丁检查](docs/14-patch-check.md) · [三组配对评估](docs/15-trials.md) · [路线探测](docs/16-probe.md) · [免费档](docs/17-free.md)
 
-**验证范围**　真实 API 已用合成短题、后台 JSON 和双色图检查。Codex 与 Claude Code 使用真实客户端配合回环服务。未验证 Desktop 侧栏、实际订阅扣额和真实工程任务的节省比例。补丁在指定 Git 基线的临时副本做静态检查，不执行候选代码。原生 Windows 支持管道、本地工具、直连 API 和后台回收，文件工作区与受管客户端请使用 WSL。
+**0.1.1**　[立项逐条核对](docs/20-design-audit.md) · [上游对照与开发优先级](docs/21-roadmap.md) · [工程压力测试](docs/19-stress.md) · [验收记录](docs/02-acceptance.md)
 
-**已有用户升级**　先停止使用同一队列的旧进程，核对未结任务并备份 SQLite 数据库。新版首次以队列方式打开会从 v1 或 v2 升级到 v3，旧版无法重新打开。详见[额度和升级说明](docs/06-routing.md)。
+**验证范围**　直连 API、受管 Codex 与 Claude Code 都已用真实模型做合成验证。Claude 侧栏与 Codex 最近会话索引完成短时观察，长期隔离、实际订阅扣额和工程节省率待验证。补丁默认静态检查，另可显式对照两份独立审核的 Git 快照，不执行候选代码。原生 Windows 支持管道、本地工具、直连 API 和后台回收，文件工作区与受管客户端请使用 WSL。
+
+**已有用户升级**　先停止使用同一队列的旧进程，核对未结任务并备份 SQLite 数据库。新版首次以队列方式打开会从 v1、v2 或 v3 升级到 v4，旧版无法重新打开。详见[额度和升级说明](docs/06-routing.md)。
 
 ## 先看一次派工如何失败和恢复
 

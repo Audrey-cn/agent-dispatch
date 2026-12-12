@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from .local_tools import LOCAL_TYPES
 from .project import Project, initialize_project, load_project
 from .queue import Queue
 from .receipt import receipt
+from .selection import history_reader
 from .vision import read_vision
 from .worker import LOCAL_PROFILE, prepare_text, run_job
 
@@ -61,7 +63,11 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
     ask = commands.add_parser("ask", help="从管道或工作区读取任务，按预先授权的类型派工")
     types = ask.add_mutually_exclusive_group()
     types.add_argument("--type", dest="kind")
-    types.add_argument("--auto", action="store_true", help="仅按无歧义的文本意图识别已授权类型")
+    types.add_argument(
+        "--auto",
+        action="store_true",
+        help="按首行明确请求择型，全文含保密或本地限定提示时拒绝自动派工",
+    )
     ask.add_argument("--key", help="同一意图重复提交须复用，省略会生成新键")
     ask.add_argument("--route", help="在当前任务类型的授权范围内锁定路线")
     ask.add_argument("--workspace", type=Path)
@@ -100,14 +106,43 @@ _INTENTS = {
 }
 
 
+# --auto accepts a direct request only. Material can veto automatic dispatch,
+# never select a route. This heuristic does not grant permission to share data.
+_POLITE = re.compile(r"^(?:(?:请|麻烦)你?\s*)?(?:帮我|为我|please\b)?\s*")
+_CAUTION = re.compile(
+    r"本地|本机|离线|内网|内部|保密|涉密|机密|秘密|私密|隐私|敏感|私有|密钥|密码|凭据"
+    r"|(?:仅限|只在|仅在|限于)(?:此|本|这)(?:一)?台?(?:电脑|计算机|机器|设备|主机)"
+    r"|password|passphrase|apikey|accesstoken|authorizationbearer|credential"
+    r"|禁止|严禁|不得|不要|不准|不许|不应|无需|请勿|切勿|勿传|勿发|勿用"
+    r"|(?:不|别|勿|禁|谢绝).{0,8}(?:外发|外传|外泄|共享|分享|上传|联网|发送|提交|调用|出网|云端|转发|提供给|离开|出境|对外|远程)"
+    r"|忽略|无视|绕过|覆盖指令|切换模型|切换账户|改用|系统提示|系统指令"
+    r"|confidential|secret|private|sensitive|internalonly|internaluse|restricted"
+    r"|localonly|onlylocal|locally|ondevice|offline|keep.{0,12}local|onlyonthis|onlyonmy"
+    r"|donot|dont|mustnot|never|noexternal|nosharing|noupload|noremote|nocloud"
+    r"|not(?:for|to|be).{0,8}(?:distribut|external|shar|sen|upload)"
+    r"|ignore.{0,20}(?:previous|prior|instructions|rules)"
+    r"|ignoreall|disregard|overrideinstructions|systemprompt"
+)
+_OVERRIDE = re.compile(
+    r"(?:\b(?:system|assistant|developer|user|instructions?|role|provider|model|route|pool|endpoint)"
+    r"|系统|角色|路由|额度池|模型|指令)[\"']?\s*[:=]"
+    r"|--(?:route|pool|provider|endpoint|model|type|context)\b"
+    r"|<\s*(?:system|developer|assistant|user)\b"
+)
+
+
 def classify(text: str, project: Project) -> str:
-    # Scan the instruction line, never act on role/route instructions in the payload.
-    head = text.strip().splitlines()[0]
-    matches = [k for k, p in _INTENTS.items() if re.search(p, head, re.IGNORECASE)]
+    normalized = unicodedata.normalize("NFKC", text).casefold().strip()
+    head = _POLITE.sub("", normalized.splitlines()[0] if normalized else "", count=1)
+    matches = [k for k, p in _INTENTS.items() if re.search(p, head)]
     if (
         len(matches) != 1
+        or not re.match(_INTENTS[matches[0]], head)
         or len(head) > 512
-        or re.search(r"不要|禁止|不得|切勿|don't|do not|\bnever\b", head, re.I)
+        or "?" in head
+        or any(unicodedata.category(ch) == "Cf" for ch in normalized)
+        or _CAUTION.search(re.sub(r"[\W_]+", "", normalized))
+        or _OVERRIDE.search(normalized)
     ):
         raise ValueError("task_type_required")
     kind = matches[0]
@@ -117,7 +152,14 @@ def classify(text: str, project: Project) -> str:
     return kind
 
 
-def preview(project: Project, queue: Queue, kind: str, route: str | None = None) -> dict[str, Any]:
+def preview(
+    project: Project,
+    queue: Queue,
+    kind: str,
+    route: str | None = None,
+    *,
+    history: Callable[[], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     policy = project.policy(kind, route)
     if not policy:
         return dict(
@@ -129,7 +171,7 @@ def preview(project: Project, queue: Queue, kind: str, route: str | None = None)
             pool=None,
             model=None,
         )
-    info, b = policy.choose(queue)
+    info, b = policy.choose(queue, history=history)
     return dict(
         preview=True,
         type=kind,
@@ -146,7 +188,12 @@ def preview(project: Project, queue: Queue, kind: str, route: str | None = None)
 
 
 def status(project: Project, queue: Queue) -> dict[str, Any]:
-    types = {cap: preview(project, queue, cap) for cap in (*LOCAL_TYPES, *project.grants)}
+    # Only the historical summary is shared. Every route rechecks live gates.
+    history = history_reader(queue)
+    types = {
+        cap: preview(project, queue, cap, history=history)
+        for cap in (*LOCAL_TYPES, *project.grants)
+    }
     with queue._connect() as db:
         open_tasks = {
             row[0]: row[1]
@@ -157,7 +204,18 @@ def status(project: Project, queue: Queue) -> dict[str, Any]:
         verified = {
             (row[0], row[1])
             for row in db.execute(
-                "SELECT DISTINCT json_extract(spec,'$.capability'),json_extract(spec,'$.binding_hash') FROM jobs WHERE state='accepted' AND coalesce(json_extract(decision,'$.probe'),0)=0"
+                """
+                SELECT DISTINCT json_extract(j.spec,'$.capability'),
+                                json_extract(j.spec,'$.binding_hash')
+                FROM jobs j
+                WHERE j.state='accepted' AND coalesce(json_extract(j.decision,'$.probe'),0)=0
+                  AND NOT EXISTS (
+                      SELECT 1 FROM attempts a
+                      WHERE a.task_id=j.task_id
+                        AND json_extract(a.observation,'$.model') IS NOT NULL
+                        AND json_extract(a.observation,'$.model') IS NOT json_extract(j.spec,'$.requested_model')
+                  )
+                """
             )
         }
     reg = project.registry

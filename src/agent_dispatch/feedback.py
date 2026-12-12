@@ -72,7 +72,7 @@ class FeedbackQueue(Queue):
             db.execute("PRAGMA temp_store=MEMORY")
             db.execute("BEGIN")
             if db.execute("PRAGMA application_id").fetchone()[0] != 1094995012 or (
-                db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3)
+                db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4)
             ):
                 raise ValueError("unsupported_db_version")
             yield db

@@ -23,6 +23,10 @@ _INFRA_FAILURES = frozenset(
         "tool_failed",
         "missing_tool_receipt",
         "network_error",
+        "http_error",
+        "invalid_response",
+        "cancel_requested",
+        "cancelled",
     }
 )
 _TOKENS = (
@@ -116,10 +120,10 @@ class Advice(TypedDict):
 
 def _suggest(samples: int, first_pass: int, *, unresolved: bool, mismatch: bool) -> Advice:
     delta = 0
-    if unresolved:
-        reason = "unresolved"
-    elif mismatch:
+    if mismatch:
         reason = "model_mismatch"
+    elif unresolved:
+        reason = "unresolved"
     elif samples < _MIN_SAMPLES:
         reason = "insufficient_samples"
     elif first_pass == samples:

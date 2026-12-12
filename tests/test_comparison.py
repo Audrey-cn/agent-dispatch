@@ -103,6 +103,11 @@ def test_unknown_invalid_or_unmatched_model_does_not_generate_ratio(
     a, b = q.submit(JOB), q.submit(replace(OTHER, requested_model=requested))
     _attempt(q, a, base)
     _attempt(q, b, value, model=returned)
+    if returned is not None and requested != returned:
+        assert q.inspect(b)["attempts"][0]["reason"] == "model_mismatch"
+        with pytest.raises(ValueError, match="^comparison_not_terminal$"):
+            compare(q, a, b)
+        q.review(b, digest("private-output"), accept=True)
     pair = compare(q, a, b)
     assert pair["candidate"]["model_mismatches"] == int(
         returned is not None and requested != returned

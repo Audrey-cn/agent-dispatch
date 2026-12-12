@@ -44,9 +44,14 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.1.1")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
+    extend = commands.add_parser("extend-pool", help="预览原池累计次数追加，确认原上限后才可写入")
+    extend.add_argument("pool")
+    extend.add_argument("--by", type=int, required=True)
+    extend.add_argument("--if-max", type=int)
+    extend.add_argument("--execute", action="store_true")
     add_operations(commands)
     add_patch_commands(commands)
     add_trial_commands(commands)
@@ -174,6 +179,10 @@ def _submission_input(args: argparse.Namespace, inherit: bool) -> tuple[str, str
 
 def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     cmd = args.command
+    if cmd == "extend-pool":
+        return Queue(args.db).extend_pool(
+            args.pool, args.by, expected=args.if_max, execute=args.execute
+        ), True
     managed = (
         agent_command(args, _submission_input)
         or free_command(args)

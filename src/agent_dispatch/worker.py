@@ -383,9 +383,15 @@ def prepare_text(
 
 
 def run_job(queue: Queue, task: str, binding: Binding | None = None) -> None:
-    for _ in range(2):
-        if not _attempt(queue, task, binding):
-            return
+    if not _attempt(queue, task, binding):
+        return
+    try:
+        _attempt(queue, task, binding)
+    except ValueError as exc:
+        # A sibling may have taken the last slot or tripped the route breaker
+        # after the first attempt settled. Return the original id and its gate.
+        if str(exc) not in ("route_cooldown", "pool_busy"):
+            raise
 
 
 def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:

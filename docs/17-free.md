@@ -21,6 +21,12 @@ uv run --no-sync agent-dispatch free-models agnes
 
 **使用限制**　[官方推理文档](https://opencode.ai/docs/console/api/inference/)明确说明免费聊天模型只供 OpenCode 自身客户端使用，其他客户端即使提供密钥也会收到 403。本项目不会伪装客户端或自动换用付费模型。即使在官方客户端中[指定单次运行的主模型](https://opencode.ai/docs/models/)，辅助模型、区域限制和实际扣费仍需分别核实。因此成功结果使用 `status=catalog_only`，不能当成调用授权或零账单保证。
 
+### 通过单独的官方 CLI 核验
+
+在不含项目配置的临时目录中，分别设置独立的 HOME、XDG 和临时目录，清空无关环境。不导入现有账户和凭据。先核对上方目录、官方客户端的模型清单与 `run --help`。只在当次确认免费条件后，才可通过[官方 CLI](https://opencode.ai/docs/cli/commands/)显式选择对应的完整 `provider/model`，搭配 `--standalone --archived --format json`，限制时长，只提交无工具合成题。登录、价格缺失或指定模型不可用就停止。需另行核对客户端中的辅助路由和计量。
+
+在 2.5.1 的临时环境中复验过一次短题，过程未使用自动授权。CLI 结果未提供可独立核对的模型名与账户扣额。该验证没有给调度器新增受管客户端，也没有放开直连限制。
+
 ## Agnes
 
 第二条为离线报告。[Agnes 主页](https://www.agnes-ai.com/)展示了免费入口与订阅选项，[Agnes Code 的供应商说明](https://agnescode.agnes-ai.com/docs/getting-started/providers/)也说明客户端免费不能证明底层供应商均免费。当前未确认能逐个验证输入、输出、缓存和超额收费的官方匿名目录。报告以 `status=unconfirmed` 和空候选返回。此时退出码 0 仅表示生成报告成功。

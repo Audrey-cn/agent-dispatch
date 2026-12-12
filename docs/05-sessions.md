@@ -111,3 +111,17 @@ bin=$(command -v "$client")
 | macOS x86_64 · Claude Code | 0.643 秒 | 0.647 秒 | 984 → 1,398 |
 
 四次均通过。每次一个合成模型请求，工具声明和对话文件各零份。测试资料很短，不能据此推断实际费用或性能。另以临时夹具验证大段中文会话完整传递、重启回收和输入变化拦截。
+
+### 0.1.1 真实传输复验
+
+[计量脚本](../integrations/cli_meter.py)是单独的显式集成测试。首先预览。示例是虚构模型与额度池。
+
+```bash
+uv run --no-sync python integrations/cli_meter.py --model MiniMax-Example --pool example-plan --client all
+```
+
+仅当已核实订阅、权限、具体模型和请求上限后，用实际模型及池别名替换示例，通过进程环境提供国内订阅变量 `MINIMAX_PLAN_KEY`，再追加 `--execute`。工具按[Claude Code](https://platform.minimax.cn/docs/m-plan/claude-code) 与 [Codex](https://platform.minimax.cn/docs/m-plan/codex) 的上游协议分别转发，直连走 Chat Completions。 `--client` 可选 `claude`、`codex`、`api`、`both` 或 `all`。默认前两种，每条路径最多转交一道固定合成题，输出上限 512，首个失败停止。不会向用户项目的队列写入，池别名用于标注这一批，脚本自行检查[订阅窗口](https://platform.minimax.cn/docs/m-plan/usage-rules)，不能替代生产队列的预算预留。
+
+CLI 使用空状态、本机一次性转发口令和固定地址。测试拒绝工具声明、不同模型和额外请求，不输出原始交付。客户端有自己的协议开销。回执中的缓存、推理、输入和输出字段可能互有包含，缺失总数保持未知。窗口百分比没有变化也可能已经扣额。
+
+在独立测试中，用同一合成题验证两种真实 CLI 及直连均一次交付。短时观察 Claude 桌面端可见列表与 Codex 最近会话索引未见新增测试条目。后者没有做屏幕逐项比对。未验证重启后、跨设备同步、长期运行或服务端保留行为。

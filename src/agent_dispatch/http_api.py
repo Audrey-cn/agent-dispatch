@@ -161,8 +161,10 @@ def _receive(
             if len(values) == 1 and re.fullmatch(r"[0-9]{1,5}", values[0].strip(" \t")):
                 seconds = int(values[0])
                 if seconds <= 86400:
-                    return Execution(reported_success=False, error=error, retry_after=seconds)
-        return Execution(reported_success=False, error=error)
+                    return Execution(
+                        reported_success=False, error=error, retry_after=seconds, http_status=429
+                    )
+        return Execution(reported_success=False, error=error, http_status=response.status)
     # http.client tolerates malformed lengths and prioritizes chunking over Content-Length.
     lengths = response.headers.get_all("Content-Length", [])
     encodings = response.headers.get_all("Transfer-Encoding", [])

@@ -14,6 +14,7 @@ from typing import Any
 from . import acceptance
 from .environment import private_env
 from .http_api import _decode_json
+from .patch_behavior import behavior_plan, replay
 from .private_files import encode_json
 from .queue import Queue, digest
 
@@ -264,6 +265,8 @@ def check_patch(
     *,
     expected: dict[str, str] | None = None,
     contracts: dict[str, Path] | None = None,
+    reference: str | None = None,
+    trusted_test: str | None = None,
 ) -> dict[str, Any]:
     """Report evidence only. Never change task state, approve a patch or merge it."""
     expected, contracts = expected or {}, contracts or {}
@@ -288,6 +291,9 @@ def check_patch(
         "remaining": [],
         "resolved": [],
     }
+    if reference is not None or trusted_test is not None:
+        report["behavior"] = behavior_plan(base, reference, trusted_test)
+        report["candidate_executed"] = False
     with TemporaryDirectory(prefix="dispatch-check-") as directory:
         root = Path(directory).resolve()
         env = private_env(root)
@@ -346,9 +352,29 @@ def check_patch(
                     continue
                 status = "resolved" if passed else "introduced" if old[check] else "remaining"
                 report[status].append({"path": name, "check": check})
-    passed = not (report["introduced"] or report["remaining"])
-    return {
-        **report,
-        "static_passed": passed,
-        "reason": "checks_passed" if passed else "checks_failed",
-    }
+        passed = not (report["introduced"] or report["remaining"])
+        report.update(static_passed=passed, reason="checks_passed" if passed else "checks_failed")
+        if not passed or not reference or not trusted_test:
+            return report
+        # Test bytes come from the pinned baseline. Do not fetch, load or execute
+        # files from the operator's working tree or the candidate directory.
+        test_blob = _baseline(repo, base, [trusted_test], env)
+        reference_blobs = _baseline(repo, reference, [*allowed, trusted_test], env)
+        behavior = report["behavior"]
+        behavior.update(
+            test_sha256=digest(test_blob[trusted_test]),
+            tests_unchanged=test_blob[trusted_test] == reference_blobs[trusted_test],
+            source_matches_reference=all(
+                reference_blobs[name] == changed.get(name, _Change(text)).text
+                for name, text in originals.items()
+            ),
+        )
+        if not behavior["tests_unchanged"]:
+            behavior.update(reason="test_changed")
+        elif not behavior["source_matches_reference"]:
+            behavior.update(reason="reference_mismatch")
+        else:
+            report["code_executed"] = True
+            replay(behavior, {**originals, **test_blob}, reference_blobs)
+        report["reason"] = behavior["reason"]
+    return report

@@ -79,8 +79,8 @@ def _narrow(binding: Binding) -> Binding:
     )
 
 
-def _room(queue: Queue, binding: Binding, count: int) -> str | None:
-    budget = queue.pool_status(binding.pool, binding.limits)
+def _room(queue: Queue, binding: Binding, count: int, fingerprint: str) -> str | None:
+    budget = queue.pool_status(binding.pool, binding.limits, binding_hash=fingerprint)
     if budget["reason"]:
         return str(budget["reason"])
     if budget["max_parallel"] - budget["held"] < count:
@@ -154,7 +154,7 @@ def _sample(
     sample["model_matches"] = evidence.get("model_matches")
     if row["state"] == "accepted" and sample["model_matches"] is False:
         sample["reason"] = "model_mismatch"
-    for field in ("attempt_id", "retry_after", "progress"):
+    for field in ("attempt_id", "retry_after", "progress", "http_status"):
         if field in evidence:
             sample[field] = evidence[field]
     return sample
@@ -218,7 +218,7 @@ def probe_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     def run(index: int) -> dict[str, Any]:
         return _sample(queue, registry, binding, capabilities[0], index)
 
-    reason = _room(queue, binding, 1)
+    reason = _room(queue, binding, 1, ref.fingerprint)
     if not reason:
         single = run(0)
         samples.append(single)
@@ -227,7 +227,7 @@ def probe_command(args: argparse.Namespace) -> tuple[object, bool] | None:
         else:
             result["observed_parallel"] = 1
     if not reason and pair:
-        reason = _room(queue, binding, 2)
+        reason = _room(queue, binding, 2, ref.fingerprint)
         if not reason:
             with ThreadPoolExecutor(max_workers=2) as workers:
                 batch = list(workers.map(run, (1, 2)))

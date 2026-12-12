@@ -317,3 +317,191 @@ def test_file_write_error_removes_incomplete_new_archive(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="fixture"):
         export_backup(PROFILE, archive)
     assert not archive.exists()
+
+
+def _demo_project(root, model="sample", pool="demo", *extra):
+    from agent_dispatch.cli import main
+
+    assert (
+        main(
+            [
+                "--project",
+                str(root),
+                "init",
+                "--provider",
+                "deepseek",
+                "--model",
+                model,
+                "--model",
+                "second",
+                "--type",
+                "review",
+                "--type",
+                "draft",
+                "--type",
+                "extract",
+                "--pool",
+                pool,
+                "--key-env",
+                "EXAMPLE_SECRET",
+                *extra,
+            ]
+        )
+        == 0
+    )
+
+
+def test_project_migration_keeps_revocations_pins_budget_and_rollback(tmp_path, capsys):
+    from agent_dispatch.cli import main
+    from agent_dispatch.project import load_project
+
+    source, target, archive = tmp_path / "one", tmp_path / "two", tmp_path / "bundle.json"
+    _demo_project(source)
+    _demo_project(target)
+    capsys.readouterr()
+
+    def call(root, *args, code=0):
+        assert main(["--project", str(root), *map(str, args)]) == code
+        stdout, stderr = capsys.readouterr()
+        assert str(tmp_path) not in stdout + stderr
+        return json.loads(stderr if code else stdout)
+
+    call(
+        source,
+        "init",
+        "--add",
+        "--adaptive",
+        "--map",
+        "review=demo:brief:deepseek-02",
+        "--revoke",
+        "draft",
+    )
+    call(target, "init", "--add", "--revoke", "extract")
+    saved = call(source, "backup", "--project-policy", "--output", archive)
+    assert saved["saved"]
+    raw = archive.read_text()
+    assert all(
+        x not in raw
+        for x in [
+            "sample",
+            "second",
+            "api.deepseek",
+            "EXAMPLE_SECRET",
+            str(tmp_path),
+            "generation",
+            "max_attempts",
+        ]
+    )
+    assert json.loads(raw)["types"]["draft"] is None
+    db = target / "jobs.sqlite3"
+    db.write_bytes(b"unchanged")
+    before = (target / "agent.json").read_bytes()
+    preview = call(target, "restore", archive, "--project-policy")
+    assert preview["preview"] and preview["held_revocations"] == ["extract"]
+    assert (target / "agent.json").read_bytes() == before
+    args = [
+        "restore",
+        archive,
+        "--project-policy",
+        "--expected-sha256",
+        saved["sha256"],
+        "--apply-preview",
+        preview["preview_sha256"],
+    ]
+    result = call(target, *args)
+    project = load_project(target)
+    assert result["restored"] and project.adaptive and set(project.grants) == {"review"}
+    assert project.grants["review"]["route"] == "deepseek-02"
+    assert call(target, *args, code=2)["error"] == "backup_preview_mismatch"
+    rollback = target / project.generation / "previous-policy.json"
+    recovery = call(target, "restore", rollback, "--project-policy")
+    call(
+        target,
+        "restore",
+        rollback,
+        "--project-policy",
+        "--apply-preview",
+        recovery["preview_sha256"],
+    )
+    restored = load_project(target)
+    assert not restored.adaptive and restored.grants == project.grants
+    assert db.read_bytes() == b"unchanged"
+
+
+@pytest.mark.parametrize("field", ["scope", "model_sha256", "pool", "endpoint", "priority", "pin"])
+def test_recomputed_archive_cannot_change_binding_or_switch_locked_route(tmp_path, field):
+    from agent_dispatch.backup import export_project, restore_project
+
+    root, archive = tmp_path / "project", tmp_path / "bundle"
+    _demo_project(root, "sample", "demo", "--map", "draft=demo:brief:deepseek-01")
+    export_project(root, archive)
+    data = read_config(archive)
+    before = (root / "agent.json").read_bytes()
+    if field == "pin":
+        data["types"]["draft"]["route"] = "deepseek-02"
+    else:
+        data["routes"]["deepseek-01"][field] = True if field == "priority" else PRIVATE
+    data["sha256"] = checksum(data)
+    write(archive, data)
+    with pytest.raises(
+        ValueError, match="grant_conflict" if field == "pin" else "project_binding_mismatch"
+    ):
+        restore_project(root, archive)
+    assert before == (root / "agent.json").read_bytes()
+
+
+def test_project_restore_rechecks_local_registration_and_guards_pointer(tmp_path, monkeypatch):
+    from agent_dispatch.backup import export_project, restore_project
+    from agent_dispatch.project import load_project
+
+    root, archive = tmp_path / "project", tmp_path / "bundle"
+    _demo_project(root)
+    export_project(root, archive)
+    preview = restore_project(root, archive)["preview_sha256"]
+    old = load_project(root)
+    original = set(root.iterdir())
+    with pytest.raises(ValueError, match="backup_pin_mismatch"):
+        restore_project(root, archive, expected_sha256="a" * 64)
+    (root / ".config-lock").mkdir()
+    with pytest.raises(ValueError, match="project_busy"):
+        restore_project(root, archive, apply_preview=preview)
+    (root / ".config-lock").rmdir()
+
+    def fail(src, dst):
+        raise OSError("fixture")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="fixture"):
+        restore_project(root, archive, apply_preview=preview)
+    assert set(root.iterdir()) == original and load_project(root) == old
+    ref = old.registry.entries["deepseek-01"].path
+    write(ref, {**read_config(ref), "model": "altered"})
+    with pytest.raises(ValueError, match="registration_changed"):
+        restore_project(root, archive, apply_preview=preview)
+
+
+def test_restore_changes_priority_only_after_preview_while_pool_budget_persists(tmp_path):
+    from agent_dispatch.backup import export_project, restore_project
+    from agent_dispatch.execution import Execution
+    from agent_dispatch.project import load_project
+    from agent_dispatch.queue import Job, Pool, Queue
+
+    root, archive = tmp_path / "project", tmp_path / "bundle"
+    _demo_project(root)
+    export_project(root, archive)
+    db = Queue(root / "jobs.sqlite3")
+    task = db.submit(Job("sample", "brief", "extract", "deepseek-01", "api", "demo", "a" * 64))
+    db.finish(db.claim(task, Pool(1, 5), timeout=5), Execution(artifact="ok"), 100)
+    before = db.pools()
+    first = restore_project(root, archive)
+    data = read_config(archive)
+    data["routes"]["deepseek-01"]["priority"] = 42
+    data["sha256"] = checksum(data)
+    write(archive, data)
+    with pytest.raises(ValueError, match="backup_preview_mismatch"):
+        restore_project(root, archive, apply_preview=first["preview_sha256"])
+    second = restore_project(root, archive)
+    assert second["changes"]["priorities"] == {"deepseek-01": [1, 42]}
+    restore_project(root, archive, apply_preview=second["preview_sha256"])
+    assert load_project(root).registry.routes["deepseek-01"]["priority"] == 42
+    assert Queue(root / "jobs.sqlite3").pools() == before

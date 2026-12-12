@@ -183,7 +183,41 @@ def _gates(db: sqlite3.Connection, name: str) -> dict[str, Any]:
     }
 
 
-def _pool_status(db: sqlite3.Connection, name: str, limits: Pool) -> dict[str, Any]:
+def _identity(job: Job, decision: str | None) -> str | None:
+    # A probe tightens the registered route's limits, which changes its binding hash.
+    saved = json.loads(decision) if decision else {}
+    approved = saved.get("registered_sha256")
+    if saved.get("probe") is True and isinstance(approved, str) and len(approved) == 64:
+        return approved
+    return job.binding_hash
+
+
+def _track_route(db: sqlite3.Connection, key: str | None, obs: Execution) -> None:
+    if not key:
+        return
+    now = time.time()
+    if obs.error == "http_error" and type(obs.http_status) is int and 500 <= obs.http_status <= 599:
+        # Only two consecutive server errors in a short window trigger a pause.
+        db.execute(
+            "INSERT INTO route_health(binding,failed_at,until) VALUES(?,?,0) "
+            "ON CONFLICT(binding) DO UPDATE SET "
+            "until=CASE WHEN excluded.failed_at-failed_at BETWEEN 0 AND 60 "
+            "THEN max(until,excluded.failed_at+30) ELSE until END,failed_at=excluded.failed_at",
+            (key, now),
+        )
+    else:
+        # A late response from an already running sibling cannot lift an active pause.
+        db.execute("DELETE FROM route_health WHERE binding=? AND until<=?", (key, now))
+
+
+def _extended_limit(db: sqlite3.Connection, name: str, initial: int) -> int:
+    row = db.execute("SELECT max(new_limit) FROM pool_extensions WHERE pool=?", (name,)).fetchone()
+    return int(row[0]) if row[0] is not None else initial
+
+
+def _pool_status(
+    db: sqlite3.Connection, name: str, limits: Pool, binding_hash: str | None = None
+) -> dict[str, Any]:
     if not identifier(name):
         raise ValueError("invalid_pool")
     current = db.execute(
@@ -195,17 +229,28 @@ def _pool_status(db: sqlite3.Connection, name: str, limits: Pool) -> dict[str, A
         (name,),
     ).fetchone()
     gates = _gates(db, name)
+    effective = _extended_limit(
+        db, name, current["max_attempts"] if current else limits.max_attempts
+    )
     reason = gates["reason"]
     if current and tuple(current) != (limits.max_parallel, limits.max_attempts):
         reason = "pool_limits_changed"
-    elif total >= limits.max_attempts:
+    elif total >= effective:
         reason = "pool_exhausted"
     elif not reason and held >= limits.max_parallel:
         reason = "pool_busy"
+    elif not reason and binding_hash:
+        pause = db.execute(
+            "SELECT until FROM route_health WHERE binding=? AND until>?",
+            (binding_hash, time.time()),
+        ).fetchone()
+        if pause:
+            reason = "route_cooldown"
+            gates["cooldown_until"] = pause[0]
     return {
         "pool": name,
         "max_parallel": current["max_parallel"] if current else limits.max_parallel,
-        "max_attempts": current["max_attempts"] if current else limits.max_attempts,
+        "max_attempts": effective,
         "reserved_total": total,
         "held": held,
         **gates,
@@ -294,25 +339,39 @@ class Queue:
                     if statement.strip():
                         db.execute(statement)
                 version = 1
-            elif app != 1094995012 or version not in (1, 2, 3):
+            elif app != 1094995012 or version not in (1, 2, 3, 4):
                 raise ValueError("unsupported_db_version")
             if version == 1:
                 db.execute("ALTER TABLE jobs ADD COLUMN decision TEXT")
                 quota.upgrade_v1(db)
                 version = 2
             if version == 2:
+                if "decision" not in {r[1] for r in db.execute("PRAGMA table_info(jobs)")}:
+                    db.execute("ALTER TABLE jobs ADD COLUMN decision TEXT")
                 windows.upgrade_v2(db)
                 db.execute(
                     "CREATE TABLE pool_cooldowns(pool TEXT PRIMARY KEY, until REAL NOT NULL)"
                 )
+                version = 3
+            if version == 3:
                 db.execute("DROP TRIGGER require_budget_check")
                 # Old processes can settle existing work but cannot bypass window checks.
                 db.execute(
                     "CREATE TRIGGER require_budget_check BEFORE INSERT ON attempts "
-                    "WHEN NEW.pool IS NOT NULL AND NEW.claim_version != 3 "
+                    "WHEN NEW.pool IS NOT NULL AND NEW.claim_version != 4 "
                     "BEGIN SELECT RAISE(ABORT,'unsupported_db_version'); END"
                 )
-                db.execute("PRAGMA user_version=3")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS route_health("
+                    "binding TEXT PRIMARY KEY,failed_at REAL NOT NULL,until REAL NOT NULL)"
+                )
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS pool_extensions("
+                    "pool TEXT REFERENCES pools, previous_limit INTEGER NOT NULL,"
+                    "new_limit INTEGER NOT NULL, granted_at REAL NOT NULL,"
+                    "PRIMARY KEY(pool,previous_limit),UNIQUE(pool,new_limit))"
+                )
+                db.execute("PRAGMA user_version=4")
 
     @contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -388,10 +447,12 @@ class Queue:
         with self._connect(write=True) as db:
             return quota.status(db, pool, time.time())
 
-    def pool_status(self, pool: str, limits: Pool) -> dict[str, Any]:
+    def pool_status(
+        self, pool: str, limits: Pool, *, binding_hash: str | None = None
+    ) -> dict[str, Any]:
         """Non-reserving preview. claim() rechecks under the writer lock."""
         with self._connect(write=True) as db:
-            return _pool_status(db, pool, limits)
+            return _pool_status(db, pool, limits, binding_hash)
 
     def get_job(self, task: str) -> Job:
         with self._connect() as db:
@@ -409,8 +470,10 @@ class Queue:
             if job.pool:
                 if limits is None:
                     raise ValueError("missing_pool_limits")
-                reason = _pool_status(db, job.pool, limits)["reason"]
-                if reason in ("pool_busy", "pool_limits_changed"):
+                reason = _pool_status(db, job.pool, limits, _identity(job, row["decision"]))[
+                    "reason"
+                ]
+                if reason in ("pool_busy", "pool_limits_changed", "route_cooldown"):
                     raise ValueError(reason)
                 if not reason:
                     db.execute(
@@ -438,7 +501,7 @@ class Queue:
                 now = time.time()
                 db.execute(
                     "INSERT INTO attempts(attempt_id,task_id,pool,state,started_at,deadline,claim_version) "
-                    "VALUES (?,?,?,'running',?,?,3)",
+                    "VALUES (?,?,?,'running',?,?,4)",
                     (claim.attempt_id, task, job.pool, now, now + timeout + 5),
                 )
                 _event(db, task, "running", "reserved")
@@ -463,6 +526,19 @@ class Queue:
             job = Job(**json.loads(row["spec"]))
             evidence = asdict(observed)
             state, reason = _verdict(job, observed, row["state"] == "cancelling", evidence)
+            if job.kind == "api":
+                _track_route(db, _identity(job, row["decision"]), observed)
+            mismatch = bool(
+                job.requested_model and observed.model and job.requested_model != observed.model
+            )
+            if mismatch and state in ("accepted", "review"):
+                state, reason = "review", "model_mismatch"
+            if (
+                job.kind == "cli"
+                and observed.tool_receipt == "ok"
+                and state in ("cancelled", "failed")
+            ):
+                state = "uncertain"
             artifact = observed.artifact if state in ("accepted", "review") else None
             raw = evidence.pop("artifact")
             evidence["artifact_sha256"] = digest(raw) if raw is not None else None
@@ -501,6 +577,7 @@ class Queue:
                 _event(db, task, "verifying", "response_received")
             if (
                 job.retry_on_reject
+                and not mismatch
                 and state == "failed"
                 and reason in {"missing_artifact", "digest_mismatch", "check_failed"}
             ):
@@ -508,9 +585,9 @@ class Queue:
                     "SELECT count(*) FROM attempts WHERE task_id=?", (task,)
                 ).fetchone()[0]
                 available = db.execute(
-                    "SELECT max_attempts > (SELECT count(*) FROM attempts WHERE pool=?) "
-                    "FROM pools WHERE pool=?",
-                    (job.pool, job.pool),
+                    "SELECT coalesce((SELECT max(new_limit) FROM pool_extensions WHERE pool=?),max_attempts) "
+                    "> (SELECT count(*) FROM attempts WHERE pool=?) FROM pools WHERE pool=?",
+                    (job.pool, job.pool, job.pool),
                 ).fetchone()
                 if (
                     count == 1
@@ -520,6 +597,11 @@ class Queue:
                     and _gates(db, job.pool)["reason"] is None
                 ):
                     _event(db, task, "pending", "retry_scheduled")
+                    if db.execute(
+                        "SELECT 1 FROM route_health WHERE binding=? AND until>?",
+                        (_identity(job, row["decision"]), time.time()),
+                    ).fetchone():
+                        return False
                     return True
             _event(db, task, state, reason)
             return False
@@ -631,7 +713,9 @@ class Queue:
                     "SELECT max_parallel,max_attempts FROM pools WHERE pool=?", (job.pool,)
                 ).fetchone()
                 budget = (
-                    _pool_status(db, job.pool, Pool(*limits)) if limits else _gates(db, job.pool)
+                    _pool_status(db, job.pool, Pool(*limits), _identity(job, row["decision"]))
+                    if limits
+                    else _gates(db, job.pool)
                 )
                 if budget["reason"]:
                     result["blocked_by"] = budget["reason"]
@@ -666,12 +750,58 @@ class Queue:
                 )
             ]
 
+    def extend_pool(
+        self, name: str, amount: int, *, expected: int | None = None, execute: bool = False
+    ) -> dict[str, Any]:
+        """Explicit operator grant. Never reset usage, reservations or external windows."""
+        if (
+            not identifier(name)
+            or type(amount) is not int
+            or amount <= 0
+            or type(execute) is not bool
+        ):
+            raise ValueError("invalid_pool_extension")
+        if (execute or expected is not None) and type(expected) is not int:
+            raise ValueError("expected_max_required")
+        with self._connect(write=execute) as db:
+            row = db.execute(
+                "SELECT max_parallel,max_attempts FROM pools WHERE pool=?", (name,)
+            ).fetchone()
+            if not row:
+                raise ValueError("unknown_pool")
+            limits = Pool(*row)
+            status = _pool_status(db, name, limits)
+            current = status["max_attempts"]
+            if expected is not None and expected != current:
+                raise ValueError("pool_extension_stale")
+            if amount > limits.max_attempts or current + amount > 10**9:
+                raise ValueError("invalid_pool_extension")
+            if status["held"]:
+                raise ValueError("unsettled_attempts")
+            if status["reserved_total"] != current:
+                raise ValueError("pool_not_exhausted")
+            if execute:
+                db.execute(
+                    "INSERT INTO pool_extensions VALUES (?,?,?,?)",
+                    (name, current, current + amount, time.time()),
+                )
+            return dict(
+                pool=name,
+                applied=execute,
+                initial_limit=limits.max_attempts,
+                previous_limit=current,
+                new_limit=current + amount,
+                reserved_total=current,
+                other_gate=_gates(db, name)["reason"],
+            )
+
     def pools(self) -> list[dict[str, Any]]:
         with self._connect() as db:
             return [
                 dict(row)
                 for row in db.execute(
-                    "SELECT p.*,count(a.attempt_id) AS reserved_total, "
+                    "SELECT p.pool,p.max_parallel,coalesce((SELECT max(new_limit) FROM pool_extensions "
+                    "WHERE pool=p.pool),p.max_attempts) AS max_attempts,count(a.attempt_id) AS reserved_total, "
                     "count(*) FILTER (WHERE a.state IN ('running','uncertain')) AS held "
                     "FROM pools p LEFT JOIN attempts a USING(pool) GROUP BY p.pool ORDER BY p.pool"
                 )

@@ -32,6 +32,7 @@ DB=profiles/practice.sqlite3
 - `samples` 按单发和并发阶段列出任务 ID、独立验收、耗时、用量与 `model_matches`。后者为 `null` 表示未拿到可核对的上游模型名。单笔输出通过但模型名不同会报告 `model_mismatch`，停止并发试验。回执不会复制上游原文、实际返回的模型标识或密钥。
 - `observed_parallel=2` 仅表示两个本地认领区间重叠且两份答案均通过。没有观测到重叠时为 `overlap_not_observed`。观察区间不能证明上游同时执行，也无法测出账户最大并发，`account_parallel_limit` 保持未知。
 - `elapsed_ns` 为本次调用总耗时，单题耗时分别保留。缺少任一实际尝试的总 Token 读数时，`total_tokens` 为 `null`。`measured_cost` 也保持未知。
+- 上游明确返回错误状态时保留 `http_status`。连续两次 5xx 可触发原绑定的[短时暂停](06-routing.md)，不改变同池其他绑定的服务健康。
 - `reason` 区分限流、认证、权限、窗口、预算、输出、模型不符和答案错误。`uncertain` 必须核对上游效果后再[核销](03-operations.md)。客户端断开无法证明对端已经停止。
 - 探测工单保留在真实账户池和队列中，计入并发、累计预留及同池冷却。`decision.probe=true` 的样本在 `report`、有限调序、本地研究预览和节省比较中排除。原始请求只使用合成数据，禁止把它列入真实工程试点。
 

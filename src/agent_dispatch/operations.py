@@ -4,7 +4,7 @@ import argparse
 import time
 from pathlib import Path
 
-from .backup import export_backup, restore_backup
+from .backup import export_backup, export_project, restore_backup, restore_project
 from .comparison import compare
 from .evidence import report
 from .pack_store import load_pack
@@ -58,11 +58,14 @@ def add_operations(commands: "argparse._SubParsersAction[argparse.ArgumentParser
     pair.add_argument("baseline", help="基线任务 ID")
     pair.add_argument("candidate", help="候选任务 ID")
     backup = commands.add_parser("backup", help="导出路线策略，可选附带个人精选偏好")
-    backup.add_argument("profile", type=Path)
+    backup.add_argument("profile", nargs="?", type=Path)
+    backup.add_argument("--project-policy", action="store_true", help="仅导出当前项目可迁移策略")
     backup.add_argument("--preferences", type=Path)
     backup.add_argument("--output", type=Path, required=True)
     restore = commands.add_parser("restore", help="检查备份与差异，指定输出时只恢复到新目录")
     restore.add_argument("archive", type=Path)
+    restore.add_argument("--project-policy", action="store_true", help="与当前本地授权求交集")
+    restore.add_argument("--apply-preview", help="使用已核对的项目预览摘要，原库切换配置代")
     restore.add_argument("--profile", type=Path)
     restore.add_argument("--preferences", type=Path)
     restore.add_argument("--expected-sha256")
@@ -132,8 +135,25 @@ def operation(args: argparse.Namespace) -> tuple[object, bool] | None:
     if cmd == "compare":
         return compare(Queue(args.db), args.baseline, args.candidate), True
     if cmd == "backup":
+        if args.project_policy:
+            if args.preferences or args.profile:
+                raise ValueError("invalid_backup_options")
+            return export_project(args.project, args.output), True
+        if not args.profile:
+            raise ValueError("invalid_backup_options")
         return export_backup(args.profile, args.output, preferences=args.preferences), True
     if cmd == "restore":
+        if args.project_policy:
+            if args.preferences or args.profile or args.output:
+                raise ValueError("invalid_backup_options")
+            return restore_project(
+                args.project,
+                args.archive,
+                expected_sha256=args.expected_sha256,
+                apply_preview=args.apply_preview,
+            ), True
+        if args.apply_preview is not None:
+            raise ValueError("invalid_backup_options")
         return restore_backup(
             args.archive,
             output=args.output,

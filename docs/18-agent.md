@@ -1,4 +1,4 @@
-# Agent Dispatch 0.1.0 使用指南
+# Agent Dispatch 0.1.1 使用指南
 
 你在主模型里说清目标、能外发的材料和验收条件。派工 Agent 在本机维护队列和额度，按已经授权的任务类型选择执行方。外部返回值默认只作为候选，独立检查通过后才交付。
 
@@ -18,7 +18,7 @@ printf '{"b":2,"a":1}' | "$D" ask --type json --key demo-1
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python './agent_dispatch-0.1.0-py3-none-any.whl[mcp]'
+uv pip install --python .venv/bin/python './agent_dispatch-0.1.1-py3-none-any.whl[mcp]'
 D=.venv/bin/agent-dispatch
 "$D" init
 ```
@@ -57,9 +57,11 @@ printf '总结这段话\n登记已通过。' | "$D" ask --auto --preview
 - 若供应商只允许免费档，用[免费目录检查](17-free.md)查看证据。无法验证档位的 OpenCode 和 AgNES 直连绑定会被阻止。使用自定义中转或 CLI 时，操作者须另行核实其实际去向及计费。
 - [探测](16-probe.md)先用 `probe FILE --route NAME --parallel 2` 看上限。经授权才追加 `--execute`，最多先单发一次再并发两次，只发送合成题。双发通过不能推断最大并发。
 
+- 用 `backup --project-policy` 备份映射和排序。目标先独立登记，再看恢复差异并按预览摘要应用。撤销优先。累计次数耗尽后用 `extend-pool` 在原库原池预览并显式追加。两种操作都不会清空历史。见[完整命令](06-routing.md)。
+
 ## 派工、核验和恢复
 
-只在有权发送材料时去掉 `--preview`。`--auto` 只识别任务书首行的单一意图，支持摘要、提取、翻译、评审、补丁、起草，对应 `summarize`、`extract`、`translate`、`review`、`patch`、`draft`。有歧义、需继承或传图时请显式选择。不要对来源不明的正文直接使用自动意图识别。
+只在有权发送材料时去掉 `--preview`。`--auto` 只从任务书首行识别直接且单一的指令，全文中的否定、本地或隐私限制等信号可阻止自动派工。此规则不能取代资料授权。当前支持摘要、提取、翻译、评审、补丁、起草，对应 `summarize`、`extract`、`translate`、`review`、`patch`、`draft`。有歧义、需继承或传图时请显式选择。不要对来源不明的正文直接使用自动意图识别。
 
 ```bash
 printf '提取数字，返回只含 n 字段的 JSON。蓝笔 57 支。' |
@@ -76,9 +78,9 @@ printf '提取数字，返回只含 n 字段的 JSON。蓝笔 57 支。' |
 ```
 
 - 用当前 `revision` 替换 `@1` 后面的数字。合并等待最多 32 单。`ask --background` 可一次建单并启动。普通 `ask` 前台等待。`resume` 重新核对当前授权，待执行工单才尝试认领，其余仅回收。断线后复用同一键，主动重做才换键。省略键会生成新键。
-- `review` 表示需要复核。核对原始证据并将 `artifact_sha256` 赋给 `SHA`，用 `review "$JOB" --accept "$SHA"` 或 `--reject "$SHA"` 裁决。`accepted` 才能交付。`uncertain` 时核对上游、磁盘和工具效果，再按[恢复手册](03-operations.md)核销。禁止盲目重发。
+- `review` 表示需要复核。返回模型与请求不符时，即使答案命中也要单独裁决，该样本不能为原模型背书。核对原始证据并将 `artifact_sha256` 赋给 `SHA`，用 `review "$JOB" --accept "$SHA"` 或 `--reject "$SHA"` 裁决。`accepted` 才能交付。`uncertain` 时核对上游、磁盘和工具效果，再按[恢复手册](03-operations.md)核销。禁止盲目重发。若返工遇到池满或路线冷却，用原 ID 查看门禁，恢复后再 `resume`。
 - 可以在建单时固定 `--expect-sha256` 或 `--acceptance FILE`。后者见[规则样例](../examples/acceptance.json)。完整 JSON 根值精确匹配才可自动通过，局部匹配仍需复核。仅可重放时额外指定 `--retry-on-reject` 允许最多一次定向返工。诊断和候选正文不会被当作可执行指令。
-- 视觉任务使用 `ask --type vision --workspace inputs --brief question.txt --image pair.png --region 左侧`。会发送**完整原图和元数据**，区域只是提示。图像必须复核，详见[视觉接力](13-vision.md)。代码任务固定基线和允许修改的文件，用 [patch-check](14-patch-check.md) 在临时副本核对差异、语法、摘要和数据规则。它不运行模型代码，不证明运行时正确，不自动合并。
+- 视觉任务使用 `ask --type vision --workspace inputs --brief question.txt --image pair.png --region 左侧`。会发送**完整原图和元数据**，区域只是提示。图像必须复核，详见[视觉接力](13-vision.md)。代码任务固定基线和允许修改的文件，用 [patch-check](14-patch-check.md) 在临时副本核对差异、语法、摘要和数据规则。可用已审核的参考提交和固定测试做行为对照。只运行可信文件，结果限于指定用例，不自动合并。
 - 前台 `ask` 和 `resume` 返回 0 表示已验收，1 表示未验收或阻塞，2 表示参数、配置、准入或存储错误。预览、仅建单及后台命令的 0 仅表示对应阶段成功。按 `next_action` 决定后续操作。
 
 ## 让主模型直接调用

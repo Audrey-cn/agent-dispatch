@@ -33,6 +33,7 @@ _KNOWN = set(_DIAGNOSTICS) | {
     "execution_error",
     "pool_exhausted",
     "pool_cooldown",
+    "route_cooldown",
     "retry_budget_exhausted",
     "window_future",
     "window_expired",
@@ -99,6 +100,9 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
             row["verification"] = ob["verification"]
         if ob.get("retry_after") is not None:
             row["retry_after"] = _count(ob["retry_after"])
+        status = _count(ob.get("http_status"))
+        if status is not None and 100 <= status <= 599:
+            row["http_status"] = status
         if ob.get("progress"):
             row["progress"] = {
                 k: _count(ob["progress"][k]) for k in PROGRESS_FIELDS if k in ob["progress"]
@@ -109,7 +113,8 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
     if record.get("blocked_by"):
         action = (
             "wait"
-            if record["blocked_by"] in ("pool_busy", "pool_cooldown", "window_refreshing")
+            if record["blocked_by"]
+            in ("pool_busy", "pool_cooldown", "route_cooldown", "window_refreshing")
             else "check_budget"
         )
     if reason == "permission_required" and record["state"] == "failed":

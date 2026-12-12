@@ -4,6 +4,12 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [立项审计](docs/20-design-audit.md)、[技术路线](docs/21-roadmap.md)、[ADR 0011](docs/decisions/0011-health-and-evidence.md) | 版本差异、优先级与队列 v4 |
+| [工程压力脚本](integrations/engineering_stress.py)、[测试](tests/test_engineering_stress.py)、[说明](docs/19-stress.md) | 32 个模块、多进程回收、竞争和故障注入 |
+| [三组演练](integrations/trial_rehearsal.py)、[测试](tests/test_trial_rehearsal.py) | 固定计划、真队列关联与失败记账 |
+| [客户端计量](integrations/cli_meter.py)、[测试](tests/test_cli_meter.py) | 显式合成试跑、上游回执和窗口变化 |
+| [行为检查](src/agent_dispatch/patch_behavior.py)、[测试](tests/test_patch_check.py) | 授权 Git 参考提交和独立测试 |
+| [路线与预算反例](tests/test_route_health.py)、[项目策略恢复](tests/test_backup.py) | 冷却、续期、身份、返工与授权边界 |
 | [项目入门](docs/18-agent.md)、[ADR 0010](docs/decisions/0010-dispatch-agent.md) | 安装、授权、日常使用和边界 |
 | [project.py](src/agent_dispatch/project.py)、[agent_commands.py](src/agent_dispatch/agent_commands.py)、[project_bridge.py](src/agent_dispatch/project_bridge.py) | 私有配置代、任务授权、日常 CLI 和多类型 MCP |
 | [Skill](src/agent_dispatch/skills/agent-dispatch/SKILL.md)、[显示配置](src/agent_dispatch/skills/agent-dispatch/agents/openai.yaml) | 宿主使用说明及打包资源 |
@@ -35,7 +41,7 @@
 | [registry.py](src/agent_dispatch/registry.py) 与 [selection.py](src/agent_dispatch/selection.py) | 可信资源登记、预检、授权、同池排序与锁定 |
 | [quota.py](src/agent_dispatch/quota.py) | 尝试预算快照、重置与旧版写入保护 |
 | [evidence.py](src/agent_dispatch/evidence.py) 与 [comparison.py](src/agent_dispatch/comparison.py) | 近期质量、诊断建议、有限调序与配对统计 |
-| [backup.py](src/agent_dispatch/backup.py) | 个人策略导出、差异预览及新目录恢复 |
+| [backup.py](src/agent_dispatch/backup.py) | 路线及项目策略导出、差异预览、保留撤销的恢复 |
 | [routing.py](src/agent_dispatch/routing.py) | 候选筛选、排序和排除原因 |
 | [preflight.py](src/agent_dispatch/preflight.py) | 限定目录的任务书与会话快照读取、管道输入校验 |
 | [worker.py](src/agent_dispatch/worker.py) | 执行绑定、预检、任务构建及调度 |

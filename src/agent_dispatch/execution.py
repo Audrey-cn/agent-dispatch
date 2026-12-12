@@ -14,3 +14,4 @@ class Execution:
     tool_receipt: str | None = None
     progress: dict[str, int] | None = None
     retry_after: int | None = None
+    http_status: int | None = None
