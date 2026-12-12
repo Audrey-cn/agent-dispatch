@@ -123,6 +123,7 @@ export default function App() {
   const [onboardMode, setOnboardMode] = useState<OnboardingMode>(() =>
     localStorage.getItem('mirage-welcome-seen') === '1' ? 'hidden' : 'modal',
   );
+  const [initialHighlight, setInitialHighlight] = useState<string | null>();
   const [theme, setTheme] = useState(
     () =>
       localStorage.getItem('mirage-theme') ||
@@ -1288,6 +1289,7 @@ export default function App() {
           <WelcomeModal
             setLang={setLang}
             mode={onboardMode}
+            newSetup={initialHighlight === null}
             onModeChange={setOnboardMode}
             onDismissForever={dismissGuide}
             onNavigate={setPage}
@@ -1303,7 +1305,7 @@ export default function App() {
       {pendingImport && (
         <ConfigImportDialog preview={pendingImport.preview} close={() => setPendingImport(null)} apply={confirmImport} />
       )}
-      <UpdateDialogs software={software} blocked={!!(showGuide || restartPrompt || decision || diagOpen || editor !== null || addingProvider)}
+      <UpdateDialogs software={software} onInitialHighlight={setInitialHighlight} blocked={!!(showGuide || restartPrompt || decision || diagOpen || editor !== null || addingProvider)}
         details={()=>{ requestSettings('about');setPage('settings'); }} skip={()=>void skipUpdate()} />
       {restartPrompt && (
         <Prompt

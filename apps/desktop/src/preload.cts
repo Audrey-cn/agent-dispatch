@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 import type {DesktopPrefs,UpdateState} from './update-types.js';
+import type { DeliveryAction, ResearchStatus } from "./research-types.js";
+declare const location: { readonly protocol: string };
 export interface MirageDesktopBridge {
   platform: NodeJS.Platform;
   openCcSwitch(app:string, model?:string):Promise<boolean>;
@@ -12,6 +14,10 @@ export interface MirageDesktopBridge {
   installUpdate(version:string):Promise<UpdateState|undefined>;
   cancelUpdate():Promise<void>;
   highlights(legacy:boolean,ack:boolean):Promise<string|null>;
+  researchDelivery?(action: DeliveryAction): Promise<ResearchStatus>;
+  researchStatus?(): Promise<ResearchStatus>;
+  researchChoose?(enabled: boolean): Promise<ResearchStatus>;
+  researchExport?(sha256: string): Promise<"saved" | "cancelled">;
   getConnection(): Promise<{ baseUrl: string; adminToken: string; port: number; mode: "deck" | "tray" }>;
   showTray(): Promise<void>;
   manageBridge(): Promise<void>;
@@ -46,6 +52,12 @@ const api: MirageDesktopBridge = {
   installUpdate: version => ipcRenderer.invoke("mirage:install-update",version),
   cancelUpdate:()=>ipcRenderer.invoke("mirage:cancel-update"),
   highlights:(legacy,ack)=>ipcRenderer.invoke("mirage:highlights",legacy,ack),
+  ...(location.protocol === "file:" && {
+    researchDelivery: (action: DeliveryAction) => ipcRenderer.invoke("mirage:research-delivery",action),
+    researchStatus: () => ipcRenderer.invoke("mirage:research-status"),
+    researchChoose: (enabled: boolean) => ipcRenderer.invoke("mirage:research-choose", enabled),
+    researchExport: (sha256: string) => ipcRenderer.invoke("mirage:research-export", sha256),
+  }),
   getConnection: () => ipcRenderer.invoke("mirage:get-connection"),
   showTray: () => ipcRenderer.invoke("mirage:show-tray"),
   manageBridge: () => ipcRenderer.invoke("mirage:manage"),

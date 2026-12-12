@@ -79,8 +79,14 @@ export interface Takeover {currentSha256?:string; modelsOutOfSync?:boolean;gatew
 export interface Connection {baseUrl:string;adminToken:string;port?:number;mode?:'deck'|'tray'}
 import type {DesktopPrefs, UpdateState} from '../../../../apps/desktop/src/update-types';
 export type {DesktopPrefs,UpdateState};
+import type { DeliveryAction as ResearchDeliveryAction, ResearchStatus } from '../../../../apps/desktop/src/research-types';
+export type { ResearchDeliveryAction, ResearchStatus };
 declare global { interface Window { mirageDesktop?: {version?():Promise<string>;getUpdateState?():Promise<UpdateState|null>;checkUpdate?():Promise<UpdateState|{error:string}>;downloadUpdate?(v:string):Promise<UpdateState|undefined>;
   openCcSwitch?(app:string, model?:string):Promise<boolean>;
+  researchStatus?():Promise<ResearchStatus>;
+  researchChoose?(enabled:boolean):Promise<ResearchStatus>;
+  researchExport?(sha256:string):Promise<'saved'|'cancelled'>;
+  researchDelivery?(action:ResearchDeliveryAction):Promise<ResearchStatus>;
   remindLater?(version:string):Promise<void>;
   installUpdate?(version:string):Promise<UpdateState|undefined>;cancelUpdate?():Promise<void>;highlights?(legacy:boolean,ack:boolean):Promise<string|null>;manageBridge?():Promise<void>;showTray?():Promise<void>;routesChanged?(restart?:boolean):Promise<void>;setLanguage?(lang:'zh'|'en'):Promise<void>;platform?:string;getConnection():Promise<Connection>;openDeck():Promise<void>;getPrefs?():Promise<DesktopPrefs>;setPrefs?(patch:Partial<DesktopPrefs>):Promise<DesktopPrefs>;onNavigate?(cb:(page:string)=>void):()=>void;onOpenDiagnostics?(cb:()=>void):()=>void;onRefreshState?(cb:()=>void):()=>void;onUpdateAvailable?(cb:(info:UpdateState)=>void):()=>void} } }
 export interface LocalHistory {

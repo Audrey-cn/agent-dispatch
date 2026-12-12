@@ -8,5 +8,5 @@
   "references": [
     { "path": "../../packages/core" }
   ],
-  "include": ["src/**/*.ts", "src/**/*.cts"]
+  "include": ["src/**/*.ts", "src/**/*.cts", "src/research-question.json", "src/research-delivery-question.json"]
 }

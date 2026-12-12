@@ -1,6 +1,9 @@
 import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './mac-update.js';
 import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
 import { createDockVisibility } from './dock-visibility.js';
+import { ResearchStore } from "./research.js";
+import { ResearchLink, readPair } from "./research-link.js";
+import { createHash } from "node:crypto";
 import { shouldShowHighlights, UpdateCheckError, type CheckTrace, type VerifiedDownload } from './updates.js';
 import { UpdateController } from './update-controller.js';
 import { installedWindowsApp, launchWindowsUpdate } from './windows-update.js';
@@ -676,7 +679,7 @@ function publishUpdate(state: UpdateState) {
   );
 }
 
-function setupIpc(): void {
+function setupIpc(research: ResearchStore, link: ResearchLink): void {
   const requireDeck = (event: Electron.IpcMainInvokeEvent) => {
     if (
       !deckWindow ||
@@ -685,6 +688,47 @@ function setupIpc(): void {
     )
       throw Error("Invalid sender");
   };
+  const deckIndex = getUiDistIndex();
+  const requireLocalDeck = (event: Electron.IpcMainInvokeEvent) => {
+    requireDeck(event);
+    if (!deckWindow || fileURLToPath(event.sender.mainFrame.url) !== deckIndex) {
+      throw Error("Local desktop required");
+    }
+    return deckWindow;
+  };
+  ipcMain.handle("mirage:research-status", event => {
+    requireLocalDeck(event);
+    return link.status();
+  });
+  ipcMain.handle("mirage:research-choose", (event, enabled: unknown) => {
+    requireLocalDeck(event);
+    if (typeof enabled !== "boolean") throw Error("Explicit choice required");
+    try { return link.chooseStudy(enabled); }
+    catch { throw Error("Could not save research preference"); }
+  });
+  ipcMain.handle("mirage:research-delivery", async (event, action: unknown) => {
+    requireLocalDeck(event);
+    if (action !== "enable" && action !== "disable" && action !== "sync" && action !== "clear")
+      throw Error("Invalid delivery action");
+    try { return await link.change(action); }
+    catch { throw Error("Research delivery unavailable"); }
+  });
+  ipcMain.handle("mirage:research-export", async (event, sha: unknown) => {
+    const parent = requireLocalDeck(event);
+    if (typeof sha !== "string" || research.status().preview?.sha256 !== sha) {
+      throw Error("Refresh the report preview");
+    }
+    const result = await dialog.showSaveDialog(parent, {
+      title: L("导出本机研究周报", "Export local research report"),
+      defaultPath: "Mirage-" + sha.slice(0, 12) + ".json",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (result.canceled || !result.filePath) return "cancelled";
+    requireLocalDeck(event);
+    try { research.save(sha, result.filePath); }
+    catch { throw Error("Could not export research report"); }
+    return "saved";
+  });
   ipcMain.handle("mirage:open-cc-switch", async (event, target: unknown, model?: unknown) => {
     requireDeck(event);
     if (!mirage) return false;
@@ -817,7 +861,19 @@ if (!hasSingleInstanceLock) {
     if (app.isPackaged && !process.env.MIRAGE_ALLOW_REAL_CONFIG) {
       process.env.MIRAGE_ALLOW_REAL_CONFIG = "1";
     }
+    // Never include consent or samples in gateway backups or WebDAV transfers.
+    const scope = createHash("sha256").update(DATA_DIR).digest("hex");
+    const lab = join(app.getPath("userData"), "research");
+    const pair = process.platform === "darwin" && app.isPackaged && !UI_DEV_URL &&
+      !process.env.MIRAGE_DATA_DIR && !process.env.MIRAGE_CONFIG_PATH ? readPair(lab) : undefined;
+    const research = new ResearchStore(join(lab, scope + ".sqlite3"), Date.now, pair?.binding);
+    const link = new ResearchLink(lab, research, pair);
+    research.status();
+    const expireResearch = setInterval(() => research.status(), 60 * 60 * 1000);
+    expireResearch.unref();
+    app.once("will-quit", () => { clearInterval(expireResearch); link.close(); research.close(); });
     mirage = createMirageServer({
+      beginStreamSample: UI_DEV_URL ? undefined : () => research.begin(),
       onWorkChange: active=>updates?.work(active),
       port: PORT,
       watch: true,
@@ -850,7 +906,8 @@ if (!hasSingleInstanceLock) {
       install:applyVerifiedUpdate,canReplace:async()=>!!await installTarget(),report:recordUpdateIssue,
     });
     updates.work(mirage.activeRequests);
-    setupIpc();
+    setupIpc(research, link);
+    link.start();
     setupTray();
     const restored=updates.restore().catch(()=>{});
     if(app.isPackaged){

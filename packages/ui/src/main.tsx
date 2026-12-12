@@ -7,6 +7,7 @@ import './console.css';
 import './route-detail.css';
 import './inspector.css';
 import './capabilities.css';
+import './research.css';
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />
