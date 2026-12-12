@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
+from . import windows
 from .cascade_cost import compare, token_breakdown
 from .cascade_plan import compile_plan
 from .cascade_store import Snapshot
@@ -18,12 +19,13 @@ Json = dict[str, Any]
 def cascade(
     project: Project,
     q: Queue,
-    path: Path,
+    path: Path | Json,
     *,
     approved: str | None = None,
     execute: bool = False,
     part: str | None = None,
     steps: int | None = None,
+    optimized: bool = False,
 ) -> Json:
     if (execute or part is not None) and approved is None:
         raise ValueError("cascade_approval_required")
@@ -48,6 +50,13 @@ def cascade(
             if not advance or report["state"] not in {"preview", "ready"}:
                 return report
             task, stage = snap.reserve(db, q)
+            if optimized:
+                if len(plan.parts) != 1:
+                    raise ValueError("invalid_optimized_action")
+                prompt = len(plan.parts[0].text.encode()) + 256
+                windows.pin_optimized_costs(
+                    db, plan.sha, {s.name: s.binding.max_tokens + prompt for s in plan.stages}
+                )
         # Claim rechecks the pool and pins a credential snapshot. No network or
         # process launch occurs inside the transaction that picked the next item.
         project.require_current()
@@ -82,6 +91,10 @@ def cascade(
                 "window_unknown",
                 "window_exhausted",
                 "window_stale",
+                "window_expired",
+                "window_reset_due",
+                "window_future",
+                windows.OPTIMIZED_LIMIT,
                 "pool_limits_changed",
             }:
                 raise

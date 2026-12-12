@@ -4,6 +4,11 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [入口与固定决策](src/agent_dispatch/optimizer.py)、[策略](src/agent_dispatch/optimization_plan.py)、[示例](examples/optimize.json)、[验收](tests/test_optimizer.py)、[窗口竞争](tests/test_optimized_windows.py) | [自动委派](docs/47-optimize.md) · [ADR 0018](docs/decisions/0018-automatic-delegation.md) |
+| [分级](src/agent_dispatch/task_grade.py)、[MCP](src/agent_dispatch/optimized_bridge.py)、[分级测试](tests/test_task_grade.py)、[MCP 测试](tests/test_optimized_bridge.py) | [自动分级与只读 MCP](docs/43-task-grade.md) |
+| [可比历史](src/agent_dispatch/optimization_history.py)、[组合比较](src/agent_dispatch/strategy.py)、[链路测试](tests/test_optimization_history.py)、[成本测试](tests/test_strategy.py) | [条件样本与预计成本](docs/44-strategy.md) |
+| [复盘](src/agent_dispatch/forecast.py)、[测试](tests/test_forecast.py)、[计量回归](integrations/forecast_vectors.py) | [有界校准](docs/45-forecast.md) · [试点](docs/48-optimization-pilot.md) |
+| [回环脚本](integrations/optimize_rehearsal.py) | [同键恢复与接管](docs/46-optimize-rehearsal.md) |
 | [Token 命令](src/agent_dispatch/tokens.py)、[计数校验与汇总](src/agent_dispatch/token_usage.py)、[测试](tests/test_tokens.py)、[总量策略](examples/delegation-total.json) | [查询和汇报](docs/42-tokens.md) · [ADR 0017](docs/decisions/0017-token-accounting.md) |
 | [接管入口](src/agent_dispatch/cascade.py)、[审批与任务书](src/agent_dispatch/cascade_plan.py)、[同库复算](src/agent_dispatch/cascade_store.py)、[示例](examples/cascade.json)、[测试](tests/test_cascade.py) | [局部返工与接管](docs/36-cascade.md) · [ADR 0016](docs/decisions/0016-cascade.md) |
 | [预算统计与配对](src/agent_dispatch/cascade_cost.py)、[测试](tests/test_cascade_cost.py) | [总成本与计量缺口](docs/37-cascade-cost.md) |

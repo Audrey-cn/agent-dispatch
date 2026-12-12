@@ -1,11 +1,14 @@
 # 项目全景与对话交接
 
-## 2026-12-12 · Agent Dispatch 0.7.0
+## 2026-12-12 · Agent Dispatch 0.8.0
 
 项目面向已有 Agent 宿主。主模型提出目标和验收标准，调度器负责筛选、预检、预留、回收和成本证据。以 Token 统一比较执行量。质量、主模型占用、实际扣减与等待分别衡量。目前没有真实节省结论。参见[原始 36 项](docs/20-design-audit.md)、[修订方案](docs/21-roadmap.md)和[队列 v5 决策](docs/decisions/0012-batch-scheduling.md)。
 
 | 范围 | 当前进度 |
 | --- | --- |
+| 自动委派 | [CLI 策略](docs/47-optimize.md)和[只读 MCP](docs/43-task-grade.md)按风险、验收与已授权材料筛选，比较[同池执行、返工与接管](docs/44-strategy.md)。低收益或证据不足交还宿主。所有共享宿主升级后再启用。见 [ADR 0018](docs/decisions/0018-automatic-delegation.md) |
+| 计量与校准 | [forecast](docs/45-forecast.md)逐份记录合格终态的估值和用量。可补录独立宿主用量，最多回看同组 32 份，至少 5 份计量完整才校准，上下限为原值的 80% 到 120% |
+| 0.8 验收 | [回环演练](docs/46-optimize-rehearsal.md)覆盖三进程同键、拒验、接管和恢复。[计量试点](docs/48-optimization-pilot.md)14 次真实生成，C 在 2 份留出题上都保留宿主。没有测得 C 完整交付成本 |
 | 用量汇报 | [tokens](docs/42-tokens.md) 只读任务库，含失败、返工、接管、探测和缺测覆盖度。按日、型号、工单、批次或组合计划核对。普通与固定计划 CLI 和 MCP 回执可直接汇报，无需常驻服务 |
 | 委派目标 | [总量策略](docs/23-delegation.md)合并估计主模型和执行器用量，计入预计返工与失败接管。持平或证据不足时保留主模型。旧策略默认目标不变。决策见 [ADR 0017](docs/decisions/0017-token-accounting.md) |
 | 组合派工 | [局部返工与接管](docs/36-cascade.md)限已授权的纯任务书 API，按部分独立验收，可显式指定首次、一次返工和主模型接管。支持[固定计划 MCP](docs/39-cascade-mcp.md)与按需回收，未扩大普通工单权限 |

@@ -161,12 +161,18 @@ def _part(item: Any) -> Part:
     return Part(item["id"], item["text"], contract, item.get("expected_sha256"))
 
 
-def compile_plan(project: Project, q: Queue, path: Path) -> Plan:
+def compile_plan(project: Project, q: Queue, path: Path | Json) -> Plan:
     project.require_current()
+    if isinstance(path, dict):
+        return _compile(project, q, path)
     try:
         data = acceptance._json(read_regular(path, 1024 * 1024, _INVALID).decode())
     except (ValueError, RecursionError, OverflowError):
         raise ValueError(_INVALID) from None
+    return _compile(project, q, data)
+
+
+def _compile(project: Project, q: Queue, data: Json) -> Plan:
     if (
         not isinstance(data, dict)
         or data.keys() != {"schema", "id", "replayable", "budget", "stages", "parts"}

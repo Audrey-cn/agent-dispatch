@@ -55,3 +55,6 @@
 2026-12-12 | src/agent_dispatch/, tests/, examples/ | 0.7.0 只读 Token 汇总、按自然日与范围筛选、统一计量校验、CLI 和 MCP 一行回执、同任务用量对比
 2026-12-12 | src/agent_dispatch/, docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 总量优先委派策略、保留旧策略与已登记计划、宿主自报与缺测边界、ADR 0017
 2026-12-12 | tests/, .github/workflows/ci.yml, pyproject.toml, uv.lock | 验证旧库只读、跨日返工、长历史、非 UTF-8 管道、三宿主回环和工程试点离线复算
+2026-12-12 | src/agent_dispatch/, examples/, tests/ | 0.8.0 单任务分级、同池条件历史、组合经济性、固定决策和事务内窗口复核、有限复盘校准
+2026-12-12 | src/agent_dispatch/, integrations/, .github/workflows/ci.yml | CLI 与限定 MCP、策略撤销、跨进程回环、两种接管和计量回归
+2026-12-12 | README.md, INDEX.md, PROJECT_PANORAMA.md, docs/, pyproject.toml, uv.lock | ADR 0018、试点对照、离线验收、版本和使用指南

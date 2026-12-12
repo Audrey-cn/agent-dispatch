@@ -2,6 +2,9 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [自动委派](47-optimize.md) · [ADR 0018](decisions/0018-automatic-delegation.md) | 策略、授权、预览和执行 |
+| [任务分级与 MCP](43-task-grade.md) · [组合比较](44-strategy.md) | 风险判定、独立检查、条件概率和同池候选 |
+| [预估复盘](45-forecast.md) · [回环演练](46-optimize-rehearsal.md) · [真实小样本](48-optimization-pilot.md) | 估值、偏差、并发重入、留出检验 |
 | [Token 汇报](42-tokens.md) · [ADR 0017](decisions/0017-token-accounting.md) | 任务库统计、宿主回执、覆盖度与总量判断 |
 | [多模型接管](36-cascade.md) · [ADR 0016](decisions/0016-cascade.md) | 按独立部分验收、只返工失败项、多阶段审批与额度 |
 | [总成本与配对比较](37-cascade-cost.md) | 主模型、返工、接管、失败开销与缺测 |

@@ -67,4 +67,8 @@ jobs:
           uv run --no-sync python integrations/supervised_dispatch.py
           uv run --no-sync python integrations/guarded_pool_stress.py
           uv run --no-sync python integrations/cascade_stress.py
+          uv run --no-sync python integrations/optimize_rehearsal.py
+          uv run --no-sync python integrations/optimize_rehearsal.py --takeover
+          uv run --no-sync python integrations/forecast_vectors.py
+          uv run --no-sync agent-dispatch forecast
           uv run --no-sync agent-dispatch submit --workspace examples --brief brief.txt --key ci

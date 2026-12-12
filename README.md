@@ -16,6 +16,17 @@ printf '{"b":2,"a":1}' | uv run --no-sync agent-dispatch ask --type json --key f
 
 **[安装包与一次配置指南](docs/18-agent.md)** · [后台派工](docs/12-background.md) · [视觉接力](docs/13-vision.md) · [隔离补丁检查](docs/14-patch-check.md) · [三组配对评估](docs/15-trials.md) · [路线探测](docs/16-probe.md) · [免费档](docs/17-free.md)
 
+**0.8.0**　[自动委派](docs/47-optimize.md) · [只读 MCP](docs/43-task-grade.md) · [组合比较](docs/44-strategy.md) · [预估复盘](docs/45-forecast.md) · [真实试点](docs/48-optimization-pilot.md)
+
+宿主可以把一份带完整验收条件的请求交给 `ask --optimize FILE`。调度器在已授权的同池纯文本 API 中比较一次执行、返工和接管。证据不足、未达到质量门槛或预计总量不低于独做时返回 `retain_main`。普通派工不变。先用 `--preview` 核对，再按摘要执行。用 `forecast` 复盘估值，用 `tokens` 看实际用量。
+
+想看自动选择、三个宿主同键重连和接管，运行以下[本机演练](docs/46-optimize-rehearsal.md)。不需要外部模型账户。
+
+```bash
+uv run --no-sync python integrations/optimize_rehearsal.py
+uv run --no-sync python integrations/optimize_rehearsal.py --takeover
+```
+
 **0.7.0**　[一行查看 Token 用量](docs/42-tokens.md) · [派工前比较总用量](docs/23-delegation.md) · [同任务对照](docs/37-cascade-cost.md)
 
 ```bash

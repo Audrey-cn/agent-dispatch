@@ -19,6 +19,7 @@ from .queue import TRANSIENT_GATES, Pool, Queue
 from .receipt import receipt
 from .research import first_use, project_queue
 from .selection import history_reader
+from .task_grade import restricted_text
 from .vision import read_vision
 from .worker import LOCAL_PROFILE, prepare_text, run_job
 
@@ -70,6 +71,8 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
         help="按首行明确请求择型，全文含保密或本地限定提示时拒绝自动派工",
     )
     ask.add_argument("--key", help="同一意图重复提交须复用，省略会生成新键")
+    ask.add_argument("--optimize", type=Path, help="使用固定策略比较独做和可验收的派工组合")
+    ask.add_argument("--if-plan", help="优化模式只接受和预览相同的计划")
     ask.add_argument("--route", help="在当前任务类型的授权范围内锁定路线")
     ask.add_argument("--workspace", type=Path)
     ask.add_argument("--brief")
@@ -93,6 +96,9 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
     ):
         server = commands.add_parser(name, help=desc)
         server.add_argument("--batch", type=Path, help="仅开放操作者事先核准的一份只读批次")
+        server.add_argument(
+            "--optimize", type=Path, help="只提供指定类型的自动委派预览与按摘要执行"
+        )
         server.add_argument("--cascade", type=Path, help="仅开放已核准的一份多模型接管计划")
         server.add_argument("--if-plan", help="指定批次或接管计划的已审核预览摘要")
         server.add_argument(
@@ -113,26 +119,6 @@ _INTENTS = {
 # --auto accepts a direct request only. Material can veto automatic dispatch,
 # never select a route. This heuristic does not grant permission to share data.
 _POLITE = re.compile(r"^(?:(?:请|麻烦)你?\s*)?(?:帮我|为我|please\b)?\s*")
-_CAUTION = re.compile(
-    r"本地|本机|离线|内网|内部|保密|涉密|机密|秘密|私密|隐私|敏感|私有|密钥|密码|凭据"
-    r"|(?:仅限|只在|仅在|限于)(?:此|本|这)(?:一)?台?(?:电脑|计算机|机器|设备|主机)"
-    r"|password|passphrase|apikey|accesstoken|authorizationbearer|credential"
-    r"|禁止|严禁|不得|不要|不准|不许|不应|无需|请勿|切勿|勿传|勿发|勿用"
-    r"|(?:不|别|勿|禁|谢绝).{0,8}(?:外发|外传|外泄|共享|分享|上传|联网|发送|提交|调用|出网|云端|转发|提供给|离开|出境|对外|远程)"
-    r"|忽略|无视|绕过|覆盖指令|切换模型|切换账户|改用|系统提示|系统指令"
-    r"|confidential|secret|private|sensitive|internalonly|internaluse|restricted"
-    r"|localonly|onlylocal|locally|ondevice|offline|keep.{0,12}local|onlyonthis|onlyonmy"
-    r"|donot|dont|mustnot|never|noexternal|nosharing|noupload|noremote|nocloud"
-    r"|not(?:for|to|be).{0,8}(?:distribut|external|shar|sen|upload)"
-    r"|ignore.{0,20}(?:previous|prior|instructions|rules)"
-    r"|ignoreall|disregard|overrideinstructions|systemprompt"
-)
-_OVERRIDE = re.compile(
-    r"(?:\b(?:system|assistant|developer|user|instructions?|role|provider|model|route|pool|endpoint)"
-    r"|系统|角色|路由|额度池|模型|指令)[\"']?\s*[:=]"
-    r"|--(?:route|pool|provider|endpoint|model|type|context)\b"
-    r"|<\s*(?:system|developer|assistant|user)\b"
-)
 
 
 def classify(text: str, project: Project) -> str:
@@ -144,9 +130,7 @@ def classify(text: str, project: Project) -> str:
         or not re.match(_INTENTS[matches[0]], head)
         or len(head) > 512
         or "?" in head
-        or any(unicodedata.category(ch) == "Cf" for ch in normalized)
-        or _CAUTION.search(re.sub(r"[\W_]+", "", normalized))
-        or _OVERRIDE.search(normalized)
+        or restricted_text(text)
     ):
         raise ValueError("task_type_required")
     kind = matches[0]
@@ -327,7 +311,27 @@ def agent_command(
         allowed = exposed(project, args.types)
         flags = [v for c in args.types for v in ("--type", c)]
         pin: FixedBatch | FixedCascade | None = None
-        if args.cascade is not None:
+        if args.optimize is not None:
+            from .optimized_bridge import optimized_types, serve_optimized
+            from .optimizer import load_policy
+
+            if args.batch is not None or args.cascade is not None or args.if_plan is not None:
+                raise ValueError("conflicting_plans")
+            allowed = optimized_types(project, args.types)
+            strategy = load_policy(args.optimize)
+            if strategy["effect"] != "read_only" or not strategy["allow_external"]:
+                raise ValueError("optimized_api_required")
+            if args.command == "serve":
+                serve_optimized(
+                    project,
+                    project_queue(project.root, args.db),
+                    allowed,
+                    strategy,
+                    policy_path=args.optimize.absolute(),
+                )
+                return None
+            flags.extend(("--optimize", str(args.optimize.absolute())))
+        elif args.cascade is not None:
             if args.batch is not None:
                 raise ValueError("conflicting_plans")
             if not args.if_plan:
@@ -377,6 +381,44 @@ def agent_command(
         return status(project, q), True
     if args.command == "resume":
         return _run(project, q, args.task_id, args.background)
+    if args.optimize is not None:
+        from .optimizer import load_policy, optimize
+
+        if args.context or args.image or args.region or args.submit_only or args.background:
+            raise ValueError("invalid_optimized_action")
+        if not args.key:
+            raise ValueError("optimization_key_required")
+        args.stdin = args.brief is None
+        text, _ = read_input(args, False)
+        kind = args.kind
+        if args.auto:
+            try:
+                kind = classify(text, project)
+            except ValueError:
+                if args.if_plan is not None:
+                    raise ValueError("stale_optimized_plan") from None
+                return dict(
+                    state="retain_main", delegate=False, reason="explicit_type_required"
+                ), True
+        if not kind:
+            raise ValueError("task_type_required")
+        result = optimize(
+            project,
+            q,
+            load_policy(args.optimize),
+            key=args.key,
+            kind=kind,
+            text=text,
+            contract=read_contract(args.acceptance),
+            expected_sha256=args.expect_sha256,
+            retry=args.retry_on_reject,
+            route=args.route,
+            preview=args.preview,
+            approved=args.if_plan,
+        )
+        return result, args.preview or result["state"] in ("accepted", "retain_main")
+    if args.if_plan is not None:
+        raise ValueError("optimization_policy_required")
     kind = args.kind or ("vision" if args.image else None)
     args.stdin = args.brief is None
     if args.auto:

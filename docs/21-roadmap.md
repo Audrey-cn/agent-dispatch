@@ -1,5 +1,7 @@
 # 0.1.1 的立项复核与下一步
 
+> 0.8.0 已将[自动委派](47-optimize.md)接入 CLI 与限定的 MCP。支持同池条件历史、返工与接管的总量比较、保留宿主、[计量复盘和校准](45-forecast.md)。[真实小样本](48-optimization-pilot.md)两次留出均因首过率过低未派工。独立工程任务、实测宿主用量和实际总量节省仍需验证。
+
 > 0.6.0 已落地[局部返工、主模型接管](36-cascade.md)与[组合成本复算](37-cascade-cost.md)。[应用实测](41-cascade-pilot.md)说明接管后仍需独立验收。目前只验证了固定路线、纯文本 API 和可确定验收的模块。后续优先实测宿主开销及独立开发交付。
 
 > 0.5.0 增加[任务画像](31-model-profiles.md)、[本地共池](32-shared-pools.md)、[独立补丁复验](33-engineering-checks.md)和[规则复验](34-contract-tests.md)。[三组诊断](35-pilot-diagnostics.md)保留三次回退。后续重点是独立样本上的首轮质量及宿主总消耗，真实跨 Key 关系未知。

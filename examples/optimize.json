@@ -1,0 +1,13 @@
+{
+  "schema": "agent-dispatch.optimize/v1",
+  "effect": "read_only",
+  "allow_external": true,
+  "solo_tokens": 1200,
+  "context_tokens": 8192,
+  "max_attempts": 2,
+  "max_output_tokens": 2048,
+  "max_wait_ms": 30000,
+  "min_first_pass_bps": 9000,
+  "min_final_bps": 9500,
+  "calibrate": true
+}

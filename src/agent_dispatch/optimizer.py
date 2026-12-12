@@ -1,0 +1,319 @@
+"""One request, one pinned decision. Route changes never re-plan an admitted intent."""
+
+import json
+import sqlite3
+import sys
+from typing import Any
+
+from . import cascade, cascade_plan, forecast
+from .local_tools import LOCAL_TYPES, verified
+from .optimization_plan import load_policy as load_policy
+from .optimization_plan import policy_for, recommend, sha
+from .preflight import MAX_BRIEF_BYTES
+from .private_files import encode_json
+from .project import Project
+from .queue import Queue, digest
+from .receipt import receipt
+from .routing import identifier
+from .task_grade import grade
+from .worker import LOCAL_PROFILE, prepare_text, run_job
+
+Json = dict[str, Any]
+_SCHEMA = "agent-dispatch.optimized/v1"
+
+
+def _pin(db: sqlite3.Connection, key: str, intent: str, save: Json | None = None) -> Json | None:
+    if db.execute("SELECT 1 FROM jobs WHERE submit_key=?", (key,)).fetchone():
+        raise ValueError("key_conflict")
+    if save is not None:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS optimized_plans_v1("
+            "submit_key TEXT PRIMARY KEY,intent TEXT NOT NULL, snapshot BLOB NOT NULL, checksum TEXT NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO optimized_plans_v1 VALUES (?,?,?,?) ON CONFLICT(submit_key) DO NOTHING",
+            (key, intent, encode_json(save), sha([key, intent, save])),
+        )
+    elif not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='optimized_plans_v1'"
+    ).fetchone():
+        return None
+    row = db.execute(
+        "SELECT intent,snapshot,checksum FROM optimized_plans_v1 WHERE submit_key=?", (key,)
+    ).fetchone()
+    if not row:
+        return None
+    if row["intent"] != intent:
+        raise ValueError("key_conflict")
+    try:
+        snapshot = json.loads(row["snapshot"])
+        if not isinstance(snapshot, dict) or row["checksum"] != sha([key, intent, snapshot]):
+            raise ValueError
+    except (ValueError, TypeError, RecursionError):
+        raise ValueError("optimized_evidence_changed") from None
+    return snapshot
+
+
+def _manifest(p: Json, kind: str, part: Json, intent: str, option: Json) -> Json:
+    stages = {
+        name: dict(type=kind, route=option["lead_route" if name == "lead" else "route"])
+        for name in option["stages"]
+    }
+    budget = dict(max_attempts=len(stages), max_output_tokens=option["max_output_tokens"])
+    if "stop_after_tokens" in p:
+        budget["stop_after_tokens"] = p["stop_after_tokens"]
+    return dict(
+        schema=cascade_plan.SCHEMA,
+        id="opt-" + intent[:56],
+        parts=[part],
+        replayable=True,
+        stages=stages,
+        budget=budget,
+    )
+
+
+def _check(actual: str | None, approved: str | None) -> None:
+    if approved is not None and actual != approved:
+        raise ValueError("stale_optimized_plan")
+
+
+def _retain(result: Json, approved: str | None) -> Json:
+    _check(None, approved)
+    msg = "建议由主模型处理"
+    if result.get("candidates"):
+        cost = result["candidates"][0]["estimated_total_tokens"]
+        msg = f"预计独做 {result['solo_tokens']:,} Token，最低委派合计 {cost:,} Token。" + msg
+    return dict(result, state="retain_main", delegate=False, selected=None, token_summary=msg)
+
+
+def _local(
+    project: Project,
+    q: Queue,
+    intent: str,
+    base: Json,
+    key: str,
+    kind: str,
+    text: str,
+    expected: str | None,
+    route: str | None,
+    approved: str | None,
+    preview: bool,
+) -> Json:
+    project.policy(kind, route)
+    job = prepare_text(
+        profile=LOCAL_PROFILE, capability=kind, key=key, text=text, expected_sha256=expected
+    )
+    _check(intent, approved)
+    out = dict(
+        base,
+        delegate=True,
+        selected=job.route,
+        plan_sha256=intent,
+        reason="deterministic_tool",
+        state="preview",
+        token_summary="本地工具 0 Token",
+        estimated_external_tokens=0,
+    )
+    if preview:
+        return out
+    task = q.submit(job)
+    if q.inspect(task)["state"] == "pending":
+        try:
+            run_job(q, task, None)
+        except ValueError as e:
+            if str(e) != "not_pending":
+                raise
+    row = q.inspect(task, show_artifact=True)
+    out.update(receipt(row))
+    out["schema"] = _SCHEMA
+    if row["state"] == "accepted":
+        body = row["artifact"]
+        proof = (row["attempts"][-1]["observation"] or {}) if row["attempts"] else {}
+        if (
+            not isinstance(body, str)
+            or digest(body) != row["artifact_sha256"]
+            or row["artifact_sha256"] != proof.get("artifact_sha256")
+            or expected is not None
+            and digest(body) != expected
+            or not verified(kind, text, body)
+        ):
+            raise ValueError("optimized_evidence_changed")
+        out["untrusted_artifact"] = body
+    return out
+
+
+def _outcome(q: Queue, result: Json, report: Json) -> None:
+    selected, cost = result["selected"], report["cost"]
+    result.update(cascade.compact(report))
+    result.update(
+        schema=_SCHEMA, plan_sha256=result["approval"], cascade_sha256=report["plan_sha256"]
+    )
+    if (
+        report["state"] in ("accepted", "failed")
+        and cost["attempts"]
+        and not cost["unverified_models"]
+        and not cost["unsettled_attempts"]
+    ):
+        result["forecast"] = forecast.record(
+            q,
+            plan_sha=result["approval"],
+            cohort=selected["cohort"],
+            state=report["state"],
+            raw_external_tokens=selected["raw_external_tokens"],
+            estimated_external_tokens=selected["estimated_external_tokens"],
+            estimated_main_tokens=selected["estimated_main_tokens"],
+            actual_external_tokens=cost["total_tokens"],
+            attempts=cost["attempts"],
+            failed_attempts=cost["failed_attempts"],
+            repairs=cost["by_stage"]["repair"]["attempts"],
+            takeovers=cost["takeover_cost"]["attempts"],
+        )
+
+
+def optimize(
+    project: Project,
+    queue: Queue,
+    policy: Json,
+    *,
+    key: str,
+    kind: str,
+    text: str,
+    contract: str | None,
+    expected_sha256: str | None,
+    preview: bool,
+    approved: str | None,
+    retry: bool = False,
+    route: str | None = None,
+    origin: str = "cli",
+) -> Json:
+    if (
+        not identifier(key)
+        or not identifier(kind)
+        or route is not None
+        and not identifier(route)
+        or origin not in ("cli", "mcp")
+        or type(retry) is not bool
+        or type(preview) is not bool
+    ):
+        raise ValueError("invalid_optimization_request")
+    p = policy_for(policy)
+    project.require_current()
+    shape = grade(
+        kind,
+        text,
+        contract=contract,
+        expected_sha256=expected_sha256,
+        effect=p["effect"],
+        requires_tools=p["requires_tools"],
+        requires_persistent=p["requires_persistent"],
+    )
+    stat = queue.path.stat()
+    intent = sha(
+        [
+            _SCHEMA,
+            str(project.root.resolve()),
+            project.generation,
+            str(queue.path.resolve()),
+            stat.st_dev,
+            stat.st_ino,
+            key,
+            origin,
+            kind,
+            route,
+            retry,
+            digest(text),
+            contract,
+            expected_sha256,
+            p,
+        ]
+    )
+    base: Json = dict(schema=_SCHEMA, type=kind, grade=shape, preview=preview)
+    if not shape["eligible"]:
+        return _retain(dict(base, reason=shape["reason"]), approved)
+    if kind in LOCAL_TYPES:
+        if retry or origin != "cli":
+            raise ValueError("invalid_optimized_action")
+        return _local(
+            project, queue, intent, base, key, kind, text, expected_sha256, route, approved, preview
+        )
+    if shape["input_bytes"] > MAX_BRIEF_BYTES - 256:
+        return _retain(dict(base, reason="input_limit"), approved)
+    part: Json = {"id": "result", "text": text}
+    if contract:
+        part["acceptance"] = json.loads(contract)
+    else:
+        part["expected_sha256"] = expected_sha256
+    with queue._connect() as db:
+        pin = _pin(db, key, intent)
+    if pin is None:
+        decision = recommend(project, queue, p, kind, shape, route, retry)
+        best = decision["selected"]
+        if not best:
+            # The same intent might have acquired the last slot during preflight.
+            with queue._connect() as db:
+                pin = _pin(db, key, intent)
+            if not pin:
+                return _retain({**base, **decision}, approved)
+        else:
+            data = _manifest(p, kind, part, intent, best)
+            plan = cascade_plan.compile_plan(project, queue, data)
+            approval = sha([intent, plan.sha, best, decision["solo_tokens"]])
+            _check(approval, approved)
+            pin = {
+                k: decision[k] for k in ("selected", "solo_tokens", "solo_source", "pool", "reason")
+            }
+            pin.update(approval=approval, cascade_sha256=plan.sha)
+            if preview:
+                base.update(candidates=decision["candidates"], excluded=decision["excluded"])
+            else:
+                with queue._connect(write=True) as db:
+                    pin = _pin(db, key, intent, pin)
+    assert pin is not None
+    _check(pin["approval"], approved)
+    best = pin["selected"]
+    data = _manifest(p, kind, part, intent, best)
+    plan = cascade_plan.compile_plan(project, queue, data)
+    if pin["cascade_sha256"] != plan.sha or pin["approval"] != sha(
+        [intent, plan.sha, best, pin["solo_tokens"]]
+    ):
+        raise ValueError("optimized_evidence_changed")
+    result: Json = dict(
+        base,
+        **pin,
+        delegate=True,
+        plan_sha256=pin["approval"],
+        state="preview",
+        id=plan.id,
+        stages=[s.describe() for s in plan.stages],
+    )
+    result["token_summary"] = (
+        f"预计独做 {pin['solo_tokens']:,} Token，委派合计 {best['estimated_total_tokens']:,} Token"
+        f"（含主模型 {best['estimated_main_tokens']:,}，执行器 {best['estimated_external_tokens']:,}）"
+    )
+    if preview:
+        result.pop("approval")
+        return result
+    if origin == "cli":
+        print(
+            json.dumps(
+                dict(
+                    type=kind,
+                    executor="api",
+                    pool=pin["pool"],
+                    models=[s.binding.model for s in plan.stages],
+                    estimated_wait_ms=best["estimated_wait_ms"],
+                    max_attempts=len(plan.stages),
+                ),
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+            flush=True,
+        )
+    report = cascade.cascade(project, queue, data, approved=plan.sha, execute=True, optimized=True)
+    _outcome(queue, result, report)
+    result.pop("approval")
+    if result["state"] == "accepted":
+        result["untrusted_artifact"] = cascade.cascade(
+            project, queue, data, approved=plan.sha, part="result"
+        )["untrusted_artifact"]
+    return result

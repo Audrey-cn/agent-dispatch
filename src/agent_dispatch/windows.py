@@ -11,8 +11,108 @@ from typing import Any
 
 from .quota import _timestamp
 from .routing import identifier
+from .token_usage import validated_usage
 
 UNITS = ("percent", "requests", "tokens", "credits", "CNY", "USD")
+OPTIMIZED_LIMIT = "window_cost_unknown_or_insufficient"
+
+
+def pin_optimized_costs(db: sqlite3.Connection, plan: str, costs: dict[str, int]) -> None:
+    """Pin all stages with the first pending task. Pending tasks do not spend a window."""
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS optimized_window_costs_v1("
+        "plan_sha TEXT REFERENCES cascades(plan_sha), stage TEXT NOT NULL,"
+        "token_charge INTEGER NOT NULL CHECK(token_charge>0), PRIMARY KEY(plan_sha,stage))"
+    )
+    db.executemany(
+        "INSERT INTO optimized_window_costs_v1 VALUES(?,?,?) "
+        "ON CONFLICT(plan_sha,stage) DO NOTHING",
+        ((plan, stage, charge) for stage, charge in costs.items()),
+    )
+    saved = db.execute(
+        "SELECT stage,token_charge FROM optimized_window_costs_v1 WHERE plan_sha=?", (plan,)
+    )
+    if dict(saved) != costs:
+        raise ValueError("optimized_evidence_changed")
+
+
+def _has_costs(db: sqlite3.Connection) -> bool:
+    return bool(
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='optimized_window_costs_v1'"
+        ).fetchone()
+    )
+
+
+def optimized_charge(db: sqlite3.Connection, task: str) -> int | None:
+    if not _has_costs(db):
+        return None
+    row = db.execute(
+        "SELECT token_charge FROM cascade_steps JOIN optimized_window_costs_v1 "
+        "USING(plan_sha,stage) WHERE task=?",
+        (task,),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def optimized_capacity(db: sqlite3.Connection, view: dict[str, Any], token_charge: int) -> int:
+    """Fit up to three automatic steps against the same snapshot, without changing it."""
+    if type(token_charge) is not int or token_charge <= 0:
+        raise ValueError("invalid_window_cost")
+    if view["reason"]:
+        return 0
+    limits: dict[str, int] = {}
+    for r in view.get("windows", {}).values():
+        if r["status"] == "unlimited":
+            continue
+        unit = r["unit"]
+        if unit not in ("requests", "tokens") or r["remaining"] is None:
+            return 0
+        value = int(r["remaining"])
+        limits[unit] = min(value, limits.get(unit, value))
+    if not limits:
+        return 3
+    # As in quota.record, a late snapshot may omit work still in flight when it
+    # was observed. Count each attempt once, including failures and other callers.
+    observed = view["observed_at"]
+    affected = (
+        "WHERE a.pool=? AND (a.state IN ('running','uncertain') "
+        "OR a.started_at>=? OR a.settled_at>=?)"
+    )
+    args = (view["pool"], observed, observed)
+    if "tokens" not in limits:
+        used = int(db.execute("SELECT count(*) FROM attempts a " + affected, args).fetchone()[0])
+        return max(0, min(3, limits["requests"] - used))
+    costed = _has_costs(db)
+    join = (
+        "LEFT JOIN cascade_steps s ON s.task=a.task_id "
+        "LEFT JOIN optimized_window_costs_v1 c ON c.plan_sha=s.plan_sha AND c.stage=s.stage "
+        if costed
+        else ""
+    )
+    rows = db.execute(
+        f"SELECT {'c.token_charge' if costed else 'NULL'}, a.observation FROM attempts a "
+        f"{join}{affected}",
+        args,
+    )
+    for reserved, observation in rows:
+        if "requests" in limits:
+            limits["requests"] -= 1
+            if limits["requests"] < 1:
+                return 0
+        try:
+            data = json.loads(observation) if observation else {}
+        except (TypeError, ValueError, RecursionError):
+            return 0
+        if not isinstance(data, dict):
+            return 0
+        measured = (validated_usage(data.get("usage")) or {}).get("total_tokens")
+        if measured is None and reserved is None:
+            return 0
+        limits["tokens"] -= max(reserved or 0, measured or 0)
+        if limits["tokens"] < token_charge:
+            return 0
+    return min(3, limits.get("requests", 3), limits["tokens"] // token_charge)
 
 
 def upgrade_v2(db: sqlite3.Connection) -> None:

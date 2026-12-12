@@ -433,6 +433,15 @@ class Queue:
             if row["spec"] != spec:
                 raise ValueError("key_conflict")
             return str(row["task_id"])
+        if (
+            db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='optimized_plans_v1'"
+            ).fetchone()
+            and db.execute(
+                "SELECT 1 FROM optimized_plans_v1 WHERE submit_key=?", (job.key,)
+            ).fetchone()
+        ):
+            raise ValueError("key_conflict")
         task = uuid4().hex
         db.execute(
             "INSERT INTO jobs(task_id,submit_key,spec,state,created_at,decision) "
@@ -477,6 +486,12 @@ class Queue:
     def quota(self, pool: str) -> dict[str, Any]:
         with self._connect(write=True) as db:
             return quota.status(db, pool, time.time())
+
+    def optimized_capacity(self, pool: str, token_charge: int) -> int:
+        """Non-reserving preview for an automatic plan. Claim checks the live snapshot."""
+        with self._connect(write=True) as db:
+            view = windows.status(db, pool, time.time())
+            return windows.optimized_capacity(db, view, token_charge)
 
     def pool_status(
         self,
@@ -535,6 +550,12 @@ class Queue:
                     claiming=True,
                 )
                 reason = status["reason"]
+                if not reason and chain is not None and status["windows"]["configured"]:
+                    charge = windows.optimized_charge(db, task)
+                    if charge is not None and not windows.optimized_capacity(
+                        db, status["windows"], charge
+                    ):
+                        reason = windows.OPTIMIZED_LIMIT
                 capacity = status["max_parallel"] - status["held"]
                 if (
                     reason in pool_identity.ERRORS

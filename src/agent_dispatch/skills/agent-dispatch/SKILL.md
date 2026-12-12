@@ -15,6 +15,12 @@ description: 使用已配置的 Agent Dispatch 将可独立验收的子任务派
 6. 仅交付已通过验收的结果。汇报耗时、失败、返工和最新回执中的 `token_summary`。同单多次查询不累加。未测的宿主用量保留未知，不把主模型少用的 Token 当作总量节省。
 7. 用户要本地累计或周报时，用 CLI `tokens`、`tokens --today` 或 `tokens --days 7 --by-model`。共享库包含多个项目，只查本次工作用 `tokens --task ID`、`--batch ID` 或 `--cascade ID`。使用脚本时加 `--json`。不要将明细作为研究反馈上传。
 
+## 自动委派
+
+- 只在宿主已审核策略、目标和允许发送的文本后使用。对单个可独立核验的子任务，输入正文并运行 `ask --type TYPE --key KEY --optimize FILE --acceptance CHECK --preview`，或用 `--expect-sha256 SHA` 核对整份输出。仅允许安全重放时使用 `--retry-on-reject`。先说明预计总量、模型、池及耗时，核对选定阶段。
+- 看到 `retain_main` 自行处理，禁止把零次派工当成交付。确认后将 `--preview` 换成 `--if-plan PLAN_SHA`，其他参数和正文保持原样。专用 MCP 使用 `preview_optimized` 和 `run_optimized`，只传原请求和对应的 `plan_sha256`，不要求普通服务工具。重连复用同键，按状态核对，只有已验收的正文可以交付。
+- 用 `forecast PLAN_SHA` 查本次估值偏差。仅有独立宿主读数时同时提供 `--coordination-tokens N --acceptance-tokens N`，不重复计入执行器。没有可比实测时不承诺节省。
+
 ## 多任务
 
 - 已获准重放、每部分有独立完整检查时，用 `cascade FILE` 核对阶段与总预算。只按批准摘要运行 `cascade FILE --if-plan SHA --execute --compact`。出现失联、身份冲突或额度阻塞时先核对原单，禁止擅自换池或新建计划绕过限制。
