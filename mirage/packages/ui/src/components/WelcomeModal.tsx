@@ -1,11 +1,13 @@
 import { Check, ChevronUp, Minus, Power, Server, Sparkles, Waypoints, X } from 'lucide-react';
 import { MirageLogo } from './MirageLogo';
+import { Research } from './Research';
 import type { Page } from './Workspace';
 import { useI18n } from '../i18n';
 export type OnboardingMode = 'hidden' | 'modal' | 'floating' | 'minimized';
 interface Props {
   setLang: (lang: 'zh' | 'en') => void;
   mode: OnboardingMode;
+  newSetup?: boolean;
   onModeChange: (m: OnboardingMode) => void;
   onDismissForever: () => void;
   onNavigate: (page: Page) => void;
@@ -15,6 +17,7 @@ interface Props {
 export default function WelcomeModal({
   setLang,
   mode,
+  newSetup,
   onModeChange,
   onDismissForever,
   onNavigate,
@@ -127,6 +130,7 @@ export default function WelcomeModal({
           </div>
         ))}
       </div>
+      {mode === 'modal' && newSetup && count === 0 && <Research surface="welcome" />}
       <div className="guide-links">
         <button onClick={() => go('ecosystem')}>{L('接入其他客户端', 'Connect other clients')}</button>
         <button onClick={() => go('capabilities')}>{L('扩展能力', 'Capabilities')}</button>

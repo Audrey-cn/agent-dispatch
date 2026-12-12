@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, FolderOpen, RotateCw, Sparkles } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { Prompt } from './Workspace';
+import { Research } from './Research';
 import type { UpdateState } from '../api/client';
 import type { useSoftwareUpdate } from '../useSoftwareUpdate';
 import history from '../releases.json';
@@ -55,11 +56,13 @@ export function installLabel(update: UpdateState, zh: boolean) {
 
 export function UpdateDialogs({
   software,
+  onInitialHighlight,
   blocked,
   details,
   skip,
 }: {
   software: ReturnType<typeof useSoftwareUpdate>;
+  onInitialHighlight?: (version: string | null) => void;
   blocked: boolean;
   details: () => void;
   skip: () => void;
@@ -81,12 +84,16 @@ export function UpdateDialogs({
     const legacy = localStorage.getItem('mirage-welcome-seen') === '1';
     const request = window.mirageDesktop?.highlights?.(legacy, false);
     if (!request) {
+      onInitialHighlight?.(null);
       setHighlight(null);
       return;
     }
     void request
       .then((v) => {
-        if (alive) setHighlight(v);
+        if (alive) {
+          onInitialHighlight?.(v);
+          setHighlight(v);
+        }
       })
       .catch(() => {
         if (alive) setHighlight(null);
@@ -94,7 +101,7 @@ export function UpdateDialogs({
     return () => {
       alive = false;
     };
-  }, [visible, highlight]);
+  }, [visible, highlight, onInitialHighlight]);
   useEffect(() => {
     if (update?.remind === false) dismiss('');
   }, [update?.remind]);
@@ -116,6 +123,7 @@ export function UpdateDialogs({
             {zh ? '本次更新亮点' : 'What’s new'}
           </div>
           <UpdateNotes update={{ latest: entry.version, available: false, notes: entry }} />
+          <Research surface="upgrade" />
         </div>
         <div className="release-actions">
           <button

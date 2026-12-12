@@ -230,6 +230,15 @@ If your build lacks the update button, use the [latest release](https://github.c
 
 </details>
 
+<details>
+<summary><strong>Optional local template study</strong></summary>
+
+Off by default. In Settings → Privacy, opt in on this device to see how often new streaming requests finish in one attempt. The study excludes conversation content, identities, model names and keys. By default you preview and save weekly reports manually.
+
+Paired Macs can opt in separately to automatic delivery. The designated Mac collects eligible reports for full weeks after opt-in. Reports expire 28 days after the reporting week ends. You can turn delivery off or clear the inbox sooner. Disabling the study also clears local samples and pending reports. [Sampling, pairing and withdrawal guide in Chinese](./docs/12-TEMPLATE-RESEARCH.md)
+
+</details>
+
 ## Local development
 
 <details>

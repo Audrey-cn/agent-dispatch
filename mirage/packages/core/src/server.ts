@@ -120,6 +120,9 @@ export interface MirageServerOptions {
   maxTransientRetries?: number;
   circuitBreaker?: CircuitBreakerOptions;
   onWorkChange?: (active: number) => void;
+  // Capture permission before reading the body. The desktop receives only one bit,
+  // never an inspector record or a reference to the request.
+  beginStreamSample?: () => ((hit: boolean) => void) | undefined;
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -332,6 +335,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
   async function runModel(
     req: IncomingMessage, res: ServerResponse, signal: AbortSignal, model: string, operation: string,
     body: GenAIRequestBody, inboundFormat: InboundFormat, grant?: ClientKey,
+    finishSample?: (hit: boolean) => void,
   ): Promise<void> {
     const clientInfo = grant ? { clientKeyId: grant.id, clientName: grant.name } : {};
     const { slotId: rawSlot, effort } = parseModelEffort(model);
@@ -443,6 +447,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       }
     }
     const attempts: InspectorRecord["failoverAttempts"] = [];
+    let routeAttempts = 0;
 
     let selected: (typeof plan.targets)[number] | undefined;
     const timing = operation === "countTokens" ? undefined : new StreamTiming(start);
@@ -604,6 +609,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         get desktopTask() { return !!activeTask; },
         onPartialUsage(partial) { usage = partial; },
         onAttempt(target) {
+          routeAttempts++;
           selected = target;
           activeTask = target.upstream.continuationMode === "off" ? undefined : task;
         },
@@ -673,6 +679,13 @@ export function createMirageServer(options: MirageServerOptions = {}) {
             delete record.firstOutputMs;
             record.responseState = "incomplete";
           }
+        }
+        if (finishSample && isStream && !stateless && routeAttempts > 0) {
+          const hit = statusCode === 200 && !signal.aborted &&
+            (record.responseState === "answer" || record.responseState === "tool") &&
+            routeAttempts === 1 && !attempts.length &&
+            !ctx.audits.some(event => event.continuation?.extra || event.rule === "tool_arguments_retry");
+          try { finishSample(hit); } catch { /* Optional research must not affect inference. */ }
         }
         inspector.push(record);
         usageStats.record(record);
@@ -1303,10 +1316,14 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         if (!allowed) throw new UpstreamError(403, "Model not available to this client key");
         return allowed;
       };
+      let finishSample: ((hit: boolean) => void) | undefined;
+      if (req.method === "POST" && /^\/v1(?:beta)?\//.test(path) && !options.sandbox) {
+        try { finishSample = options.beginStreamSample?.(); } catch { /* Skip unavailable research. */ }
+      }
       const dispatch = async (model: string, operation: string, body: GenAIRequestBody, format: InboundFormat) => {
         inference = operation !== "countTokens";
         const allowed = checkModel(model);
-        await runModel(req, res, signal, model, operation, body, format, grant);
+        await runModel(req, res, signal, model, operation, body, format, grant, finishSample);
         if (grant && !signal.aborted) clientKeys.note(grant.id, inference ? res.statusCode : undefined, allowed);
       };
       if (req.method === "POST" && path === "/v1/chat/completions") {

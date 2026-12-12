@@ -29,6 +29,7 @@ async function checkDock(deck) {
   if (panel.webContents.isLoading()) await once(panel.webContents, 'did-finish-load');
   assert.equal(BrowserWindow.getAllWindows().length, 2);
   assert.ok(hidden(), 'opening the tray must not bring back the deck or Dock icon');
+  await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.researchChoose(true)'));
   await panel.webContents.executeJavaScript('window.mirageDesktop.openDeck()');
   await eventually(visible, 'tray should reopen the deck and Dock icon');
   assert.ok(!panel.isVisible());
@@ -133,6 +134,14 @@ async function smoke() {
     await wait(selector);
     await evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
   }
+  const research = () => evaluate('window.mirageDesktop.researchStatus()');
+  const welcomeChoice = '.research-invite[data-surface=welcome] input[type=checkbox]';
+  await wait(welcomeChoice + ':not(:checked)');
+  await wait('[data-research=enable]:disabled');
+  assert.equal((await research()).state, 'off');
+  await click(welcomeChoice);
+  await wait('[data-research=enable]:enabled');
+  assert.equal((await research()).enabled, false, 'selecting without confirmation is not consent');
   await click('.guide-links button:last-child');
   await wait('.diag-trigger');
   const opened = join(process.env.MIRAGE_DATA_DIR, 'desktop-version.txt');
@@ -163,6 +172,14 @@ async function smoke() {
   await click('[data-page=settings]');
   await wait('.settings-links');
   assert.equal(await evaluate("document.querySelectorAll('.settings-links button').length"), 2);
+  await click('[data-section=privacy]');
+  await wait('[data-research=toggle]:not(:checked)');
+  await click('[data-research=toggle]');
+  await wait('[data-notice=enabled]');
+  assert.equal((await research()).state, 'collecting');
+  await click('[data-research=toggle]');
+  await wait('[data-notice=withdrawn]');
+  assert.equal((await research()).state, 'off');
   await click('[data-page=routing]');
   await wait('.route-toolbar');
   // Simulate an external change without editing a real gateway configuration.
@@ -257,6 +274,12 @@ async function smoke() {
   };
   await reload();
   await wait('.release-welcome');
+  const upgradeChoice = '.research-invite[data-surface=upgrade] input[type=checkbox]';
+  await wait(upgradeChoice + ':not(:checked)');
+  await click(upgradeChoice);
+  await click('[data-research=enable]:enabled');
+  await wait('.release-welcome [data-notice=enabled]');
+  assert.equal((await research()).state, 'collecting');
   assert.equal(
     await evaluate("document.querySelectorAll('.release-welcome li').length"),
     require('../packages/ui/src/releases.json')[0].zh.length,
@@ -266,6 +289,48 @@ async function smoke() {
   await reload();
   assert.equal(await evaluate("!!document.querySelector('.release-welcome')"), false);
   assert.equal(await evaluate('window.mirageDesktop.highlights(true,false)'), null);
+  writeFileSync(opened, require('../packages/ui/src/releases.json')[1].version);
+  await reload();
+  await wait('.release-welcome');
+  assert.equal((await research()).enabled, true);
+  assert.equal(await evaluate("!!document.querySelector('.research-invite')"), false);
+  await click('.release-actions .primary-button');
+  await evaluate('window.mirageDesktop.researchChoose(false)');
+  // Seed the isolated desktop profile only. Exercise the real preview and IPC
+  // handoff, replacing just the OS file picker so the smoke can run unattended.
+  const profile = join(process.env.MIRAGE_DATA_DIR, '..', 'profile');
+  const dbDir = join(profile, 'research');
+  const files = require('node:fs').readdirSync(dbDir).filter(name => name.endsWith('.sqlite3'));
+  assert.equal(files.length, 1);
+  const { ResearchStore } = await import('../apps/desktop/dist/research.js');
+  const week = 604800000;
+  const seed = new ResearchStore(join(dbDir, files[0]), () => (Math.floor(Date.now() / week) - 1) * week);
+  seed.choose(true);
+  for (let i = 0; i < 20; ++i) seed.begin()(i < 12);
+  seed.close();
+  await click('[data-page=settings]');
+  await click('[data-section=privacy]');
+  await click('[data-research=preview]');
+  await wait('.research-report pre');
+  const report = await evaluate("document.querySelector('.research-report pre').textContent");
+  assert.equal(JSON.parse(report).rate, '60-79%');
+  const { dialog } = require('electron');
+  const saveDialog = dialog.showSaveDialog;
+  const filePath = join(profile, 'sample.json');
+  try {
+    dialog.showSaveDialog = async () => ({ canceled: true });
+    await click('[data-research=export]');
+    await wait('[data-notice=cancelled]');
+    assert.equal((await research()).state, 'ready');
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    await click('[data-research=export]:enabled');
+    await wait('[data-notice=saved]');
+    assert.equal(readFileSync(filePath, 'utf8'), report);
+    assert.equal((await research()).state, 'exported');
+  } finally { dialog.showSaveDialog = saveDialog; }
+  await click('[data-research=toggle]:checked:enabled');
+  await wait('[data-notice=withdrawn]');
+  assert.equal((await research()).state, 'off');
   if (process.platform === 'darwin') await checkDock(window);
   app.once('quit', (_event, code) => {
     if (code === 0)

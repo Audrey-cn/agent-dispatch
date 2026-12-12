@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.4.2",
+    "zh": [
+      "已配对的 Mac 可在「设置 → 隐私」单独开启周报自动回流。收件端会定期收取、去重并显示状态，最长保留 28 天。"
+    ],
+    "en": [
+      "Paired Macs can opt into automatic weekly report delivery in Settings → Privacy. The receiver checks for reports, removes duplicates and shows delivery status. Reports expire within 28 days."
+    ]
+  },
+  {
+    "version": "0.4.1",
+    "zh": [
+      "新增「设置 → 隐私」。可自愿参与本机模板研究，查看本期试算，预览并手动导出周报。默认关闭。"
+    ],
+    "en": [
+      "Settings → Privacy now offers an optional local template study. View the current estimate, preview a weekly report and export it manually. Off by default."
+    ]
+  },
+  {
     "version": "0.4.0",
     "zh": [
       "重新布局路由、供应商和请求记录。用快速跳转找到槽位，分别测试单条路由与协同编排。",

@@ -1,4 +1,5 @@
 import { installLabel, ReleaseHistory, UpdateNotes } from './UpdateDialogs';
+import { Research, researchBridge } from './Research';
 import { useEffect, useState, useRef } from 'react';
 import {
   Archive,
@@ -35,7 +36,7 @@ export interface SettingsDeckProps {
   connectionBar: React.ReactNode;
 }
 
-type SettingsTab = 'home' | 'backups' | 'about' | 'connection';
+type SettingsTab = 'home' | 'backups' | 'about' | 'connection' | 'privacy';
 
 export default function SettingsDeck({
   status,
@@ -59,6 +60,7 @@ export default function SettingsDeck({
   const { t, lang } = useI18n();
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
   const desktop = typeof window === 'undefined' ? undefined : window.mirageDesktop;
+  const privacyTab = researchBridge(desktop) ? 'privacy' : 'about';
   const [version, setVersion] = useState('');
   const { update, phase, failure, busyUpdate, checkUpdate, getUpdate } = software;
   useEffect(() => {
@@ -190,13 +192,15 @@ export default function SettingsDeck({
     home: L('通用', 'General'),
     backups: L('配置与备份', 'Configuration & backups'),
     connection: L('网关连接', 'Gateway connection'),
+    privacy: L('隐私', 'Privacy'),
     about: L('关于与更新', 'About & updates'),
   };
-  const sections = { home: Settings2, backups: Archive, connection: Network, about: Info };
+  const sections = { home: Settings2, backups: Archive, connection: Network, privacy: ShieldCheck, about: Info };
   const hints = {
     home: L('外观、启动与通知', 'Appearance, startup and notifications'),
     backups: L('快照、恢复与迁移', 'Snapshots, restore and migration'),
     connection: status ? status.host + ':' + status.port : t.shell.gatewayOffline,
+    privacy: L('本机模板研究与隐私声明', 'Local template study and privacy notice'),
     about: hasUpdate
       ? phase === 'ready'
         ? L('待安装', 'Ready to install')
@@ -229,6 +233,7 @@ export default function SettingsDeck({
     <div ref={pane} className="settings-page">
       <nav className="settings-nav route-tabs" aria-label={L('设置分区', 'Settings sections')}>
         {(Object.keys(sections) as SettingsTab[]).map((id) => {
+          if (id === 'privacy' && privacyTab !== id) return null;
           const Icon = sections[id];
           return (
             <button
@@ -292,7 +297,7 @@ export default function SettingsDeck({
                 <span>{L('新手导览', 'Quick guide')}</span>
               </button>
             )}
-            <button className="text-button" onClick={() => setTab('about')}>
+            <button className="text-button" onClick={() => setTab(privacyTab)}>
               <ShieldCheck size={14} />
               <span>{L('隐私与安全声明', 'Privacy & security')}</span>
             </button>
@@ -623,7 +628,8 @@ export default function SettingsDeck({
         </div>
       )}
 
-      {tab === 'about' && (
+      {tab === 'privacy' && <Research surface="settings" />}
+      {tab === privacyTab && (
         <div className="panel" style={{ display: 'grid', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <ShieldCheck size={20} style={{ color: 'var(--ok)' }} />
@@ -641,8 +647,8 @@ export default function SettingsDeck({
             <div>
               •{' '}
               {L(
-                '隐私与安全声明：所有 API 密钥与配置文件仅保存在本机 0600 权限目录（~/.agy-mirage），绝不上传任何第三方服务器；实时观测与统计仅保存结构化数值，不持久化对话原文。',
-                'Privacy & Security: All API keys and configs stay strictly on your machine (0600 permissions in ~/.agy-mirage). Zero cloud telemetry; stats store numeric counters only, never prompt text.',
+                '密钥和配置默认保存在本机 ~/.agy-mirage。发送请求时，网关会将请求内容和必要的鉴权信息发给你配置的上游服务。',
+                'Keys and configuration are stored locally in ~/.agy-mirage by default. The gateway sends requests and required credentials to the upstream services you configure.',
               )}
             </div>
             <div>
