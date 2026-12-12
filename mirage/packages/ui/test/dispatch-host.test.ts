@@ -290,3 +290,32 @@ it('does not grant a request for a newly unavailable route',async()=>{
   await expect(job.run(summary())).rejects.toThrow('route changed');
   expect(openDispatch).not.toHaveBeenCalled();
 });
+
+it('shares concurrent status probes without caching their results across navigations', async () => {
+  const {job, openDispatch} = setup(`
+    const version = require('node:crypto').randomUUID();
+    console.log(JSON.stringify({ok:true,result:{version,protocol:2}}));
+  `);
+  // A slow host can have several panels in flight at once, exceeding the worker limit.
+  const first = await Promise.all(Array.from({length:12}, () => job.status()));
+  expect(first.every(s => s.available)).toBe(true);
+  expect(new Set(first.map(s => s.version)).size).toBe(1);
+  const next = await job.status();
+  expect(next.available).toBe(true);
+  expect(next.version).not.toBe(first[0]?.version);
+  expect(openDispatch).not.toHaveBeenCalled();
+  job.close();
+  expect((await job.status()).available).toBe(false);
+});
+
+it('releases the shared status probe after a worker failure', async () => {
+  const {job} = setup(`
+    const fs = require('node:fs');
+    if (!fs.existsSync('retried')) { fs.writeFileSync('retried','1'); process.exit(1); }
+    console.log(JSON.stringify({ok:true,result:{version:'retry',protocol:2}}));
+  `);
+  const pending = await Promise.all([job.status(),job.status()]);
+  expect(pending.every(s => !s.available)).toBe(true);
+  expect((await job.status()).available).toBe(true);
+  job.close();
+});

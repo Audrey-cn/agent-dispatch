@@ -116,6 +116,7 @@ export class DesktopDispatch implements DispatchAPI {
   private readonly listeners = new Set<() => void>();
   private readonly edits = new Set<string>();
   private readonly submissions = new Map<string, {fingerprint: string; result: Promise<DispatchTask>}>();
+  private statusProbe?: Promise<{version: string; protocol: number}>;
   private models = 0;
   private readonly dir: string;
   private closed = false;
@@ -180,7 +181,12 @@ export class DesktopDispatch implements DispatchAPI {
 
   async status() {
     try {
-      const {version, protocol} = await this.call<{version: string; protocol: number}>("status");
+      // Several panels can mount while a slower worker is starting. Share only the
+      // in-flight protocol probe. Each caller still reads the current routes and CLI.
+      if (this.closed) throw Error("Dispatch closed");
+      this.statusProbe ??= this.call<{version: string; protocol: number}>("status")
+        .finally(() => { this.statusProbe = undefined; });
+      const {version, protocol} = await this.statusProbe;
       // The headless package version need not change when its desktop bridge changes.
       if (protocol !== 2) return {available:false, incompatible:true, claudeAvailable:false, routes:[]};
       if (!version || typeof version !== "string") throw Error();

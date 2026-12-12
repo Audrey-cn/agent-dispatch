@@ -1,3 +1,4 @@
+import { sameOpenedFile } from "./file-identity.js";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +29,7 @@ export function readImage(root: string, name: string, max = limit): FileImage {
     const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
       const opened = fstatSync(fd);
-      if (opened.ino !== stat.ino || opened.dev !== stat.dev || opened.size > max) throw Error("changed");
+      if (!sameOpenedFile(path, fd, stat, opened) || opened.size > max) throw Error("changed");
       const data = readFileSync(fd);
       const text = data.toString("utf8");
       if (text.includes("\0") || !Buffer.from(text).equals(data)) throw Error("invalid");

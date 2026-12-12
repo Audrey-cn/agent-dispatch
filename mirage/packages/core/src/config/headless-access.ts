@@ -1,3 +1,4 @@
+import { sameOpenedFile } from "./file-identity.js";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { atomicWrite, isMissing, jsonText, object } from "./atomic.js";
@@ -20,7 +21,7 @@ export function readHeadlessAccess(directory: string): HeadlessAccess {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.nlink !== 1 || info.dev !== opened.dev || info.ino !== opened.ino || opened.size > 4096)
+    if (!sameOpenedFile(path, fd, info, opened) || opened.size > 4096)
       throw invalid();
     const raw = readFileSync(fd, "utf8");
     const data = object(JSON.parse(raw));
