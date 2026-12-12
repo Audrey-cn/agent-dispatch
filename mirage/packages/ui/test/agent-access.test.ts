@@ -2,7 +2,7 @@ import { createElement as h, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { AgentAPI, AgentInfo, AgentPlan, AgentRequest, Routes, Slot, Takeover } from '../src/api/client';
-import { AgentDetails, AgentOutcome, AgentPreview, agentModels, agentStatus, batchTargets, matchesPlan } from '../src/components/AgentAccess';
+import { AgentDetails, AgentOutcome, AgentPreview, BatchControls, confirmLabel, agentModels, agentStatus, batchTargets, matchesPlan } from '../src/components/AgentAccess';
 import { AgentPoster } from '../src/components/AgentPoster';
 import EcosystemDeck from '../src/components/EcosystemDeck';
 import { Workspace } from '../src/components/Workspace';
@@ -29,6 +29,37 @@ it('scopes bulk changes to detected off agents and safe restores to managed defa
   ];
   expect(batchTargets(agents, 'takeover')).toEqual([base]);
   expect(batchTargets(agents, 'restore')).toEqual([managed]);
+});
+
+it.each(['zh','en'] as const)('offers exactly one restore path and a distinct remaining action in %s', lang => {
+  const preview = vi.fn();
+  const show = (managed: number, remaining: number, needsSetup = false) =>
+    view(h(BatchControls, {managed, remaining, needsSetup, disabled:false, preview}), lang);
+  const mixed = show(7,1);
+  expect(mixed).toContain('aria-checked="mixed"');
+  expect(mixed).toContain(lang === 'zh' ? '接管剩余 1 个' : 'Connect remaining 1');
+  expect(mixed).toContain(lang === 'zh' ? '预览恢复 7 个' : 'Preview restore (7)');
+  expect(show(7,1,true)).toMatch(/data-agent="master"[^>]*disabled/);
+  expect(show(7,1,true)).not.toMatch(/data-agent="restore-all"[^>]*disabled/);
+  const full = show(8,0,true);
+  expect(full).toContain('aria-checked="true"');
+  expect(full).not.toContain('data-agent="restore-all"');
+  expect(full).not.toContain('disabled');
+  expect(full).toContain(lang === 'zh' ? '预览恢复 8 个' : 'Preview restore (8)');
+  expect(show(0,8)).toContain(lang === 'zh' ? '预览接管 8 个' : 'Preview setup (8)');
+  expect(show(0,0)).toMatch(/data-agent="master"[^>]*disabled/);
+  expect(preview).not.toHaveBeenCalled();
+});
+
+it('names the verified action and count, including empty plans and English singulars', () => {
+  expect(confirmLabel('takeover',true,6)).toBe('接管 6 个客户端');
+  expect(confirmLabel('restore',true,6)).toBe('恢复 6 个客户端');
+  expect(confirmLabel('restore',false,2)).toBe('Restore 2 clients');
+  expect(confirmLabel('takeover',false,1)).toBe('Connect 1 client');
+  expect(confirmLabel('takeover',true,0)).toBe('无可应用项');
+  expect(confirmLabel('restore',true)).toBe('恢复原配置');
+  expect(confirmLabel('add',true)).toBe('仅添加模型');
+  expect(confirmLabel('forget',true)).toBe('确认忘记');
 });
 
 it('offers only discoverable IDs including effort variants and never exposes private upstream IDs', () => {

@@ -50,7 +50,7 @@ export default function DispatchTools({api, navigate}: {api: DispatchAPI; naviga
       </div>
       <div>
         <h2>{t('离线演练','Offline rehearsal')}</h2>
-        <p>{t('用固定样例演示验收与重试，不调用模型，不计入任务。','Test verification and retries with a fixture. No model calls or saved tasks.')}</p>
+        <p>{t('用本机样例练习验收与重试。无需模型，不写入任务记录。','Practise verification and retries locally. No model calls or task history entries.')}</p>
         <div className="tool-shortcuts">
           <select aria-label={t('演练场景','Scenario')} disabled={busy} value={scenario} onChange={e => {show(undefined);select(e.target.value as Scenario);}}>
             <option value="ok">{t('一次通过','First try')}</option>

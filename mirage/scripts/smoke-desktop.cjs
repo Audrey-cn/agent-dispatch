@@ -277,6 +277,17 @@ async function smoke() {
     app.quit();
     return;
   }
+  const visibleText = async selector => {
+    const text = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      return el?.checkVisibility({visibilityProperty:true}) && el.offsetWidth && el.offsetHeight ? el.innerText : '';
+    })()`);
+    assert.ok(text.trim(), 'Expected visible text on ' + selector);
+    return text.trim().replace(/\s+/g,' ');
+  };
+  await wait('[data-home-action=example]');
+  assert.match(await visibleText('[data-home-action=example]'), /无需模型|no model/i);
+  await capture('home-empty');
   await click('[data-home-action=example]');
   await wait('[data-dispatch-kind=json][aria-pressed=true]');
   assert.deepEqual(JSON.parse(await evaluate("document.querySelector('[data-dispatch=input]').value")), {status:'ready',items:[3,2,1]});
@@ -817,6 +828,29 @@ async function smoke() {
     await checkHeader('ecosystem');
     const listAgents = () => evaluate('window.mirageDesktop.agents.list()');
     assert.equal((await listAgents()).filter(a=>a.detected).length,8);
+    const numbers = text => (text.match(/\d+/g) || []).map(Number);
+    // Fully managed clients restore via the main switch. In a mixed state
+    // that switch connects the remainder, so use only the separate restore action.
+    const restoreManaged = '[data-agent=restore-all], [data-agent=master][aria-checked=true]';
+    const checkMixed = async () => {
+      await wait('[data-agent=master][aria-checked=mixed]:enabled');
+      await wait('[data-agent=restore-all]:enabled');
+      const remaining = (await listAgents()).filter(a => a.detected && a.state === 'off' && a.actions.includes('takeover'));
+      const label = await visibleText('[data-agent=batch-label]');
+      assert.match(label, /接管剩余|remaining/i);
+      assert.deepEqual(numbers(label), [remaining.length]);
+    };
+    const checkBatch = async (action, expected, skipped) => {
+      await wait('[data-agent=confirm]:enabled');
+      const eligible = await evaluate('document.querySelectorAll("[data-agent-plan][data-eligible=true]").length');
+      assert.equal(eligible, expected);
+      assert.deepEqual(numbers(await visibleText('[data-agent=counts]')), [eligible, skipped]);
+      const confirm = await visibleText('[data-agent=confirm]');
+      assert.deepEqual(numbers(confirm), [eligible]);
+      assert.match(confirm, action === 'takeover'
+        ? /接管\s*\d+\s*个客户端|Connect \d+ clients?/i
+        : /恢复\s*\d+\s*个客户端|Restore \d+ clients?/i);
+    };
     const checkPortrait = async () => {
       await wait('[data-agent-banner=dispatch]');
       assert.ok(await evaluate(`(async () => {
@@ -857,23 +891,27 @@ async function smoke() {
     await capture('agent-focus');
     await click(one + ' [data-agent=toggle]');
     await wait('[data-agent-plan=claude][data-eligible=true]');
+    assert.match(await visibleText('[data-agent=confirm]'), /接管默认路由|(?:connect|manage).*default/i);
     assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
     await capture('agent-plan');
     await click('[data-agent=cancel]');
+    const currentFile = join(agentHome,'.claude/settings.json');
+    assert.ok(readFileSync(currentFile,'utf8') === examples['.claude/settings.json'], 'Cancel changed the client file');
+    assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
     await click(one + ' [data-agent=toggle]');
     await click('[data-agent=confirm]:enabled');
     await wait(one + '[data-state=managed]');
     assert.equal((await listAgents()).find(a=>a.id==='claude').verified,false);
-    const currentFile = join(agentHome,'.claude/settings.json');
     const secret = JSON.parse(readFileSync(currentFile,'utf8')).env.ANTHROPIC_AUTH_TOKEN;
     assert.ok(secret && !JSON.stringify(await listAgents()).includes(secret));
     const access = async () => (await fetch(baseUrl + '/v1/models',{headers:{Authorization:'Bearer '+secret}})).status;
     assert.equal(await access(),200);
     assert.equal((await listAgents()).find(a=>a.id==='claude').verified,false);
+    await checkMixed();
     await click('[data-agent=master]');
     await wait('[data-agent-plan=claude-desktop][data-eligible=false]');
-    await wait('[data-agent=confirm]:enabled');
-    assert.equal(await evaluate('document.querySelectorAll("[data-agent-plan][data-eligible=true]").length'),6);
+    await checkBatch('takeover',6,1);
+    await visibleText('[data-agent-plan=claude-desktop][data-eligible=false][open] .agent-issue');
     await capture('agent-batch');
     await click('[data-agent=confirm]');
     await wait('[data-agent-row=gemini][data-state=managed]');
@@ -883,7 +921,44 @@ async function smoke() {
     await click('[data-agent=refresh]');
     await wait('[data-agent=access][aria-busy=false]');
     await scrollClientsToTop();
+    await checkMixed();
     await capture('agent-joint');
+    // A detected client may be ineligible at preview time. Nothing can be applied.
+    await click('[data-agent=master]');
+    await wait('[data-agent-plan=claude-desktop][data-eligible=false][open]');
+    await wait('[data-agent=confirm]:disabled');
+    assert.deepEqual(numbers(await visibleText('[data-agent=counts]')), [0, 1]);
+    await capture('agent-blocked');
+    await click('[data-agent=cancel]');
+    await checkMixed();
+    assert.equal((await listAgents()).filter(a=>a.state==='managed').length,7);
+    // Hide the one unsupported fixture to exercise the fully managed state.
+    const desktopDir = join(agentHome, support, 'Claude');
+    const {renameSync} = require('node:fs');
+    const managedFiles = Object.keys(examples).filter(path => !path.endsWith('/claude_desktop_config.json'));
+    const snapshotFiles = () => managedFiles.map(path => readFileSync(join(agentHome,path),'utf8'));
+    const beforeCancel = snapshotFiles();
+    renameSync(desktopDir,desktopDir + '-hidden');
+    try {
+      await click('[data-agent=refresh]');
+      await wait('[data-agent=master][aria-checked=true]:enabled');
+      assert.equal(await evaluate("!!document.querySelector('[data-agent=restore-all]')"), false);
+      const label = await visibleText('[data-agent=batch-label]');
+      assert.match(label, /预览恢复|preview restore/i);
+      assert.deepEqual(numbers(label), [7]);
+      await scrollClientsToTop();
+      await capture('agent-all');
+      await click('[data-agent=master]');
+      await checkBatch('restore',7,0);
+      await click('[data-agent=cancel]');
+      await wait('[data-agent=master][aria-checked=true]:enabled');
+      assert.deepEqual(snapshotFiles(),beforeCancel);
+      assert.equal((await listAgents()).filter(a=>a.state==='managed').length,7);
+    } finally {
+      renameSync(desktopDir + '-hidden',desktopDir);
+    }
+    await click('[data-agent=refresh]');
+    await checkMixed();
     window.setSize(880,580);
     await delay(170);
     await checkWidth();
@@ -896,7 +971,9 @@ async function smoke() {
     writeFileSync(currentFile,'{"theme":"external"}');
     await click('[data-agent=refresh]');
     await wait(one+'[data-state=conflict]');
-    await click('[data-agent=restore-all]');
+    await click(restoreManaged);
+    await checkBatch('restore',6,1);
+    await capture('agent-restore-batch');
     await click('[data-agent=confirm]:enabled');
     await wait('[data-agent-row=gemini][data-state=off]');
     assert.equal(readFileSync(currentFile,'utf8'),'{"theme":"external"}');
@@ -904,6 +981,7 @@ async function smoke() {
     await click('[data-agent=forget]');
     await wait('[data-agent=ack-forget]');
     await wait('[data-agent=confirm]:disabled');
+    assert.match(await visibleText('[data-agent=confirm]'), /确认忘记|forget/i);
     await click('[data-agent=ack-forget]');
     await click('[data-agent=confirm]:enabled');
     await wait(one+'[data-state=off]');
@@ -941,6 +1019,12 @@ async function smoke() {
     await click('[data-agent=close]');
     await setField('[data-agent=search]','','HTMLInputElement');
     await wait('[data-agent=master]');
+    await click('[data-agent-row=zcode] [data-agent=setup]');
+    await wait('[data-agent-plan=zcode][data-eligible=true]');
+    assert.match(await visibleText('[data-agent=confirm]'), /仅添加模型|add.*model/i);
+    await click('[data-agent=cancel]');
+    assert.equal(require('node:fs').existsSync(join(agentHome,'.zcode/v2/provider_config.json')),false);
+    assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
     const allClients = (action,ids) => evaluate(`(async () => {
       const api = window.mirageDesktop.agents;
       const plan = await api.preview({action:${JSON.stringify(action)},ids:${JSON.stringify(ids)},model:'chat'});
@@ -961,14 +1045,14 @@ async function smoke() {
     await capture('agent-more');
     await evaluate("document.querySelector('[data-agent-row=hermes]').scrollIntoView({block:'center'})");
     await capture('agent-icons');
-    await click('[data-agent=restore-all]');
-    await wait('[data-agent=confirm]:enabled');
-    assert.equal(await evaluate('document.querySelectorAll("[data-agent-plan][data-eligible=true]").length'),automatic.length);
+    await click(restoreManaged);
+    await checkBatch('restore',automatic.length,0);
     await click('[data-agent=confirm]');
     await wait('[data-agent-row=kimi][data-state=off]');
     assert.equal((await listAgents()).filter(a=>a.state==='added').length,additive.length);
     await click('[data-agent-row=zcode] [data-agent=setup]');
     await wait('[data-agent-plan=zcode][data-eligible=true]');
+    assert.match(await visibleText('[data-agent=confirm]'), /恢复原配置|restore.*original/i);
     await capture('restore');
     await click('[data-agent=confirm]:enabled');
     await wait('[data-agent-row=zcode][data-state=off]');

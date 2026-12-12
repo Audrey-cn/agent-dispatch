@@ -35,7 +35,7 @@ export function HomeView({ snapshot, loading, reload, compose, showQueue, naviga
     {label: t('模型任务', 'Model tasks'), icon: Sparkles, subtitle: routeCount
       ? t(`${routeCount} 条可选主路`, `${routeCount} eligible routes`)
       : t('配置模型路由', 'Configure routes'), open: () => routeCount ? compose('prompt') : navigate('routing')},
-    {label: t('本机工具', 'Local tools'), icon: Cpu, subtitle: t('非空行计数 · 规范化 JSON', 'Count lines · Normalize JSON'), open: () => compose('count')},
+    {label: t('本机工具', 'Local tools'), icon: Cpu, subtitle: t('离线可用 · 非空行计数、规范化 JSON', 'Offline · Count lines or format JSON'), open: () => compose('count')},
     {label: t('文本审阅', 'Text review'), icon: FileCheck2, subtitle: t('对照原文验收建议', 'Compare feedback with your input'), open: () => compose('review')},
   ];
   return (
@@ -82,8 +82,9 @@ export function HomeView({ snapshot, loading, reload, compose, showQueue, naviga
           {tasks?.length ? tasks.slice(0,4).map(task => <TaskRow key={task.id} task={task} open={() => showQueue(task.id)}/>) :
             <div className="job-empty"><Inbox size={25}/><strong>{tasks ? t('还没有任务','No tasks yet') :
               loading ? t('正在加载…','Loading…') : t('记录暂不可用','History unavailable')}</strong>
+              {tasks && <small>{t('点击「本机运行」后才会保存任务。', 'Select “Run locally” to save the task.')}</small>}
               {tasks && <button data-home-action="example" type="button" onClick={() => compose('json', '{\n  "status": "ready",\n  "items": [3, 2, 1]\n}')}>
-                <Braces size={14}/>{t('试用本机 JSON 示例','Try a local JSON example')}</button>}
+                <Braces size={14}/>{t('试用 JSON 示例 · 无需模型','Try JSON sample · No model needed')}</button>}
             </div>}
         </section>
         <section className="job-panel home-tools">

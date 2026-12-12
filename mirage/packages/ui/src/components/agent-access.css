@@ -108,7 +108,17 @@ SOFTWARE.
   font-size:12px; color:var(--muted); line-height:1.5; font-weight:400;
 }
 .agent-summary-label small, .agent-focus small { display:block; margin-top:3px }
-.agent-summary .text-button { color:var(--accent); font-size:12px; white-space:nowrap }
+.agent-batch-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; justify-content:flex-end }
+.agent-batch-actions button {
+  white-space:nowrap; min-height:32px; color:var(--accent); font-size:12px;
+  border-radius:7px; padding:4px 6px; font-weight:520;
+}
+.agent-batch-actions button:hover:not(:disabled) { background:var(--soft) }
+.agent-batch-actions .agent-master { padding-right:0; gap:10px }
+.agent-batch-actions button + button { position:relative }
+.agent-batch-actions button + button::before {
+  content:''; height:15px; width:1px; background:var(--line); position:absolute; left:-6px;
+}
 .agent-row {
   --agent-hue:var(--accent);
   display:grid; grid-template-columns:minmax(0,1fr) minmax(122px,14%) auto auto;
@@ -135,14 +145,14 @@ SOFTWARE.
 .agent-status[data-tone=ok] { color:var(--ok) }
 .agent-status[data-tone=warn], .agent-issue { color:var(--warn) }
 .agent-access .agent-switch {
-  display:flex; width:36px; height:21px; padding:2px; justify-content:flex-start; flex:none;
+  display:flex; align-items:center; width:36px; height:21px; padding:2px; justify-content:flex-start; flex:none;
   border-radius:20px; background:light-dark(#818999,#525c6b); box-shadow:inset 0 0 0 1px var(--line);
 }
 .agent-switch:after { content:''; width:17px; height:17px; border-radius:50%; background:white; box-shadow:0 1px 4px #0003 }
-.agent-switch[aria-checked=true] { background:var(--brand) }
-.agent-switch[aria-checked=true]:after { transform:translateX(15px) }
-.agent-switch[aria-checked=mixed] { background:color-mix(in srgb,var(--brand) 62%,var(--muted)) }
-.agent-switch[aria-checked=mixed]:after { width:14px; height:3px; transform:translateX(9px); border-radius:3px }
+:is(.agent-switch[aria-checked=true],.agent-master[aria-checked=true] .agent-switch) { background:var(--brand) }
+:is(.agent-switch[aria-checked=true],.agent-master[aria-checked=true] .agent-switch):after { transform:translateX(15px) }
+.agent-master[aria-checked=mixed] .agent-switch { background:color-mix(in srgb,var(--brand) 62%,var(--muted)) }
+.agent-master[aria-checked=mixed] .agent-switch:after { width:14px; height:3px; transform:translateX(9px); border-radius:3px }
 .agent-others { border-top:1px solid var(--line) }
 .agent-others summary { padding:13px 20px; cursor:pointer; list-style:none }
 .agent-others summary:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
@@ -188,7 +198,7 @@ SOFTWARE.
   .agent-stack { display:none }
   .agent-summary { flex-wrap:wrap }
   .agent-summary-label { flex-basis:100% }
-  .agent-summary button[data-agent=batch] { margin-left:auto }
+  .agent-batch-actions { margin-left:auto }
   .agent-row { grid-template-columns:minmax(0,1fr) auto auto; gap:0 10px; padding-block:8px }
   .agent-focus { grid-column:1; grid-row:1 }
   .agent-access .agent-focus { min-height:44px; padding-block:0 }
@@ -213,6 +223,19 @@ SOFTWARE.
   padding:4px 7px 4px 4px;
   margin:-4px -7px -4px -4px;
 }
+.agent-terms, .agent-conflicts { display:grid; gap:5px }
+.agent-dialog .agent-conflicts .agent-issue { color:var(--warn) }
+.agent-terms > small, .agent-unchanged small { display:block }
+.agent-unchanged summary {
+  color:var(--muted); font-size:12px; cursor:pointer; display:flex; align-items:center;
+  gap:6px; border-radius:4px; padding:3px 0; width:fit-content; list-style:none;
+}
+.agent-unchanged[open] svg { transform:rotate(180deg) }
+.agent-unchanged summary:hover { color:var(--text) }
+.agent-unchanged summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.agent-unchanged small { margin:4px 0 0 20px }
+.agent-changes details[data-eligible=false] { background:var(--warn-tint) }
+.agent-changes details:first-child { border-radius:9px 9px 0 0 }
 .agent-changes details + details { border-top:1px solid var(--line) }
 .agent-changes summary {
   display:flex;

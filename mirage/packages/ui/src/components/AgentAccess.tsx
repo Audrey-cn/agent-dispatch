@@ -87,11 +87,44 @@ function primaryAction(a: AgentInfo): Action | undefined {
 
 function actionTitle(action: Action, zh: boolean) {
   switch (action) {
-    case 'add': return zh ? '仅添加配置' : 'Add provider only';
+    case 'add': return zh ? '仅添加模型' : 'Add model only';
     case 'takeover': return zh ? '接管默认路由' : 'Manage default route';
     case 'restore': return zh ? '恢复原配置' : 'Restore original';
     case 'forget': return zh ? '忘记管理' : 'Forget client';
   }
+}
+
+// The candidates on the list are a preview request. Only the returned plan determines the write count.
+export function BatchControls({ managed, remaining, disabled, needsSetup, preview }: {
+  managed: number; remaining: number; disabled: boolean; needsSetup: boolean; preview: (restore: boolean) => void;
+}) {
+  const zh = useLang() === 'zh';
+  const mixed = managed > 0 && remaining > 0;
+  const restore = zh ? '预览恢复 ' + managed + ' 个' : 'Preview restore (' + managed + ')';
+  const label = mixed ? (zh ? '接管剩余 ' + remaining + ' 个…' : 'Connect remaining ' + remaining + '…')
+    : remaining ? (zh ? '预览接管 ' + remaining + ' 个' : 'Preview setup (' + remaining + ')')
+    : managed ? restore : (zh ? '暂无可接管项' : 'No eligible clients');
+  return <div className="agent-batch-actions">
+    {mixed && <button type="button" data-agent="restore-all" className="text-button"
+      aria-haspopup="dialog" disabled={disabled} onClick={() => preview(true)}>
+      <RotateCcw size={14}/>{restore}
+    </button>}
+    <button type="button" data-agent="master" className="agent-master" role="checkbox"
+      aria-checked={mixed ? 'mixed' : managed > 0} aria-haspopup="dialog"
+      disabled={disabled || (!managed && !remaining) || (needsSetup && !!remaining)}
+      onClick={() => preview(!remaining)}>
+      <span data-agent="batch-label">{label}</span>
+      <span className="agent-switch" aria-hidden="true"/>
+    </button>
+  </div>;
+}
+
+export function confirmLabel(action: Action, zh: boolean, count?: number) {
+  if (action === 'forget') return zh ? '确认忘记' : 'Forget client';
+  if (count === undefined || action === 'add') return actionTitle(action, zh);
+  if (!count) return zh ? '无可应用项' : 'No eligible clients';
+  if (zh) return (action === 'restore' ? '恢复 ' : '接管 ') + count + ' 个客户端';
+  return (action === 'restore' ? 'Restore ' : 'Connect ') + count + (count === 1 ? ' client' : ' clients');
 }
 
 export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, hasProviders }: Props) {
@@ -264,18 +297,14 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
         <span className="agent-stack"><Layers size={20}/></span>
         <div className="agent-summary-label">
           <strong>{zh ? '统一接管' : 'Batch setup'}</strong>
-          <span>{on.length} / {switchable}</span>
+          <span>{zh ? '已接管 ' : 'Managed '}{on.length} / {switchable}</span>
           <small>{!items && loading ? zh ? '正在检测客户端…' : 'Detecting clients…'
-            : zh ? '只切换可接管的默认路由。仅添加的模型和 Antigravity 单独管理。' : 'Only eligible defaults. Added models and Antigravity stay separate.'}
+            : zh ? '“仅添加模型”和 Antigravity 单独管理。' : 'Review before switching. Added models and Antigravity stay separate.'}
             {!!conflicts.length && <span className="agent-issue"> {zh ? '跳过冲突 ' : 'Conflicts skipped · '}{conflicts.length}</span>}
           </small>
         </div>
-        {!!on.length && <button data-agent="restore-all" className="text-button" disabled={busy || failed} onClick={() => batch(true)}>
-          <RotateCcw size={14}/>{zh ? '恢复已接管' : 'Restore managed'} · {on.length}</button>}
-        <button data-agent="master" className="agent-switch" role="checkbox" aria-checked={on.length && off.length ? 'mixed' : !!on.length}
-          disabled={!switchable || busy || failed || (needsSetup && !!off.length)} aria-haspopup="dialog" onClick={() => batch(!off.length)}
-          aria-label={off.length ? zh ? '接管已检测到的可用客户端' : 'Manage eligible detected clients'
-            : zh ? '恢复全部可恢复客户端' : 'Restore all eligible clients'}/>
+        <BatchControls managed={on.length} remaining={off.length} disabled={busy || failed}
+          needsSetup={needsSetup} preview={batch}/>
       </div>}
       {visible.map(row)}
       {!!others.length && <details className="agent-others" open={selected && others.includes(selected) ? true : undefined}>
@@ -405,13 +434,17 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
     return () => { live = false; };
   }, [api, request, valid, retry]);
   const plan = result?.request === request ? result.plan : undefined;
-  const eligible = plan?.items.filter(r => r.ok).length ?? 0;
+  const ready = plan?.items.filter(item => item.ok) ?? [];
+  const blocked = plan?.items.filter(item => !item.ok) ?? [];
+  const eligible = ready.length;
   const conflicts = skipped?.filter(a => a.state === 'conflict') ?? [];
   const unchanged = skipped?.filter(a => a.state !== 'conflict') ?? [];
-  const missed = (plan?.items.length ?? 0) - eligible + conflicts.length;
+  const missed = blocked.length + conflicts.length;
   const allow = valid && eligible > 0 && (action !== 'forget' || risk);
-  return <Prompt title={actionTitle(action, zh) + ' · ' + (skipped ? (zh ? '批量管理' : 'Batch') : targets[0]?.name)}
-    close={cancel}>
+  const title = skipped
+    ? action === 'restore' ? (zh ? '预览批量恢复' : 'Preview batch restore') : (zh ? '预览批量接管' : 'Preview batch setup')
+    : actionTitle(action, zh) + ' · ' + targets[0]?.name;
+  return <Prompt title={title} close={cancel}>
     <div className="agent-dialog" data-agent="preview" data-batch={!!skipped}>
       <div className="agent-preview-body">
         {api.sandbox && <p className="agent-info">{zh ? '仅修改隔离目录下的客户端配置。' : 'Affects sandbox client files only.'}</p>}
@@ -426,10 +459,15 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
                 <option value="add">{actionTitle('add', zh)}</option>
               </select>
             </label>}
-          <p>{action === 'add' ? (zh ? '添加 Mirage 服务商，保留当前默认路由。' : 'Add Mirage as a provider and keep the current default.')
-            : (zh ? '将默认路由切换到 Mirage。' : 'Make Mirage the default route.')}
-            {zh ? '独立密钥将写入各客户端配置，原配置仅备份在本机，备份可能包含已有凭据。不会管理你的账号或订阅。后续经 Mirage 的请求将由本机网关转发给所选槽位上游，可能产生费用。'
-              : 'A separate key is written to each client. Original settings are backed up locally. The local gateway forwards Mirage requests to the selected slot’s upstream providers. Charges may apply.'}</p>
+          <div className="agent-terms">
+            <p>{action === 'add' ? (zh ? '添加 Mirage 服务商，保留当前默认路由。' : 'Add Mirage as a provider and keep the current default.')
+              : (zh ? '将默认路由切换到 Mirage。' : 'Make Mirage the default route.')}
+              {zh ? '每个客户端会写入独立密钥。' : 'Each client gets its own key.'}</p>
+            <small>{zh ? '原配置仅备份在本机，可能含已有凭据。账号与订阅仍由原客户端管理。'
+              : 'Original settings are backed up on this device and may contain credentials. Accounts and subscriptions stay with the client.'}</small>
+            <small>{zh ? '后续请求经本机网关转发给所选槽位的上游，可能产生费用。'
+              : 'The local gateway sends future requests to the selected slot’s providers. Charges may apply.'}</small>
+          </div>
           {targets.some(active) && <p className="agent-caution">{zh ? '将重新签发独立密钥，旧密钥失效。'
             : 'This reissues the client key and invalidates the previous one.'}</p>}
           <label className="agent-model">{zh ? '授权槽位' : 'Allowed slot'}
@@ -444,14 +482,16 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
           : 'This cannot be undone. Forgetting revokes the key and deletes the original backup. Current files stay unchanged and may still reference a revoked key. Manual repair may be necessary.'}</p>
           : <p>{zh ? '将恢复接入前的原始配置并吊销专用密钥。存在外部修改的客户端会跳过。'
             : 'Restore the original configuration and revoke each client key. Clients with external changes will be skipped.'}</p>}
-        {!!conflicts.length && <p className="agent-issue"><CircleAlert size={14}/>
-          {zh ? '冲突已跳过 · ' : 'Conflicts skipped · '}{conflicts.map(a => a.name).join(', ')}</p>}
+        {!!conflicts.length && <div className="agent-conflicts">
+          {conflicts.map(a => <p key={a.id} className="agent-issue"><CircleAlert size={14}/>
+            <span>{zh ? '跳过 · ' : 'Skipped · '}{a.name}　{issueLabel(a.issue ?? 'conflict', zh)}</span></p>)}
+        </div>}
         {valid && (plan ? <div className="agent-changes">
-          {plan.items.map(item => {
+          {[...blocked, ...ready].map(item => {
             const target = targets.find(a => a.id === item.id)!;
             const files = item.files.map(file => <code key={file}>{file}</code>);
             const hint = needsModel && target.hint && <small>{target.hint[lang]}</small>;
-            if (skipped) return <details key={item.id} data-agent-plan={item.id} data-eligible={item.ok}>
+            if (skipped) return <details key={item.id} data-agent-plan={item.id} data-eligible={item.ok} open={!item.ok}>
               <summary>
                 <ChevronDown size={14}/><strong>{target.name}</strong>
                 <span>{item.ok ? (zh ? item.files.length + ' 个文件' : item.files.length + (item.files.length === 1 ? ' file' : ' files'))
@@ -470,7 +510,10 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
           {zh ? '无法核对变更范围，未应用任何更改。' : 'Could not verify the scope. No changes applied.'}
           <button className="text-button" onClick={() => setRetry(n => n + 1)}>{zh ? '重新预览' : 'Retry preview'}</button>
         </p> : <p role="status"><LoaderCircle size={14} className="agent-spin"/>{zh ? '正在核对变更…' : 'Checking changes…'}</p>)}
-        {!!unchanged.length && <small>{zh ? '不修改 · ' : 'Unchanged · '}{unchanged.map(a => a.name).join(', ')}</small>}
+        {!!unchanged.length && <details className="agent-unchanged">
+          <summary><ChevronDown size={14}/>{zh ? '本次不涉及' : 'Outside this change'} · {unchanged.length}</summary>
+          <small>{unchanged.map(a => a.name).join(zh ? '、' : ', ')}</small>
+        </details>}
         {action === 'forget' && <label className="agent-risk">
           <input data-agent="ack-forget" type="checkbox" checked={risk} onChange={e => acknowledge(e.target.checked)}/>
           {zh ? '我了解原备份会永久删除，无法再通过 Mirage 恢复。' : 'I understand the backup will be permanently deleted and Mirage cannot restore it.'}
@@ -484,7 +527,7 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
         <button data-agent="cancel" className="secondary-button" onClick={cancel}>{zh ? '取消' : 'Cancel'}</button>
         <button data-agent="confirm" disabled={!allow} className="primary-button" data-danger={action === 'forget'}
           onClick={() => { if (allow && plan) apply(plan.id, action); }}>
-          {action === 'forget' ? (zh ? '确认忘记' : 'Forget client') : zh ? '确认' : 'Confirm'}
+          {confirmLabel(action, zh, skipped && plan ? eligible : undefined)}
         </button>
       </div>
     </div>

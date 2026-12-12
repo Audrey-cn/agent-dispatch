@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.5.5",
+    "zh": [
+      "工作台标明离线工具。首次试用 JSON 示例无需模型，点击「本机运行」后才会记录任务。",
+      "接管和恢复前可预览影响范围。跳过原因默认展开，确认按钮显示实际操作和可处理的客户端数量。"
+    ],
+    "en": [
+      "Find offline tools on the overview. Preview a JSON sample without a model. Only running it locally creates a task.",
+      "Preview changes before connecting or restoring clients. Skipped clients and reasons appear first, and batch buttons show the action and eligible count."
+    ]
+  },
+  {
     "version": "0.5.4",
     "zh": [
       "从任务历史打开执行记录时，自动定位到对应页。找不到目标会明确提示，避免误选其他任务。",

@@ -47,6 +47,16 @@ it('shows an example only for an empty queue and never renders task input on the
   expect(args.compose).not.toHaveBeenCalled();
 });
 
+it.each(['zh','en'] as const)('distinguishes trying a sample from running it on device in %s', lang => {
+  const props = {loading:false,compose:vi.fn(),showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn()};
+  const home = (tasks: DispatchTask[]) => render(h(HomeView,{...props,snapshot:{waiting:0,tasks}}),lang);
+  expect(home([])).toContain(lang === 'zh' ? '无需模型' : 'No model needed');
+  expect(home([])).toContain(lang === 'zh' ? '本机运行' : 'Run locally');
+  expect(home([task])).not.toContain('data-home-action="example"');
+  expect(home([task])).toContain(lang === 'zh' ? '离线可用' : 'Offline');
+  expect(props.compose).not.toHaveBeenCalled();
+});
+
 it('shows original text only in detail, escapes untrusted output and localizes the timeline', () => {
   const html = detail();
   expect(html).toContain(task.input);

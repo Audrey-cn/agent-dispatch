@@ -136,6 +136,13 @@
 .job-state:is([data-job-state=failed],[data-job-state=rejected]) { color: var(--danger); }
 .job-state[data-job-state=running] { color: var(--accent); }
 .job-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; min-height: 167px; padding: 22px 12px; }
+.dispatch-home .job-empty { text-align:center; gap:7px; padding:20px 14px }
+.dispatch-home .job-empty small { max-width:34ch; font-size:12px; line-height:1.55 }
+.dispatch-home button[data-home-action=example] {
+  margin-top:4px; color:var(--accent); background:var(--hero); border-radius:8px;
+  font-size:13px; font-weight:550; padding:8px 12px; white-space:normal;
+}
+.dispatch-home button[data-home-action=example]:hover { background:var(--nav-active) }
 .job-empty strong { font-size: 13px; font-weight: 550; color: var(--text); }
 .job-top { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .job-tabs { background: var(--soft); border-radius: 10px; padding: 3px; gap: 2px; flex-wrap: wrap; }
