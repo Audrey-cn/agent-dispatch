@@ -2,6 +2,30 @@
 
 先核对交付，再比较执行成本。首轮没通过的任务即使返工成功，第一次消耗也必须保留。主模型接管一部分后，整条链路可能用了更多 token 或花了更长时间。
 
+## 让宿主直接汇报
+
+计划运行时加 `--compact`，或在运行后执行下列命令。查询不会再调用模型。
+
+```bash
+agent-dispatch --project app cascade "$FILE" --if-plan "$SHA" --compact
+```
+
+取返回值里的 `token_summary` 即可汇报。[固定计划 MCP](39-cascade-mcp.md) 的 `run_planned_cascade` 和 `inspect_planned_cascade` 自动带上同一行。以下是一次合成测试的结果。
+
+> 验收 1/1，派工 1,830 Token，主模型 610，未通过 1,220，返工 610，接管 610
+
+派工合计包含三次各 610 Token 的调用。首轮失败，返工仍未通过，最后由主模型接管。返工也计入失败，主模型也计入接管，**不能再把各项相加**。这里的主模型指计划指定的同池同型号，宿主在计划外的对话与协调未计入。
+
+程序直接读精简回执的 `cost`，不用解析中文。比较报告的 `baseline` 和 `candidate` 也提供这些字段。
+
+| 字段 | 读取方式 |
+| --- | --- |
+| `attempts`、`metered_attempts` | 已认领的尝试数、有有效总量读数的尝试数 |
+| `total_tokens`、`known_tokens` | 全部有读数时给出总量。缺测时总量为 `null`，已知小计只包含有效读数。没有任何读数时小计为 `null`，已测得的零保留为 0 |
+| `lead_tokens`、`failed_tokens`、`repair_tokens`、`takeover_tokens` | 主模型、已结但未通过、返工、接管的用量分别核算。缺测或无法确认归属的项为 `null` |
+
+例如两次调用中只有一次报告了 15 Token，摘要会写“派工总量未知，已知 15 Token（1/2 次）”。判断是否交付仍要看 `state`。
+
 ## 从原始记录复算
 
 准备两个已按同一份任务和验收条件执行的计划。为基线和候选使用不同的计划 ID。基线可以只安排主模型，候选可以安排执行器、局部返工和主模型接管。分别保留计划文件和派工前确认的计划摘要。
@@ -40,14 +64,20 @@ agent-dispatch --project app cascade-compare "$BASE_FILE" "$CANDIDATE_FILE" \
 - `regressions` 列出基线通过、候选明确失败的部分，`improvements` 则相反。仍在等待、复核或核销的部分单列在 `nonterminal_parts` 中。
 - `lead_only` 表示该侧已有调用全部来自主模型阶段。阶段名称不决定主模型用量。若同池同型号被用作执行器或返工者，仍计入 `lead_tokens`。若没有主模型授权、实际模型未能核实，或其他池也出现同名主模型，相关归属保持未知。
 - `lead_reduction_ratio` 等于主模型用量差的相反数除以基线主模型用量。只有双方都通过、授权池与型号相同、主模型计量可比且基线用量大于零时才给出该值。两侧角色不同、总 token 变化和耗时变化都要单独查看。
+- `total_reduction_ratio` 等于（基线总量 − 候选总量）÷ 基线总量。正数表示减少，负数表示增加。任一侧未完全通过、总量缺测或基线总量为零时返回 `null`。基线为零但两侧都通过且计量完整时仍可报告绝对差值。
+- 对照的 `token_summary` 先说派工总量，再说主模型变化。主模型身份或用量不可比时会明确提示。两组未全部通过或总量缺测时，这一行不报告减少比例。
 - 不同厂商和模型的 token 计量可能不等价，`total_tokens_delta` 仅描述报告单位的数量变化。单次对照无法推出价格、订阅余额、人工投入或普遍收益。报告始终保留 `savings_verified=false`。
 
-例如，合成基线由主模型一次完成，报告 50 token。候选先用 30 token 尝试失败，再由主模型用 25 token 完成。两者通过时，主模型减少 25 token，链路合计却增加 5 token。若主模型接管前额度已经耗尽，则只能报告第一次尝试的 30 token 和未交付状态。
+例如，合成基线由主模型一次完成，报告 50 Token。候选先用 30 Token 尝试失败，再由主模型用 25 Token 完成。此时 `total_tokens_delta=5`、`total_reduction_ratio=-0.1`，汇报如下。
+
+> 两组均通过，派工 50 → 55 Token，增加 5（10.0%），主模型减少 25
+
+若主模型接管前额度已经耗尽，则只能报告第一次尝试的 30 Token 和未交付状态。
 
 ## 本地回归
 
 ```bash
-uv run --no-sync pytest -q tests/test_cascade_cost.py
+uv run --no-sync pytest -q tests/test_cascade.py tests/test_cascade_cost.py tests/test_cascade_mcp.py
 ```
 
 单测覆盖缺测、跨池同名模型、角色复用、失败返工和接管。CLI 测试使用临时项目、真实 SQLite 队列和合成回执，检查未授权、未登记、任务书变化、部分完成和用量缺失等情况。重复复算不会调用执行器。无需配置真实凭据。

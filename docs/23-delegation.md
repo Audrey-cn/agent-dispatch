@@ -1,6 +1,6 @@
 # 什么时候值得委派
 
-`decide` 在主模型独做与本次可用的路线之间做一次离线比较。先确定允许外发的材料、独立验收办法和预算。每个维度都通过后，只有预计占用的主模型 token 严格少于独做时才建议委派。等待时间、外部模型用量和现金分别核对，不能用某一项的节省抵消另一项的超支。
+`decide` 在主模型独做与本次可用的路线之间做一次离线比较。建议用 `total_tokens` 比较主模型和执行模型的预计总用量。先核对允许外发的材料、独立验收办法、质量、等待时间和各项预算，再看预计用量能否严格低于独做。节省 token 不能抵消其他维度的超支。
 
 ## 离线试跑
 
@@ -10,12 +10,14 @@
 D=.venv/bin/agent-dispatch
 P=$(mktemp -d)
 "$D" --project "$P" init
-"$D" --project "$P" decide --type count --policy examples/delegation.json
-"$D" --project "$P" decide --type extract --policy examples/delegation.json
+"$D" --project "$P" decide --type count --policy examples/delegation-total.json --compact
+"$D" --project "$P" decide --type extract --policy examples/delegation.json --objective total_tokens
 "$D" --project "$P" list
 ```
 
-[示例](../examples/delegation.json)中，计数的协调与验收各需 10 和 15 个主模型 token，合计 25，低于独做的 2,000。第一条判断返回 `mode=local` 和 `selected=local-count`。新项目没有抽取授权，第二条返回 `mode=main`、`selected=null` 和 `reason=task_type_not_authorized`。最后的工单列表为空。两次有效判断都返回退出码 0。配置错误返回 2。
+[总量示例](../examples/delegation-total.json)中，计数的协调与验收各需 10 和 15 个主模型 token，本地工具消耗 0，预计总量 25，较独做的 2,000 少 1,975。第一条判断返回 `mode=local` 和 `selected=local-count`。第二条临时把[旧策略](../examples/delegation.json)的目标改成总量。新项目没有抽取授权，返回 `mode=main`、`selected=null` 和 `reason=task_type_not_authorized`。最后的工单列表为空。两次有效判断都返回退出码 0。配置错误返回 2。
+
+`--compact` 返回 `agent-dispatch.decision-summary/v1`，只看建议、估算和原因。宿主可直接转述 `token_summary` 一行预估对照。顶层计数始终描述建议采用的做法。保留主模型时，顶层 `estimated_total_tokens` 等于 `solo_tokens`，差值为 0。若有合格路线但不值得委派，可在 `alternative` 查看最优候选的预计用量。在完整输出中用 `candidates[0]` 查看同一候选，用 `excluded` 检查门槛。
 
 已有项目沿用原来的 `--project` 和 `--db`。与 [status 和同池预检](06-routing.md) 一样，打开队列可能初始化数据库、升级旧库或记录过期窗口的关闭状态。继承范围的预检会在本地核查已固定的个人资料。
 
@@ -25,6 +27,7 @@ P=$(mktemp -d)
 
 | 字段 | 含义 |
 | --- | --- |
+| `objective` | 新策略推荐 `total_tokens`。省略时沿用 `main_tokens`，只比较主模型占用。CLI 的 `--objective` 只影响本次预演。批次的 `policy` 和 MCP 的 `check_delegation` 直接读取策略字段 |
 | `scope`、`allow_external` | `local` 或[已登记范围](06-routing.md#2-选择可发送的资料)。外部路线必须与项目授权完全一致，且操作者已核实本次资料可外发并明确填 `true`。仅本地任务可填 `local` 和 `false` |
 | `independent_check`、`effect` | 独立验收办法已落实时填 `true`。仅 `read_only` 参与推荐，`write` 和 `unknown` 留给宿主复核。策略里的布尔值不会执行验收 |
 | `requires_tools`、`requires_persistent` | 是否需要执行器调用工具、是否必须延续指定会话。普通文本可都填 `false` |
@@ -59,8 +62,14 @@ P=$(mktemp -d)
 3. `requires_persistent=true` 时，单独运行 `decide` 没有已核对的前序任务，保留主模型。批次中只有调用方核验 `continue_from`，且同一条受管 CLI 路线已获 `inherit` 授权，才可返回 `mode=persistent` 和 `persistence=local_transcript`。这是使用本地队列中已验收的历史重建上下文。客户端仍单次启动，没有连接原生持久会话。继承会把完整上下文发给指定上游，本地明文留存。
 4. 从同一任务库最近 200 张有尝试的非探测工单中，按任务类型、池、路线、执行器种类和绑定摘要精确匹配。外部至少需要 5 张可作质量判断的已结工单、一次自动验收通过和完整耗时。缺少证据、模型冲突、API 未报告模型、待复核、运行中或未核销时不推荐该路线。样本口径与[本机能力画像](31-model-profiles.md)一致。新绑定可先查看 `ask --preview`，积累历史须另行授权。初始 5 次额度用完也不会自动续期。
 5. 协调、验收、预计返工和预计接管相加，得出 `estimated_main_tokens`。允许返工时，返工概率至少为历史返工占比，乘以新增协调和再次验收之和。接管概率至少为历史最终未自动通过比例。禁止重试时，按首轮未自动通过比例算接管下限，返工项为零。人工验收可能已消耗宿主精力，保留在已接受数中，另用 `first_verified` 和 `verified` 统计首轮与最终自动通过数。接管按独做成本计。失败、技术故障和取消保留在成本分母。比例和预计用量向上取整。单次等待估值也不得低于历史每次平均执行耗时。
-6. `excluded` 列出排除理由，`candidates` 按预计主模型用量、等待、同分优先直连、项目原顺序排列。没有合格候选或不能严格节省时返回 `delegate=false`。单独运行 `decide` 不改变 `ask` 的行为。批次任务可把同一个策略对象放到 `policy` 中，外部任务另附独立验收条件。
+6. `candidates` 依次按所选目标下的预计用量、等待、同分优先直连、项目原顺序排列。总量目标下，最小预计总量大于或等于独做时，返回 `delegate=false`、`reason=no_total_savings`。单独运行 `decide` 不改变 `ask` 的行为。批次任务可把同一个策略对象放到 `policy` 中，外部任务另附独立验收条件。
 
-例如五张工单中三张首轮通过、一张返工通过、一张失败。允许返工时，返工和接管的历史下限都为 20%。按示例估值，预计主模型用量为 `80 + 120 + 20% × (60 + 120) + 20% × 2000 = 636`。禁止返工时，接管下限变为 40%，预计用量为 1,000。可运行 `uv run --no-sync pytest -q tests/test_delegation.py` 用隔离夹具复核。
+### 核对预计总量
+
+- 每次外部尝试的估算 `estimated_external_tokens_per_attempt` 取申报的 `external.tokens`（若有）、预计输入加所需输出、历史平均每次用量三者的最大值。历史计入失败和返工。即便没有硬性 token 预算，只要有一次历史总量未知，`total_tokens` 就排除这条路线并给出 `token_usage_unknown`。未提供可靠总量的 CLI 也适用。原策略若仍按主模型选路，无法估计的外部和合计用量保留 `null`。
+- `estimated_external_tokens` 等于一次外部尝试加上按返工概率向上取整的 `expected_external_rework_tokens`。预算检查另看 `estimated_external.tokens`，按配置的最大输出和允许的全部尝试检查，不能用平均用量替代。
+- `estimated_total_tokens` 是主模型预计用量和外部预计用量之和。`estimated_total_tokens_delta` 为此值减 `solo_tokens`，正值表示多用。不同模型的分词方式可能不同，数字只用于比较 token 数，不折算金额。
+
+例如五张工单中三张首轮通过、一张返工通过、一张失败。允许返工时，返工和接管的历史下限都为 20%。按示例估值，若外部历史每次平均不超过 1,800，预计主模型用量为 `80 + 120 + 20% × (60 + 120) + 20% × 2000 = 636`。外部预计用量为 `1800 + 20% × 1800 = 2160`。二者合计 2,796，比独做多 796。按主模型目标会建议委派，按总量目标建议独做。禁止返工时，接管下限变为 40%，预计主模型用量为 1,000，外部为 1,800，合计 2,800。可运行 `uv run --no-sync pytest -q tests/test_delegation.py` 用隔离夹具复核。
 
 所有结果的 `measured_savings` 都保留 `null`。历史任务的难度、客户端版本和本次材料可能不同。实际节省与质量须另做[三组配对评估](15-trials.md)。

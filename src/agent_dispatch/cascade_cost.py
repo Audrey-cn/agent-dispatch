@@ -6,41 +6,11 @@ from typing import Any
 
 from .providers import model_identifier
 from .routing import identifier
+from .token_usage import TOKEN_FIELDS, valid_counter, validated_usage
 
 Json = dict[str, Any]
 _STAGES = ("worker", "repair", "lead")
-_TOKENS = (
-    "total_tokens",
-    "prompt_tokens",
-    "completion_tokens",
-    "cached_tokens",
-    "reasoning_tokens",
-)
 _UNKNOWN = dict(host_tokens=None, human_ms=None, measured_cost=None, quota_consumed=None)
-
-
-def _count(n: object) -> bool:
-    return type(n) is int and 0 <= n < 2**63
-
-
-def _usage(raw: object) -> dict[str, int] | None:
-    """A malformed counter invalidates the observation, never the attempt itself."""
-    if raw is None:
-        return {}
-    if not isinstance(raw, dict):
-        return None
-    counts = {k: raw[k] for k in _TOKENS if k in raw}
-    if any(not _count(n) for n in counts.values()):
-        return None
-    prompt = counts.get("prompt_tokens", counts.get("cached_tokens", 0))
-    completion = counts.get("completion_tokens", counts.get("reasoning_tokens", 0))
-    if (
-        counts.get("cached_tokens", 0) > prompt
-        or counts.get("reasoning_tokens", 0) > completion
-        or counts.get("total_tokens", prompt + completion) < prompt + completion
-    ):
-        return None
-    return counts
 
 
 def _stats(rows: list[Json]) -> Json:
@@ -62,7 +32,7 @@ def _stats(rows: list[Json]) -> Json:
             k: known[k] if coverage[k] == attempts else None for k in ("elapsed_ns", "total_tokens")
         },
         "known": dict(known),
-        "coverage": {k: coverage[k] for k in ("elapsed_ns", *_TOKENS)},
+        "coverage": {k: coverage[k] for k in ("elapsed_ns", *TOKEN_FIELDS)},
     }
 
 
@@ -83,14 +53,14 @@ def summarize(rows: list[Json]) -> Json:
             or type(row.get("passed")) is not bool
             or type(row.get("settled", True)) is not bool
             or type(row.get("model_verified", False)) is not bool
-            or not _count(row.get("output_cap"))
+            or not valid_counter(row.get("output_cap"))
             or row["output_cap"] == 0
             or (row["passed"] and not row.get("settled", True))
         ):
             raise ValueError("invalid_cascade_cost")
-        counters = _usage(row.get("usage"))
+        counters = validated_usage(row.get("usage"))
         metrics = dict(counters or {})
-        if _count(row.get("elapsed_ns")):
+        if valid_counter(row.get("elapsed_ns")):
             metrics["elapsed_ns"] = row["elapsed_ns"]
         item = {
             "part": row["part"],
@@ -158,13 +128,9 @@ def _parts(report: Json) -> dict[str, str]:
     return parts
 
 
-def _side(report: Json, parts: dict[str, str]) -> Json:
+def token_breakdown(report: Json) -> Json:
+    """Use the same attribution in pinned receipts and both sides of a comparison."""
     cost = report["cost"]
-    accepted = sum(state == "accepted" for state in parts.values())
-    if report["state"] == "accepted" and (
-        accepted != len(parts) or cost["unsettled_attempts"] or cost["passed"] != accepted
-    ):
-        raise ValueError("invalid_cascade_report")
     identity = report.get("lead_identity")
     lead_tokens = None
     if identity is not None and not cost["unverified_models"]:
@@ -174,6 +140,24 @@ def _side(report: Json, parts: dict[str, str]) -> Json:
         if not any(model in group for p, group in cost["by_model"].items() if p != pool):
             group = cost["by_model"].get(pool, {}).get(model)
             lead_tokens = group["total_tokens"] if group else 0
+    return {
+        "total_tokens": cost["total_tokens"],
+        "known_tokens": cost["known"].get("total_tokens"),
+        "metered_attempts": cost["coverage"]["total_tokens"],
+        "lead_tokens": lead_tokens,
+        "failed_tokens": cost["failed_cost"]["total_tokens"],
+        "repair_tokens": cost["by_stage"]["repair"]["total_tokens"],
+        "takeover_tokens": cost["takeover_cost"]["total_tokens"],
+    }
+
+
+def _side(report: Json, parts: dict[str, str]) -> Json:
+    cost = report["cost"]
+    accepted = sum(state == "accepted" for state in parts.values())
+    if report["state"] == "accepted" and (
+        accepted != len(parts) or cost["unsettled_attempts"] or cost["passed"] != accepted
+    ):
+        raise ValueError("invalid_cascade_report")
     lead = cost["by_stage"]["lead"]["attempts"]
     return {
         "id": report["id"],
@@ -181,17 +165,22 @@ def _side(report: Json, parts: dict[str, str]) -> Json:
         "state": report["state"],
         "accepted": accepted,
         "lead_only": bool(lead and lead == cost["attempts"]),
-        "lead_tokens": lead_tokens,
         "lead_attempts": lead,
         "repair_attempts": cost["by_stage"]["repair"]["attempts"],
         "takeover_attempts": cost["takeover_cost"]["attempts"],
-        "failed_tokens": cost["failed_cost"]["total_tokens"],
-        "repair_tokens": cost["by_stage"]["repair"]["total_tokens"],
-        "takeover_tokens": cost["takeover_cost"]["total_tokens"],
         "unverified_models": cost["unverified_models"],
-        **{k: cost[k] for k in ("attempts", "failed_attempts", "elapsed_ns", "total_tokens")},
+        **{k: cost[k] for k in ("attempts", "failed_attempts", "elapsed_ns")},
+        **token_breakdown(report),
         **_UNKNOWN,
     }
+
+
+def _change_text(delta: int | None) -> str:
+    if delta is None:
+        return "不可比"
+    if not delta:
+        return "持平"
+    return f"增加 {delta:,}" if delta > 0 else f"减少 {-delta:,}"
 
 
 def compare(left: Json, right: Json) -> Json:
@@ -214,6 +203,21 @@ def compare(left: Json, right: Json) -> Json:
         return int(rvalue) - int(lvalue)
 
     change = delta("lead_tokens") if same_lead else None
+    total = delta("total_tokens")
+    before, after = baseline["total_tokens"], candidate["total_tokens"]
+    reduction = -total / before if total is not None and before else None
+    if not both:
+        summary = (
+            f"未全部通过（基线 {baseline['accepted']}/{len(a)}，"
+            f"候选 {candidate['accepted']}/{len(b)}），不比较 Token"
+        )
+    elif total is None:
+        summary = "两组均通过，派工 Token 记录不全，不比较总量"
+    else:
+        summary = f"两组均通过，派工 {before:,} → {after:,} Token，{_change_text(total)}"
+        if reduction:
+            summary += f"（{abs(reduction):.1%}）" if abs(reduction) >= 0.001 else "（<0.1%）"
+        summary += f"，主模型{_change_text(change)}"
     return {
         "schema": "agent-dispatch.cascade-comparison/v1",
         "contract_sha256": left["contract_sha256"],
@@ -225,7 +229,9 @@ def compare(left: Json, right: Json) -> Json:
         "nonterminal_parts": [p for p in a if {a[p], b[p]} - {"accepted", "failed"}],
         "attempts_delta": delta("attempts"),
         "elapsed_ns_delta": delta("elapsed_ns"),
-        "total_tokens_delta": delta("total_tokens"),
+        "token_summary": summary,
+        "total_tokens_delta": total,
+        "total_reduction_ratio": reduction,
         "lead_tokens_delta": change,
         "lead_reduction_ratio": (
             -change / baseline["lead_tokens"]

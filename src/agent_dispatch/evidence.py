@@ -9,6 +9,7 @@ from operator import itemgetter
 from typing import Any, TypedDict
 
 from .queue import Queue, digest
+from .token_usage import TOKEN_FIELDS, validated_usage
 
 MIN_QUALITY_SAMPLES = 5
 # Only these explicit first-attempt verifier failures are negative profile samples.
@@ -41,13 +42,6 @@ _INFRA_FAILURES = frozenset(
         "cancel_requested",
         "cancelled",
     }
-)
-_TOKENS = (
-    "prompt_tokens",
-    "completion_tokens",
-    "total_tokens",
-    "cached_tokens",
-    "reasoning_tokens",
 )
 _ACTIONS = {
     "missing_artifact": "检查任务书是否送达、输出预算与最终文本，核实是否只有思考内容。",
@@ -198,21 +192,11 @@ class _Group:
 
     def _usage(self, row: sqlite3.Row) -> None:
         if row["kind"] == "local":
-            for name in _TOKENS:
+            for name in TOKEN_FIELDS:
                 self._measure(name, 0)
         elif row["kind"] == "api" and row["usage"] is not None:
-            raw = json.loads(row["usage"])
-            known = {key: raw[key] for key in _TOKENS if key in raw}
-            if (
-                any(type(v) is not int or not 0 <= v < 2**63 for v in known.values())
-                or known.get("cached_tokens", 0) > known.get("prompt_tokens", 2**63)
-                or known.get("reasoning_tokens", 0) > known.get("completion_tokens", 2**63)
-                or (
-                    "total_tokens" in known
-                    and known["total_tokens"]
-                    < known.get("prompt_tokens", 0) + known.get("completion_tokens", 0)
-                )
-            ):
+            known = validated_usage(json.loads(row["usage"]))
+            if known is None:
                 self.diagnostics["invalid_usage"] += 1
                 return
             for key, value in known.items():
@@ -283,7 +267,7 @@ class _Group:
             "in_progress": in_progress,
             "retries": self.attempts - tasks,
             "elapsed_ns": self._sum("elapsed_ns"),
-            "usage": {name: self._sum(name) for name in _TOKENS},
+            "usage": {name: self._sum(name) for name in TOKEN_FIELDS},
             "observed": dict(self.observed),
             "coverage": dict(self.coverage),
             "tokens_per_accepted": total / accepted

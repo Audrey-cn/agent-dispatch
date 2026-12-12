@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [Token 汇报](42-tokens.md) · [ADR 0017](decisions/0017-token-accounting.md) | 任务库统计、宿主回执、覆盖度与总量判断 |
 | [多模型接管](36-cascade.md) · [ADR 0016](decisions/0016-cascade.md) | 按独立部分验收、只返工失败项、多阶段审批与额度 |
 | [总成本与配对比较](37-cascade-cost.md) | 主模型、返工、接管、失败开销与缺测 |
 | [独立审计应用](38-engineering-delivery.md) · [真实试点](41-cascade-pilot.md) | 从四个数据模块组装软件、核对原计划与失败案例 |

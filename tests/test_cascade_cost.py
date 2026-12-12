@@ -163,8 +163,41 @@ def test_cost_and_quality_deltas_use_whole_contract_and_full_attempts():
     assert result["candidate"]["takeover_tokens"] == 25
     assert result["attempts_delta"] == 1 and result["elapsed_ns_delta"] == 10
     assert result["total_tokens_delta"] == 5
+    assert result["total_reduction_ratio"] == -0.1
+    assert result["token_summary"] == (
+        "两组均通过，派工 50 → 55 Token，增加 5（10.0%），主模型减少 25"
+    )
     assert result["lead_tokens_delta"] == -25 and result["lead_reduction_ratio"] == 0.5
     assert "private-text" not in json.dumps(result)
+
+
+def test_pair_percentages_are_signed_and_require_nonzero_baseline():
+    base = report("a", [attempt("lead", tokens=100)])
+    candidate = report("b", [attempt(tokens=70)])
+    result = compare(base, candidate)
+    assert result["total_reduction_ratio"] == 0.3
+    assert result["token_summary"].endswith("减少 30（30.0%），主模型减少 100")
+    zero = report("a", [attempt(tokens=0)])
+    result = compare(zero, candidate)
+    assert result["total_reduction_ratio"] is None
+    assert "增加 70，主模型持平" in result["token_summary"]
+    assert "%" not in result["token_summary"]
+    same = compare(base, report("b", [attempt(tokens=100, model_verified=False)]))
+    assert same["total_reduction_ratio"] == 0
+    assert "持平，主模型不可比" in same["token_summary"]
+    tiny = compare(report("a", [attempt(tokens=10000)]), report("b", [attempt(tokens=9999)]))
+    assert "减少 1（<0.1%）" in tiny["token_summary"]
+
+
+def test_missing_worker_usage_blocks_total_even_when_lead_is_comparable():
+    base = report("a", [attempt("lead", tokens=80)])
+    candidate = report("b", [attempt(tokens=None, passed=False), attempt("repair", tokens=0)])
+    diff = compare(base, candidate)
+    assert diff["lead_reduction_ratio"] == 1
+    assert diff["total_reduction_ratio"] is None
+    assert diff["candidate"]["known_tokens"] == 0
+    assert diff["candidate"]["metered_attempts"] == 1
+    assert diff["token_summary"] == "两组均通过，派工 Token 记录不全，不比较总量"
 
 
 def test_lead_model_as_worker_or_repair_still_counts_and_zero_is_undefined():
@@ -212,11 +245,13 @@ def test_incomplete_right_or_left_produces_regressions_without_claiming_reductio
     )
     result = compare(base, part)
     assert not result["joint_pass"] and result["regressions"] == ["save"]
+    assert result["token_summary"] == "未全部通过（基线 2/2，候选 1/2），不比较 Token"
     assert result["improvements"] == []
     assert compare(part, base)["improvements"] == ["save"]
     assert result["candidate"]["attempts"] == 2 and result["candidate"]["accepted"] == 1
     for k in (
         "total_tokens_delta",
+        "total_reduction_ratio",
         "elapsed_ns_delta",
         "lead_tokens_delta",
         "lead_reduction_ratio",
@@ -329,6 +364,12 @@ def test_cli_compares_the_two_pinned_journals_without_sending_a_request(pilot):
     assert cli(*cmd, sha) == diff
     assert diff["joint_pass"] and diff["lead_tokens_delta"] == 0
     assert diff["total_tokens_delta"] == 15
+    assert diff["total_reduction_ratio"] == -0.6
+    assert "增加 15（60.0%）" in diff["token_summary"]
+    receipt = cli("cascade", "candidate", "--if-plan", sha, "--compact")
+    assert receipt["token_summary"] == (
+        "验收 1/1，派工 40 Token，主模型 25，未通过 15，返工 0，接管 25"
+    )
     assert diff["candidate"]["failed_tokens"] == 15 and diff["candidate"]["takeover_attempts"] == 1
     assert calls == ["lead", "worker", "lead"]
 
@@ -367,6 +408,14 @@ def test_cli_incomplete_or_missing_usage_preserves_the_failed_charge(pilot):
     diff = cli(*cmd, sha)
     assert diff["joint_pass"] and diff["candidate"]["failed_tokens"] == 15
     assert diff["candidate"]["total_tokens"] is None
+    assert diff["total_reduction_ratio"] is None
+    assert diff["candidate"]["known_tokens"] == 15
+    assert diff["candidate"]["metered_attempts"] == 1
+    assert diff["token_summary"] == "两组均通过，派工 Token 记录不全，不比较总量"
+    receipt = cli("cascade", "candidate", "--if-plan", sha, "--compact")
+    assert "派工总量未知，已知 15 Token（1/2 次）" in receipt["token_summary"]
+    assert receipt["cost"]["lead_tokens"] is receipt["cost"]["takeover_tokens"] is None
+    assert receipt["cost"]["known_tokens"] == 15 and receipt["cost"]["metered_attempts"] == 1
     assert (
         diff["lead_tokens_delta"]
         is diff["lead_reduction_ratio"]

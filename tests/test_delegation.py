@@ -101,6 +101,7 @@ def test_offline_cli_local_and_main_do_not_submit(tmp_path):
     result, ok = delegation_command(args)
     assert ok and result["selected"] == "local-count" and result["mode"] == "local"
     assert result["estimated_main_tokens"] == 25 and result["measured_savings"] is None
+    assert result["objective"] == "main_tokens"
     assert not result["live_probe"] and result["preview"]
     args.kind = "extract"
     result, ok = delegation_command(args)
@@ -108,6 +109,158 @@ def test_offline_cli_local_and_main_do_not_submit(tmp_path):
     assert not result["delegate"] and result["mode"] == "main"
     assert not Queue(args.db).recent()
     assert delegation_command(argparse.Namespace(command="other")) is None
+
+
+def test_total_example_and_cli_override_are_preview_only(tmp_path):
+    project = _init(tmp_path)
+    parser = argparse.ArgumentParser()
+    add_delegation_commands(parser.add_subparsers(dest="command"))
+    example = EXAMPLE.with_name("delegation-total.json")
+    for policy, override in [(example, []), (EXAMPLE, ["--objective", "total_tokens"])]:
+        args = parser.parse_args(["decide", "--type", "count", "--policy", str(policy), *override])
+        args.project, args.db = project.root, tmp_path / "db"
+        result, ok = delegation_command(args)
+        assert ok and result["objective"] == "total_tokens"
+        assert result["reason"] == "lower_estimated_total_tokens"
+        assert result["estimated_total_tokens"] == 25
+        assert result["estimated_external_tokens"] == 0
+        assert result["estimated_total_tokens_delta"] == -1975
+        assert "少 1,975" in result["token_summary"]
+        assert not Queue(args.db).recent()
+
+
+def test_compact_preview_shows_best_rejected_alternative(case, tmp_path):
+    project, queue, policy = case
+    _history(project, queue)
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(policy))
+    parser = argparse.ArgumentParser()
+    add_delegation_commands(parser.add_subparsers(dest="command"))
+    args = parser.parse_args(
+        [
+            "decide",
+            "--type",
+            "extract",
+            "--policy",
+            str(path),
+            "--compact",
+            "--objective",
+            "total_tokens",
+        ]
+    )
+    args.project, args.db = project.root, tmp_path / "journal"
+    result, ok = delegation_command(args)
+    assert ok and result["reason"] == "no_total_savings"
+    assert "candidates" not in result and "excluded" not in result
+    assert result["estimated_total_tokens"] == 2000
+    assert result["alternative"]["id"] == "sample-01"
+    assert result["alternative"]["estimated_total_tokens"] == 2100
+    assert result["alternative"]["estimated_total_tokens_delta"] == 100
+    assert "多 100" in result["token_summary"] and "按总量建议独做" in result["token_summary"]
+    args.objective = None
+    accepted, ok = delegation_command(args)
+    assert ok and accepted["objective"] == "main_tokens" and accepted["delegate"]
+    assert "alternative" not in accepted and "candidates" not in accepted
+    assert accepted["estimated_total_tokens_delta"] == 100
+    assert "按主模型用量建议委派" in accepted["token_summary"]
+    args.kind = "unauthorized"
+    denied, _ = delegation_command(args)
+    assert not denied["delegate"] and "alternative" not in denied
+    assert "暂无合格路线" in denied["token_summary"]
+    assert evidence.report(queue)["attempts"] == 5
+
+
+def test_distinguish_saving_main_tokens_from_saving_tokens_overall(case):
+    project, queue, policy = case
+    _history(project, queue, "yyyrn")
+    legacy = decide(project, queue, "extract", policy, retry_on_reject=True)
+    assert legacy["delegate"] and legacy["estimated_main_tokens"] == 636
+    assert legacy["estimated_external_tokens"] == 2160
+    assert legacy["estimated_total_tokens"] == 2796
+    policy["objective"] = "total_tokens"
+    retained = decide(project, queue, "extract", policy, retry_on_reject=True)
+    assert retained["reason"] == "no_total_savings" and not retained["delegate"]
+    assert retained["estimated_total_tokens"] == 2000
+    assert retained["estimated_total_tokens_delta"] == 0
+    assert retained["measured_savings"] is None
+    best = retained["candidates"][0]
+    assert best["estimated_total_tokens_delta"] == 796
+    assert best["estimated_external_tokens_per_attempt"] == 1800
+    assert best["expected_external_rework_tokens"] == 360
+    assert best["estimated_external"]["tokens"] == 10240  # ceiling still covers both attempts
+    tighter = policy | {"budget": policy["budget"] | {"tokens": 10239}}
+    assert (
+        decide(project, queue, "extract", tighter, retry_on_reject=True)["reason"]
+        == "budget_tokens"
+    )
+    single = ProjectTools(project, queue, ("extract",)).check_delegation("extract", policy)
+    assert not single["delegate"] and single["candidates"][0]["estimated_total_tokens"] == 2800
+    assert evidence.report(queue)["attempts"] == 6
+
+
+def test_total_objective_prioritizes_lower_combined_usage_and_rejects_ties(case, tmp_path):
+    _, queue, policy = case
+    project = _init(tmp_path, "--add", *_model("second"))
+    _history(project, queue, tokens=100)
+    _history(project, queue, route="second-01", tokens=1400)
+    first = policy["routes"]["sample-01"]
+    policy["routes"]["second-01"] = first | {
+        "coordination_tokens": 90,
+        "external": first["external"] | {"tokens": 1300},
+    }
+    assert decide(project, queue, "extract", policy)["selected"] == "sample-01"
+    policy["objective"] = "total_tokens"
+    selected = decide(project, queue, "extract", policy)
+    assert selected["selected"] == "second-01" and selected["estimated_total_tokens"] == 1710
+    assert selected["estimated_total_tokens_delta"] == -290
+    assert selected["estimated_external_tokens"] == 1400
+    policy["solo_tokens"] = 1610
+    policy["routes"]["second-01"]["failure_bps"] = 0
+    tie = decide(project, queue, "extract", policy)
+    assert tie["reason"] == "no_total_savings"
+    assert tie["candidates"][0]["estimated_total_tokens_delta"] == 0
+    assert "持平" in tie["token_summary"]
+
+
+@pytest.mark.parametrize("tokens", [None, 0])
+def test_total_objective_even_without_hard_token_cap(case, tokens):
+    project, queue, policy = case
+    _history(project, queue, tokens=tokens)
+    del policy["budget"]["tokens"], policy["routes"]["sample-01"]["external"]["tokens"]
+    legacy = decide(project, queue, "extract", policy)
+    assert legacy["delegate"]
+    policy["objective"] = "total_tokens"
+    result = decide(project, queue, "extract", policy)
+    if tokens is None:
+        assert legacy["estimated_total_tokens"] is None
+        assert legacy["estimated_total_tokens_delta"] is None
+        assert legacy["estimated_external_tokens"] is None
+        assert "合计未知" in legacy["token_summary"]
+        assert not result["delegate"] and result["reason"] == "token_usage_unknown"
+    else:
+        assert result["delegate"] and result["estimated_external_tokens"] == 1024 + 256
+
+
+def test_total_objective_rounds_up_retry_and_preserves_independent_check(case, tmp_path):
+    project, queue, policy = case
+    _history(project, queue)
+    policy.update(objective="total_tokens", solo_tokens=3000)
+    estimate = policy["routes"]["sample-01"]
+    estimate.update(rework_bps=1, failure_bps=0)
+    result = decide(project, queue, "extract", policy, retry_on_reject=True)
+    assert result["estimated_main_tokens"] == 201
+    assert result["estimated_external_tokens"] == 1801
+    assert result["estimated_total_tokens"] == 2002
+    policy["solo_tokens"] = 2000
+    task = dict(id="cost", type="extract", policy=policy, text="test", expected_sha256=digest("ok"))
+    manifest = tmp_path / "batch.json"
+    manifest.write_text(
+        json.dumps(dict(schema="agent-dispatch.batch/v1", id="total", tasks=[task]))
+    )
+    with pytest.raises(ValueError, match="retain_main:no_total_savings"):
+        plan_batch(project, queue, manifest)
+    policy["independent_check"] = False
+    assert decide(project, queue, "extract", policy)["reason"] == "independent_check_required"
 
 
 def test_local_explicitly_private_and_higher_cost(case):
@@ -150,6 +303,10 @@ def test_permissions_before_preflight(case, changes, reason):
         {"min_first_pass_bps": 10001},
         {"min_first_pass_bps": 9000.0},
         {"min_first_pass_bps": None},
+        {"objective": False},
+        {"objective": []},
+        {"objective": None},
+        {"objective": "USD"},
         {"input_tokens": -1},
         {"output_tokens": 1.0},
         {"budget": {"requests": False}},

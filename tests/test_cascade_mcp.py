@@ -161,6 +161,12 @@ def test_per_part_budget_and_recheck_after_configuration_change(client):
     assert status["schema"] == "agent-dispatch.cascade-summary/v1"
     assert status["cost"]["total_tokens"] == 1830
     assert status["cost"]["failed_attempts"] == 2
+    assert status["token_summary"] == (
+        "验收 1/1，派工 1,830 Token，主模型 610，未通过 1,220，返工 610，接管 610"
+    )
+    assert status["cost"]["metered_attempts"] == 3
+    assert status["cost"]["lead_tokens"] == status["cost"]["repair_tokens"] == 610
+    assert len(encode_json(status)) < 1024
     assert not status["attention"]
     assert len(encode_json(status)) < len(encode_json(cli("cascade", FILE)))
     assert calls == ["worker", "worker", "lead"]

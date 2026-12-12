@@ -24,6 +24,7 @@ from .receipt import receipt
 from .research import project_queue
 from .routing import identifier
 from .selection import history_reader
+from .token_usage import TokenMeter
 from .worker import LOCAL_PROFILE, Binding, _attempt, _unique_fields, prepare_text
 
 Json = dict[str, Any]
@@ -284,6 +285,16 @@ def _prepare(
         writes=len(row.get("writes", [])),
         acceptance_sha256=digest(check) if check else job.expected_sha256,
     )
+    if decision and decision["objective"] == "total_tokens":
+        # Explicit opt-in. Do not change plan digests for existing policies.
+        for field in (
+            "objective",
+            "solo_tokens",
+            "estimated_total_tokens",
+            "estimated_external_tokens",
+            "estimated_total_tokens_delta",
+        ):
+            summary[field] = decision[field]
     if ctx:
         summary.update(warning=WARNING, context_sha256=digest(ctx))
     return Entry(row, job, summary)
@@ -422,9 +433,12 @@ def _summary(q: Queue, batch: str, unavailable: dict[str, str] | None = None) ->
         ).fetchall()
         _require(rows, "unknown_batch")
         items = []
+        meter = TokenMeter()
         for row in rows:
             record = q._inspect(db, row["task"], with_gate=True)
             item = receipt(record)
+            for attempt in item["evidence"]:
+                meter.add(attempt["total_tokens"], local=item["kind"] == "local")
             item["id"] = row["name"]
             if (
                 unavailable
@@ -449,7 +463,8 @@ def _summary(q: Queue, batch: str, unavailable: dict[str, str] | None = None) ->
             id=batch,
             tasks=items,
             accepted=sum(x["state"] == "accepted" for x in items),
-            attempts=sum(x["attempts"] for x in items),
+            **meter.counts(),
+            token_summary=meter.summary(),
         )
 
 

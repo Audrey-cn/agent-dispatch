@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from .cascade_cost import compare
+from .cascade_cost import compare, token_breakdown
 from .cascade_plan import compile_plan
 from .cascade_store import Snapshot
 from .project import Project, load_project
@@ -108,8 +108,30 @@ def add_cascade_commands(commands: "argparse._SubParsersAction[argparse.Argument
     diff.add_argument("--if-plan", required=True)
 
 
+def _token_summary(report: Json, cost: Json) -> str:
+    def count(key: str) -> str:
+        return "未知" if cost[key] is None else f"{cost[key]:,}"
+
+    if cost["total_tokens"] is not None:
+        usage = f"派工 {count('total_tokens')} Token"
+    elif cost["metered_attempts"]:
+        usage = (
+            f"派工总量未知，已知 {count('known_tokens')} Token"
+            f"（{cost['metered_attempts']}/{cost['attempts']} 次）"
+        )
+    else:
+        usage = f"派工 Token 总量未知（0/{cost['attempts']} 次可计量）"
+    return (
+        f"验收 {report['accepted']}/{len(report['parts'])}，{usage}，"
+        f"主模型 {count('lead_tokens')}，未通过 {count('failed_tokens')}，"
+        f"返工 {count('repair_tokens')}，接管 {count('takeover_tokens')}"
+    )
+
+
 def compact(report: Json) -> Json:
-    cost = report["cost"]
+    cost = token_breakdown(report)
+    for key in ("attempts", "failed_attempts", "output_cap", "elapsed_ns", "unsettled_attempts"):
+        cost[key] = report["cost"][key]
     return {
         "schema": "agent-dispatch.cascade-summary/v1",
         **{k: report[k] for k in ("id", "plan_sha256", "state", "next", "accepted", "blocked_by")},
@@ -119,17 +141,8 @@ def compact(report: Json) -> Json:
             for p in report["parts"]
             if p["state"] != "accepted" and p["trace"]
         ],
-        "cost": {
-            k: cost[k]
-            for k in (
-                "attempts",
-                "failed_attempts",
-                "total_tokens",
-                "output_cap",
-                "elapsed_ns",
-                "unsettled_attempts",
-            )
-        },
+        "cost": cost,
+        "token_summary": _token_summary(report, cost),
     }
 
 

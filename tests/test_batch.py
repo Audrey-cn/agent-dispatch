@@ -58,6 +58,8 @@ def test_local_cli(call):
     assert not call("list")["tasks"]
     a = go(call, sample)
     assert a["accepted"] == 3 and a["attempts"] == 3
+    assert a["total_tokens"] == a["external_attempts"] == 0
+    assert call("tokens", "--batch", "guide-check", "--json")["attempts"] == 3
     assert go(call, sample)["tasks"] == a["tasks"]
     assert call("batch-status", "guide-check")["attempts"] == 3
     assert all("artifact" not in r for r in a["tasks"])
@@ -197,10 +199,13 @@ def test_retry_scoped_to_original_claim(call, monkeypatch):
     q = api(call, monkeypatch)
     path = spec(local("fix", type="draft", expected_sha256=digest("ok"), retry_on_reject=True))
     with patch(
-        "agent_dispatch.worker.run_api", side_effect=[Execution("wrong"), Execution("ok")]
+        "agent_dispatch.worker.run_api",
+        side_effect=[Execution("wrong", usage={"total_tokens": 8}), Execution("ok")],
     ) as run:
         result = go(call, path)
         assert result["attempts"] == 2 and run.call_count == 2
+        assert result["total_tokens"] is None and result["known_tokens"] == 8
+        assert "1/2" in result["token_summary"] and "1/2" in result["tasks"][0]["token_summary"]
         assert q.pools()[0]["held"] == 0
         assert go(call, path)["attempts"] == 2
 
@@ -449,6 +454,7 @@ def test_mcp_host_pin_and_stdio_recovery(call):
                         brief = (await host.call_tool(name, {"compact": True})).structuredContent
                         assert brief["accepted"] == brief["total"] == 1 and not brief["next"]
                         assert "tasks" not in brief and brief["attempts"] == 1
+                        assert brief["total_tokens"] == 0 and "0 Token" in brief["token_summary"]
                     plain = await host.call_tool("read_planned_result", {"node_id": "a"})
                     assert plain.structuredContent["untrusted_artifact"] == "2"
                     page = await host.call_tool("read_planned_results", {"node_ids": ["a"]})

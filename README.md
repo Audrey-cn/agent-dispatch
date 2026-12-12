@@ -16,6 +16,17 @@ printf '{"b":2,"a":1}' | uv run --no-sync agent-dispatch ask --type json --key f
 
 **[安装包与一次配置指南](docs/18-agent.md)** · [后台派工](docs/12-background.md) · [视觉接力](docs/13-vision.md) · [隔离补丁检查](docs/14-patch-check.md) · [三组配对评估](docs/15-trials.md) · [路线探测](docs/16-probe.md) · [免费档](docs/17-free.md)
 
+**0.7.0**　[一行查看 Token 用量](docs/42-tokens.md) · [派工前比较总用量](docs/23-delegation.md) · [同任务对照](docs/37-cascade-cost.md)
+
+```bash
+uv run --no-sync agent-dispatch tokens
+uv run --no-sync agent-dispatch tokens --today
+uv run --no-sync agent-dispatch tokens --days 7 --by-model
+uv run --no-sync agent-dispatch decide --type count --policy examples/delegation-total.json --compact
+```
+
+`tokens` 只读当前任务库，默认返回一行中文，供脚本使用时加 `--json`。单张工单、批次和组合计划分别用 `--task ID`、`--batch ID`、`--cascade ID`。宿主也可直接汇报回执中的 `token_summary`。缺测保留未知，主模型和执行器的用量分开核对。新策略用 `objective=total_tokens`，旧策略省略时继续按主模型用量判断。
+
 **0.6.0**　[局部返工与主模型接管](docs/36-cascade.md) · [组合成本](docs/37-cascade-cost.md) · [固定计划 MCP](docs/39-cascade-mcp.md) · [工程交付实测](docs/41-cascade-pilot.md)
 
 `cascade` 先让每一部分独立验收，再按批准的阶段只处理未通过项。`--compact` 看异常和下一步，`--part ID` 只回收一个通过项。`cascade-compare` 核对同合同的两条路线。适用于可重放、可精确验收的纯文本 API 请求。默认不改变普通队列和既有路线。

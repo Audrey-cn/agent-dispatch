@@ -129,11 +129,20 @@ def test_mixed_completion_only_passes_one_failed_part(lab):
         x in json.dumps(final) for x in (BAD, "request-one", "two-secret", "fixture-key")
     )
     assert not compact(final)["attention"]
+    assert compact(final)["token_summary"] == (
+        "验收 2/2，派工 60 Token，主模型 15，未通过 30，返工 15，接管 15"
+    )
     assert len(encode_json(compact(final))) < len(encode_json(final)) // 2
     cost = final["cost"]
     assert cost["total_tokens"] == 60 and cost["failed_cost"]["total_tokens"] == 30
     assert cost["takeover_cost"]["attempts"] == 1
     assert cost["by_pool"]["lead"]["attempts"] == 1
+    report = s.cli("tokens", "--cascade", "trial", "--json")
+    assert report["total_tokens"] == 60 and report["metered_attempts"] == 4
+    assert report["by_stage"]["takeover"]["total_tokens"] == 15
+    assert report["by_stage"]["repair"]["total_tokens"] == 15
+    assert report["by_outcome"]["failed"]["total_tokens"] == 30
+    assert report["by_stage"]["worker"]["total_tokens"] == 30
     assert s.show(approved=sha, part="first")["untrusted_artifact"] == GOOD
 
 
@@ -162,7 +171,10 @@ def test_same_lead_named_worker_still_spends_lead_limit(lab):
     s = lab
     s.write(stages={"worker": s.roles["lead"], "lead": s.roles["lead"]}, max_lead_attempts=1)
     s.results.extend([BAD, GOOD])
-    assert s.run()["blocked_by"] == "lead_limit"
+    result = s.run()
+    assert result["blocked_by"] == "lead_limit"
+    assert compact(result)["cost"]["lead_tokens"] == 15
+    assert compact(result)["cost"]["takeover_tokens"] == 0
     assert len(s.calls) == 1
 
 
@@ -175,6 +187,9 @@ def test_partial_metering_closes_opt_in_stop(lab, usage):
     s.results.append(Execution(artifact=BAD, model="worker", usage=usage))
     r = s.run()
     assert r["blocked_by"] == "usage_unknown" and r["cost"]["total_tokens"] is None
+    receipt = compact(r)
+    assert "派工 Token 总量未知（0/1 次可计量）" in receipt["token_summary"]
+    assert receipt["cost"]["known_tokens"] is receipt["cost"]["failed_tokens"] is None
     assert s.run() == r and len(s.calls) == 1
 
 
@@ -416,3 +431,12 @@ def test_bad_alignment_and_bad_row_numbers(lab):
     with pytest.raises(ValueError, match="cascade_evidence_changed"):
         s.run()
     assert len(s.calls) == 2
+
+
+def test_lead_only_cascade_is_not_a_takeover(lab):
+    lab.write(stages={"lead": lab.roles["lead"]})
+    lab.results.append(GOOD)
+    lab.run()
+    report = lab.cli("tokens", "--cascade", "trial", "--json")
+    assert list(report["by_stage"]) == ["lead"]
+    assert report["total_tokens"] == 15

@@ -9,6 +9,8 @@ uv sync --locked --extra mcp
 uv run --no-sync pytest -q tests/test_bridge.py tests/test_registry.py
 ```
 
+有执行记录的普通回执、已登记的批次进度和组合派工摘要带有 [`token_summary`](42-tokens.md)。转述对应范围的最近一份，避免重复累计。项目 MCP 可将 `objective` 设为 `total_tokens` 预估委派收益。未开放全库统计工具。
+
 ## 已初始化项目
 
 `agent-dispatch mcp-config` 输出 stdio 配置，宿主以 `serve` 启动。默认包含本地类型和已授权的普通任务书类型，排除视觉。用 `mcp-config --type count --type json` 可固定只开两个本地工具。连接后无参数调用 `dispatch_info` 列举能力，再用 `{"capability":"count"}` 检查单个类型。项目版提交需要显式类型，如 `{"capability":"count","key":"trial-1","text":"first\n\nsecond"}`，其余工具与下表相同。修改项目授权后重启服务。服务仅使用进程获得的凭据，不会把密钥写进配置片段。详见[项目接入](18-agent.md)。

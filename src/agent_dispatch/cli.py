@@ -1,6 +1,7 @@
 """JSON CLI. Submitting a task never runs a program or opens a network connection."""
 
 import argparse
+import io
 import json
 import os
 import shutil
@@ -36,6 +37,7 @@ from .selection import Selection
 from .setup import choices, configure
 from .shared_pools import add_shared_pool_commands, shared_pool_command
 from .study import add_study_commands, study_command
+from .tokens import add_tokens, render, token_command
 from .trials import add_trial_commands, trial_command
 from .vision import read_vision
 from .window_commands import add_window_commands, window_command
@@ -55,9 +57,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.6.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.7.0")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
+    add_tokens(commands)
     add_contract_tests(commands)
     add_cascade_commands(commands)
     add_profile_commands(commands)
@@ -200,6 +203,8 @@ def _submission_input(args: argparse.Namespace, inherit: bool) -> tuple[str, str
 
 def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     cmd = args.command
+    if cmd == "tokens":
+        return token_command(args), True
     if cmd == "extend-pool":
         return Queue(args.db).extend_pool(
             args.pool, args.by, expected=args.if_max, execute=args.execute
@@ -366,6 +371,12 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Receipts include Chinese text even for ASCII-only tasks. Keep pipes UTF-8
+    # on hosts with a legacy code page, without changing an embedding caller's IO.
+    if argv is None:
+        for stream in (sys.stdout, sys.stderr):
+            if isinstance(stream, io.TextIOWrapper) and stream.encoding != "utf-8":
+                stream.reconfigure(encoding="utf-8")
     args = _parser().parse_args(argv)
     if args.db is None:
         args.db = args.project / "jobs.sqlite3"
@@ -400,7 +411,10 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, sqlite3.Error):
         print('{"error": "storage_unavailable"}', file=sys.stderr)
         return 2
-    if args.command == "batch-results":
+    if args.command == "tokens" and not args.json:
+        assert isinstance(result, dict)
+        print(render(result, args.by_model))
+    elif args.command == "batch-results":
         sys.stdout.buffer.write(encode_json(result) + b"\n")
     else:
         print(json.dumps(result, ensure_ascii=False, indent=2))

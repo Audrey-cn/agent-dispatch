@@ -4,6 +4,7 @@ from typing import Any
 
 from . import pool_identity
 from .evidence import _DIAGNOSTICS, PROGRESS_FIELDS
+from .token_usage import TokenMeter, validated_usage
 
 _NEXT = {
     "pending": "run",
@@ -68,23 +69,13 @@ def _sum(values: list[int | None]) -> int | None:
 def receipt(record: dict[str, Any]) -> dict[str, Any]:
     attempts = []
     durations = []
-    tokens = []
+    meter = TokenMeter()
     for a in record["attempts"]:
         ob = a["observation"] or {}
         elapsed = _count(a["elapsed_ns"])
-        usage = ob.get("usage") or {}
-        total = (
-            0
-            if record["kind"] == "local"
-            else _count(usage.get("total_tokens"))
-            if record["kind"] == "api"
-            else None
-        )
-        if total is not None and total < sum(
-            _count(usage.get(k)) or 0 for k in ("prompt_tokens", "completion_tokens")
-        ):
-            total = None
-        tokens.append(total)
+        usage = validated_usage(ob.get("usage")) if record["kind"] == "api" else {}
+        total = 0 if record["kind"] == "local" else (usage or {}).get("total_tokens")
+        meter.add(total, local=record["kind"] == "local")
         durations.append(elapsed)
         row = {
             "state": a["state"],
@@ -158,6 +149,7 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
         "next_action": action,
         "attempts": len(attempts),
         "elapsed_ns": _sum(durations),
-        "total_tokens": _sum(tokens),
+        "total_tokens": meter.total_tokens if attempts else None,
+        **({"token_summary": meter.summary()} if attempts else {}),
         "evidence": attempts,
     }

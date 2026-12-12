@@ -4,6 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [Token 命令](src/agent_dispatch/tokens.py)、[计数校验与汇总](src/agent_dispatch/token_usage.py)、[测试](tests/test_tokens.py)、[总量策略](examples/delegation-total.json) | [查询和汇报](docs/42-tokens.md) · [ADR 0017](docs/decisions/0017-token-accounting.md) |
 | [接管入口](src/agent_dispatch/cascade.py)、[审批与任务书](src/agent_dispatch/cascade_plan.py)、[同库复算](src/agent_dispatch/cascade_store.py)、[示例](examples/cascade.json)、[测试](tests/test_cascade.py) | [局部返工与接管](docs/36-cascade.md) · [ADR 0016](docs/decisions/0016-cascade.md) |
 | [预算统计与配对](src/agent_dispatch/cascade_cost.py)、[测试](tests/test_cascade_cost.py) | [总成本与计量缺口](docs/37-cascade-cost.md) |
 | [审计工具组装](integrations/engineering_delivery.py)、[测试](tests/test_engineering_delivery.py) | [工程交付](docs/38-engineering-delivery.md) · [真实接管试点](docs/41-cascade-pilot.md) |

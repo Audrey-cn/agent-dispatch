@@ -59,6 +59,9 @@ jobs:
           uv run --no-sync agent-dispatch profiles --type count
           uv run --no-sync agent-dispatch pool-guard audit
           printf '{"z":1,"a":2}' | uv run --no-sync agent-dispatch ask --type json --key ci-json
+          uv run --no-sync agent-dispatch tokens --today
+          uv run --no-sync agent-dispatch tokens --days 7 --json
+          uv run --no-sync agent-dispatch decide --type count --policy examples/delegation-total.json --compact
           uv run --no-sync agent-dispatch trial report examples/trial.json
           uv run --no-sync agent-dispatch skill --output .agent-dispatch/skills/agent-dispatch
           uv run --no-sync python integrations/supervised_dispatch.py

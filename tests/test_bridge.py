@@ -93,6 +93,7 @@ def test_mcp_real_stdio_roundtrip_and_restart(tmp_path):
                 assert claimed["attempts"] == 1 and claimed["state"] in ("running", "accepted")
                 run = (await client.call_tool("run_task", lookup)).structuredContent
                 assert run["state"] == "accepted" and run["attempts"] == 1
+                assert run["token_summary"] == "本地工具 0 Token"
             async with (
                 stdio_client(params, errlog=sys.stderr) as streams,
                 mcp.ClientSession(*streams) as client,

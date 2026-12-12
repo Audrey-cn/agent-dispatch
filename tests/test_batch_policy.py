@@ -366,3 +366,22 @@ def test_retry_uses_real_attempts_and_changes_the_next_estimate(host, api):
     next_plan = host.plan("next", node)
     assert next_plan["tasks"][0]["estimated_main_tokens"] == 80 + 120 + 100 + 31
     assert host.api.call_count == 7
+
+
+def test_total_token_policy_pins_estimate_and_counts_only_executed_batch(host, api, policy):
+    host.seed("same-01")
+    policy["objective"] = "total_tokens"
+    assert host.plan("hold", api, code=2)["error"] == "retain_main:no_total_savings"
+    assert host.api.call_count == 5
+    policy["solo_tokens"] = 10000
+    plan = host.plan("benefit", api)
+    item = plan["tasks"][0]
+    assert item["estimated_external_tokens"] == 6000
+    assert item["estimated_total_tokens"] == 6700
+    assert item["estimated_total_tokens_delta"] == -3300
+    assert host.execute(plan)["total_tokens"] == 6000
+    brief = host.call("batch-status", "benefit", "--compact")
+    assert "6,000 Token" in brief["token_summary"]
+    assert host.call("tokens", "--batch", "benefit", "--json")["total_tokens"] == 6000
+    assert host.call("tokens", "--json")["total_tokens"] == 36000
+    assert host.api.call_count == 6
