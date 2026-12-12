@@ -8,6 +8,8 @@ from .discovery import discover_models, discover_provider
 from .http_api import LIMIT_FIELDS
 from .model_info import model_info
 from .onboarding import initialize
+from .pack_store import load_pack
+from .packs import LIMITS
 from .plan_usage import plan_usage
 from .providers import describe, provider
 from .worker import read_binding
@@ -21,6 +23,8 @@ def add_provider_commands(commands: "argparse._SubParsersAction[argparse.Argumen
         "init-provider", help="预览同池多模型配置，指定 --output 时写入新目录"
     )
     init.add_argument("provider")
+    init.add_argument("--pack", type=Path, help="显式使用已审查的分发包")
+    init.add_argument("--template", help="包内模板 ID，默认与供应商 ID 相同")
     init.add_argument(
         "--model", required=True, action="append", help="精确模型 ID，按优先顺序重复传入"
     )
@@ -63,7 +67,14 @@ def provider_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     if args.command == "providers":
         return describe(args.provider), True
     if args.command == "init-provider":
-        return initialize(
+        limits = {field: getattr(args, field) for field in LIMITS}
+        if args.template is not None and args.pack is None:
+            raise ValueError("pack_required")
+        if args.pack is not None:
+            pack = load_pack(args.pack)
+            template = args.provider if args.template is None else args.template
+            limits = pack.apply(template, args.provider, args.capability, args.model, limits)
+        result = initialize(
             args.provider,
             models=args.model,
             pool=args.pool,
@@ -72,12 +83,15 @@ def provider_command(args: argparse.Namespace) -> tuple[object, bool] | None:
             key_env=args.key_env,
             route_prefix=args.route_prefix,
             output=args.output,
-            max_tokens=args.max_tokens,
-            timeout=args.timeout,
-            max_parallel=args.max_parallel,
-            max_attempts=args.max_attempts,
+            max_tokens=limits["max_tokens"],
+            timeout=limits["timeout"],
+            max_parallel=limits["max_parallel"],
+            max_attempts=limits["max_attempts"],
             limit_field=args.limit_field,
-        ), True
+        )
+        if args.pack is not None:
+            result["pack"] = {**pack.reference(), "template": template}
+        return result, True
     if args.command == "model-info":
         metadata_id = provider(args.provider).metadata_id
         if metadata_id is None:

@@ -45,6 +45,17 @@ client=codex  # 或 claude
 - 单独执行 `agent-dispatch discover --provider openrouter` 和 `agent-dispatch model-info deepseek --fetch` 可读取两份公开目录。2026-12-12 前者返回 466 个 ID，后者取得 6,940,323 字节的快照，SHA-256 前缀为 `97bc33badd61`。以同一快照在 17 个有映射的预设上逐个列出 ID 并各取一份详情，共可列出 756 条组合。以 `~` 开头的别名保留原文。此处记录历史观测值，不能作为未来目录的固定断言。
 - 上述公开查询无凭据。付费推理、真实账户余额、订阅扣额和模型验收仍未实测。复现时参照[供应商接入](07-providers.md)，按需将实时目录换成本地快照。
 
+## 分发兼容和回流预览
+
+```bash
+uv sync --locked --extra mcp
+uv run --no-sync pytest -q tests/test_packs.py tests/test_feedback.py
+```
+
+- 通过 87 项专项测试。旧包省略小版本、未来条目与扩展字节保真，未知必需项和坏引用拒绝或隔离。预览副本不能改写原配置。固定内置包第 1 版摘要，修改发布内容必须提升序号。JSON Schema 使用可选 MCP 环境已有的 jsonschema 库校验，基础环境无此依赖时跳过这一项。
+- 模拟 HTTPS 请求检查无凭据、固定摘要、拒绝重定向和失败不落库。另测重名、改名、并存旧包、摘要损坏、低版本和不可用的旧差异。没有部署外部分发站。
+- 合成 SQLite 日志和 Mirage 日统计分别验证字段过滤、分母、隐藏低频、缺失值和只读打开。测试不读取个人资料。适用边界见[分发包指南](09-packs.md)。
+
 ## 持续验收目标（含未实现项）
 
 | 情况 | 独立验收条件 |

@@ -11,6 +11,7 @@ from pathlib import Path
 from .demo import demo_ledger, run_demo
 from .inheritance import MODES, WARNING
 from .operations import add_operations, operation, selection_for, selection_options
+from .pack_commands import add_pack_commands, pack_command
 from .preflight import MAX_BRIEF_BYTES, decode_brief, read_brief, read_context
 from .provider_commands import add_provider_commands, provider_command
 from .queue import Queue
@@ -48,6 +49,7 @@ def _parser() -> argparse.ArgumentParser:
         help="非交互保存。inherit 会增加上下文占用，向上游发送个人内容并明文保存会话",
     )
     add_provider_commands(commands)
+    add_pack_commands(commands)
     preview = commands.add_parser("plan", help="预览静态排序，不调用执行器")
     preview.add_argument("profile", type=Path, help="v1 JSON 路线清单")
     preview.add_argument("--capability", required=True)
@@ -138,7 +140,7 @@ def _submission_input(args: argparse.Namespace, inherit: bool) -> tuple[str, str
 
 def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     cmd = args.command
-    managed = provider_command(args) or operation(args)
+    managed = pack_command(args) or provider_command(args) or operation(args)
     if managed is not None:
         return managed
     if cmd == "doctor":

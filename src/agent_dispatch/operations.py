@@ -7,6 +7,7 @@ from pathlib import Path
 from .backup import export_backup, restore_backup
 from .comparison import compare
 from .evidence import report
+from .pack_store import load_pack
 from .queue import Queue
 from .registry import SCOPES, load_registry, register
 from .selection import Selection
@@ -51,6 +52,7 @@ def add_operations(commands: "argparse._SubParsersAction[argparse.ArgumentParser
     quota.add_argument("--reset-at", type=float, help="到达重置时间即暂停，等待新观测")
     stats = commands.add_parser("report", help="按执行组合统计验收、返工、用量和故障建议")
     stats.add_argument("--limit", type=int, default=200)
+    stats.add_argument("--pack", type=Path, help="按错误码附加包内建议，仅用于人工阅读")
     pair = commands.add_parser("compare", help="对照同一任务合同下的两张已结束工单，不重复执行")
     pair.add_argument("baseline", help="基线任务 ID")
     pair.add_argument("candidate", help="候选任务 ID")
@@ -112,7 +114,16 @@ def operation(args: argparse.Namespace) -> tuple[object, bool] | None:
             reset_at=args.reset_at,
         ), True
     if cmd == "report":
-        return report(Queue(args.db), limit=args.limit), True
+        pack = load_pack(args.pack) if args.pack else None
+        summary = report(Queue(args.db), limit=args.limit)
+        if pack is not None:
+            summary["pack"] = pack.reference()
+            for group in summary["groups"]:
+                for diagnostic in group["diagnostics"]:
+                    entry = pack.entries["diagnostic"].get(diagnostic["code"])
+                    if entry:
+                        diagnostic["untrusted_pack_hint"] = entry["hint"]
+        return summary, True
     if cmd == "compare":
         return compare(Queue(args.db), args.baseline, args.candidate), True
     if cmd == "backup":

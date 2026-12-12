@@ -2,13 +2,12 @@
 
 import hashlib
 import json
-import os
-import stat
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from .execution import Execution
 from .http_api import _request, _unique_fields
+from .private_files import read_regular
 from .providers import model_identifier
 from .routing import identifier
 
@@ -16,37 +15,6 @@ _MAX_BYTES = 24 * 1024 * 1024
 _SOURCE = "https://models.dev/api.json"
 _MODALITIES = ("text", "image", "audio", "video", "pdf")
 _PRICES = ("input", "output", "cache_read", "cache_write", "reasoning")
-
-
-def _read(path: Path) -> bytes:
-    """Check both sides of open. Don't follow a symlink or block on a FIFO."""
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
-    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NOCTTY", 0)
-    try:
-        if path.drive.startswith("\\"):
-            raise ValueError
-        before = path.lstat()
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-            raise ValueError
-        with os.fdopen(os.open(path, flags), "rb") as stream:
-            opened = os.fstat(stream.fileno())
-            if not os.path.samestat(before, opened) or not stat.S_ISREG(opened.st_mode):
-                raise ValueError
-            if opened.st_size > _MAX_BYTES:
-                raise ValueError
-            raw = stream.read(_MAX_BYTES + 1)
-            after = os.fstat(stream.fileno())
-            if (
-                len(raw) != opened.st_size
-                or after.st_size != opened.st_size
-                or after.st_mtime_ns != opened.st_mtime_ns
-                or after.st_ctime_ns != opened.st_ctime_ns
-                or after.st_nlink != 1
-            ):
-                raise ValueError
-            return raw
-    except (OSError, ValueError):
-        raise ValueError("invalid_model_snapshot") from None
 
 
 def _reject_constant(_: str) -> None:
@@ -108,7 +76,7 @@ def model_info(path: Path | None, provider: str, models: list[str]) -> dict[str,
             raise ValueError(received.error or "invalid_model_snapshot")
         raw = received
     else:
-        raw = _read(path)
+        raw = read_regular(path, _MAX_BYTES, "invalid_model_snapshot")
     try:
         data = json.loads(
             raw.decode("utf-8"),

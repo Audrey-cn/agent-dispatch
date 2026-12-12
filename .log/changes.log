@@ -16,3 +16,6 @@
 2026-12-12 | src/agent_dispatch/, tests/ | 加入 22 个接入预设、同池多模型初始化、目录特例和精确模型资料查询，保留旧绑定指纹
 2026-12-12 | src/agent_dispatch/, tests/ | 区分账户余额、单 Key 限额、订阅窗口和尝试预算，隔离验证授权与回执边界
 2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 汇总官方接口来源、九个上游项目及采用依据，更新跨平台实测边界
+2026-12-12 | schemas/, src/agent_dispatch/, tests/ | 版本化分发包、可选项保真、必需依赖检查、按摘要拉取、仅追加归档与显式应用
+2026-12-12 | src/agent_dispatch/, tests/ | 支持 Dispatch 与 Mirage 分开进行只读本机统计预览，省略小样本、稀有事件和精确标识
+2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 记录兼容矩阵、上游分发、反馈边界及跨平台验证

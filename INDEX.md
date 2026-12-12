@@ -5,11 +5,14 @@
 | 文件 | 责任 |
 | --- | --- |
 | [cli.py](src/agent_dispatch/cli.py) 与 [bridge.py](src/agent_dispatch/bridge.py) | 命令行和可选 MCP |
+| [分发格式](schemas/pack-v1.schema.json) 与 [packs.py](src/agent_dispatch/packs.py) | 版本兼容、条目依赖、模板约束与初始包 |
+| [pack_store.py](src/agent_dispatch/pack_store.py) 与 [pack_commands.py](src/agent_dispatch/pack_commands.py) | 差异、指定摘要拉取、只追加归档与 CLI |
+| [feedback.py](src/agent_dispatch/feedback.py) | 已有任务库或指定 Mirage 文件的本机统计预览 |
 | [provider_commands.py](src/agent_dispatch/provider_commands.py) | 供应商管理和显式只读查询入口 |
 | [providers.py](src/agent_dispatch/providers.py) 与 [onboarding.py](src/agent_dispatch/onboarding.py) | 地区及服务预设、模型 ID 校验与多模型绑定生成 |
 | [model_info.py](src/agent_dispatch/model_info.py) | models.dev 快照和能力、限制、参考价格的字段筛选 |
 | [balance.py](src/agent_dispatch/balance.py) 与 [plan_usage.py](src/agent_dispatch/plan_usage.py) | 独立的账户、Key 和订阅窗口观测 |
-| [private_files.py](src/agent_dispatch/private_files.py) | 私有 JSON 另存、拒绝覆盖与失败清理 |
+| [private_files.py](src/agent_dispatch/private_files.py) | 限制普通文件读取、私有文件另存、拒绝覆盖与失败清理 |
 | [operations.py](src/agent_dispatch/operations.py) | 资源、额度、证据与迁移管理命令 |
 | [registry.py](src/agent_dispatch/registry.py) 与 [selection.py](src/agent_dispatch/selection.py) | 可信资源登记、预检、授权、同池排序与锁定 |
 | [quota.py](src/agent_dispatch/quota.py) | 尝试预算快照、重置与旧版写入保护 |
