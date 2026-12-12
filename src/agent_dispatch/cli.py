@@ -1,55 +1,188 @@
-"""CLI for offline previews and local acceptance exercises."""
+"""JSON CLI. Submitting a task never runs a program or opens a network connection."""
 
 import argparse
 import json
+import shutil
+import sqlite3
 import sys
 from dataclasses import asdict
 from pathlib import Path
 
 from .demo import demo_ledger, run_demo
+from .queue import Queue
 from .routing import plan
+from .worker import LOCAL_PROFILE, prepare_job, read_binding, read_config, run_job
 
 
-def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("Duplicate JSON field")
-    return obj
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="agent-dispatch", description="本地派工、独立验收和任务回收"
+    )
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=Path(".agent-dispatch/jobs.sqlite3"),
+        help="队列数据库路径，放在子命令前",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    doctor = commands.add_parser("doctor", help="检查 PATH 和可选绑定，不运行 Agent，不连接服务")
+    doctor.add_argument("--binding", type=Path, help="可信绑定，仅检查配置和环境就绪情况")
+    preview = commands.add_parser("plan", help="预览静态排序，不调用执行器")
+    preview.add_argument("profile", type=Path, help="v1 JSON 路线清单")
+    preview.add_argument("--capability", required=True)
+    demo = commands.add_parser("demo", help="运行离线计数演示")
+    demo.add_argument("--scenario", choices=("ok", "recover", "exhausted"), default="recover")
+    demo.add_argument("--format", choices=("receipt", "ledger"), default="receipt")
+
+    submit = commands.add_parser("submit", help="预检、保存任务书快照并幂等建单，默认仅限本地")
+    submit.add_argument("--workspace", required=True, type=Path, help="可信工作区根目录")
+    submit.add_argument("--brief", required=True, help="工作区内的相对文件路径")
+    submit.add_argument("--key", required=True, help="同一意图重试时复用，重复委托时更换")
+    submit.add_argument("--profile", type=Path)
+    submit.add_argument("--capability", default="count")
+    submit.add_argument(
+        "--retry-on-reject",
+        action="store_true",
+        help="声明外部任务可安全重放，空结果或摘要不符时最多再执行一次",
+    )
+    submit.add_argument("--expect-sha256", help="事先给出的准确交付物摘要")
+    for command in (preview, submit):
+        group = command.add_mutually_exclusive_group()
+        group.add_argument("--local-only", action="store_true", help="仅允许本地程序")
+        group.add_argument("--pool", help="只选择指定池")
+        command.add_argument("--route", help="锁定路线 ID")
+
+    run = commands.add_parser("run", help="显式认领一项待处理任务并等待其结果")
+    run.add_argument("task_id")
+    for command in (submit, run):
+        command.add_argument("--binding", type=Path, help="外部路线需要的可信执行配置")
+
+    server = commands.add_parser("mcp", help="启动可选的 stdio MCP 服务，默认只允许本地计数")
+    server.add_argument("--profile", type=Path)
+    server.add_argument(
+        "--binding", type=Path, help="由操作者固定执行器，不接受来自任务的命令或地址"
+    )
+    server.add_argument("--capability", default="count")
+    recent = commands.add_parser("list", help="最近任务")
+    recent.add_argument("--limit", type=int, default=25)
+    commands.add_parser("pools", help="本地额度池预留总数与占位")
+    commands.add_parser("recover", help="隔离超期未回收的尝试，不重放")
+    inspect = commands.add_parser("inspect", help="读取任务、尝试和验收记录")
+    inspect.add_argument("task_id")
+    inspect.add_argument("--show-artifact", action="store_true", help="显示候选或已验收正文")
+    ledger = commands.add_parser("ledger", help="导出 UAEK 终态成本账本")
+    ledger.add_argument("task_id")
+    cancel = commands.add_parser("cancel", help="取消排队或待复核任务，或请求停止运行中的任务")
+    cancel.add_argument("task_id")
+    review = commands.add_parser("review", help="按摘要核对并裁决待复核产物")
+    review.add_argument("task_id")
+    verdict = review.add_mutually_exclusive_group(required=True)
+    verdict.add_argument("--accept", metavar="SHA256")
+    verdict.add_argument("--reject", metavar="SHA256")
+    resolve = commands.add_parser("resolve", help="已核对外部效果并确认执行结束后，关闭未知尝试")
+    resolve.add_argument("task_id")
+    resolve.add_argument("--confirmed-stopped", metavar="ATTEMPT_ID", required=True)
+    return parser
+
+
+def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
+    cmd = args.command
+    if cmd == "doctor":
+        known = ("claude", "codex", "hermes", "agy", "gemini", "opencode", "pi")
+        info: dict[str, object] = {
+            "path_matches": [name for name in known if shutil.which(name)],
+            "live_probe": False,
+        }
+        if args.binding:
+            binding = read_binding(args.binding)
+            info.update(route=binding.route, pool=binding.pool, model=binding.model)
+            try:
+                binding.preflight()
+            except ValueError as error:
+                return {**info, "preflight": str(error)}, False
+            info["preflight"] = "ready"
+        return info, True
+    if cmd == "plan":
+        result = plan(
+            read_config(args.profile),
+            args.capability,
+            local_only=args.local_only,
+            pool=args.pool,
+            route_id=args.route,
+        )
+        return result, result["selected"] is not None
+    if cmd == "demo":
+        receipt = run_demo(args.scenario)
+        body = (
+            demo_ledger(receipt)
+            if args.format == "ledger"
+            else {"demo": True, "scenario": args.scenario, **asdict(receipt)}
+        )
+        return body, receipt.outcome == "accepted"
+    if cmd == "submit":
+        job = prepare_job(
+            workspace=args.workspace,
+            brief=args.brief,
+            key=args.key,
+            profile=read_config(args.profile) if args.profile else LOCAL_PROFILE,
+            capability=args.capability,
+            route_id=args.route,
+            pool=args.pool,
+            expected_sha256=args.expect_sha256,
+            retry_on_reject=args.retry_on_reject,
+            binding=read_binding(args.binding) if args.binding else None,
+        )
+        queue = Queue(args.db)
+        return queue.inspect(queue.submit(job)), True
+
+    queue = Queue(args.db)
+    if cmd == "list":
+        return {"tasks": queue.recent(args.limit)}, True
+    if cmd == "pools":
+        return {"pools": queue.pools()}, True
+    if cmd == "recover":
+        return {"uncertain": queue.recover()}, True
+    task = args.task_id
+    if cmd == "ledger":
+        from .ledger import task_ledger
+
+        return task_ledger(queue.inspect(task)), True
+    if cmd == "run":
+        run_job(queue, task, read_binding(args.binding) if args.binding else None)
+    elif cmd == "cancel":
+        queue.cancel(task)
+    elif cmd == "review":
+        queue.review(
+            task,
+            args.accept if args.accept is not None else args.reject,
+            accept=args.accept is not None,
+        )
+    elif cmd == "resolve":
+        queue.resolve(task, args.confirmed_stopped)
+    snapshot = queue.inspect(task, show_artifact=cmd == "inspect" and args.show_artifact)
+    # A review candidate is intentionally distinct from an accepted result.
+    return snapshot, cmd != "run" or snapshot["state"] == "accepted"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="agent-dispatch", description="离线调度与验收演示")
-    commands = parser.add_subparsers(dest="command", required=True)
-    preview = commands.add_parser("plan", help="只预览路由，不调用执行器")
-    preview.add_argument("profile", type=Path, help="无凭据的 v1 JSON 配置")
-    preview.add_argument("--capability", required=True, help="所需能力")
-    preview.add_argument("--local-only", action="store_true", help="仅允许本地程序")
-    demo = commands.add_parser("demo", help="运行离线计数任务，验证失败处理")
-    demo.add_argument("--scenario", choices=("ok", "recover", "exhausted"), default="recover")
-    demo.add_argument("--format", choices=("receipt", "ledger"), default="receipt")
-    args = parser.parse_args(argv)
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "mcp":
+            from .bridge import serve
 
-    if args.command == "plan":
-        try:
-            profile = json.loads(
-                args.profile.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields
+            serve(
+                Queue(args.db),
+                read_config(args.profile) if args.profile else LOCAL_PROFILE,
+                args.capability,
+                read_binding(args.binding) if args.binding else None,
             )
-        except (OSError, ValueError, RecursionError):
-            print("无法读取配置，请确认文件为 UTF-8 JSON 且字段没有重复。", file=sys.stderr)
-            return 2
-        try:
-            result = plan(profile, args.capability, local_only=args.local_only)
-        except ValueError as error:
-            print(f"配置或请求无效。{error}", file=sys.stderr)
-            return 2
-        success = result["selected"] is not None
-    else:
-        receipt = run_demo(args.scenario)
-        if args.format == "ledger":
-            result = demo_ledger(receipt)
-        else:
-            result = {"demo": True, "scenario": args.scenario, **asdict(receipt)}
-        success = receipt.outcome == "accepted"
-
+            return 0
+        result, success = _dispatch(args)
+    except ValueError as error:
+        print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
+        return 2
+    except (OSError, sqlite3.Error):
+        print('{"error": "storage_unavailable"}', file=sys.stderr)
+        return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if success else 1

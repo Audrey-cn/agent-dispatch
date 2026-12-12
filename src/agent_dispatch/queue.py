@@ -1,0 +1,432 @@
+"""Single-host job journal. No external calls are made inside a transaction."""
+
+import hashlib
+import json
+import os
+import sqlite3
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .execution import Execution
+from .routing import identifier
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    task_id TEXT PRIMARY KEY, submit_key TEXT UNIQUE NOT NULL,
+    spec TEXT NOT NULL, state TEXT NOT NULL, created_at REAL NOT NULL,
+    artifact TEXT, artifact_sha256 TEXT
+);
+CREATE TABLE IF NOT EXISTS pools (
+    pool TEXT PRIMARY KEY, max_parallel INTEGER NOT NULL, max_attempts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS attempts (
+    attempt_id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES jobs,
+    pool TEXT REFERENCES pools, state TEXT NOT NULL,
+    started_at REAL NOT NULL, deadline REAL NOT NULL, elapsed_ns INTEGER,
+    reason TEXT, observation TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_job ON attempts(task_id)
+    WHERE state IN ('running','uncertain');
+CREATE INDEX IF NOT EXISTS attempts_pool ON attempts(pool,state);
+CREATE INDEX IF NOT EXISTS attempts_job ON attempts(task_id);
+CREATE TABLE IF NOT EXISTS events (
+    seq INTEGER PRIMARY KEY, task_id TEXT NOT NULL REFERENCES jobs,
+    state TEXT NOT NULL, reason TEXT NOT NULL, at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_job ON events(task_id,seq);
+PRAGMA application_id=1094995012;
+PRAGMA user_version=1;
+"""
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class Job:
+    key: str
+    brief: str
+    capability: str
+    route: str
+    kind: str
+    pool: str | None = None
+    binding_hash: str | None = None
+    expected_sha256: str | None = None
+    requested_model: str | None = None
+    retry_on_reject: bool = False
+    origin: str = "cli"
+
+    def __post_init__(self) -> None:
+        if self.origin not in ("cli", "mcp"):
+            raise ValueError("invalid_origin")
+        if type(self.retry_on_reject) is not bool or (
+            self.kind == "local" and self.retry_on_reject
+        ):
+            raise ValueError("invalid_retry_permission")
+        if not all(identifier(x) for x in (self.key, self.capability, self.route)):
+            raise ValueError("invalid_job_identifier")
+        if not self.brief.strip() or "\0" in self.brief or len(self.brief.encode()) > 65536:
+            raise ValueError("invalid_brief")
+        if self.kind == "local":
+            if self.capability != "count" or self.pool is not None or self.binding_hash is not None:
+                raise ValueError("invalid_local_job")
+        elif self.kind not in ("cli", "api") or not identifier(self.pool) or not self.binding_hash:
+            raise ValueError("unbound_route")
+        for value in (self.binding_hash, self.expected_sha256):
+            if value is not None and (
+                len(value) != 64 or any(c not in "0123456789abcdef" for c in value)
+            ):
+                raise ValueError("invalid_sha256")
+
+
+@dataclass(frozen=True)
+class Pool:
+    max_parallel: int
+    max_attempts: int
+
+    def __post_init__(self) -> None:
+        if not all(
+            type(n) is int and 1 <= n <= 10**9 for n in (self.max_parallel, self.max_attempts)
+        ):
+            raise ValueError("invalid_pool_limit")
+
+
+@dataclass(frozen=True)
+class Claim:
+    task_id: str
+    attempt_id: str
+    job: Job
+
+
+def _event(db: sqlite3.Connection, task: str, state: str, reason: str) -> None:
+    db.execute("UPDATE jobs SET state=? WHERE task_id=?", (state, task))
+    db.execute(
+        "INSERT INTO events(task_id,state,reason,at) VALUES (?,?,?,?)",
+        (task, state, reason, time.time()),
+    )
+
+
+def _row(db: sqlite3.Connection, task: str) -> sqlite3.Row:
+    row: sqlite3.Row | None = db.execute("SELECT * FROM jobs WHERE task_id=?", (task,)).fetchone()
+    if row is None:
+        raise ValueError("unknown_task")
+    return row
+
+
+def _capacity_available(db: sqlite3.Connection, name: str, limits: Pool) -> bool:
+    db.execute(
+        "INSERT OR IGNORE INTO pools VALUES (?,?,?)",
+        (name, limits.max_parallel, limits.max_attempts),
+    )
+    current = db.execute(
+        "SELECT max_parallel,max_attempts FROM pools WHERE pool=?", (name,)
+    ).fetchone()
+    if tuple(current) != (limits.max_parallel, limits.max_attempts):
+        raise ValueError("pool_limits_changed")
+    total, held = db.execute(
+        "SELECT count(*),count(*) FILTER(WHERE state IN ('running','uncertain')) "
+        "FROM attempts WHERE pool=?",
+        (name,),
+    ).fetchone()
+    if total >= limits.max_attempts:
+        return False
+    if held >= limits.max_parallel:
+        raise ValueError("pool_busy")
+    return True
+
+
+def _verdict(job: Job, obs: Execution, cancelling: bool) -> tuple[str, str]:
+    # With no transport acknowledgement a remote effect may already have happened.
+    if job.pool and obs.error in {
+        "cancelled",
+        "timeout",
+        "network_error",
+        "execution_error",
+        "output_limit",
+        "invalid_output",
+        "nonzero_exit",
+        "invalid_response",
+        "response_too_large",
+    }:
+        return "uncertain", obs.error
+    if cancelling:
+        return "cancelled", "cancel_requested"
+    if obs.error:
+        return "failed", obs.error
+    if obs.artifact is None or not obs.artifact.strip():
+        return "failed", "missing_artifact"
+    if job.expected_sha256 is not None and digest(obs.artifact) != job.expected_sha256:
+        return "failed", "digest_mismatch"
+    if job.kind == "local":
+        # Verify independently against the original snapshot, not the worker's count.
+        nonempty = [line for line in job.brief.splitlines() if line.strip()]
+        if obs.artifact != str(len(nonempty)):
+            return "failed", "count_mismatch"
+    elif job.expected_sha256 is None:
+        return "review", "independent_review_required"
+    return "accepted", "verified"
+
+
+class Queue:
+    def __init__(self, path: Path):
+        self.path = path.absolute()
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+                raise ValueError("invalid_db_path")
+            info = path.stat()
+            if os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+                raise ValueError("unsafe_db_permissions")
+        with self._connect(write=True) as db:
+            app = db.execute("PRAGMA application_id").fetchone()[0]
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if (app, version) == (0, 0) and not db.execute(
+                "SELECT 1 FROM sqlite_master"
+            ).fetchone():
+                for statement in _SCHEMA.split(";"):
+                    if statement.strip():
+                        db.execute(statement)
+            elif (app, version) != (1094995012, 1):
+                raise ValueError("unsupported_db_version")
+
+    @contextmanager
+    def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        db = sqlite3.connect(self.path, isolation_level=None, timeout=5)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db
+            db.commit()
+        finally:
+            db.close()  # Automatically roll back on exceptions.
+
+    def submit(self, job: Job) -> str:
+        spec = json.dumps(asdict(job), sort_keys=True)
+        with self._connect(write=True) as db:
+            row = db.execute(
+                "SELECT task_id,spec FROM jobs WHERE submit_key=?", (job.key,)
+            ).fetchone()
+            if row:
+                if row["spec"] != spec:
+                    raise ValueError("key_conflict")
+                return str(row["task_id"])
+            task = uuid4().hex
+            db.execute(
+                "INSERT INTO jobs(task_id,submit_key,spec,state,created_at) VALUES (?,?,?,'pending',?)",
+                (task, job.key, spec, time.time()),
+            )
+            _event(db, task, "pending", "submitted")
+            return task
+
+    def get_job(self, task: str) -> Job:
+        with self._connect() as db:
+            return Job(**json.loads(_row(db, task)["spec"]))
+
+    def claim(self, task: str, limits: Pool | None, *, timeout: float) -> Claim:
+        if not 0 < timeout <= 3600:
+            raise ValueError("invalid_timeout")
+        with self._connect(write=True) as db:
+            row = _row(db, task)
+            if row["state"] != "pending":
+                raise ValueError("not_pending")
+            job = Job(**json.loads(row["spec"]))
+            if job.pool and limits is None:
+                raise ValueError("missing_pool_limits")
+            if job.pool and limits and not _capacity_available(db, job.pool, limits):
+                # Another job may have spent the last slot after our first rejection.
+                # Commit the final state before telling the caller there is no budget.
+                if db.execute("SELECT 1 FROM attempts WHERE task_id=?", (task,)).fetchone():
+                    _event(db, task, "failed", "retry_budget_exhausted")
+            else:
+                claim = Claim(task, uuid4().hex, job)
+                now = time.time()
+                db.execute(
+                    "INSERT INTO attempts(attempt_id,task_id,pool,state,started_at,deadline) "
+                    "VALUES (?,?,?,'running',?,?)",
+                    (claim.attempt_id, task, job.pool, now, now + timeout + 5),
+                )
+                _event(db, task, "running", "reserved")
+                return claim
+        raise ValueError("pool_exhausted")
+
+    def cancelled(self, claim: Claim) -> bool:
+        with self._connect() as db:
+            return bool(_row(db, claim.task_id)["state"] != "running")
+
+    def finish(self, claim: Claim, observed: Execution, elapsed_ns: int) -> bool:
+        """Record this attempt. Return True only for an explicitly replayable rejection."""
+        with self._connect(write=True) as db:
+            task = claim.task_id
+            row = _row(db, task)
+            if row["state"] not in ("running", "cancelling"):
+                raise ValueError("stale_attempt")
+            job = Job(**json.loads(row["spec"]))
+            state, reason = _verdict(job, observed, row["state"] == "cancelling")
+            artifact = observed.artifact if state in ("accepted", "review") else None
+            evidence = asdict(observed)
+            raw = evidence.pop("artifact")
+            evidence["artifact_sha256"] = digest(raw) if raw is not None else None
+            changed = db.execute(
+                "UPDATE attempts SET state=?,reason=?,observation=?,elapsed_ns=? "
+                "WHERE task_id=? AND attempt_id=? AND state='running'",
+                (state, reason, json.dumps(evidence), elapsed_ns, task, claim.attempt_id),
+            )
+            if changed.rowcount != 1:
+                raise ValueError("stale_attempt")
+            db.execute(
+                "UPDATE jobs SET artifact=?,artifact_sha256=? WHERE task_id=?",
+                (artifact, digest(artifact) if artifact else None, task),
+            )
+            if not observed.error and state != "cancelled":
+                _event(db, task, "verifying", "response_received")
+            if (
+                job.retry_on_reject
+                and state == "failed"
+                and reason in {"missing_artifact", "digest_mismatch"}
+            ):
+                count = db.execute(
+                    "SELECT count(*) FROM attempts WHERE task_id=?", (task,)
+                ).fetchone()[0]
+                available = db.execute(
+                    "SELECT max_attempts > (SELECT count(*) FROM attempts WHERE pool=?) "
+                    "FROM pools WHERE pool=?",
+                    (job.pool, job.pool),
+                ).fetchone()
+                if count == 1 and available and available[0]:
+                    _event(db, task, "pending", "retry_scheduled")
+                    return True
+            _event(db, task, state, reason)
+            return False
+
+    def cancel(self, task: str) -> None:
+        with self._connect(write=True) as db:
+            state = _row(db, task)["state"]
+            if state in ("cancelling", "cancelled"):
+                return
+            if state not in ("pending", "running", "review"):
+                raise ValueError("cannot_cancel")
+            if state == "review":
+                db.execute(
+                    "UPDATE jobs SET artifact=NULL,artifact_sha256=NULL WHERE task_id=?", (task,)
+                )
+                db.execute(
+                    "UPDATE attempts SET state='cancelled' WHERE task_id=? AND state='review'",
+                    (task,),
+                )
+            _event(
+                db, task, "cancelling" if state == "running" else "cancelled", "cancel_requested"
+            )
+
+    def review(self, task: str, sha256: str, *, accept: bool) -> None:
+        with self._connect(write=True) as db:
+            row = _row(db, task)
+            if row["state"] != "review" or type(accept) is not bool:
+                raise ValueError("not_in_review")
+            if sha256 != row["artifact_sha256"] or digest(row["artifact"]) != sha256:
+                raise ValueError("digest_mismatch")
+            state, reason = ("accepted", "approved") if accept else ("failed", "rejected")
+            if not accept:
+                db.execute(
+                    "UPDATE jobs SET artifact=NULL,artifact_sha256=NULL WHERE task_id=?", (task,)
+                )
+            db.execute(
+                "UPDATE attempts SET state=?,reason=? WHERE task_id=? AND state='review'",
+                (state, reason, task),
+            )
+            _event(db, task, state, reason)
+
+    def recover(self, *, now: float | None = None) -> list[str]:
+        """Fence expired workers. Never start a new attempt on ambiguous state."""
+        with self._connect(write=True) as db:
+            expired = db.execute(
+                "SELECT * FROM attempts WHERE state='running' AND deadline<=?",
+                (time.time() if now is None else now,),
+            ).fetchall()
+            for item in expired:
+                db.execute(
+                    "UPDATE attempts SET state='uncertain',reason='receipt_lost' WHERE attempt_id=?",
+                    (item["attempt_id"],),
+                )
+                _event(db, item["task_id"], "uncertain", "receipt_lost")
+            return [item["task_id"] for item in expired]
+
+    def resolve(self, task: str, attempt: str) -> None:
+        """Operator has reconciled effects and confirmed the worker has stopped."""
+        with self._connect(write=True) as db:
+            changed = db.execute(
+                "UPDATE attempts SET state='failed' WHERE task_id=? AND attempt_id=? AND state='uncertain'",
+                (task, attempt),
+            )
+            if changed.rowcount != 1:
+                raise ValueError("not_uncertain")
+            _event(db, task, "failed", "reconciled_without_acceptance")
+
+    def inspect(self, task: str, *, show_artifact: bool = False) -> dict[str, Any]:
+        with self._connect() as db:
+            row = _row(db, task)
+            job = Job(**json.loads(row["spec"]))
+            attempts = []
+            for attempt in db.execute(
+                "SELECT * FROM attempts WHERE task_id=? ORDER BY rowid", (task,)
+            ):
+                data = dict(attempt)
+                data["observation"] = (
+                    json.loads(data["observation"]) if data["observation"] else None
+                )
+                attempts.append(data)
+            result: dict[str, Any] = {
+                "task_id": task,
+                "state": row["state"],
+                "capability": job.capability,
+                "route": job.route,
+                "kind": job.kind,
+                "pool": job.pool,
+                "requested_model": job.requested_model,
+                "origin": job.origin,
+                "retry_on_reject": job.retry_on_reject,
+                "expected_sha256": job.expected_sha256,
+                "brief_sha256": digest(job.brief),
+                "artifact_sha256": row["artifact_sha256"],
+                "attempts": attempts,
+                "events": [
+                    dict(e)
+                    for e in db.execute(
+                        "SELECT state,reason,at FROM events WHERE task_id=? ORDER BY seq", (task,)
+                    )
+                ],
+            }
+            if show_artifact:
+                result["artifact"] = row["artifact"]
+            return result
+
+    def recent(self, limit: int = 25) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 200:
+            raise ValueError("invalid_limit")
+        with self._connect() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT task_id,state,created_at FROM jobs ORDER BY rowid DESC LIMIT ?",
+                    (limit,),
+                )
+            ]
+
+    def pools(self) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT p.*,count(a.attempt_id) AS reserved_total, "
+                    "count(*) FILTER (WHERE a.state IN ('running','uncertain')) AS held "
+                    "FROM pools p LEFT JOIN attempts a USING(pool) GROUP BY p.pool ORDER BY p.pool"
+                )
+            ]

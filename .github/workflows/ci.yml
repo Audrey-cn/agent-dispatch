@@ -24,7 +24,7 @@ jobs:
       - name: Install locked environment
         run: |
           python -m pip install uv
-          uv sync --locked --python ${{ matrix.python }}
+          uv sync --locked --extra mcp --python ${{ matrix.python }}
       - name: Lint and typecheck
         run: |
           uv run --no-sync ruff check .
@@ -35,3 +35,4 @@ jobs:
           uv run --no-sync pytest -q --cov=agent_dispatch --cov-report=term-missing
           uv run --no-sync agent-dispatch plan examples/profile.json --capability summarize
           uv run --no-sync agent-dispatch demo --scenario recover
+          uv run --no-sync agent-dispatch submit --workspace examples --brief brief.txt --key ci

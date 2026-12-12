@@ -6,3 +6,6 @@
 | [验收与评估](02-acceptance.md) | 复现历史反例，设计后续配对试点 |
 | [ADR 0001](decisions/0001-local-core.md) | 初始技术选择、代价与替代方案 |
 | [项目交接](../PROJECT_PANORAMA.md) | 进度、参考来源和下一步 |
+| [操作手册](03-operations.md) | 绑定、提交、复核、取消和核销 |
+| [MCP](04-mcp.md) | 宿主启动方式、工具契约和权限边界 |
+| [ADR 0002](decisions/0002-durable-dispatch.md) | 持久化、授权、额度池及失败恢复 |

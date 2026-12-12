@@ -11,16 +11,28 @@ class _Candidate(TypedDict):
     priority: int
 
 
-def _identifier(value: object) -> bool:
+def identifier(value: object) -> bool:
     return (
         isinstance(value, str)
         and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value) is not None
     )
 
 
-def plan(profile: object, capability: str, *, local_only: bool = False) -> dict[str, object]:
+def plan(
+    profile: object,
+    capability: str,
+    *,
+    local_only: bool = False,
+    pool: str | None = None,
+    route_id: str | None = None,
+) -> dict[str, object]:
     """Validate the entire profile and rank eligible routes. Lower priority numbers win."""
-    if not _identifier(capability) or type(local_only) is not bool:
+    if pool is not None and (not identifier(pool) or local_only):
+        raise ValueError("invalid_pool")
+    if route_id is not None and not identifier(route_id):
+        raise ValueError("invalid_route")
+    selected_pool = pool
+    if not identifier(capability) or type(local_only) is not bool:
         raise ValueError("Invalid preview request")
     if (
         not isinstance(profile, dict)
@@ -42,16 +54,16 @@ def plan(profile: object, capability: str, *, local_only: bool = False) -> dict[
         name, kind, pool = route["id"], route["kind"], route["pool"]
         capabilities, priority = route["capabilities"], route["priority"]
         if (
-            not _identifier(name)
+            not identifier(name)
             or name in seen
             or kind not in ("local", "api", "cli")
-            or (pool is not None if kind == "local" else not _identifier(pool))
+            or (pool is not None if kind == "local" else not identifier(pool))
             or type(route["enabled"]) is not bool
             or type(priority) is not int
             or priority < 0
             or not isinstance(capabilities, list)
             or not capabilities
-            or not all(map(_identifier, capabilities))
+            or not all(map(identifier, capabilities))
             or len(capabilities) != len(set(capabilities))
         ):
             raise ValueError(f"Invalid or duplicate route at routes[{index}]")
@@ -61,6 +73,10 @@ def plan(profile: object, capability: str, *, local_only: bool = False) -> dict[
             reason = "disabled"
         elif local_only and kind != "local":
             reason = "local_only"
+        elif selected_pool is not None and pool != selected_pool:
+            reason = "other_pool"
+        elif route_id is not None and name != route_id:
+            reason = "other_route"
         elif capability not in capabilities:
             reason = "unsupported"
         else:

@@ -2,3 +2,6 @@
 2026-12-12 | .github/, pyproject.toml, uv.lock | 基于 DevKit 的 Python 模板搭建隔离环境和检查流程
 2026-12-12 | src/agent_dispatch/, examples/, tests/ | 静态预演、离线执行、独立验收、显式返工与 UAEK 终态账本
 2026-12-12 | docs/, README.md, AGENTS.md, INDEX.md, PROJECT_PANORAMA.md | 迁移设计约束、验收反例和下一阶段计划
+2026-12-12 | src/agent_dispatch/ | 引入 SQLite 任务与额度池、输入预检、单轮 API 和 CLI、回收及核销
+2026-12-12 | pyproject.toml, uv.lock, .github/, tests/ | 增加可选 MCP 入口和跨进程、故障注入、回环服务测试
+2026-12-12 | examples/, docs/ | 提供无凭据绑定样例、手册与阶段交接

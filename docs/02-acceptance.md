@@ -7,7 +7,15 @@
 - `plan examples/profile.json --capability summarize --local-only` 排除全部需要外部资源的路线。配置无效、重复字段或携带额外凭据字段时拒绝，不打印原始配置。
 - 终态账本每轮保留一个独立尝试，分别标注 execution 和 recovery。当前内置任务无模型调用。真实执行器缺失的用量要记未知，不能照搬演示的零值。
 
-## 下一轮故障注入
+## 已执行的隔离回归
+
+- `tests/test_multiprocess.py` 用 6 个进程向新库同键提交，只产生一个任务。另测 CLI 在途取消、并发槽核销和进程认领后直接退出。仅在崩溃子进程内回拨时钟以触发超期回收。
+- `tests/test_worker.py`、`tests/test_queue.py` 覆盖快照不随原文件变化、拒绝绑定改写、空结果返工、预算竞争与数据库权限。假 CLI 主动回显虚构环境变量时，原文不会进入 SQLite。
+- `tests/test_http_api.py` 用回环服务验证请求、响应、失败、回执丢失、显式复核和缓存计数。测试没有使用真实模型。
+- `tests/test_bridge.py` 使用可选 SDK 启动 stdio 子进程，并在重启服务后取回结果。未安装 SDK 时跳过真实 stdio 测试。
+- `tests/test_ledger.py` 覆盖终态导出和多次尝试。用独立 UAEK 工具复算了首次失败后成功、再次失败、中途取消等模拟记录。尚无真实扣费验证。
+
+## 持续验收目标（含未实现项）
 
 | 情况 | 独立验收条件 |
 | --- | --- |

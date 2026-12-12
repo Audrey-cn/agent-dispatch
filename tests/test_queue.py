@@ -1,0 +1,132 @@
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from agent_dispatch.execution import Execution
+from agent_dispatch.queue import Job, Pool, Queue
+
+
+def job(key="k", body="a\nb"):
+    return Job(key=key, brief=body, capability="count", route="local-count", kind="local")
+
+
+def external(key):
+    return Job(
+        key=key,
+        brief="try",
+        capability="summarize",
+        route="mock-cli",
+        kind="cli",
+        pool="example",
+        binding_hash="f" * 64,
+    )
+
+
+def test_duplicate_submission_and_conflict_across_connections(tmp_path):
+    db = tmp_path / "queue.db"
+    store = Queue(db)
+    with ThreadPoolExecutor(6) as workers:
+        ids = list(workers.map(lambda _: Queue(db).submit(job()), range(12)))
+    assert len(set(ids)) == 1
+    assert store.submit(job(key="new")) != ids[0]
+    with pytest.raises(ValueError, match="key_conflict"):
+        store.submit(job(body="other"))
+    assert db.stat().st_mode & 0o077 == 0
+    assert "brief" not in store.inspect(ids[0])
+
+
+def test_atomic_pool_and_recovery_fence(tmp_path):
+    store = Queue(tmp_path / "db")
+    ids = [store.submit(external(str(i))) for i in range(3)]
+    limits = Pool(1, 2)
+
+    def try_claim(i):
+        try:
+            return store.claim(i, limits, timeout=2)
+        except ValueError as error:
+            assert str(error) == "pool_busy"
+            return None
+
+    with ThreadPoolExecutor(3) as workers:
+        claims = list(workers.map(try_claim, ids))
+    (claimed,) = [c for c in claims if c]
+    active = claimed.task_id
+    other, last = sorted(set(ids) - {active})
+    assert store.recover() == []
+    assert store.recover(now=10**12) == [active]
+    assert store.inspect(active)["state"] == "uncertain"
+    with pytest.raises(ValueError, match="pool_busy"):
+        store.claim(other, limits, timeout=2)
+    with pytest.raises(ValueError, match="stale_attempt"):
+        store.finish(claimed, Execution("late"), 4)
+    with pytest.raises(ValueError):
+        store.resolve(active, "wrong")
+    store.resolve(active, claimed.attempt_id)
+    assert store.inspect(active)["state"] == "failed"
+    with pytest.raises(ValueError, match="pool_limits_changed"):
+        store.claim(other, Pool(3, 4), timeout=1)
+    second = store.claim(other, limits, timeout=1)
+    store.finish(second, Execution("proposal", reported_success=True), 20)
+    assert store.inspect(other)["state"] == "review"
+    with pytest.raises(ValueError, match="pool_exhausted"):
+        store.claim(last, limits, timeout=1)
+    assert store.inspect(last)["attempts"] == []
+
+
+def test_cancel_before_or_during_work_cannot_be_undone(tmp_path):
+    store = Queue(tmp_path / "db")
+    task = store.submit(job())
+    store.cancel(task)
+    store.cancel(task)
+    with pytest.raises(ValueError, match="not_pending"):
+        store.claim(task, None, timeout=1)
+    task = store.submit(job(key="another"))
+    claim = store.claim(task, None, timeout=1)
+    store.cancel(task)
+    assert store.cancelled(claim)
+    store.finish(claim, Execution("2"), 10)
+    assert store.inspect(task)["state"] == "cancelled"
+    assert store.inspect(task, show_artifact=True)["artifact"] is None
+
+
+def test_database_permissions_and_identity(tmp_path):
+    import sqlite3
+
+    f = tmp_path / "queue"
+    f.touch(mode=0o600)
+    f.chmod(0o644)
+    with pytest.raises(ValueError, match="unsafe_db_permissions"):
+        Queue(f)
+    assert f.stat().st_size == 0
+    f.chmod(0o600)
+    link = tmp_path / "alias"
+    link.symlink_to(f)
+    with pytest.raises(ValueError, match="invalid_db_path"):
+        Queue(link)
+    db = sqlite3.connect(f)
+    db.execute("CREATE TABLE unrelated(x TEXT)")
+    db.close()
+    before = f.read_bytes()
+    with pytest.raises(ValueError, match="unsupported_db_version"):
+        Queue(f)
+    assert f.read_bytes() == before
+
+
+def test_last_budget_taken_between_rejection_and_reclaim(tmp_path):
+    from dataclasses import replace
+
+    from agent_dispatch.ledger import task_ledger
+
+    q = Queue(tmp_path / "db")
+    a = q.submit(replace(external("a"), retry_on_reject=True))
+    b = q.submit(external("b"))
+    limits = Pool(1, 2)
+    assert q.finish(q.claim(a, limits, timeout=1), Execution(reported_success=True), 12)
+    q.claim(b, limits, timeout=1)
+    with pytest.raises(ValueError, match="pool_exhausted"):
+        q.claim(a, limits, timeout=1)
+    snapshot = q.inspect(a)
+    assert snapshot["state"] == "failed"
+    assert snapshot["events"][-1]["reason"] == "retry_budget_exhausted"
+    assert len(task_ledger(snapshot)["attempts"]) == 1
+    assert q.pools()[0]["reserved_total"] == 2

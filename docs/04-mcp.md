@@ -1,0 +1,24 @@
+# MCP 标准输入输出接入
+
+基础 CLI 没有运行时依赖。需要 MCP 时在仓库中执行下列命令，安装可选 SDK。
+
+```bash
+uv sync --locked --extra mcp
+uv run --no-sync pytest -q tests/test_bridge.py
+```
+
+宿主启动项目虚拟环境内的 `agent-dispatch`，参数为 `--db`、私有 SQLite 文件绝对路径、`mcp`。请在宿主配置中使用本机绝对路径。服务通过 stdio 通信，不监听网络端口。基础版 `uv sync --locked` 可能移除可选依赖，启用 MCP 的环境继续使用带 extra 的命令。
+
+默认只开放本地非空行计数。先用下面的调用顺序验证。
+
+| 工具 | 输入示例 | 结果 |
+| --- | --- | --- |
+| dispatch_info | `{}` | 固定能力、路线、模型、额度池与复核要求 |
+| submit_task | `{"key":"trial-1","text":"first\n\nsecond"}` | 只保存文本并返回 task_id |
+| run_task | `{"task_id":"返回的ID"}` | 等待一次任务运行，返回摘要 |
+| inspect_task | `{"task_id":"返回的ID","include_artifact":true}` | 取回 untrusted_artifact，本地示例为 2 |
+| cancel_task | `{"task_id":"返回的ID"}` | 请求取消，仍须核对最终状态 |
+
+服务重启后可用原数据库与相同绑定取回任务。调用方不能通过工具传入文件路径、命令、目标地址、额度池、返工许可或审批结果。外部路线仅在操作者启动服务时同时指定 `--capability`、`--profile` 与 `--binding` 后生效。外部候选进入 review，由独立验收方使用 CLI 核对。宿主应在派工前展示执行方与额度池，在确认交付前检查状态。
+
+当前面向同一信任域的本地宿主。持有任务 ID 且使用同一绑定的 MCP 客户端能访问该任务。它不能直接操作 CLI 来源的工单。不要把共享库当作多租户权限隔离。中断客户端等待无法证明外部操作已终止，按[恢复流程](03-operations.md)处理。
