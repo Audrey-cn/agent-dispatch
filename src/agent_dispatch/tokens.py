@@ -10,7 +10,7 @@ from typing import Any
 from .feedback import FeedbackQueue
 from .providers import model_identifier
 from .routing import identifier
-from .token_usage import TOKEN_FIELDS, TokenMeter, valid_counter, validated_usage
+from .token_usage import TOKEN_FIELDS, TokenMeter, valid_counter, validated_executor_usage
 
 Json = dict[str, Any]
 
@@ -119,8 +119,8 @@ def _aggregate(rows: sqlite3.Cursor, scope: str, period: dict[str, str], host: i
         kind = row["kind"]
         local = kind == "local"
         usage = {}
-        if kind == "api" and row["usage"] is not None:
-            reading = validated_usage(json.loads(row["usage"]))
+        if not local and row["usage"] is not None:
+            reading = validated_executor_usage(row["kind"], json.loads(row["usage"]))
             if reading is None:
                 invalid += 1
             else:

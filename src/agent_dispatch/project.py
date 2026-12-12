@@ -186,6 +186,8 @@ def _wizard(args: argparse.Namespace) -> None:
 
 
 def _generate(args: argparse.Namespace, folder: Path) -> list[tuple[Path, Binding, list[str], int]]:
+    if args.metered_cli and (args.client != "claude" or args.mode not in (None, "empty")):
+        raise ValueError("invalid_metered_cli")
     if not any((args.provider, args.client, args.endpoint)):
         if any(
             (
@@ -264,6 +266,8 @@ def _generate(args: argparse.Namespace, folder: Path) -> list[tuple[Path, Bindin
                 argv=[binary],
                 session=dict(client=args.client, base_url=args.base_url, key_env=args.key_env),
             )
+            if args.metered_cli:
+                config["cli_output_tokens"] = args.max_tokens
             config["context"] = profile.declaration(parse_binding(config, folder).fingerprint)
         else:
             check_tier(endpoint)

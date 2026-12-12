@@ -671,7 +671,7 @@ class Queue:
                 raise ValueError("stale_attempt")
             seconds = observed.retry_after
             if (
-                job.kind == "api"
+                job.kind in ("api", "cli")
                 and observed.error == "rate_limited"
                 and type(seconds) is int
                 and 0 < seconds <= 86400

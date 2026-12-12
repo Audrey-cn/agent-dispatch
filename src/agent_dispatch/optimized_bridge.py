@@ -244,7 +244,11 @@ def serve_optimized(
     policy_path: Path,
 ) -> None:
     startup = policy_for(policy)
-    if startup["effect"] != "read_only" or not startup["allow_external"]:
+    if (
+        startup["effect"] != "read_only"
+        or not startup["allow_external"]
+        or startup.get("allow_managed_cli")
+    ):
         raise ValueError("optimized_api_required")
     guarded = _guarded(project, policy_path.absolute(), startup)
     asyncio.run(_serve(guarded, queue, optimized_types(guarded, types), startup))

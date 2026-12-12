@@ -17,6 +17,7 @@ from .batch_results import add_batch_results, batch_results_command
 from .cascade import add_cascade_commands, cascade_command
 from .contract_tests import add_contract_tests, contract_test_command
 from .delegation import add_delegation_commands, delegation_command
+from .delivery import add_delivery_commands, delivery_command
 from .demo import demo_ledger, run_demo
 from .forecast import add_forecast_commands, forecast_command
 from .free_models import add_free_commands, free_command
@@ -43,6 +44,7 @@ from .trials import add_trial_commands, trial_command
 from .vision import read_vision
 from .window_commands import add_window_commands, window_command
 from .worker import LOCAL_PROFILE, prepare_text, read_binding, read_config, run_job
+from .workflow import add_workflow_commands, workflow_command
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -58,11 +60,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.8.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.9.0rc1")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
     add_tokens(commands)
     add_forecast_commands(commands)
+    add_delivery_commands(commands)
+    add_workflow_commands(commands)
     add_contract_tests(commands)
     add_cascade_commands(commands)
     add_profile_commands(commands)
@@ -224,6 +228,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         or batch_command(args)
         or batch_results_command(args)
         or forecast_command(args)
+        or delivery_command(args)
+        or workflow_command(args)
         or free_command(args)
         or probe_command(args)
         or trial_command(args)

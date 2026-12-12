@@ -1,6 +1,8 @@
-# Agent Dispatch 0.8.0 使用指南
+# Agent Dispatch 0.9.0rc1 使用指南
 
 你在主模型里说清目标、能外发的材料和验收条件。派工 Agent 在本机维护队列和额度，按已经授权的任务类型选择执行方。外部返回值默认只作为候选，独立检查通过后才交付。
+
+本版增加[受管 Claude Code 单轮计量](49-managed-optimization.md)和[可恢复的工程工作流](50-workflow.md)。宿主显式给出可外发正文和完整验收条件。可为不同节点声明额外协调和复核成本，用 [delivery](51-delivery.md) 汇总独做、宿主指定和自动委派三组实际用量。候选包复验见[检查指南](53-release-candidate.md)。
 
 想自动决定是否派工，先看[自动委派](47-optimize.md)。用 `ask --optimize FILE --preview` 核对任务风险、验收方式、同池候选和预计总用量。缺少独立验收、可比样本或预期收益时，返回 `retain_main`。只读 API 可使用[专用 MCP](43-task-grade.md)。用 [forecast](45-forecast.md) 查询预估与实际偏差。
 
@@ -28,7 +30,7 @@ printf '{"b":2,"a":1}' | "$D" ask --type json --key demo-1
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python './agent_dispatch-0.8.0-py3-none-any.whl[mcp]'
+uv pip install --python .venv/bin/python './agent_dispatch-0.9.0rc1-py3-none-any.whl[mcp]'
 D=.venv/bin/agent-dispatch
 "$D" init
 ```

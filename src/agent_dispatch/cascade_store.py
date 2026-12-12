@@ -10,6 +10,7 @@ from . import acceptance
 from .cascade_cost import summarize
 from .cascade_plan import QUALITY, Part, Plan, Stage
 from .queue import Job, Queue, digest
+from .token_usage import validated_executor_usage
 
 Json = dict[str, Any]
 _CHANGED = "cascade_evidence_changed"
@@ -127,6 +128,18 @@ class Snapshot:
             status, reason = "failed", "cancelled"
         elif (
             observation.get("reported_success") is False
+            or (
+                stage.binding.metered_cli
+                and (
+                    observation.get("reported_success") is not True
+                    or observation.get("exit_code") != 0
+                    or http != 200
+                    or (validated_executor_usage(job.kind, observation.get("usage")) or {}).get(
+                        "total_tokens"
+                    )
+                    is None
+                )
+            )
             or observation.get("tool_receipt") is not None
             or (http is not None and (type(http) is not int or not 200 <= http < 300))
         ):
@@ -204,6 +217,7 @@ class Snapshot:
                 pool=job.pool,
                 model=job.requested_model,
                 model_verified=model_ok,
+                kind=job.kind,
                 elapsed_ns=a["elapsed_ns"],
                 usage=observation.get("usage"),
                 passed=passed,

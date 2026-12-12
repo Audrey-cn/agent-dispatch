@@ -2,6 +2,8 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [受管 CLI](49-managed-optimization.md) · [工作流](50-workflow.md) · [ADR 0019](decisions/0019-engineering-workflows.md) | 双回执、固定计划、多节点预算与恢复、限定 MCP |
+| [交付复算](51-delivery.md) · [实测](52-engineering-pilot.md) · [发行验收](53-release-candidate.md) | 宿主和模型成本、未测项与候选包复验 |
 | [自动委派](47-optimize.md) · [ADR 0018](decisions/0018-automatic-delegation.md) | 策略、授权、预览和执行 |
 | [任务分级与 MCP](43-task-grade.md) · [组合比较](44-strategy.md) | 风险判定、独立检查、条件概率和同池候选 |
 | [预估复盘](45-forecast.md) · [回环演练](46-optimize-rehearsal.md) · [真实小样本](48-optimization-pilot.md) | 估值、偏差、并发重入、留出检验 |

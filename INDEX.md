@@ -4,6 +4,10 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [受管 CLI](src/agent_dispatch/managed_cli.py)、[测试](tests/test_managed_cli.py)、[回环演练](integrations/managed_cli_rehearsal.py) | [单轮计量](docs/49-managed-optimization.md) · [ADR 0019](docs/decisions/0019-engineering-workflows.md) |
+| [计划](src/agent_dispatch/workflow_plan.py)、[执行](src/agent_dispatch/workflow.py)、[限定 MCP](src/agent_dispatch/workflow_bridge.py)、[样例](examples/workflow.json)、[工作流测试](tests/test_workflow.py)、[MCP 测试](tests/test_workflow_bridge.py) | [工程工作流](docs/50-workflow.md) |
+| [三组复算](src/agent_dispatch/delivery.py)、[示例](examples/delivery.json)、[测试](tests/test_delivery.py)、[离线规则](integrations/release_contracts.py) | [交付成本](docs/51-delivery.md) · [真实试点](docs/52-engineering-pilot.md) |
+| [候选包检查](integrations/check_candidate.py) | [发行前复验](docs/53-release-candidate.md) |
 | [入口与固定决策](src/agent_dispatch/optimizer.py)、[策略](src/agent_dispatch/optimization_plan.py)、[示例](examples/optimize.json)、[验收](tests/test_optimizer.py)、[窗口竞争](tests/test_optimized_windows.py) | [自动委派](docs/47-optimize.md) · [ADR 0018](docs/decisions/0018-automatic-delegation.md) |
 | [分级](src/agent_dispatch/task_grade.py)、[MCP](src/agent_dispatch/optimized_bridge.py)、[分级测试](tests/test_task_grade.py)、[MCP 测试](tests/test_optimized_bridge.py) | [自动分级与只读 MCP](docs/43-task-grade.md) |
 | [可比历史](src/agent_dispatch/optimization_history.py)、[组合比较](src/agent_dispatch/strategy.py)、[链路测试](tests/test_optimization_history.py)、[成本测试](tests/test_strategy.py) | [条件样本与预计成本](docs/44-strategy.md) |

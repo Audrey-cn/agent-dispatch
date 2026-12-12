@@ -9,7 +9,7 @@ from operator import itemgetter
 from typing import Any, TypedDict
 
 from .queue import Queue, digest
-from .token_usage import TOKEN_FIELDS, validated_usage
+from .token_usage import TOKEN_FIELDS, validated_executor_usage
 
 MIN_QUALITY_SAMPLES = 5
 # Only these explicit first-attempt verifier failures are negative profile samples.
@@ -194,8 +194,8 @@ class _Group:
         if row["kind"] == "local":
             for name in TOKEN_FIELDS:
                 self._measure(name, 0)
-        elif row["kind"] == "api" and row["usage"] is not None:
-            known = validated_usage(json.loads(row["usage"]))
+        elif row["usage"] is not None:
+            known = validated_executor_usage(row["kind"], json.loads(row["usage"]))
             if known is None:
                 self.diagnostics["invalid_usage"] += 1
                 return

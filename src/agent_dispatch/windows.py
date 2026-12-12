@@ -11,7 +11,7 @@ from typing import Any
 
 from .quota import _timestamp
 from .routing import identifier
-from .token_usage import validated_usage
+from .token_usage import validated_executor_usage
 
 UNITS = ("percent", "requests", "tokens", "credits", "CNY", "USD")
 OPTIMIZED_LIMIT = "window_cost_unknown_or_insufficient"
@@ -91,11 +91,12 @@ def optimized_capacity(db: sqlite3.Connection, view: dict[str, Any], token_charg
         else ""
     )
     rows = db.execute(
-        f"SELECT {'c.token_charge' if costed else 'NULL'}, a.observation FROM attempts a "
+        f"SELECT {'c.token_charge' if costed else 'NULL'}, a.observation, "
+        "json_extract(j.spec,'$.kind') FROM attempts a JOIN jobs j ON j.task_id=a.task_id "
         f"{join}{affected}",
         args,
     )
-    for reserved, observation in rows:
+    for reserved, observation, kind in rows:
         if "requests" in limits:
             limits["requests"] -= 1
             if limits["requests"] < 1:
@@ -106,7 +107,7 @@ def optimized_capacity(db: sqlite3.Connection, view: dict[str, Any], token_charg
             return 0
         if not isinstance(data, dict):
             return 0
-        measured = (validated_usage(data.get("usage")) or {}).get("total_tokens")
+        measured = (validated_executor_usage(kind, data.get("usage")) or {}).get("total_tokens")
         if measured is None and reserved is None:
             return 0
         limits["tokens"] -= max(reserved or 0, measured or 0)

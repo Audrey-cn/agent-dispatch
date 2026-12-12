@@ -21,6 +21,7 @@ from .queue import Queue, digest
 from .routing import identifier
 from .waiting import wait_for_changes
 from .worker import LOCAL_PROFILE
+from .workflow_bridge import FixedWorkflow
 
 
 def exposed(project: Project, types: list[str]) -> tuple[str, ...]:
@@ -260,7 +261,7 @@ def pinned_cascade(
     return FixedCascade(project, q, path, approved, plan["id"], parts)
 
 
-async def _serve_cascade(pin: FixedCascade) -> None:
+async def _serve_fixed(pin: FixedCascade | FixedWorkflow) -> None:
     # The general FastMCP adapter tolerates extra arguments. Use closed schemas
     # and bind the original arguments directly so a malformed run cannot start.
     try:
@@ -270,19 +271,23 @@ async def _serve_cascade(pin: FixedCascade) -> None:
     except ImportError:
         raise ValueError("install_mcp_extra") from None
     server = sdk.Server("agent-dispatch")
-    tools: dict[str, Callable[..., dict[str, Any]]] = {
-        tool.__name__: tool
-        for tool in (pin.inspect_planned_cascade, pin.run_planned_cascade, pin.read_planned_part)
-    }
+    methods: tuple[Callable[..., dict[str, Any]], ...]
+    if isinstance(pin, FixedWorkflow):
+        methods = (pin.inspect_planned_workflow, pin.run_planned_workflow, pin.read_planned_node)
+        field, ids, limit = "node", pin.nodes, 32
+    else:
+        methods = (pin.inspect_planned_cascade, pin.run_planned_cascade, pin.read_planned_part)
+        field, ids, limit = "part", pin.parts, 96
+    tools: dict[str, Callable[..., dict[str, Any]]] = {tool.__name__: tool for tool in methods}
     no_args = {"type": "object", "properties": {}, "additionalProperties": False}
     run_args = {
         **no_args,
-        "properties": {"steps": {"type": "integer", "minimum": 1, "maximum": 96}},
+        "properties": {"steps": {"type": "integer", "minimum": 1, "maximum": limit}},
     }
     read_args = {
         **no_args,
         "properties": {
-            "part": {"type": "string", "enum": list(pin.parts)},
+            field: {"type": "string", "enum": list(ids)},
             "max_bytes": {
                 "type": "integer",
                 "minimum": 1024,
@@ -290,13 +295,9 @@ async def _serve_cascade(pin: FixedCascade) -> None:
                 "default": DEFAULT_BYTES,
             },
         },
-        "required": ["part"],
+        "required": [field],
     }
-    schemas = {
-        "inspect_planned_cascade": no_args,
-        "run_planned_cascade": run_args,
-        "read_planned_part": read_args,
-    }
+    schemas = dict(zip(tools, (no_args, run_args, read_args), strict=True))
 
     async def listing() -> list[Any]:
         return [
@@ -330,10 +331,10 @@ def serve_project(
     project: Project,
     queue: Queue,
     types: tuple[str, ...],
-    pin: FixedBatch | FixedCascade | None = None,
+    pin: FixedBatch | FixedCascade | FixedWorkflow | None = None,
 ) -> None:
-    if isinstance(pin, FixedCascade):
-        asyncio.run(_serve_cascade(pin))
+    if isinstance(pin, (FixedCascade, FixedWorkflow)):
+        asyncio.run(_serve_fixed(pin))
         return
     try:
         sdk = import_module("mcp.server.fastmcp")

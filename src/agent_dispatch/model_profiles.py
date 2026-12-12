@@ -9,7 +9,7 @@ _EXPLANATIONS = {
     "deterministic_local": "使用固定的本机工具，不参与外部路线调序。",
     "binding_model_changed": "记录中的请求模型与当前绑定不一致，暂停归因和调序。",
     "model_mismatch": "上游回报的模型与请求不符，暂停调序并核对实际路线。",
-    "model_unreported": "部分 API 尝试未回报模型，暂时无法核实，维持原优先级。",
+    "model_unreported": "部分计量尝试未回报模型，暂时无法核实，维持原优先级。",
     "unresolved": "存在运行中、待复核或待核实的工单，维持原优先级。",
     "insufficient_samples": f"可独立判断首轮质量的工单不足 {MIN_QUALITY_SAMPLES} 张，维持原优先级。",
     "delivery_risk": "存在技术失败或人工拒收记录，暂停上调。",
@@ -41,7 +41,9 @@ def _adjustment(
         return dict(samples=0, reason="binding_model_changed", priority_delta=0)
     if answer["reason"] in ("model_mismatch", "unresolved"):
         return answer
-    if kind == "api" and group["model_reports"] != group["attempts"]:
+    if (kind == "api" or kind == "cli" and group.get("coverage", {}).get("total_tokens")) and group[
+        "model_reports"
+    ] != group["attempts"]:
         return dict(samples=samples, reason="model_unreported", priority_delta=0)
     if answer["priority_delta"] < 0:
         # Technical failures are not wrong answers but must never boost a route.

@@ -160,7 +160,9 @@ def _budget(
         or not amounts["requests"]
     ):
         return "external_cost_unknown"
-    if binding.kind == "api" and binding.max_tokens < policy["output_tokens"]:
+    if (binding.kind == "api" or binding.metered_cli) and binding.max_tokens < policy[
+        "output_tokens"
+    ]:
         return "output_limit"
     # Reserve the actual configured output ceiling, not merely the hoped-for response size.
     required = policy["input_tokens"] + (binding.max_tokens or policy["output_tokens"])

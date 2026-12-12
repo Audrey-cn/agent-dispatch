@@ -88,6 +88,16 @@ def configure(path: Path, output: Path | None, mode: str | None) -> dict[str, ob
     }
     if output is None and mode is not None:
         raise ValueError("output_required")
+    if binding.metered_cli and mode != "empty":
+        if mode is not None:
+            raise ValueError("invalid_metered_cli")
+        # Do not scan or capture personal documents for a binding that forbids them.
+        return {
+            **info,
+            "choices": {"empty": MODES["empty"]},
+            "metered_cli": True,
+            **({"setup_error": "choice_required"} if output is not None else {}),
+        }
     if mode != "empty":
         report = choices(client)
         if mode is None and output is None:

@@ -142,14 +142,15 @@ def _local(
     return out
 
 
-def _outcome(q: Queue, result: Json, report: Json) -> None:
+def _outcome(q: Queue, result: Json, report: Json, *, record: bool) -> None:
     selected, cost = result["selected"], report["cost"]
     result.update(cascade.compact(report))
     result.update(
         schema=_SCHEMA, plan_sha256=result["approval"], cascade_sha256=report["plan_sha256"]
     )
     if (
-        report["state"] in ("accepted", "failed")
+        record
+        and report["state"] in ("accepted", "failed")
         and cost["attempts"]
         and not cost["unverified_models"]
         and not cost["unsettled_attempts"]
@@ -185,18 +186,36 @@ def optimize(
     retry: bool = False,
     route: str | None = None,
     origin: str = "cli",
+    pin_only: bool = False,
+    inspect_only: bool = False,
+    recover_forecast: bool = False,
 ) -> Json:
     if (
         not identifier(key)
         or not identifier(kind)
         or route is not None
         and not identifier(route)
-        or origin not in ("cli", "mcp")
+        or origin not in ("cli", "mcp", "workflow")
+        or type(pin_only) is not bool
+        or type(inspect_only) is not bool
+        or type(recover_forecast) is not bool
+        or recover_forecast
+        and not inspect_only
+        or (pin_only or inspect_only)
+        and (origin != "workflow" or approved is None)
+        or pin_only
+        and not preview
+        or inspect_only
+        and (preview or kind in LOCAL_TYPES)
         or type(retry) is not bool
         or type(preview) is not bool
     ):
         raise ValueError("invalid_optimization_request")
     p = policy_for(policy)
+    managed_cli = p.get("allow_managed_cli", False)
+    if origin == "mcp" and managed_cli:
+        raise ValueError("optimized_api_required")
+    extra: Json = {"managed_cli": True} if managed_cli else {}
     project.require_current()
     shape = grade(
         kind,
@@ -231,7 +250,7 @@ def optimize(
     if not shape["eligible"]:
         return _retain(dict(base, reason=shape["reason"]), approved)
     if kind in LOCAL_TYPES:
-        if retry or origin != "cli":
+        if retry or origin == "mcp":
             raise ValueError("invalid_optimized_action")
         return _local(
             project, queue, intent, base, key, kind, text, expected_sha256, route, approved, preview
@@ -246,6 +265,8 @@ def optimize(
     with queue._connect() as db:
         pin = _pin(db, key, intent)
     if pin is None:
+        if inspect_only:
+            raise ValueError("optimized_plan_not_pinned")
         decision = recommend(project, queue, p, kind, shape, route, retry)
         best = decision["selected"]
         if not best:
@@ -256,14 +277,14 @@ def optimize(
                 return _retain({**base, **decision}, approved)
         else:
             data = _manifest(p, kind, part, intent, best)
-            plan = cascade_plan.compile_plan(project, queue, data)
+            plan = cascade_plan.compile_plan(project, queue, data, **extra)
             approval = sha([intent, plan.sha, best, decision["solo_tokens"]])
             _check(approval, approved)
             pin = {
                 k: decision[k] for k in ("selected", "solo_tokens", "solo_source", "pool", "reason")
             }
             pin.update(approval=approval, cascade_sha256=plan.sha)
-            if preview:
+            if preview and not pin_only:
                 base.update(candidates=decision["candidates"], excluded=decision["excluded"])
             else:
                 with queue._connect(write=True) as db:
@@ -272,7 +293,7 @@ def optimize(
     _check(pin["approval"], approved)
     best = pin["selected"]
     data = _manifest(p, kind, part, intent, best)
-    plan = cascade_plan.compile_plan(project, queue, data)
+    plan = cascade_plan.compile_plan(project, queue, data, **extra)
     if pin["cascade_sha256"] != plan.sha or pin["approval"] != sha(
         [intent, plan.sha, best, pin["solo_tokens"]]
     ):
@@ -293,12 +314,12 @@ def optimize(
     if preview:
         result.pop("approval")
         return result
-    if origin == "cli":
+    if origin in ("cli", "workflow") and not inspect_only:
         print(
             json.dumps(
                 dict(
                     type=kind,
-                    executor="api",
+                    executor=plan.stages[0].binding.kind,
                     pool=pin["pool"],
                     models=[s.binding.model for s in plan.stages],
                     estimated_wait_ms=best["estimated_wait_ms"],
@@ -309,11 +330,13 @@ def optimize(
             file=sys.stderr,
             flush=True,
         )
-    report = cascade.cascade(project, queue, data, approved=plan.sha, execute=True, optimized=True)
-    _outcome(queue, result, report)
+    report = cascade.cascade(
+        project, queue, data, approved=plan.sha, execute=not inspect_only, optimized=True, **extra
+    )
+    _outcome(queue, result, report, record=not inspect_only or recover_forecast)
     result.pop("approval")
     if result["state"] == "accepted":
         result["untrusted_artifact"] = cascade.cascade(
-            project, queue, data, approved=plan.sha, part="result"
+            project, queue, data, approved=plan.sha, part="result", **extra
         )["untrusted_artifact"]
     return result

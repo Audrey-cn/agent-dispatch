@@ -47,6 +47,11 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
     init.add_argument("--workspace-id")
     init.add_argument("--base-url", help="仅供受管 CLI")
     init.add_argument("--mode", choices=["empty", "inherit"], help=WARNING)
+    init.add_argument(
+        "--metered-cli",
+        action="store_true",
+        help="仅在受管空状态 Claude Code 中启用可核对的单轮计量",
+    )
     init.add_argument("--prefix")
     init.add_argument("--timeout", type=int, default=60)
     init.add_argument("--max-attempts", type=int, default=5)
@@ -99,8 +104,9 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
         server.add_argument(
             "--optimize", type=Path, help="只提供指定类型的自动委派预览与按摘要执行"
         )
+        server.add_argument("--workflow", type=Path, help="仅开放一份已批准的只读工程工作流")
         server.add_argument("--cascade", type=Path, help="仅开放已核准的一份多模型接管计划")
-        server.add_argument("--if-plan", help="指定批次或接管计划的已审核预览摘要")
+        server.add_argument("--if-plan", help="指定批次、工作流或接管计划的已审核预览摘要")
         server.add_argument(
             "--type", dest="types", action="append", default=[], help="限定提供的任务类型，可重复"
         )
@@ -310,8 +316,20 @@ def agent_command(
 
         allowed = exposed(project, args.types)
         flags = [v for c in args.types for v in ("--type", c)]
-        pin: FixedBatch | FixedCascade | None = None
-        if args.optimize is not None:
+        from .workflow_bridge import FixedWorkflow, pinned_workflow
+
+        pin: FixedBatch | FixedCascade | FixedWorkflow | None = None
+        if args.workflow is not None:
+            if any(v is not None for v in (args.optimize, args.cascade, args.batch)):
+                raise ValueError("conflicting_plans")
+            if not args.if_plan:
+                raise ValueError("workflow_plan_required")
+            path = args.workflow.absolute()
+            pin = pinned_workflow(
+                project, project_queue(project.root, args.db), allowed, path, args.if_plan
+            )
+            flags.extend(("--workflow", str(path), "--if-plan", args.if_plan))
+        elif args.optimize is not None:
             from .optimized_bridge import optimized_types, serve_optimized
             from .optimizer import load_policy
 
@@ -319,7 +337,11 @@ def agent_command(
                 raise ValueError("conflicting_plans")
             allowed = optimized_types(project, args.types)
             strategy = load_policy(args.optimize)
-            if strategy["effect"] != "read_only" or not strategy["allow_external"]:
+            if (
+                strategy["effect"] != "read_only"
+                or not strategy["allow_external"]
+                or strategy.get("allow_managed_cli")
+            ):
                 raise ValueError("optimized_api_required")
             if args.command == "serve":
                 serve_optimized(

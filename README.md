@@ -16,6 +16,12 @@ printf '{"b":2,"a":1}' | uv run --no-sync agent-dispatch ask --type json --key f
 
 **[安装包与一次配置指南](docs/18-agent.md)** · [后台派工](docs/12-background.md) · [视觉接力](docs/13-vision.md) · [隔离补丁检查](docs/14-patch-check.md) · [三组配对评估](docs/15-trials.md) · [路线探测](docs/16-probe.md) · [免费档](docs/17-free.md)
 
+**0.9.0rc1 发行候选**　[受管 Claude Code](docs/49-managed-optimization.md) · [工程工作流](docs/50-workflow.md) · [三组交付成本](docs/51-delivery.md) · [真实小样本](docs/52-engineering-pilot.md) · [候选包复验](docs/53-release-candidate.md)
+
+用 `agent-dispatch workflow examples/workflow.json` 预览本地三步工程。确认计划后，带预览摘要运行 `agent-dispatch workflow examples/workflow.json --if-plan PLAN_SHA --execute`，中断后用同一条命令回收。宿主还可通过限定工作流的 MCP 检查、推进和读取。单步的额外复核很昂贵时，用 `host_estimate` 提高估值，避免把协调开销漏掉。
+
+`delivery` 核对真实的独做、宿主指定和自动委派三组工单，分列协调、验收、补做与失败用量。本轮一套三项规则集的自动组比独做少用 112 Token，模型尝试累计多用 6.15 秒。单个应用无法证明长期收益。自动 CLI 需显式选择受管空状态和专用计量，暂限可独立验收的单轮只读纯文本。
+
 **0.8.0**　[自动委派](docs/47-optimize.md) · [只读 MCP](docs/43-task-grade.md) · [组合比较](docs/44-strategy.md) · [预估复盘](docs/45-forecast.md) · [真实试点](docs/48-optimization-pilot.md)
 
 宿主可以把一份带完整验收条件的请求交给 `ask --optimize FILE`。调度器在已授权的同池纯文本 API 中比较一次执行、返工和接管。证据不足、未达到质量门槛或预计总量不低于独做时返回 `retain_main`。普通派工不变。先用 `--preview` 核对，再按摘要执行。用 `forecast` 复盘估值，用 `tokens` 看实际用量。

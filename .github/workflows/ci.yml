@@ -72,3 +72,12 @@ jobs:
           uv run --no-sync python integrations/forecast_vectors.py
           uv run --no-sync agent-dispatch forecast
           uv run --no-sync agent-dispatch submit --workspace examples --brief brief.txt --key ci
+      - name: Check release candidate contents and local workflow
+        run: |
+          uv run --no-sync python integrations/release_contracts.py
+          PLAN=$(uv run --no-sync agent-dispatch workflow examples/workflow.json | python -c 'import json,sys;print(json.load(sys.stdin)["plan_sha256"])')
+          uv run --no-sync agent-dispatch workflow examples/workflow.json --if-plan "$PLAN" --execute
+          uv run --no-sync agent-dispatch workflow examples/workflow.json --if-plan "$PLAN" --result count
+          git archive --format=zip --prefix=agent-dispatch/ -o "$RUNNER_TEMP/source.zip" HEAD
+          uv build --wheel --out-dir "$RUNNER_TEMP/candidate"
+          uv run --no-sync python -I integrations/check_candidate.py "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP"/candidate/*.whl

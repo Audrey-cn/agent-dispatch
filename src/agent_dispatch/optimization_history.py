@@ -8,7 +8,7 @@ from typing import Any
 from .cascade_plan import QUALITY
 from .queue import Queue
 from .task_grade import grade
-from .token_usage import valid_counter, validated_usage
+from .token_usage import valid_counter, validated_executor_usage
 from .worker import Binding
 
 Json = dict[str, Any]
@@ -26,7 +26,7 @@ class Samples:
     def observe(self, row: Json, binding: Binding) -> bool:
         self.count += 1
         ob = json.loads(row["observation"] or "{}")
-        counts = validated_usage(ob.get("usage"))
+        counts = validated_executor_usage(binding.kind, ob.get("usage"))
         tokens = (counts or {}).get("total_tokens")
         state, reason = row["state"], row["reason"]
         status = ob.get("http_status")
@@ -34,6 +34,14 @@ class Samples:
             self.blocked = "unresolved_history"
         elif ob.get("model") != binding.model or row["model"] != binding.model:
             self.blocked = "model_unverified"
+        elif binding.metered_cli and (
+            ob.get("reported_success") is not True
+            or ob.get("exit_code") != 0
+            or ob.get("http_status") != 200
+            or ob.get("tool_receipt") is not None
+            or ob.get("error") is not None
+        ):
+            self.blocked = "cli_receipt_unverified"
         elif tokens is None:
             self.blocked = "token_usage_unknown"
         elif not valid_counter(row["elapsed_ns"]):
@@ -113,6 +121,7 @@ def history(
         )
         query = f"""
             SELECT a.task_id,a.state,a.reason,a.elapsed_ns,a.observation,a.settled_at,a.pool,
+                   json_extract(j.spec,'$.kind') kind,
                    json_extract(j.spec,'$.route') route, json_extract(j.spec,'$.binding_hash') binding,
                    json_extract(j.spec,'$.requested_model') model, json_extract(j.spec,'$.brief') body,
                    json_extract(j.spec,'$.acceptance') contract,json_extract(j.spec,'$.expected_sha256') expected,
@@ -121,7 +130,7 @@ def history(
             FROM attempts a JOIN jobs j ON a.task_id=j.task_id
             {"LEFT JOIN cascade_steps s ON s.task=j.task_id" if joined else ""}
             WHERE a.rowid IN (SELECT rowid FROM attempts ORDER BY rowid DESC LIMIT 512)
-            AND json_extract(j.spec,'$.kind')='api' AND json_extract(j.spec,'$.capability')=?
+            AND json_extract(j.spec,'$.kind') IN ('api','cli') AND json_extract(j.spec,'$.capability')=?
             AND coalesce(json_extract(j.decision,'$.probe'),0)=0
             ORDER BY a.rowid
         """
@@ -139,7 +148,12 @@ def history(
             continue
         route = row["route"]
         binding = bindings.get(route)
-        if not binding or row["binding"] != binding.fingerprint or row["pool"] != binding.pool:
+        if (
+            not binding
+            or row["kind"] != binding.kind
+            or row["binding"] != binding.fingerprint
+            or row["pool"] != binding.pool
+        ):
             continue
         shape = grade(kind, row["body"], contract=row["contract"], expected_sha256=row["expected"])
         if not shape["eligible"] or any(
@@ -147,7 +161,7 @@ def history(
         ):
             continue
         stats = result[route]
-        if not stats.worker.observe(row, binding):
+        if not stats.worker.observe(row, binding) or binding.metered_cli:
             continue
         for i, later in enumerate(rows[1:], 1):
             stage = later["stage"] or "repair"
@@ -165,6 +179,8 @@ def history(
             next_binding = bindings.get(expected_route)
             if (
                 not next_binding
+                or next_binding.kind != "api"
+                or later["kind"] != "api"
                 or later["route"] != expected_route
                 or later["pool"] != binding.pool
                 or later["binding"] != next_binding.fingerprint

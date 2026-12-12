@@ -1,11 +1,15 @@
 # 项目全景与对话交接
 
-## 2026-12-12 · Agent Dispatch 0.8.0
+## 2026-12-12 · Agent Dispatch 0.9.0rc1
 
-项目面向已有 Agent 宿主。主模型提出目标和验收标准，调度器负责筛选、预检、预留、回收和成本证据。以 Token 统一比较执行量。质量、主模型占用、实际扣减与等待分别衡量。目前没有真实节省结论。参见[原始 36 项](docs/20-design-audit.md)、[修订方案](docs/21-roadmap.md)和[队列 v5 决策](docs/decisions/0012-batch-scheduling.md)。
+项目面向已有 Agent 宿主。主模型提出目标和验收标准，调度器负责筛选、预检、预留、回收和成本证据。以 Token 统一比较执行量。质量、主模型占用、实际扣减与等待分别衡量。一套规则集已测得组间差异，长期收益未知。参见[原始 36 项](docs/20-design-audit.md)、[修订方案](docs/21-roadmap.md)和[队列 v5 决策](docs/decisions/0012-batch-scheduling.md)。
 
 | 范围 | 当前进度 |
 | --- | --- |
+| 发行候选 | [候选包复验](docs/53-release-candidate.md)。只准备本地候选包，待批准分发。未创建远程仓库、标签或公开发行 |
+| 工程交付 | [固定流程](docs/50-workflow.md)按节点复用自动决策，支持依赖、同键续跑、明确的宿主交回、本地汇总、整包验收与限定 MCP。预先声明的 `host_estimate` 可以收紧该节点成本判断 |
+| 受管 CLI | [计量路线](docs/49-managed-optimization.md)支持显式授权的空状态 Claude Code，单轮、无工具、核对服务端和客户端回执。原生 Windows 请使用 WSL。继承、Codex 及任意 CLI 仍须走原显式流程 |
+| 对照成本 | [delivery](docs/51-delivery.md)只读复算同题执行、失败、协调、复核与补做。[发行规则试点](docs/52-engineering-pilot.md)的 C 比 A 少 112 Token，耗时更长。第三题额外协调与复核共 708 Token，单题贵于独做。见 [ADR 0019](docs/decisions/0019-engineering-workflows.md) |
 | 自动委派 | [CLI 策略](docs/47-optimize.md)和[只读 MCP](docs/43-task-grade.md)按风险、验收与已授权材料筛选，比较[同池执行、返工与接管](docs/44-strategy.md)。低收益或证据不足交还宿主。所有共享宿主升级后再启用。见 [ADR 0018](docs/decisions/0018-automatic-delegation.md) |
 | 计量与校准 | [forecast](docs/45-forecast.md)逐份记录合格终态的估值和用量。可补录独立宿主用量，最多回看同组 32 份，至少 5 份计量完整才校准，上下限为原值的 80% 到 120% |
 | 0.8 验收 | [回环演练](docs/46-optimize-rehearsal.md)覆盖三进程同键、拒验、接管和恢复。[计量试点](docs/48-optimization-pilot.md)14 次真实生成，C 在 2 份留出题上都保留宿主。没有测得 C 完整交付成本 |

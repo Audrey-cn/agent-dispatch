@@ -4,7 +4,7 @@ from typing import Any
 
 from . import pool_identity
 from .evidence import _DIAGNOSTICS, PROGRESS_FIELDS
-from .token_usage import TokenMeter, validated_usage
+from .token_usage import TokenMeter, validated_executor_usage
 
 _NEXT = {
     "pending": "run",
@@ -73,7 +73,7 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
     for a in record["attempts"]:
         ob = a["observation"] or {}
         elapsed = _count(a["elapsed_ns"])
-        usage = validated_usage(ob.get("usage")) if record["kind"] == "api" else {}
+        usage = validated_executor_usage(record["kind"], ob.get("usage"))
         total = 0 if record["kind"] == "local" else (usage or {}).get("total_tokens")
         meter.add(total, local=record["kind"] == "local")
         durations.append(elapsed)

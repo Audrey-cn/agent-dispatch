@@ -38,6 +38,7 @@ _REQUIRED = {
 }
 _OPTIONAL = {
     "solo_tokens",
+    "allow_managed_cli",
     "lead_route",
     "max_total_tokens",
     "stop_after_tokens",
@@ -61,6 +62,8 @@ def policy_for(raw: object) -> Json:
     ):
         raise ValueError(error)
     flags = {"allow_external", "requires_tools", "requires_persistent", "calibrate"}
+    if "allow_managed_cli" in p:
+        flags.add("allow_managed_cli")
     if any(type(p[k]) is not bool for k in flags):
         raise ValueError(error)
     for k in p.keys() - flags - {"effect", "schema", "lead_route"}:
@@ -162,7 +165,11 @@ def recommend(
         name = candidate["id"]
         b = policy.registry.resolve(name)
         reason = None
-        if b.kind != "api" or not model_identifier(b.model):
+        if b.kind == "cli" and p.get("allow_managed_cli") and not b.metered_cli:
+            reason = "metered_cli_required"
+        elif (
+            b.kind != "api" and not (p.get("allow_managed_cli") and b.metered_cli)
+        ) or not model_identifier(b.model):
             reason = "brief_api_required"
         elif b.max_tokens < shape["estimated_output_tokens"]:
             reason = "output_limit"
@@ -174,7 +181,7 @@ def recommend(
             excluded.append(dict(route=name, reason=reason))
             continue
         bindings[name] = b
-        ceilings[name] = min(limit, n)
+        ceilings[name] = 1 if b.metered_cli else min(limit, n)
     if not bindings:
         return hold("no_eligible_route")
     leader: str = p.get("lead_route", "")
@@ -230,6 +237,8 @@ def recommend(
     eligible = result["candidates"]
     for option in estimates["candidates"]:
         chosen = bindings[option["route"]]
+        if chosen.metered_cli:
+            option.update(executor="cli", client="claude", output_cap_kind="request")
         cohort = sha(
             [
                 SCHEMA,

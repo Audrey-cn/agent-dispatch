@@ -35,6 +35,28 @@ def validated_usage(raw: object) -> dict[str, int] | None:
     return counts
 
 
+def validated_executor_usage(kind: str, raw: object) -> dict[str, int] | None:
+    """Only the managed client transport supplies a Messages meter, never the child."""
+    if kind == "api":
+        return validated_usage(raw)
+    if kind != "cli" or not isinstance(raw, dict) or "messages_v1" not in raw:
+        return {}
+    counts = validated_usage(raw)
+    creation = raw.get("cache_creation_input_tokens")
+    if (
+        type(raw["messages_v1"]) is not int
+        or raw["messages_v1"] != 1
+        or type(creation) is not int
+        or not 0 <= creation < 2**63
+        or counts is None
+        or set(counts) != {"total_tokens", "prompt_tokens", "completion_tokens", "cached_tokens"}
+        or counts["total_tokens"] != counts["prompt_tokens"] + counts["completion_tokens"]
+        or creation + counts["cached_tokens"] > counts["prompt_tokens"]
+    ):
+        return None
+    return counts
+
+
 @dataclass
 class TokenMeter:
     """Only API/CLI attempts need a usage receipt. Local tools cannot mask gaps."""

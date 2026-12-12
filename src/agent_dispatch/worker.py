@@ -132,12 +132,29 @@ class Binding:
     def inherits(self) -> bool:
         return self.context_profile is not None and self.context_profile.mode == "inherit"
 
+    @property
+    def metered_cli(self) -> bool:
+        return (
+            self.kind == "cli"
+            and self.session is not None
+            and self.session.client == "claude"
+            and self.session.model == self.model
+            and self.max_tokens > 0
+            and len(self.argv) == 1
+            and not self.env_names
+            and not self.preferences
+            and not self.inherits
+            and not self.supervision
+        )
+
     def session_info(self) -> dict[str, object]:
         extra: dict[str, object] = (
             {"supervision": asdict(self.supervision)} if self.supervision else {}
         )
         if self.kind != "cli":
             return extra
+        if self.metered_cli:
+            extra.update(metered_cli=True, requested_output_tokens=self.max_tokens, max_requests=1)
         mode = "curated" if self.preferences else "empty" if self.session else "custom"
         context = (
             self.context_profile.info()
@@ -226,6 +243,18 @@ def parse_binding(data: object, directory: Path) -> Binding:
                 raise ValueError("invalid_limit_field")
     else:
         fields.update(("argv", "session" if "session" in data else "env_names"))
+        if "cli_output_tokens" in data:
+            cap = data["cli_output_tokens"]
+            if (
+                type(cap) is not int
+                or not 1 <= cap <= 1_000_000
+                or "preferences" in data
+                or data.get("context", {"mode": "empty"}) != {"mode": "empty"}
+                or not isinstance(data.get("session"), dict)
+                or data["session"].get("client") != "claude"
+            ):
+                raise ValueError("invalid_metered_cli")
+            fields.add("cli_output_tokens")
         if "preferences" in data:
             fields.add("preferences")
         elif "session" in data and "context" in data:
@@ -288,7 +317,12 @@ def parse_binding(data: object, directory: Path) -> Binding:
         except (ValueError, RecursionError):
             raise ValueError("invalid_preferences") from None
     binding = Binding(
-        **common, argv=argv, env_names=names, session=session, preferences=preferences
+        **common,
+        argv=argv,
+        env_names=names,
+        session=session,
+        preferences=preferences,
+        max_tokens=data.get("cli_output_tokens", 0),
     )
     if session is not None and "context" in data:
         profile = ContextProfile.load(session.client, data["context"], binding.fingerprint)
@@ -443,6 +477,18 @@ def _execute_attempt(
     try:
         if binding is None:
             result = transform(job.capability, claim.job.brief)
+        elif binding.metered_cli:
+            from .managed_cli import run_metered
+
+            assert binding.session is not None
+            result = run_metered(
+                binding.argv[0],
+                binding.session,
+                claim.job.brief + claim.correction,
+                timeout=binding.timeout,
+                max_tokens=binding.max_tokens,
+                cancelled=cancelled,
+            )
         elif binding.kind == "cli":
             prompt = (
                 binding.context_profile.prompt(job.brief, job.context)

@@ -26,6 +26,7 @@ def cascade(
     part: str | None = None,
     steps: int | None = None,
     optimized: bool = False,
+    managed_cli: bool = False,
 ) -> Json:
     if (execute or part is not None) and approved is None:
         raise ValueError("cascade_approval_required")
@@ -37,7 +38,9 @@ def cascade(
         raise ValueError("invalid_cascade_action")
     spent = 0
     while True:
-        plan = compile_plan(project, q, path)
+        plan = compile_plan(project, q, path, managed_cli=managed_cli)
+        if execute and managed_cli and not optimized:
+            raise ValueError("invalid_optimized_action")
         if approved is not None and approved != plan.sha:
             raise ValueError("stale_cascade_plan")
         advance = execute and (steps is None or spent < steps)
@@ -70,7 +73,7 @@ def cascade(
         except ValueError as exc:
             if str(exc) == "not_pending":
                 # A concurrent host won the claim. Don't issue a second request.
-                return cascade(project, q, path, approved=approved)
+                return cascade(project, q, path, approved=approved, managed_cli=managed_cli)
             if str(exc) not in {
                 "missing_credential",
                 "pool_busy",
@@ -98,7 +101,7 @@ def cascade(
                 "pool_limits_changed",
             }:
                 raise
-            current = cascade(project, q, path, approved=approved)
+            current = cascade(project, q, path, approved=approved, managed_cli=managed_cli)
             if current["state"] == "ready":
                 current.update(state="blocked", blocked_by=str(exc))
             return current

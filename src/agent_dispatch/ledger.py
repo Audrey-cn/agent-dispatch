@@ -3,6 +3,7 @@
 from typing import Any
 
 from .routing import identifier
+from .token_usage import validated_executor_usage
 
 
 def _count(value: object) -> int | None:
@@ -22,7 +23,20 @@ def _usage(kind: str, observation: dict[str, Any] | None) -> dict[str, int | Non
     }
     if observation is not None and not isinstance(observation, dict):
         raise ValueError("ledger_invalid_snapshot")
-    raw = observation.get("usage") if observation and kind == "api" else None
+    raw = observation.get("usage") if observation and kind in ("api", "cli") else None
+    if kind == "cli":
+        values = validated_executor_usage(kind, raw)
+        if values is None:
+            raise ValueError("ledger_invalid_usage")
+        if not values or not isinstance(raw, dict):
+            return usage
+        created = raw["cache_creation_input_tokens"]
+        return dict(
+            input_tokens=values["prompt_tokens"] - values["cached_tokens"] - created,
+            cache_read_input_tokens=values["cached_tokens"],
+            cache_creation_input_tokens=created,
+            output_tokens=values["completion_tokens"],
+        )
     if raw is None:
         return usage
     if not isinstance(raw, dict):

@@ -280,6 +280,7 @@ def _request(
     payload: bytes | None = None,
     limit: int = _MAX_RESPONSE,
     stream: _Stream | None = None,
+    messages: bool = False,
 ) -> bytes | Execution:
     """Bounded, non-redirecting transport. Only public GETs may omit credentials."""
     url = urlsplit(endpoint)
@@ -287,6 +288,8 @@ def _request(
         if payload is not None or url.scheme != "https":
             return Execution(error="invalid_config")
         headers = {"User-Agent": "agent-dispatch", "Accept": "application/json"}
+    elif messages:
+        headers = {"x-api-key": secret, "anthropic-version": "2023-06-01"}
     else:
         headers = {"Authorization": f"Bearer {secret}"}
     if payload is not None:

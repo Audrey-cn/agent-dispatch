@@ -1,4 +1,4 @@
-"""Compile an operator-approved sequence of text-only API grants and independent checks."""
+"""Compile API sequences or a single opted-in managed client with an independent check."""
 
 import hashlib
 import os
@@ -44,6 +44,18 @@ class Stage:
             model=b.model,
             output_cap=b.max_tokens,
             binding_sha256=b.fingerprint,
+            **(
+                dict(
+                    executor="cli",
+                    client="claude",
+                    tools=False,
+                    context_mode="empty",
+                    output_cap_kind="request",
+                    max_requests=1,
+                )
+                if b.metered_cli
+                else {}
+            ),
         )
 
 
@@ -107,7 +119,7 @@ class Plan:
         )
 
 
-def _stage(project: Project, name: str, row: Any) -> Stage:
+def _stage(project: Project, name: str, row: Any, *, managed_cli: bool) -> Stage:
     if (
         not isinstance(row, dict)
         or row.keys() != {"type", "route"}
@@ -120,7 +132,9 @@ def _stage(project: Project, name: str, row: Any) -> Stage:
     if not policy or policy.scope != "brief":
         raise ValueError("cascade_brief_api_required")
     binding = policy.registry.resolve(route)
-    if binding.kind != "api" or not model_identifier(binding.model):
+    if (
+        binding.kind != "api" and not (managed_cli and binding.metered_cli)
+    ) or not model_identifier(binding.model):
         raise ValueError("cascade_brief_api_required")
     # A route may be present but not authorized for this type, pool or grant.
     policy.authorized(
@@ -129,7 +143,7 @@ def _stage(project: Project, name: str, row: Any) -> Stage:
             brief="check",
             capability=cap,
             route=route,
-            kind="api",
+            kind=binding.kind,
             pool=binding.pool,
             binding_hash=binding.fingerprint,
             requested_model=binding.model,
@@ -161,10 +175,12 @@ def _part(item: Any) -> Part:
     return Part(item["id"], item["text"], contract, item.get("expected_sha256"))
 
 
-def compile_plan(project: Project, q: Queue, path: Path | Json) -> Plan:
+def compile_plan(
+    project: Project, q: Queue, path: Path | Json, *, managed_cli: bool = False
+) -> Plan:
     project.require_current()
     if isinstance(path, dict):
-        return _compile(project, q, path)
+        return _compile(project, q, path, managed_cli=managed_cli)
     try:
         data = acceptance._json(read_regular(path, 1024 * 1024, _INVALID).decode())
     except (ValueError, RecursionError, OverflowError):
@@ -172,7 +188,7 @@ def compile_plan(project: Project, q: Queue, path: Path | Json) -> Plan:
     return _compile(project, q, data)
 
 
-def _compile(project: Project, q: Queue, data: Json) -> Plan:
+def _compile(project: Project, q: Queue, data: Json, *, managed_cli: bool = False) -> Plan:
     if (
         not isinstance(data, dict)
         or data.keys() != {"schema", "id", "replayable", "budget", "stages", "parts"}
@@ -213,7 +229,16 @@ def _compile(project: Project, q: Queue, data: Json) -> Plan:
     parts = [_part(item) for item in data["parts"]]
     if len({p.id for p in parts}) != len(parts):
         raise ValueError("duplicate_cascade_part")
-    stages = [_stage(project, name, roles[name]) for name in ORDER if name in roles]
+    # A file loaded by ordinary cascade never grants permission to run a CLI.
+    single = (
+        managed_cli is True
+        and set(roles) == {"worker"}
+        and len(parts) == 1
+        and budget["max_attempts"] == 1
+    )
+    stages = [
+        _stage(project, name, roles[name], managed_cli=single) for name in ORDER if name in roles
+    ]
     contract = _hash([SCHEMA, "brief", data["parts"]])
     stat = q.path.stat()
     identity = [os.path.normcase(str(q.path.resolve())), stat.st_dev, stat.st_ino]

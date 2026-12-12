@@ -6,7 +6,7 @@ from typing import Any
 
 from .providers import model_identifier
 from .routing import identifier
-from .token_usage import TOKEN_FIELDS, valid_counter, validated_usage
+from .token_usage import TOKEN_FIELDS, valid_counter, validated_executor_usage
 
 Json = dict[str, Any]
 _STAGES = ("worker", "repair", "lead")
@@ -58,7 +58,7 @@ def summarize(rows: list[Json]) -> Json:
             or (row["passed"] and not row.get("settled", True))
         ):
             raise ValueError("invalid_cascade_cost")
-        counters = validated_usage(row.get("usage"))
+        counters = validated_executor_usage(row.get("kind", "api"), row.get("usage"))
         metrics = dict(counters or {})
         if valid_counter(row.get("elapsed_ns")):
             metrics["elapsed_ns"] = row["elapsed_ns"]
