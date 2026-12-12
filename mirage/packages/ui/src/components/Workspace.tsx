@@ -129,7 +129,7 @@ export function Workspace({
       routing: 'route mapping 路由',
       upstreams: 'api 服务商 provider endpoint 渠道 密钥 key',
       inspector: 'inspector 日志 logs history latency 费用 统计 请求记录 tokens 耗时 错误',
-      'dispatch-tools': 'demo doctor supervisor 演练 委派 终端 命令 工具 CLI MCP 重试 预算 恢复',
+      'dispatch-tools': 'demo doctor supervisor 演练 委派 终端 命令 工具 CLI 重试 预算 恢复',
       dispatch: 'agent dispatch 需求 目标 材料 条件 格式 新建任务 调度 计数 JSON 摘要 验收 count lines summarize review',
       capabilities: '思考 搜索 生图 reasoning search image',
       ecosystem: '接入 claude code codex gemini cli api 手动配置 manual 接管 hermes pi kimi openclaw opencode grok copilot codebuddy workbuddy qoder zcode dsh omp mcode',

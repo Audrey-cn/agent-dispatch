@@ -178,6 +178,95 @@ it("rolls back the first file and revokes the new key when writing the second fa
   expect(existsSync(join(stateDir,"gemini.json"))).toBe(false);
 });
 
+it.each([false, true])("rolls back a published file when its readback fails (rekey: %s)", rekey => {
+  const {mgr,put,read,apply,keys,info} = setup();
+  put(claude,original);
+  if (rekey) expect(apply(["claude"])[0]?.ok).toBe(true);
+  const before = read(claude);
+  const grants = keys.list();
+  const write = files.writeImage;
+  vi.spyOn(files,"writeImage").mockImplementationOnce((...args) => {
+    write(...args);
+    throw Error("simulated readback failure after publishing");
+  });
+  expect(apply(["claude"])).toMatchObject([{ok:false,issue:"failed"}]);
+  expect(read(claude)).toBe(before);
+  expect(keys.list()).toEqual(grants);
+  expect(info("claude").state).toBe(rekey ? "managed" : "off");
+  if (rekey) {
+    expect(mgr.backupPath("claude")).toBeDefined();
+    expect(apply(["claude"],"restore")[0]?.ok).toBe(true);
+    expect(read(claude)).toBe(original);
+  } else expect(mgr.backupPath("claude")).toBeUndefined();
+});
+
+it("retains the recovery journal when a third-party edit races post-publication verification", () => {
+  const {mgr,put,read,apply,keys,info,options} = setup();
+  put(claude,original);
+  let published = "";
+  const write = files.writeImage;
+  vi.spyOn(files,"writeImage").mockImplementationOnce((...args) => {
+    write(...args);
+    published = read(claude);
+    put(claude,'{"external":true}');
+    throw Error("changed");
+  });
+  expect(apply(["claude"])).toMatchObject([{ok:false,issue:"interrupted"}]);
+  expect(read(claude)).toBe('{"external":true}');
+  expect(keys.list()).toEqual([]);
+  expect(info("claude")).toMatchObject({issue:"changed",actions:["forget"]});
+  expect(JSON.parse(readFileSync(mgr.backupPath("claude")!,"utf8")).original[claude].text).toBe(original);
+  // Only a known image permits automatic recovery, including after restart.
+  put(claude,published);
+  const reopened = new AgentManager(options);
+  expect(reopened.apply(reopened.preview({ids:["claude"],action:"restore"}).id)[0]?.ok).toBe(true);
+  expect(read(claude)).toBe(original);
+});
+
+it("recovers a newly published file after read access is lost through the rollback attempt", () => {
+  const {mgr,put,read,apply,keys,info,options} = setup();
+  put(claude,original);
+  const write = files.writeImage;
+  vi.spyOn(files,"writeImage").mockImplementationOnce((...args) => {
+    write(...args);
+    vi.spyOn(files,"readImage").mockImplementationOnce(() => { throw Error("permission"); });
+    throw Error("permission");
+  });
+  expect(apply(["claude"])).toMatchObject([{ok:false,issue:"interrupted"}]);
+  expect(keys.list()).toEqual([]);
+  expect(mgr.backupPath("claude")).toBeDefined();
+  expect(info("claude")).toMatchObject({state:"conflict",issue:"interrupted",actions:["restore"]});
+  const reopened = new AgentManager(options);
+  expect(reopened.apply(reopened.preview({ids:["claude"],action:"restore"}).id)[0]?.ok).toBe(true);
+  expect(read(claude)).toBe(original);
+  expect(mgr.backupPath("claude")).toBeUndefined();
+});
+
+it("keeps a valid backup discoverable while the client file is busy or unsafe", () => {
+  const {mgr,put,read,apply,info,home} = setup();
+  const path = ".zcode/v2/provider_config.json";
+  put(path,"{}");
+  expect(apply(["zcode"],"add")[0]?.ok).toBe(true);
+  const managed = read(path);
+  const backup = mgr.backupPath("zcode");
+  const {keyId} = info("zcode");
+  expect(backup).toBeDefined();
+  expect(keyId).toBeDefined();
+  const lock = join(home,path + ".lock");
+  mkdirSync(lock);
+  expect(info("zcode")).toMatchObject({keyId,issue:"busy",actions:[]});
+  expect(mgr.backupPath("zcode")).toBe(backup);
+  rmSync(lock,{recursive:true});
+  put(path,"\0invalid");
+  expect(info("zcode")).toMatchObject({keyId,issue:"invalid",actions:[]});
+  expect(mgr.backupPath("zcode")).toBe(backup);
+  expect(apply(["zcode"],"restore")[0]?.ok).toBe(false);
+  expect(read(path)).toBe("\0invalid");
+  put(path,managed);
+  expect(apply(["zcode"],"restore")[0]?.ok).toBe(true);
+  expect(read(path)).toBe("{}");
+});
+
 it.skipIf(process.platform === "win32")("rejects linked files, directory aliases and binary input", () => {
   const {put,home,apply,read,keys} = setup();
   put("other/settings.json",original);

@@ -44,9 +44,8 @@ it("isolates model, MCP and admin credentials across restarts and migration", as
   }
   expect((await fetch(base + "/admin/client-key", { headers: headers(server.clientToken) })).status).toBe(401);
   expect((await admin("client-key").then(r => r.json())).key).toBe(server.clientToken);
-  expect((await admin("mcp/install", {})).status).toBe(200);
-  const mcp = JSON.parse(readFileSync(join(options.configPath, "..", "mcp_config.json"), "utf8"));
-  expect(mcp.mcpServers["mirage-image"].headers.Authorization).toBe("Bearer " + server.mcpToken);
+  expect((await admin("mcp/install", {})).status).toBe(410);
+  expect(existsSync(join(options.configPath, "..", "mcp_config.json"))).toBe(false);
   const second = createMirageServer(options);
   expect(second.bridgeToken).toBe(server.bridgeToken);
   expect(second.mcpToken).toBe(server.mcpToken);

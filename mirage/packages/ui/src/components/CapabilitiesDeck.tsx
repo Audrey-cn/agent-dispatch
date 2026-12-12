@@ -46,8 +46,6 @@ interface Props {
   onTestSearch: (query?: string) => Promise<WebSearchTestResult>;
   onProbeSlot: (slotId: string) => Promise<ProbeResult>;
   onFetchModels: (payload: { upstreamId: string; networkMode?: NetworkMode }) => Promise<FetchModelsResult>;
-  onGetMcpStatus?: () => Promise<{ installed: boolean; mcpConfigPath: string; serverUrl: string }>;
-  onInstallMcp?: () => Promise<{ installed: boolean; mcpConfigPath: string; serverUrl: string }>;
   onGoUpstreams: () => void;
 }
 
@@ -137,8 +135,6 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
   onTestSearch,
   onProbeSlot,
   onFetchModels,
-  onGetMcpStatus,
-  onInstallMcp,
   onGoUpstreams,
 }: Props) {
   const { lang } = useI18n();
@@ -178,25 +174,6 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
   const [researchModel, setResearchModel] = useState(state?.subagents?.research?.model ?? '');
 
   const [saving, setSaving] = useState(false);
-  const [mcpInstalled, setMcpInstalled] = useState(false);
-  const [mcpInstalling, setMcpInstalling] = useState(false);
-
-  useEffect(() => {
-    if (!onGetMcpStatus) return;
-    void onGetMcpStatus().then(r => setMcpInstalled(Boolean(r.installed))).catch(() => {});
-  }, [onGetMcpStatus]);
-
-  const handleInstallMcp = async () => {
-    if (!onInstallMcp) return;
-    onRetry();setMcpInstalling(true);
-    try {
-      const res = await onInstallMcp();
-      setMcpInstalled(Boolean(res.installed));
-    } catch{showSaveError()} finally {
-      setMcpInstalling(false);
-    }
-  };
-
   // Web Search Test Modal state
   const [testingSearch, setTestingSearch] = useState(false);
   const [searchModal, setSearchModal] = useState<{ result?: WebSearchTestResult; error?: string } | null>(null);
@@ -500,7 +477,7 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
           onToggle={toggle}
           icon={<IconImageGen size={18} />}
           title={zh ? '图片生成' : 'Image generation'}
-          description={zh ? '指定生图模型，接入 Antigravity MCP' : 'Choose an image model and connect Antigravity MCP'}
+          description={zh ? '为生图请求指定模型，保留现有客户端设置' : 'Select an image model without changing client settings'}
           status={!eff ? unavailable : eff.image.mode === 'off' ? off
             : eff.image.ready ? eff.image.resolvedUpstreamName || (zh ? '已就绪' : 'Ready')
             : (zh ? '未配置' : 'Not configured')}
@@ -587,20 +564,6 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
                   : (zh ? '未配置生图服务时，调用 generate_image 会返回配置指引。' : 'Gracefully returns guidance when unconfigured.')}
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                {onInstallMcp && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={mcpInstalling}
-                    onClick={() => void handleInstallMcp()}
-                  >
-                    {mcpInstalling
-                      ? (zh ? '接入中…' : 'Installing…')
-                      : mcpInstalled
-                        ? (zh ? '已接入 Antigravity MCP' : 'Antigravity MCP Ready')
-                        : (zh ? '接入 Antigravity MCP' : 'Install Antigravity MCP Tool')}
-                  </button>
-                )}
                 <button type="button" className="primary-button" disabled={saving} onClick={() => void handleSaveSidecars()}>
                   {saving ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存生图设置' : 'Save Image Settings')}
                 </button>

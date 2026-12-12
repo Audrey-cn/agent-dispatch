@@ -1295,3 +1295,12 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
   .tool-runtime {grid-template-columns:1fr}
   .tool-runtime>div+div {padding:14px 0 0;border:none;border-top:1px solid var(--line)}
 }
+
+.tool-guide summary, .agent-prerequisite {display:flex;align-items:center;gap:9px}
+.tool-guide summary {font-size:14px;font-weight:580;cursor:pointer}
+.tool-guide summary::after {content:'';width:7px;height:7px;transform:rotate(-45deg);border:solid var(--muted);border-width:0 1.5px 1.5px 0}
+.tool-guide[open] summary {margin-bottom:16px}
+.tool-guide[open] summary::after {transform:rotate(45deg)}
+.tool-guide summary small {margin-left:auto}
+.agent-prerequisite {justify-content:space-between;padding:10px 14px;background:var(--hero);border-radius:10px;font-size:13px}
+.agent-prerequisite button {white-space:nowrap}

@@ -65,8 +65,11 @@ export default function DispatchTools({api, navigate}: {api: DispatchAPI; naviga
            receipt.outcome === 'accepted' ? t('已验收','Accepted') : t('停止重试','Stopped')].join(' → ')}</p>}
       </div>
     </section>
-    <section className="tool-guide">
-      <header><h2><Terminal size={17}/>{t('独立命令行','Standalone CLI')}</h2>
+    <details className="tool-guide">
+      <summary data-dispatch="cli"><Terminal size={17}/>{t('独立命令行参考','Standalone CLI reference')}
+        <small>{groups.reduce((count,g) => count + Object.keys(g.entries).length,0)} {t('条命令','commands')}</small>
+      </summary>
+      <header><h2>{t('按用途查找','Browse by purpose')}</h2>
         <label><Search size={15}/><input type="search" placeholder={t('查找命令或用途','Find command')} aria-label={t('查找命令','Search commands')} value={query} onChange={e => search(e.target.value)}/></label></header>
       <p>{t('需另装 agent-dispatch。终端使用独立的项目配置与队列，点击仅复制帮助命令。','Requires agent-dispatch. The CLI has its own project and queue. Buttons only copy help commands.')}</p>
       <div className="tool-shortcuts">{groups.map((group, i) =>
@@ -84,6 +87,6 @@ export default function DispatchTools({api, navigate}: {api: DispatchAPI; naviga
           {copied === '!' + key && <code role="alert">{command}</code>}
         </div>;
       })}
-    </section>
+    </details>
   </div>;
 }

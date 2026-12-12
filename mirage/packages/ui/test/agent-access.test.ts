@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { AgentAPI, AgentInfo, AgentPlan, AgentRequest, Routes, Slot, Takeover } from '../src/api/client';
 import { AgentDetails, AgentOutcome, AgentPreview, agentModels, agentStatus, batchTargets, matchesPlan } from '../src/components/AgentAccess';
+import { AgentPoster } from '../src/components/AgentPoster';
 import EcosystemDeck from '../src/components/EcosystemDeck';
 import { Workspace } from '../src/components/Workspace';
 import { I18nContext, type Lang } from '../src/i18n';
@@ -59,7 +60,7 @@ it.each(['zh', 'en'] as const)('makes native setup the desktop default while pre
   const props = { agents, routes, status: null, getKey: vi.fn(), importing: false, setImporting: vi.fn(),
     bridge: { state: { status: 'bridged', configExists: true } as Takeover, toggle: vi.fn(), refresh: vi.fn(), busy: false } };
   const page = view(h(EcosystemDeck, props), lang);
-  for (const control of ['overview', 'manual', 'search', 'refresh', 'master', 'batch', 'sandbox', 'cc-switch'])
+  for (const control of ['overview', 'manual', 'search', 'refresh', 'master', 'sandbox', 'cc-switch'])
     expect(page).toContain('data-agent="' + control + '"');
   expect(page).toContain('data-agent-row="antigravity"');
   expect(page).toMatch(/data-agent="toggle"[^>]*disabled/);
@@ -142,4 +143,25 @@ it.each(['zh', 'en'] as const)('aggregates batch outcomes and explains a forgott
   } }), lang);
   expect(forgotten).toContain(lang === 'zh' ? '请手动检查' : 'manually');
   expect(forgotten).not.toContain(lang === 'zh' ? '重新打开' : 'Reopen');
+});
+
+it('gives each client a different composition even after removing its colors and unique IDs', () => {
+  const ids = ['antigravity','claude','claude-desktop','codex','gemini','opencode','pi','hermes','grokbuild',
+    'openclaw','kimi','omp','dsh','mcode','copilot','copilot-vscode','workbuddy','workbuddy-global',
+    'codebuddy','zcode','qoder','qoder-cn'] as const;
+  const compositions = ids.map(id => {
+    const svg = view(h(AgentPoster,{id}), 'zh');
+    expect(svg).toContain('data-agent-art="'+id+'"');
+    expect(svg).not.toMatch(/<(image|script|foreignObject|animate)\b/i);
+    return svg.split('</defs>')[1]?.replace(/ (?:fill|stroke|opacity|stop-color)="[^"]*"/g, '');
+  });
+  expect(new Set(compositions).size).toBe(ids.length);
+});
+
+it.each(['zh','en'] as const)('offers setup directly when the route list is empty (%s)',lang => {
+  const props = {agents:api(),status:null,routes:{...routes,slots:[]},getKey:vi.fn(),importing:false,
+    setImporting:vi.fn(),configure:vi.fn(),hasProviders:false};
+  expect(view(h(EcosystemDeck,props),lang)).toContain(lang==='zh' ? '添加供应商' : 'Add provider');
+  expect(view(h(EcosystemDeck,{...props,hasProviders:true}),lang)).toContain(lang==='zh' ? '配置路由' : 'Configure routes');
+  expect(view(h(EcosystemDeck,{...props,routes,hasProviders:true}),lang)).not.toContain('data-agent="configure"');
 });

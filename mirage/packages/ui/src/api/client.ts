@@ -163,8 +163,6 @@ export class MirageAdminClient {
  capabilitySidecars(){return this.request<CapabilitySidecarsState>('/admin/capability-sidecars')}
  saveCapabilitySidecars(payload:Record<string,unknown>){return this.request<CapabilitySidecarsState>('/admin/capability-sidecars','PUT',payload)}
  testWebSearch(query?:string){return this.request<WebSearchTestResult>('/admin/capability-sidecars/test-search','POST',query?{query}:{})}
- mcpStatus(){return this.request<{installed:boolean;mcpConfigPath:string;serverUrl:string}>('/admin/mcp/status')}
- installMcp(){return this.request<{installed:boolean;mcpConfigPath:string;serverUrl:string}>('/admin/mcp/install','POST')}
  restartAntigravity(){return this.request<{restarted:boolean;simulated?:boolean;message:string}>('/admin/antigravity/restart','POST')}
  stream(onRecord:(r:RecordEntry)=>void,onError?:()=>void){const u=new URL('/admin/inspector/stream',this.connection.baseUrl);u.searchParams.set('token',this.connection.adminToken);const s=new EventSource(u);s.onmessage=e=>{try{onRecord(JSON.parse(e.data) as RecordEntry)}catch{}};if(onError)s.onerror=onError;return s}
  takeover(){return this.request<Takeover>('/admin/takeover/status')} preview(source?:string){return this.request<{before:unknown;after:unknown}>(source?`/admin/takeover/preview?source=${encodeURIComponent(source)}`:'/admin/takeover/preview')} apply(expected?:string){return this.request<Takeover>('/admin/takeover/apply'+(expected?'?expected='+encodeURIComponent(expected):''),'POST')} restore(source:string){return this.request<Takeover>('/admin/takeover/restore','POST',{source})}

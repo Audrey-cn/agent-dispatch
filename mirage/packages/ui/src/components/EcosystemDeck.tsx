@@ -21,6 +21,8 @@ import { useI18n } from '../i18n.js';
 export { clientModelIds };
 
 export interface EcosystemDeckProps {
+  configure?: () => void;
+  hasProviders?: boolean;
   agents?: AgentAPI;
   bridge?: AgentBridge;
   manual?: boolean;
@@ -173,7 +175,7 @@ function ClientModels({
 }
 
 export default function EcosystemDeck({
-  getKey, status, routes, ccSwitchDetected, importing, setImporting, client, agents, bridge, manual, openManual,
+  getKey, status, routes, ccSwitchDetected, importing, setImporting, client, agents, bridge, manual, openManual, configure, hasProviders,
 }: EcosystemDeckProps) {
   const { lang } = useI18n();
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
@@ -255,7 +257,7 @@ export default function EcosystemDeck({
 
   const showManual = () => { setSetup(null); if (openManual) openManual(); else setImporting(false); };
   if (agents && !importing && !manual) return (
-    <AgentAccess api={agents} routes={routes} bridge={bridge} manual={showManual} ccSwitch={() => setImporting(true)} />
+    <AgentAccess configure={configure} hasProviders={hasProviders} api={agents} routes={routes} bridge={bridge} manual={showManual} ccSwitch={() => setImporting(true)} />
   );
   return (
     <div className="eco-page">

@@ -18,10 +18,6 @@ import {
   AgentManager,
   ccSwitchImportUrl,
   createMirageServer,
-  getMirageMcpStatus,
-  installMirageMcpConfig,
-  resolveAntigravityMcpConfigPath,
-  uninstallMirageMcpConfig,
   type InspectorRecord,
 } from "@agy-mirage/core";
 
@@ -219,31 +215,14 @@ function broadcastRefresh(): void {
   }
 }
 
-function applyTakeoverWithMcp(server: MirageServer): void {
-  const routes = server.store.getRoutes();
-  server.takeover.takeover(routes, server.bridgeToken);
-  const flagPath = join(server.store.dataDir, "mcp-image-auto.flag");
-  if (existsSync(flagPath)) {
-    try {
-      const mcpPath = resolveAntigravityMcpConfigPath(activeConfigPath);
-      const mcpUrl = `http://127.0.0.1:${server.port}/mcp`;
-      installMirageMcpConfig(mcpPath, mcpUrl, server.mcpToken);
-    } catch { /* best-effort */ }
-  }
+// Only the route configuration belongs to takeover. Never modify client integrations.
+function applyTakeover(server: MirageServer): void {
+  server.takeover.takeover(server.store.getRoutes(), server.bridgeToken);
   broadcastRefresh();
 }
 
-function restoreTakeoverWithMcp(server: MirageServer, source = "previous"): void {
+function restoreTakeover(server: MirageServer, source = "previous"): void {
   server.takeover.restore(source);
-  try {
-    const mcpPath = resolveAntigravityMcpConfigPath(activeConfigPath);
-    const mcpUrl = `http://127.0.0.1:${server.port}/mcp`;
-    if (getMirageMcpStatus(mcpPath, mcpUrl).installed) {
-      mkdirSync(server.store.dataDir, { recursive: true, mode: 0o700 });
-      writeFileSync(join(server.store.dataDir, "mcp-image-auto.flag"), "1\n", { mode: 0o600 });
-      uninstallMirageMcpConfig(mcpPath);
-    }
-  } catch { /* best-effort */ }
   broadcastRefresh();
 }
 
@@ -487,7 +466,7 @@ async function requestQuit(): Promise<void> {
         if (choice.response === 2) return;
         if (choice.response === 0) {
           try {
-            restoreTakeoverWithMcp(mirage, "previous");
+            restoreTakeover(mirage, "previous");
           } catch (error) {
             await dialog.showMessageBox({
               type: "error",
@@ -1014,7 +993,7 @@ if (!hasSingleInstanceLock) {
         const routes = mirage.store.getRoutes();
         const status = mirage.takeover.status();
         if (routes.slots.length > 0 && !status.configInvalid && !status.gatewayEnabled && (status.status === "unmanaged" || status.status === "missing")) {
-          applyTakeoverWithMcp(mirage);
+          applyTakeover(mirage);
           sendSystemNotification("auto-takeover", L("Mirage 已自动接管 Antigravity", "Mirage bridge enabled"), L("配置已写入，如客户端已打开请重启。", "Configuration saved. Restart Antigravity if already running."),()=>openDeckAt("routing"));
         }
       } catch (err) {

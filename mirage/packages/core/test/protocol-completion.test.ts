@@ -1258,7 +1258,7 @@ describe("A-1 & A-2: Orphan Tool-Call Self-Healing & Unknown Model Alias Fallbac
     assert.equal(imgBlk?.source?.media_type, "image/jpeg");
   });
 
-  it("exposes /mcp Streamable HTTP JSON-RPC server for mirage_generate_image and installs mcp_config.json", async () => {
+  it("exposes /mcp Streamable HTTP JSON-RPC server for mirage_generate_image without managing host configuration", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mirage-mcp-"));
     const agyConfig = join(dir, "config.json");
     writeFileSync(agyConfig, JSON.stringify({ gateway: { enabled: false } }));
@@ -1272,6 +1272,13 @@ describe("A-1 & A-2: Orphan Tool-Call Self-Healing & Unknown Model Alias Fallbac
     const mockPort = (mock.address() as { port: number }).port;
     const mirage = createMirageServer({ port: 0, dataDir: dir, configPath: agyConfig, adminToken: "tok" });
 
+    const mcpConfigPath = join(dir, "mcp_config.json");
+    const external = JSON.stringify({mcpServers: {
+      "user-custom": { serverUrl: "http://127.0.0.1:9999/mcp" },
+      "mirage-image": { serverUrl: "http://127.0.0.1:12345/mcp", headers: {Authorization: "Bearer fixture"} },
+    }}, null, 2);
+    writeFileSync(mcpConfigPath, external);
+    writeFileSync(join(dir, "mcp-image-auto.flag"), "1");
     try {
       await mirage.start();
       const base = `http://127.0.0.1:${mirage.port}`;
@@ -1328,13 +1335,8 @@ describe("A-1 & A-2: Orphan Tool-Call Self-Healing & Unknown Model Alias Fallbac
       assert.equal(Boolean(calledStr.result?.isError), false);
       assert.equal(calledStr.result?.content?.[1]?.data, tinyPng);
 
-      // 3. One-click install into isolated mcp_config.json (preserving existing user MCP servers)
-      const mcpConfigPath = join(dir, "mcp_config.json");
-      writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { "user-custom": { serverUrl: "http://127.0.0.1:9999/mcp" } } }));
-      const inst = await fetch(`${base}/admin/mcp/install`, { method: "POST", headers: H }).then(r => r.json()) as { installed: boolean };
-      assert.equal(inst.installed, true);
-
-      // 4. Takeover -> Restore Native automatically removes ONLY mirage-image, keeping user-custom intact
+      // The old opt-in flag may still be on disk. It must have no effect.
+      assert.equal((await fetch(`${base}/admin/mcp/install`, {method:"POST", headers:H})).status,410);
       mirage.store.setRoutes({
         version: 1,
         defaultSlotId: "slot-1",
@@ -1345,15 +1347,10 @@ describe("A-1 & A-2: Orphan Tool-Call Self-Healing & Unknown Model Alias Fallbac
       });
       await fetch(`${base}/admin/takeover/apply`, { method: "POST", headers: H });
       await fetch(`${base}/admin/takeover/restore`, { method: "POST", headers: H, body: JSON.stringify({ source: "baseline" }) });
-      const afterRestore = JSON.parse(readFileSync(mcpConfigPath, "utf8")) as { mcpServers: Record<string, unknown> };
-      assert.equal(Boolean(afterRestore.mcpServers["mirage-image"]), false);
-      assert.equal(Boolean(afterRestore.mcpServers["user-custom"]), true);
-
-      // 5. Re-enabling takeover automatically re-attaches mirage-image
+      assert.equal(readFileSync(mcpConfigPath, "utf8"), external);
+      writeFileSync(mcpConfigPath, "{}");
       await fetch(`${base}/admin/takeover/apply`, { method: "POST", headers: H });
-      const afterReapply = JSON.parse(readFileSync(mcpConfigPath, "utf8")) as { mcpServers: Record<string, unknown> };
-      assert.equal(Boolean(afterReapply.mcpServers["mirage-image"]), true);
-      assert.equal(Boolean(afterReapply.mcpServers["user-custom"]), true);
+      assert.equal(readFileSync(mcpConfigPath, "utf8"), "{}");
     } finally {
       await mirage.stop();
       mock.closeAllConnections();

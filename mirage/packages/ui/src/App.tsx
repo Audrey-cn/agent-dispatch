@@ -633,6 +633,10 @@ export default function App() {
     setDecision('restore');
     try {
       const preview = await client.preview('previous');
+      if ((preview.after as {configExists?:boolean}).configExists === false) {
+        setPrior(L('原先没有文件，仅移除 Mirage 新建且未被改动的配置', 'No prior file. Remove only the unchanged file created by Mirage.'));
+        return;
+      }
       const g = (preview.after as { gateway?: { enabled?: boolean; url?: string } }).gateway;
       setPrior(
         g?.enabled
@@ -749,6 +753,12 @@ export default function App() {
   const routePage = page === 'routing' || page === 'orchestrator';
   const showGuide = onboardMode === 'modal' && status && !takeover?.configInvalid;
   const manualRestart = window.mirageDesktop?.platform !== 'darwin';
+  const configureModels = () => {
+    if (!upstreams.length) {
+      setPage('upstreams');
+      setAddingProvider(true);
+    } else setPage('routing');
+  };
   const newItem = () => {
     if (!upstreams.length) {
       setPage('upstreams');
@@ -1072,7 +1082,7 @@ export default function App() {
                 <TaskCenter api={desk} filter={queueTarget?.filter ?? 'all'} taskId={queueTarget?.id}
                   compose={compose} showStats={() => setPage('inspector')} />
               ) : (
-                <DispatchDeck api={desk} showStats={() => setPage('inspector')} showQueue={showQueue}
+                <DispatchDeck api={desk} configure={configureModels} hasProviders={upstreams.length > 0} showStats={() => setPage('inspector')} showQueue={showQueue}
                   initialKind={editorDraft?.kind} initialText={editorDraft?.text} draftMemory={draftMemory} />
               )}
             </div>
@@ -1175,12 +1185,6 @@ export default function App() {
                         return res;
                       }}
                       onFetchModels={(p) => client.fetchModels(p)}
-                      onGetMcpStatus={() => client.mcpStatus()}
-                      onInstallMcp={async () => {
-                        const res = await client.installMcp();
-                        markRestartNeeded('mcp');
-                        return res;
-                      }}
                       onGoUpstreams={() => setPage('upstreams')}
                     />
                   </Suspense>
@@ -1278,6 +1282,7 @@ export default function App() {
                   />
                 ) : page === 'ecosystem' || page === 'cc-switch' || page === 'client-manual' ? (
                   <EcosystemDeck
+                    configure={configureModels} hasProviders={upstreams.length > 0}
                     agents={window.mirageDesktop?.agents}
                     bridge={takeover ? {
                       state: takeover, toggle: requestBridge, busy: switching || saving || offline, refresh,

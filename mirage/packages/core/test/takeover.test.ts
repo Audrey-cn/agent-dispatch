@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -98,4 +98,58 @@ it("can take over an isolated missing config and blocks malformed existing JSON"
   writeFileSync(configPath, "{");
   expect(() => manager.takeover(routes, "fixture-token")).toThrow();
   expect(readFileSync(configPath, "utf8")).toBe("{");
+});
+
+it("restores absence after a previous configuration was deleted, independent of the original baseline", () => {
+  const {manager,configPath,raw,ccSwitchLiveStatePath} = fixture();
+  manager.takeover(routes,"first");
+  manager.restore("previous");
+  expect(readFileSync(configPath,"utf8")).toBe(raw);
+  rmSync(configPath);
+  manager.takeover(routes,"second");
+  manager.takeover(routes,"renewed");
+  const reopened = new ConfigTakeoverManager({configPath, dataDir: manager.dataDir, ccSwitchLiveStatePath, bridgeUrl});
+  expect(reopened.previewTakeoverDiff(routes,"","previous").after).toMatchObject({
+    configExists:false, gateway:{enabled:false}, models:{modelIds:[]},
+  });
+  expect(reopened.restore("previous")).toMatchObject({status:"missing",configExists:false});
+  expect(existsSync(configPath)).toBe(false);
+  expect(reopened.restore("previous").status).toBe("missing");
+  reopened.restore("baseline");
+  expect(readFileSync(configPath,"utf8")).toBe(raw);
+});
+
+it("does not remove a config changed outside Mirage after a missing-file takeover", () => {
+  const {manager,configPath} = fixture(false);
+  manager.takeover(routes,"first");
+  const managed = readFileSync(configPath,"utf8");
+  const edited = JSON.stringify({ ...JSON.parse(managed), userSettings: { changed: true } });
+  writeFileSync(configPath,edited);
+  expect(() => manager.restore("previous")).toThrow(/changed/i);
+  expect(readFileSync(configPath,"utf8")).toBe(edited);
+  writeFileSync(configPath,managed);
+  expect(manager.restore("previous").status).toBe("missing");
+});
+
+it("recognizes the older missing-file reference without changing explicit baseline restores", () => {
+  const {manager,configPath,raw} = fixture();
+  manager.takeover(routes,"first");
+  manager.restore("previous");
+  rmSync(configPath);
+  manager.takeover(routes,"second");
+  writeFileSync(join(manager.dataDir,"backups","previous.ref"),"baseline-original.json");
+  expect(manager.restore("previous").status).toBe("missing");
+  expect(existsSync(configPath)).toBe(false);
+  manager.restore("baseline");
+  expect(readFileSync(configPath,"utf8")).toBe(raw);
+});
+
+it("keeps an external edit made between preview and restore of an existing file", () => {
+  const {manager, configPath} = fixture();
+  manager.takeover(routes,"fixture-token");
+  expect(manager.previewTakeoverDiff(routes,"","previous").after).toMatchObject({configExists:true});
+  const changed = '{"preferences":{"external":true}}';
+  writeFileSync(configPath, changed);
+  expect(() => manager.restore("previous")).toThrow(/changed/i);
+  expect(readFileSync(configPath, "utf8")).toBe(changed);
 });

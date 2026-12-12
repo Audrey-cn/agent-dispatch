@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_DATA_DIR, validateRoutes } from "../router/store.js";
@@ -8,6 +8,7 @@ import type { ConfigBackupEntry, RoutesConfig, TakeoverStateReport } from "../ty
 import { atomicWrite, isMissing, jsonText, object } from "./atomic.js";
 
 const BASELINE = "baseline-original.json";
+const ABSENT = "config-absent";
 const BACKUP_PATTERN = /^\d{4}-\d{2}-\d{2}T[\d.-]+Z-([a-f0-9]{64})-[a-f0-9-]{36}\.json$/;
 const PROTECTED_CONFIG = join(homedir(), ".gemini", "config", "config.json");
 
@@ -127,16 +128,14 @@ export class ConfigTakeoverManager {
       },
     };
     if (source) {
-      const filename = source === "previous" ? this.previousSnapshot() : source === "baseline" ? BASELINE : source;
-      if (filename !== BASELINE && !BACKUP_PATTERN.exec(filename)) throw new Error("Invalid backup filename");
-      const backupPath = join(this.backupDir, filename);
-      if (!lstatSync(backupPath).isFile()) throw new Error("Invalid backup file");
-      const snap = this.parseConfig(readFileSync(backupPath, "utf8"));
+      const raw = this.readSnapshot(source);
+      const snap = this.parseConfig(raw);
       const snapModels = child(snap.models);
       const snapList = Array.isArray(snapModels.list) ? snapModels.list : [];
       return {
         before,
         after: {
+          configExists: raw !== undefined,
           gateway: gatewayView(child(snap.gateway)),
           models: {
             defaultModelId: snapModels.defaultModelId,
@@ -157,11 +156,15 @@ export class ConfigTakeoverManager {
     const raw = this.readConfig();
     const next = jsonText(this.bridgedConfig(this.parseConfig(raw), routes, bridgeToken));
     this.saveBaseline(raw ?? "{}\n");
-    const previous = raw === undefined ? BASELINE : this.backup(raw);
+    // A missing file is a session-specific state, even when a baseline
+    // containing settings from an earlier session still exists.
+    const previous = raw === undefined ? ABSENT : this.backup(raw);
     if (this.status().status !== "bridged") {
       atomicWrite(join(this.backupDir, "previous.ref"), previous);
     }
-    atomicWrite(path, next);
+    // Do not replace a file created by the client while preparing the
+    // missing-file snapshot. Its contents were never captured by Mirage.
+    atomicWrite(path, next, raw === undefined);
     atomicWrite(this.statePath, sha256(next) + "\n");
     return this.status();
   }
@@ -188,24 +191,37 @@ export class ConfigTakeoverManager {
   restore(source: string): TakeoverStateReport {
     const path = this.configForWrite();
     const current = this.readConfig();
-    let restored: string;
+    let restored: string | undefined;
     if (source === "official") {
       const config = this.parseConfig(current);
       delete config.gateway;
       delete config.models;
       restored = jsonText(config);
     } else {
-      const filename = source === "previous" ? this.previousSnapshot() : source === "baseline" ? BASELINE : source;
-      const match = BACKUP_PATTERN.exec(filename);
-      if (filename !== BASELINE && !match) throw new Error("Invalid backup filename");
-      const backupPath = join(this.backupDir, filename);
-      if (!lstatSync(backupPath).isFile()) throw new Error("Invalid backup file");
-      restored = readFileSync(backupPath, "utf8");
-      if (match && sha256(restored) !== match[1]) throw new Error("Backup checksum mismatch");
+      restored = this.readSnapshot(source);
       this.parseConfig(restored);
     }
+    if (restored === undefined) {
+      // Only remove an intact file created by this takeover. A stale reference
+      // must never allow a subsequent user-created file to be removed.
+      if (current !== undefined) {
+        if (readOptional(this.statePath)?.trim() !== sha256(current)) throw new Error("External configuration changed");
+        this.backup(current);
+        if (this.readConfig() !== current) throw new Error("External configuration changed");
+        unlinkSync(path);
+      }
+      rmSync(this.statePath, { force: true });
+      return this.status();
+    }
+    if (source === "previous") {
+      const expected = readOptional(this.statePath)?.trim();
+      if (expected && (current === undefined || sha256(current) !== expected)) {
+        throw new Error("External configuration changed");
+      }
+    }
     if (current !== undefined) this.backup(current);
-    atomicWrite(path, restored);
+    if (source === "previous" && this.readConfig() !== current) throw new Error("External configuration changed");
+    atomicWrite(path, restored, current === undefined);
     const gateway = gatewayView(child(this.parseConfig(restored).gateway));
     if (gateway.enabled && gateway.url === this.bridgeUrl && gateway.wireProtocol === "genai") {
       atomicWrite(this.statePath, sha256(restored) + "\n");
@@ -215,8 +231,22 @@ export class ConfigTakeoverManager {
     return this.status();
   }
 
-  private previousSnapshot() {
-    return readOptional(join(this.backupDir, "previous.ref")) ?? BASELINE;
+  private readSnapshot(source: string): string | undefined {
+    let filename = source === "baseline" ? BASELINE : source;
+    if (source === "previous") {
+      const ref = readOptional(join(this.backupDir, "previous.ref"));
+      // Older builds explicitly wrote BASELINE only when no file existed.
+      // An installation with no session reference still uses the legacy fallback.
+      if (ref === ABSENT || ref === BASELINE) return;
+      filename = ref ?? BASELINE;
+    }
+    const match = BACKUP_PATTERN.exec(filename);
+    if (filename !== BASELINE && !match) throw new Error("Invalid backup filename");
+    const backupPath = join(this.backupDir, filename);
+    if (!lstatSync(backupPath).isFile()) throw new Error("Invalid backup file");
+    const raw = readFileSync(backupPath, "utf8");
+    if (match && sha256(raw) !== match[1]) throw new Error("Backup checksum mismatch");
+    return raw;
   }
 
   private get backupDir() { return join(this.dataDir, "backups"); }

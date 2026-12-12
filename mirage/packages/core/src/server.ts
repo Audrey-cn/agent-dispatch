@@ -4,7 +4,6 @@ import { ClientKeyStore, clientModels, permittedModel, type ClientKey, type Clie
 import { restartDesktop } from "./config/restart.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,8 +20,8 @@ import {
   resolveFastTierTarget, resolveSubagentTarget,
 } from "./capabilities/fast-tier.js";
 import {
-  getMirageMcpStatus, handleMcpRequest, injectMirageImageMcpHint, installMirageMcpConfig,
-  resolveAntigravityMcpConfigPath, uninstallMirageMcpConfig,
+  getMirageMcpStatus, handleMcpRequest, injectMirageImageMcpHint,
+  resolveAntigravityMcpConfigPath,
 } from "./capabilities/mcp-server.js";
 import {
   buildGroundedRequestBody, buildGroundingMetadata, extractSearchQuery,
@@ -964,16 +963,9 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         const mcpUrl = `http://${HOST}:${listeningPort()}/mcp`;
         return json(res, 200, getMirageMcpStatus(mcpPath, mcpUrl));
       }
-      case "POST /admin/mcp/install": {
-        const mcpPath = resolveAntigravityMcpConfigPath(options.configPath);
-        const mcpUrl = `http://${HOST}:${listeningPort()}/mcp`;
-        const installed = installMirageMcpConfig(mcpPath, mcpUrl, mcpToken);
-        try {
-          mkdirSync(store.dataDir, { recursive: true, mode: 0o700 });
-          writeFileSync(join(store.dataDir, "mcp-image-auto.flag"), "1\n", { mode: 0o600 });
-        } catch { /* best effort */ }
-        return json(res, 200, installed);
-      }
+      // Keep serving existing image clients. Host configuration belongs to the host.
+      case "POST /admin/mcp/install":
+        return json(res, 410, { error: "Client integration management is no longer available." });
       case "POST /admin/antigravity/restart": {
         const realAgyConfig = resolve(join(homedir(), ".gemini", "config", "config.json"));
         const isSandboxConfig = Boolean(options.configPath && resolve(options.configPath) !== realAgyConfig);
@@ -1049,29 +1041,12 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         const expected=url.searchParams.get("expected");
         if (expected!==null && expected!==(takeover.status().currentSha256??"missing"))throw new UpstreamError(409,"External configuration changed");
         const report = takeover.takeover(store.getRoutes(), bridgeToken);
-        const flagPath = join(store.dataDir, "mcp-image-auto.flag");
-        if (existsSync(flagPath)) {
-          try {
-            const mcpPath = resolveAntigravityMcpConfigPath(options.configPath);
-            const mcpUrl = `http://${HOST}:${listeningPort()}/mcp`;
-            installMirageMcpConfig(mcpPath, mcpUrl, mcpToken);
-          } catch { /* best-effort auto-reattach */ }
-        }
         return json(res, 200, report);
       }
       case "POST /admin/takeover/restore": {
         const { source = "baseline" } = object(await readBody(req));
         if (typeof source !== "string") throw new Error("Invalid restore source");
         const report = takeover.restore(source);
-        try {
-          const mcpPath = resolveAntigravityMcpConfigPath(options.configPath);
-          const mcpUrl = `http://${HOST}:${listeningPort()}/mcp`;
-          if (getMirageMcpStatus(mcpPath, mcpUrl).installed) {
-            mkdirSync(store.dataDir, { recursive: true, mode: 0o700 });
-            writeFileSync(join(store.dataDir, "mcp-image-auto.flag"), "1\n", { mode: 0o600 });
-            uninstallMirageMcpConfig(mcpPath);
-          }
-        } catch { /* best-effort cleanup */ }
         return json(res, 200, report);
       }
       case "POST /admin/probe": {
@@ -1416,13 +1391,6 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       server.listen(port, HOST);
       await ready;
       takeover.setBridgeUrl("http://" + HOST + ":" + listeningPort());
-      if (options.configPath) {
-        const file = resolveAntigravityMcpConfigPath(options.configPath);
-        const url = "http://" + HOST + ":" + listeningPort() + "/mcp";
-        try {
-          if (getMirageMcpStatus(file, url).installed) installMirageMcpConfig(file, url, mcpToken);
-        } catch { console.warn("Mirage MCP credentials need to be updated. Reinstall the integration in Capabilities."); }
-      }
       if (options.watch) store.watch();
       versions.start();
       if (!options.sandbox) balances.start();

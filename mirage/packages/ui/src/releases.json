@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.2",
+    "zh": [
+      "客户端接入使用 22 款独立海报。恢复已接管的客户端可从列表顶部发起，仅添加的模型可在本行恢复。",
+      "配置恢复会区分原文件缺失和原文件存在。启动、接管和恢复不再改写 MCP 配置，已有生图服务保留。原 MCP 安装入口已停用。",
+      "没有供应商或路由时，可直接前往配置。调度工具里的命令行参考默认收起。"
+    ],
+    "en": [
+      "Each client now has its own artwork. Restore managed clients from the list header or restore an added model from its row.",
+      "Restore remembers missing files. Startup and switching leave MCP settings alone. Existing image service connections are supported, and the old installer has been retired.",
+      "Open missing provider or route settings directly. The CLI reference is collapsed by default."
+    ]
+  },
+  {
     "version": "0.5.1",
     "zh": [
       "工作台侧栏精简为五个常用入口。任务调度下可写需求、对比结果、验收和离线演练。供应商和扩展能力移至模型路由顶部。",

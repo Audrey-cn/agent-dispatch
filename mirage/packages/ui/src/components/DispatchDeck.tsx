@@ -29,6 +29,8 @@ interface EditorProps {
   initialKind?: DispatchKind;
   initialText?: string;
   showQueue?: (id?: string) => void;
+  configure?: () => void;
+  hasProviders?: boolean;
   showStats?: () => void;
 }
 type Review = { task: DispatchTask; accept: boolean };
@@ -176,7 +178,7 @@ export default function DispatchDeck({ api, ...props }: EditorProps & { api?: Di
   return <DispatchWorkspace api={api} {...props} />;
 }
 
-function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind = 'prompt', initialText }: EditorProps & { api: DispatchAPI }) {
+function DispatchWorkspace({ api, configure, hasProviders, showStats, showQueue, draftMemory, initialKind = 'prompt', initialText }: EditorProps & { api: DispatchAPI }) {
   const lang = useLang();
   const zh = lang === 'zh';
   const { runtime, history, detail, batch, checks, busy, failure, select, execute, refresh } = useDispatch(api);
@@ -319,6 +321,9 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
               {runtime?.available && !routes.length && <p className="dispatch-warning" role="status">
                 {zh ? '没有可用的固定路由。请检查本机网关和模型路由，或使用本地工具。'
                   : 'No pinned route available. Check the gateway and model routes, or use a local tool.'}
+                {configure && <button className="text-button" type="button" onClick={configure} data-dispatch="configure">
+                  {hasProviders === false ? (zh ? '添加供应商' : 'Add provider') : (zh ? '配置路由' : 'Configure routes')}
+                </button>}
               </p>}
               <CheckEditor reference={reference} valid={validCheck} disabled={locked} change={setReference}/>
             </>}

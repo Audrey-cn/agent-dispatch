@@ -39,14 +39,30 @@ SOFTWARE.
 }
 .agent-row {isolation:isolate}
 .agent-row .agent-row-art {
-  position:absolute; pointer-events:none; z-index:-1; inset:0 max(235px,26%) 0 auto; width:clamp(0px,100% - 394px,52%); height:100%;
-  mask-image:linear-gradient(90deg,transparent 0%,#000 42%,#000 70%,transparent 100%);
-  opacity:.29;
+  position:absolute; pointer-events:none; z-index:-1; top:7px; bottom:auto;
+  left:262px; right:262px; margin-inline:auto;
+  height:55px; width:min(297px, calc(100% - 524px));
+  mask-image:linear-gradient(90deg,transparent,#000 23%,#000 77%,transparent);
+  opacity:.78;
 }
-.agent-row[data-state=managed] .agent-row-art {opacity:.47}
-.agent-row:is(:hover,[data-selected=true],:focus-within) .agent-row-art {opacity:.74}
-.agent-row .agent-focus .agent-row-hint {white-space:normal;overflow-wrap:anywhere;max-width:52ch;color:var(--text)}
-.agent-row[data-selected=true] .agent-row-art {mask-image:linear-gradient(90deg,transparent 18%,#000 78%,transparent)}
+.agent-row[data-state=managed] .agent-row-art {opacity:.9}
+.agent-row:is(:hover,[data-selected=true],:focus-within) .agent-row-art {opacity:1}
+.agent-row .agent-row-hint {
+  grid-column:1/-1; padding:0 4px 14px 50px; margin-top:-12px; color:var(--muted);
+  font-size:12px; line-height:1.6; overflow-wrap:anywhere;
+}
+@container (min-width:761px) {
+  .agent-row .agent-focus > span:last-child {max-width:196px}
+}
+@container (max-width:760px) {
+  .agent-row .agent-row-art {left:228px;right:254px;width:calc(100% - 482px);height:50px;top:9px}
+  .agent-row .agent-focus > span:last-child {max-width:153px}
+  .agent-row .agent-row-hint {margin-top:-5px;padding-left:40px}
+}
+@container (max-width:600px) {
+  .agent-row .agent-row-art {display:none}
+  .agent-row .agent-focus > span:last-child {max-width:none}
+}
 @media (prefers-contrast:more) {.agent-row .agent-row-art {display:none}}
 @media (prefers-reduced-motion:no-preference) {
   .agent-row-art {transition:opacity .17s ease}
@@ -184,7 +200,6 @@ SOFTWARE.
   .agent-row+.agent-row:before { left:53px }
 }
 @container (max-width:480px) {
-  .agent-row .agent-row-art {inset-inline-end:116px; width:40%}
   .agent-stack { display:none }
   .agent-summary { flex-wrap:wrap }
   .agent-summary-label { flex-basis:100% }

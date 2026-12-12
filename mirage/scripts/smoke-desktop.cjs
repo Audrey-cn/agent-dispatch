@@ -554,6 +554,9 @@ async function smoke() {
     assert.match(await evaluate("document.querySelector('[data-dispatch=demo-result]').textContent"),/验收|Accepted/);
     await checkWidth();
     await capture('tools');
+    await click('[data-dispatch=cli]');
+    await wait('[data-command=ask]');
+    await capture('commands');
     await click('[data-section-page=dispatch]');
     await click('[data-dispatch-kind=prompt]');
     await click('[data-dispatch=brief]');
@@ -716,6 +719,15 @@ async function smoke() {
           document.querySelectorAll('[data-agent-row]').length === document.querySelectorAll('[data-agent-art]').length;
       })()`));
     };
+    const checkRowArtwork = async () => {
+      assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-agent-row]')).filter(row => {
+        const art = row.querySelector('[data-agent-art]').getBoundingClientRect();
+        if (!art.width) return false;
+        const label = row.querySelector('.agent-focus > span:last-child').getBoundingClientRect();
+        const status = row.querySelector('.agent-status').getBoundingClientRect();
+        return label.right > art.left || art.right > status.left;
+      }).map(row => row.dataset.agentRow)`),[]);
+    };
     await checkPortrait();
     for (const id of ['hermes','pi']) {
       await click('[data-agent-row='+id+'] [data-agent=focus]');
@@ -769,6 +781,7 @@ async function smoke() {
     await delay(170);
     await checkWidth();
     await evaluate("document.documentElement.dataset.theme = 'light'");
+    await checkRowArtwork();
     await capture('agent-compact');
     window.setSize(...dims);
     await evaluate("document.documentElement.dataset.theme = 'dark'");
@@ -836,6 +849,7 @@ async function smoke() {
     await wait('[data-agent-row=zcode][data-state=added]');
     assert.equal(await evaluate("!!document.querySelector('[data-state=added] [role=switch]')"),false);
     await evaluate("document.querySelector('[data-agent-row=copilot]').scrollIntoView({block:'center'})");
+    await checkRowArtwork();
     await capture('agent-more');
     await evaluate("document.querySelector('[data-agent-row=hermes]').scrollIntoView({block:'center'})");
     await capture('agent-icons');
@@ -845,9 +859,23 @@ async function smoke() {
     await click('[data-agent=confirm]');
     await wait('[data-agent-row=kimi][data-state=off]');
     assert.equal((await listAgents()).filter(a=>a.state==='added').length,additive.length);
-    assert.deepEqual((await allClients('restore',additive)).filter(a=>!a.ok),[]);
+    await click('[data-agent-row=zcode] [data-agent=setup]');
+    await wait('[data-agent-plan=zcode][data-eligible=true]');
+    await capture('restore');
+    await click('[data-agent=confirm]:enabled');
+    await wait('[data-agent-row=zcode][data-state=off]');
+    assert.deepEqual((await allClients('restore',additive.filter(id => id !== 'zcode'))).filter(a=>!a.ok),[]);
     assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
     for (const [path,body] of Object.entries(added)) assert.equal(readFileSync(join(agentHome,path),'utf8'),body);
+    await click('[data-page=routing]');
+    await wait('.route-toolbar');
+    await capture('routing');
+    await click('[data-section-page=upstreams]');
+    await wait('.providers-page');
+    await capture('providers');
+    await click('[data-section-page=capabilities]');
+    await wait('.cap-accordion');
+    await capture('capabilities');
     await click('[data-page=settings]');
     await click('[data-section=privacy]');
     await wait('[data-research=study-toggle]:checked:enabled');

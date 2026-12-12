@@ -107,6 +107,13 @@ export class AgentManager {
         info.state = "assisted";
         return { agent, info, current };
       }
+      // A validated snapshot remains available even when the live file cannot
+      // be read. Do not grant any actions until live checks have also passed.
+      if (journal) {
+        info.model = journal.model;
+        info.keyId = journal.keyId;
+        info.files = Object.keys(journal.original);
+      }
       this.ensureIdle(agent);
       // Detection alone never scans unmanaged client credentials.
       if (!listing || journal) for (const path of files) current[path] = readImage(home, path);
@@ -114,9 +121,6 @@ export class AgentManager {
       if (agent.edit && !agent.addOnly) actions.push("takeover");
       if (agent.edit && (agent.canAdd || agent.addOnly)) actions.push("add");
       if (journal) {
-        info.model = journal.model;
-        info.keyId = journal.keyId;
-        info.files = Object.keys(journal.original);
         if (!matches(journal, current)) {
           info.state = "conflict";
           info.issue = "changed";
@@ -246,7 +250,7 @@ export class AgentManager {
     const restore = action === "restore";
     let next: Journal | undefined;
     let targets: Images = {};
-    const written: string[] = [];
+    const attempted: string[] = [];
     let published = false;
     try {
       if (restore && journal) {
@@ -267,10 +271,11 @@ export class AgentManager {
       if (!next) throw Error("invalid");
       for (const [name, desired] of Object.entries(targets)) {
         this.ensureIdle(agent);
+        // writeImage may throw during verification after replacing the file.
+        attempted.push(name);
         writeImage(home, name, current[name]!, desired);
-        written.push(name);
       }
-      for (const name of written) {
+      for (const name of attempted) {
         if (digest(readImage(home, name)) !== digest(targets[name])) throw Error("changed");
       }
       published = true;
@@ -288,8 +293,13 @@ export class AgentManager {
       if (published) throw Error("interrupted");
       try {
         if (!restore) this.keys.revoke(next.keyId);
-        if (written.length) this.ensureIdle(agent);
-        for (const name of written.reverse()) writeImage(home, name, targets[name]!, current[name]!);
+        for (const name of attempted.reverse()) {
+          this.ensureIdle(agent);
+          if (digest(readImage(home, name)) === digest(current[name])) continue;
+          // Only the exact published image is safe to roll back. Any unknown
+          // state (including a failed reread) leaves the pending snapshot intact.
+          writeImage(home, name, targets[name]!, current[name]!);
+        }
         if (journal) save(journal);
         else if (existsSync(path)) unlinkSync(path);
       } catch { throw Error("interrupted"); }

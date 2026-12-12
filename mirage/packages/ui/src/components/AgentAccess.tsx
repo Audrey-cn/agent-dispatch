@@ -16,7 +16,7 @@ export type AgentBridge = { state: Takeover; toggle: () => void; busy: boolean; 
 type Action = 'add' | 'takeover' | 'restore' | 'forget';
 type Operation = { action: Action; targets: AgentInfo[]; skipped?: AgentInfo[] };
 type Outcome = { results: AgentResult[]; action: Action; conflicts: AgentInfo[] };
-type Props = { api: AgentAPI; routes: Routes; bridge?: AgentBridge; manual: () => void; ccSwitch: () => void };
+type Props = { configure?: () => void; hasProviders?: boolean; api: AgentAPI; routes: Routes; bridge?: AgentBridge; manual: () => void; ccSwitch: () => void };
 const active = (a: AgentInfo) => a.state === 'managed' || a.state === 'added';
 const writing = (action: Action) => action === 'takeover' || action === 'add';
 const issues: Record<AgentIssue, [string, string]> = {
@@ -94,7 +94,7 @@ function actionTitle(action: Action, zh: boolean) {
   }
 }
 
-export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
+export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, hasProviders }: Props) {
   const zh = useLang() === 'zh';
   const [items, setItems] = useState<AgentInfo[]>();
   const [loading, setLoading] = useState(false);
@@ -132,6 +132,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
   }, [refresh, operation, details, saving]);
 
   const busy = loading || saving || !!bridge?.busy;
+  const needsSetup = !!configure && (!agentModels(routes).length || hasProviders === false);
   const all = [...(bridge ? [bridgeInfo(bridge.state, api.sandbox)] : []), ...(items ?? [])];
   const filter = search.trim().toLowerCase();
   const visible = all.filter(a => filter ? (a.name + ' ' + a.id).toLowerCase().includes(filter) : a.detected || active(a) || a.state === 'conflict' || a.id === 'antigravity');
@@ -178,7 +179,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
   const row = (a: AgentInfo) => {
     const primary = primaryAction(a);
     const antigravity = a.id === 'antigravity';
-    const disabled = busy || (antigravity ? api.sandbox || !!bridge?.state.configInvalid : !primary || failed);
+    const disabled = busy || (needsSetup && !active(a)) || (antigravity ? api.sandbox || !!bridge?.state.configInvalid : !primary || failed);
     const warns = a.state === 'conflict' || (!!a.issue && a.issue !== 'missing' && a.issue !== 'unsupported');
     const kind = a.kind === 'shared' ? (zh ? '桌面与 CLI 共用' : 'Desktop & CLI') :
       a.kind === 'desktop' ? (zh ? '桌面端' : 'Desktop') : (zh ? '命令行' : 'CLI');
@@ -191,8 +192,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
       <button data-agent="focus" aria-expanded={focused === a.id} className="agent-focus"
         onClick={() => focus(focused === a.id ? undefined : a.id)}>
         <AgentLogo id={a.id}/>
-        <span><strong>{a.name}</strong><small>{[kind, note, a.model].filter(Boolean).join(' · ')}</small>
-          {focused === a.id && <small className="agent-row-hint">{a.hint?.[zh ? 'zh' : 'en'] ?? agentStatus(a,zh)}</small>}
+        <span title={[a.name,kind,note,a.model].filter(Boolean).join(' · ')}><strong>{a.name}</strong><small>{[kind, note, a.model].filter(Boolean).join(' · ')}</small>
         </span>
       </button>
       <span className="agent-status" data-tone={warns ? 'warn' : active(a) ? a.verified ? 'ok' : 'set' : ''}>
@@ -202,14 +202,14 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
         aria-label={a.name + (zh ? ' · 详情和操作' : ' · Details and actions')} disabled={busy}
         onClick={() => { focus(a.id); setDetails(a); }}><Ellipsis size={17}/></button>
       {!antigravity && (a.state === 'assisted' || a.state === 'added' || !primary || primary === 'add') ?
-        <button data-agent="setup" className="agent-setup" disabled={busy} aria-haspopup="dialog"
+        <button data-agent="setup" className="agent-setup" disabled={busy || (primary === 'add' && needsSetup)} aria-haspopup="dialog"
           onClick={() => {
             focus(a.id);
-            if (primary === 'add' && !failed) begin(a, 'add');
+            if ((primary === 'add' || primary === 'restore') && !failed) begin(a, primary);
             else setDetails(a);
           }}>
           {a.state === 'assisted' ? (zh ? '向导' : 'Guide') :
-           primary === 'add' ? (zh ? '添加' : 'Add') : (zh ? '查看' : 'View')}
+           primary === 'add' ? (zh ? '添加' : 'Add') : primary === 'restore' ? (zh ? '恢复' : 'Restore') : (zh ? '查看' : 'View')}
         </button> :
       <button className="agent-switch" data-agent="toggle" role="switch" aria-checked={a.state === 'managed'}
         aria-label={a.name + ' · ' + label} title={disabled ? a.hint?.[zh ? 'zh' : 'en'] ?? agentStatus(a, zh) : label}
@@ -218,6 +218,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
           if (antigravity) bridge?.toggle();
           else if (primary) begin(a, primary);
         }}/>}
+      {focused === a.id && <small className="agent-row-hint">{a.name} · {a.hint?.[zh ? 'zh' : 'en'] ?? agentStatus(a,zh)}</small>}
     </div>;
   };
   return <div className="agent-access" data-agent="access" aria-busy={loading || saving}>
@@ -247,6 +248,12 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
       : 'Sandbox · Client setup and restore only affect the isolated configuration directory.'}</p>}
     {failed && <p role="alert" className="agent-caution">{zh ? '暂时无法读取客户端状态，请刷新后重试。'
       : 'Unable to read client status. Refresh to retry.'}</p>}
+    {needsSetup && <div className="agent-prerequisite" role="status">
+      <span>{zh ? '接入前需要可用的模型路由。已有备份仍可恢复。' : 'Clients need a route. Existing backups can still be restored.'}</span>
+      <button type="button" className="secondary-button" onClick={configure} data-agent="configure">
+        {hasProviders === false ? (zh ? '添加供应商' : 'Add provider') : (zh ? '配置路由' : 'Configure routes')}
+      </button>
+    </div>}
     {saving && <p role="status" className="agent-info">{zh ? '正在应用变更…' : 'Applying changes…'}</p>}
     {applied && <AgentOutcome outcome={applied} clients={all}/>}
     <section className="agent-panel">
@@ -263,10 +270,10 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
             {!!conflicts.length && <span className="agent-issue"> {zh ? '跳过冲突 ' : 'Conflicts skipped · '}{conflicts.length}</span>}
           </small>
         </div>
-        <button data-agent="batch" className="text-button" disabled={!switchable || busy || failed}
-          onClick={() => batch(!off.length)}>{zh ? '批量管理' : 'Manage batch'}</button>
+        {!!on.length && <button data-agent="restore-all" className="text-button" disabled={busy || failed} onClick={() => batch(true)}>
+          <RotateCcw size={14}/>{zh ? '恢复已接管' : 'Restore managed'} · {on.length}</button>}
         <button data-agent="master" className="agent-switch" role="checkbox" aria-checked={on.length && off.length ? 'mixed' : !!on.length}
-          disabled={!switchable || busy || failed} aria-haspopup="dialog" onClick={() => batch(!off.length)}
+          disabled={!switchable || busy || failed || (needsSetup && !!off.length)} aria-haspopup="dialog" onClick={() => batch(!off.length)}
           aria-label={off.length ? zh ? '接管已检测到的可用客户端' : 'Manage eligible detected clients'
             : zh ? '恢复全部可恢复客户端' : 'Restore all eligible clients'}/>
       </div>}
@@ -278,14 +285,15 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
     </section>
     <div className="agent-footer">
       <span><ShieldCheck size={15}/>{zh ? '已配置后，首个成功请求才算验证通过。' : 'Verification requires a successful request after setup.'}</span>
-      {!filter && !!on.length && <button data-agent="restore-all" className="text-button" disabled={busy || failed} onClick={() => batch(true)}>
-        <RotateCcw size={14}/>{zh ? '批量恢复' : 'Restore all'}</button>}
       <button data-agent="cc-switch" className="text-button" onClick={ccSwitch}>
         <Layers size={15}/>{zh ? '导入到 CC Switch' : 'Import to CC Switch'}<ArrowUpRight size={14}/>
       </button>
     </div>
     {details && <AgentDetails agent={details} reveal={api.revealBackup} close={() => setDetails(undefined)}
-      disabled={failed || busy} start={action => begin(details, action)} manual={manual} ccSwitch={ccSwitch}/>}
+      disabled={failed || busy} start={action => {
+        if (needsSetup && writing(action)) {setDetails(undefined); configure?.();}
+        else begin(details, action);
+      }} manual={manual} ccSwitch={ccSwitch}/>}
     {operation && <AgentPreview operation={operation} api={api} routes={routes}
       cancel={() => setOperation(undefined)} apply={(id, action) => void apply(id, action)}/>}
   </div>;
@@ -329,6 +337,8 @@ export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitc
     <div className="agent-dialog" data-agent="info">
       <strong>{agentStatus(a, zh)}{a.model && ' · ' + a.model}</strong>
       {!!a.issue && <p className="agent-caution">{issueLabel(a.issue, zh)}</p>}
+      {a.state === 'added' && <p>{zh ? '如果已手动选用此模型，请先在客户端切回原模型，再恢复配置。'
+        : 'If you selected this model manually, switch back in the client before restoring.'}</p>}
       {a.hint && <p>{a.hint[lang]}</p>}
       {!!a.files.length && <div className="agent-file-list">{a.files.map(f => <code key={f}>{f}</code>)}</div>}
       {active(a) && a.id !== 'antigravity' && <p>{a.verified
@@ -405,6 +415,9 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
     <div className="agent-dialog" data-agent="preview" data-batch={!!skipped}>
       <div className="agent-preview-body">
         {api.sandbox && <p className="agent-info">{zh ? '仅修改隔离目录下的客户端配置。' : 'Affects sandbox client files only.'}</p>}
+        {!needsModel && action === 'restore' && targets.some(a => a.state === 'added') &&
+          <p className="agent-caution">{zh ? '若已手动选用 Mirage，请先切回原模型。恢复后该客户端的 Mirage 密钥会失效。'
+            : 'Switch back to your original model first. Restoring revokes this client’s Mirage key.'}</p>}
         {needsModel ? <>
           {!skipped && targets[0]?.actions.includes('add') && targets[0].actions.includes('takeover') &&
             <label className="agent-model">{zh ? '接入方式' : 'Setup mode'}
@@ -415,7 +428,7 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
             </label>}
           <p>{action === 'add' ? (zh ? '添加 Mirage 服务商，保留当前默认路由。' : 'Add Mirage as a provider and keep the current default.')
             : (zh ? '将默认路由切换到 Mirage。' : 'Make Mirage the default route.')}
-            {zh ? '独立密钥将写入各客户端配置，原配置仅备份在本机。后续经 Mirage 的请求将由本机网关转发给所选槽位上游，可能产生费用。'
+            {zh ? '独立密钥将写入各客户端配置，原配置仅备份在本机，备份可能包含已有凭据。不会管理你的账号或订阅。后续经 Mirage 的请求将由本机网关转发给所选槽位上游，可能产生费用。'
               : 'A separate key is written to each client. Original settings are backed up locally. The local gateway forwards Mirage requests to the selected slot’s upstream providers. Charges may apply.'}</p>
           {targets.some(active) && <p className="agent-caution">{zh ? '将重新签发独立密钥，旧密钥失效。'
             : 'This reissues the client key and invalidates the previous one.'}</p>}
