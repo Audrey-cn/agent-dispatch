@@ -49,6 +49,15 @@ def check(archive, wheel):
     packaged = contents(wheel)
     prefix = "agent-dispatch/"
     require(all(k.startswith(prefix) for k in source), "source_prefix")
+    desktop_files = {
+        "integrations/mirage_worker.py",
+        "tests/test_mirage_worker.py",
+        ".github/workflows/mirage.yml",
+    }
+    for path in source:
+        name = path.removeprefix(prefix)
+        require(not name.startswith("mirage/") and name not in desktop_files, "desktop_payload")
+        require(not name.startswith(".log/") or name == ".log/changes.log", "local_log")
     metadata = tomllib.loads(source[prefix + "pyproject.toml"].decode())["project"]
     version = metadata["version"]
     require(metadata["name"] == "agent-dispatch", "project")

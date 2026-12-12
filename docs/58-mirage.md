@@ -1,6 +1,6 @@
 # Mirage Desktop 与独立 Agent Dispatch
 
-[设计决策](decisions/0022-mirage-desktop.md) · [无头命令](quick-reference.md) · [桌面目录](../mirage/)
+[设计决策](decisions/0022-mirage-desktop.md) · [无头命令](quick-reference.md) · 完整仓库的桌面目录为 `mirage/`
 
 ## 桌面预览
 

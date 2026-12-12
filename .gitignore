@@ -44,4 +44,5 @@ secrets/
 *.key
 
 # Local verification logs and packaging workspaces
-/.log/
+/.log/*
+!/.log/changes.log
