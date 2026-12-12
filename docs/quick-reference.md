@@ -1,4 +1,4 @@
-# 命令速查
+# Agent Dispatch 0.10.0rc1 命令速查
 
 [回到首页](../README.md) · [安装与配置](18-agent.md) · [全部文档](README.md)
 
@@ -9,19 +9,40 @@
 ```bash
 uv run --no-sync agent-dispatch tokens --today
 uv run --no-sync agent-dispatch tokens --days 7 --by-model
+uv run --no-sync agent-dispatch savings --days 7
+uv run --no-sync agent-dispatch research metrics
 uv run --no-sync agent-dispatch decide --type count --policy examples/delegation-total.json --compact
 uv run --no-sync agent-dispatch check-acceptance --suite examples/contract-cases.json
 ```
 
 单张工单、批次和组合计划分别用 `tokens --task ID`、`tokens --batch ID`、`tokens --cascade ID`。只看 [Token](42-tokens.md) 无需后台服务。用 [forecast](45-forecast.md) 复查预估。
 
+- [`savings`](55-savings.md) 汇总首过、本地修复、返工、接管和用量。添加 `--json` 取汇总数据。有[同题三组清单](51-delivery.md)时，改用 `savings --manifest FILE` 核对节省，缺证时不推算。派工前的[成本门槛](56-economy.md)另看 `ask --optimize FILE --preview`。
+- [`research metrics`](27-feedback-lab.md) 列出六项研究指标，不读工单。用 `research progress` 查本机进度，达标后用 `research preview --metric format-recovered` 预览本地 JSON 修复分档。研究默认关闭，每期最多手动导出一项。
+
 ```bash
 uv run --no-sync python integrations/optimize_rehearsal.py
 uv run --no-sync python integrations/optimize_rehearsal.py --takeover
 uv run --no-sync python integrations/cascade_stress.py
+uv run --no-sync python integrations/supervisor_rehearsal.py
+uv run --no-sync python integrations/savings_rehearsal.py
 ```
 
-以上为本机模拟服务，覆盖[三进程重连、返工与接管](46-optimize-rehearsal.md)和[组合计划压力测试](40-cascade-stress.md)。与真实模型数据分开记录。
+以上使用本机模拟服务，覆盖[三进程重连、返工与接管](46-optimize-rehearsal.md)、[组合计划压力测试](40-cascade-stress.md)、[跨目录派工与重连](57-supervisor.md)和[同题节省核算](55-savings.md)。与真实模型数据分开记录。
+
+## 先预告，再派工
+
+以下示例需要项目已授权 `extract` 走直连 API。预览不建单、不调用模型。
+
+```bash
+printf '生成 start、replay、repeat 三个计数，分别对应零次、一次和两次。' |
+  uv run --no-sync agent-dispatch ask --type extract --key repair-counts \
+    --acceptance examples/acceptance.json --repair-json --preview
+```
+
+1. 核对候选，改用 `--submit-only` 固定路线。按待执行回执的 `dispatch_notice.summary` 说明执行器、模型、额度池、任务和预计耗时。样本不足时说明未知，单次上限单列。
+2. 获准执行后用 `resume ID` 启动，`receipt ID` 跟踪原单。[`--repair-json`](54-json-repair.md) 仅尝试去除单层围栏和尾逗号，仍按完整根值验收。修复不追加模型调用。
+3. 出错时先查 `remedy guide ID`。仅在提示 `offline_recheck` 时用 `remedy guide ID --candidate corrected.json` 离线复验。不会修改原单或重发。
 
 ## 批次、组合与恢复
 

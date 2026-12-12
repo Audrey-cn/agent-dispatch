@@ -1,13 +1,17 @@
 # 项目全景与对话交接
 
-## 2026-12-12 · Agent Dispatch 0.9.0rc2
+## 2026-12-12 · Agent Dispatch 0.10.0rc1
 
 项目面向已有 Agent 宿主。主模型提出目标和验收标准，调度器负责筛选、预检、预留、回收和成本证据。以 Token 统一比较执行量。质量、主模型占用、实际扣减与等待分别衡量。一套规则集已测得组间差异，长期收益未知。参见[原始 36 项](docs/20-design-audit.md)、[修订方案](docs/21-roadmap.md)和[队列 v5 决策](docs/decisions/0012-batch-scheduling.md)。
 
 | 范围 | 当前进度 |
 | --- | --- |
-| 日常试用 | 0.9.0rc2 更新[首页](README.md)、[速查页](docs/quick-reference.md)和[首次引导](docs/18-agent.md)。已有项目在添加向导中保留原配置时不切换配置代。公开源码和向用户交付的本地候选包分开管理 |
-| 研究模块 | Feedback Lab 0.2.0 支持[首日进度](docs/27-feedback-lab.md)、自动派工首单和[跨批离线去重](modules/feedback-lab/INBOX.md)。只做本机观察和手动导出。尚无用户真实回流或联网接收服务，不能从测试夹具推断实际用户表现。见 [ADR 0020](docs/decisions/0020-daily-feedback.md) |
+| 当前候选 | 0.10.0rc1 见[主 Agent 指南](docs/57-supervisor.md)与 [ADR 0021](docs/decisions/0021-supervisor.md)。同一信任范围内共用私有配置和任务库。CLI 与 MCP 可先预告、建单后再启动。只在历史足够时估时，汇报仍需宿主配合 |
+| 纠错与计量 | [本机修复](docs/54-json-repair.md)仅处理明确授权的文本 API 格式错误。按原标准复核，原文留在私有库。用 [savings](docs/55-savings.md) 分开看直接首过、修复、返工和接管。无同题对照不估实际节省 |
+| 自动派工 | 增加[最低节省比例、宿主复核成本预留与空转监督提示](docs/56-economy.md)。配置、模型身份与计量口径必须可比，不自动更改权限或放宽上限 |
+| 研究授权 | Feedback Lab 0.3.0 提供六项候选指标，重新选择后每应用每期最多手动导出一项。旧报告独立读取。默认关闭，未开通网络上传。见[研究说明](docs/27-feedback-lab.md) |
+| 上一候选 | 0.9.0rc2 更新[首页](README.md)、[速查页](docs/quick-reference.md)和[首次引导](docs/18-agent.md)。已有项目在添加向导中保留原配置时不切换配置代。公开源码和向用户交付的本地候选包分开管理 |
+| 既有研究能力 | Feedback Lab 0.2.0 支持[首日进度](docs/27-feedback-lab.md)、自动派工首单和[跨批离线去重](modules/feedback-lab/INBOX.md)。只做本机观察和手动导出。尚无用户真实回流或联网接收服务，不能从测试夹具推断实际用户表现。见 [ADR 0020](docs/decisions/0020-daily-feedback.md) |
 | 先前候选 | [GitHub 源码仓库](https://github.com/Audrey-cn/agent-dispatch)公开，0.9.0rc1 已获内部试用批准。公开历史中对应的候选提交为 `4ecab8f`。见[源码复验与候选包说明](docs/53-release-candidate.md) |
 | 工程交付 | [固定流程](docs/50-workflow.md)按节点复用自动决策，支持依赖、同键续跑、明确的宿主交回、本地汇总、整包验收与限定 MCP。预先声明的 `host_estimate` 可以收紧该节点成本判断 |
 | 受管 CLI | [计量路线](docs/49-managed-optimization.md)支持显式授权的空状态 Claude Code，单轮、无工具、核对服务端和客户端回执。原生 Windows 请使用 WSL。继承、Codex 及任意 CLI 仍须走原显式流程 |
@@ -49,7 +53,7 @@
 
 日常先运行 `agent-dispatch tokens --today` 核对已记录的执行器用量。新计划先读 [ADR 0016](docs/decisions/0016-cascade.md)。旧客户端不能认领接管工单。启用前升级同一队列的所有读写进程。新旧版本的普通单都不自动加入多阶段计划。
 
-**使用已有数据库时**先停旧进程、核对在途执行并备份 SQLite。新版本会将 v1 至 v4 迁移至 v5。旧版无法重新打开，数据库也拒绝旧进程继续认领新的外部执行。策略备份无法替代队列备份。
+**使用已有数据库时**先停旧进程、核对在途执行并备份 SQLite。新版本会将 v1 至 v4 迁移至 v5。旧版无法重新打开，数据库也拒绝旧进程继续认领新的外部执行。策略备份无法替代队列备份。0.10 继续使用 v5，首次成功修复会保存原文。不能混跑不同版本，回滚需先核对外部效果再恢复完整备份。
 
 按 [README](README.md) 完成本地任务。参照[同池派工指南](docs/06-routing.md)登记并预检，先看 `recommend` 的候选和排除原因。参考[操作手册](docs/03-operations.md)演练外部任务的授权、复核与恢复。开发者检查见 [AGENTS.md](AGENTS.md)。MCP 专项使用 `uv sync --locked --extra mcp`。
 

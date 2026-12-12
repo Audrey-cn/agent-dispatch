@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import acceptance, admission, pool_identity, quota, remedies, windows
+from . import acceptance, admission, json_repair, pool_identity, quota, remedies, windows
 from .execution import Execution
 from .local_tools import LOCAL_TYPES, verified
 from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
@@ -69,6 +69,7 @@ class Job:
     context: str | None = field(default=None, repr=False)
     acceptance: str | None = field(default=None, repr=False)
     vision: str | None = field(default=None, repr=False)
+    repair_json: bool = False
 
     def __post_init__(self) -> None:
         if self.vision is not None:
@@ -94,6 +95,17 @@ class Job:
                 raise ValueError("invalid_acceptance")
         if self.origin not in ("cli", "mcp"):
             raise ValueError("invalid_origin")
+        if type(self.repair_json) is not bool or (
+            self.repair_json
+            and (
+                self.kind != "api"
+                or self.origin != "cli"
+                or self.capability == "vision"
+                or self.acceptance is None
+                or not acceptance.summary(self.acceptance)["complete"]
+            )
+        ):
+            raise ValueError("invalid_json_repair_policy")
         if type(self.retry_on_reject) is not bool or (
             self.kind == "local" and self.retry_on_reject
         ):
@@ -137,6 +149,8 @@ class Job:
 
     def serialize(self) -> str:
         fields = asdict(self)
+        if not self.repair_json:
+            del fields["repair_json"]
         if self.vision is None:
             del fields["vision"]
         if self.acceptance is None:
@@ -340,6 +354,19 @@ def _verdict(
     elif job.expected_sha256 is None:
         return "review", "independent_review_required"
     return "accepted", "verified"
+
+
+def _repair_transport(job: Job, evidence: dict[str, Any]) -> bool:
+    """Require the same API acknowledgement at settlement and readback."""
+    status = evidence.get("http_status", -1)
+    return (
+        bool(job.requested_model)
+        and evidence.get("model") == job.requested_model
+        and evidence.get("reported_success") is True
+        and evidence.get("error", "") is None
+        and evidence.get("tool_receipt", "") is None
+        and (status is None or (type(status) is int and status == 200))
+    )
 
 
 class Queue:
@@ -654,6 +681,22 @@ class Queue:
             artifact = observed.artifact if state in ("accepted", "review") else None
             raw = evidence.pop("artifact")
             evidence["artifact_sha256"] = digest(raw) if raw is not None else None
+            if (
+                job.repair_json
+                and job.acceptance
+                and state == "failed"
+                and reason == "check_failed"
+                and evidence["verification"]["failed"] == [{"reason": "invalid_json"}]
+                and _repair_transport(job, evidence)
+                and not batch_node
+            ):
+                fixed = json_repair.repair(job.acceptance, raw)
+                if fixed:
+                    artifact = fixed.artifact
+                    evidence["json_repair"] = fixed.evidence
+                    evidence["verification"] = fixed.verification
+                    evidence["artifact_sha256"] = fixed.evidence["repaired_sha256"]
+                    state, reason = "accepted", "verified"
             changed = db.execute(
                 "UPDATE attempts SET state=?,reason=?,observation=?,elapsed_ns=?,settled_at=? "
                 "WHERE task_id=? AND attempt_id=? AND state='running'",
@@ -669,6 +712,8 @@ class Queue:
             )
             if changed.rowcount != 1:
                 raise ValueError("stale_attempt")
+            if json_repair.is_repaired(evidence):
+                json_repair.preserve(db, claim.attempt_id, raw)
             seconds = observed.retry_after
             if (
                 job.kind in ("api", "cli")
@@ -829,6 +874,21 @@ class Queue:
             data = dict(attempt)
             del data["claim_version"]
             data["observation"] = json.loads(data["observation"]) if data["observation"] else None
+            proof = data["observation"] or {}
+            if "json_repair" in proof or (
+                job.repair_json and json_repair.has_source(db, data["attempt_id"])
+            ):
+                if (
+                    not job.repair_json
+                    or job.acceptance is None
+                    or not _repair_transport(job, proof)
+                    or data["reason"] != "verified"
+                    or data["state"] != "accepted"
+                    or row["state"] != "accepted"
+                    or row["artifact_sha256"] != proof.get("artifact_sha256")
+                ):
+                    raise ValueError("invalid_json_repair_evidence")
+                json_repair.validate(db, data["attempt_id"], job.acceptance, row["artifact"], proof)
             attempts.append(data)
         result: dict[str, Any] = {
             "task_id": task,
@@ -882,6 +942,8 @@ class Queue:
             result["decision"] = json.loads(row["decision"])
         if job.acceptance:
             result["acceptance"] = acceptance.summary(job.acceptance)
+        if job.repair_json:
+            result["repair_json"] = True
         if job.vision is not None:
             from .vision import request_summary
 

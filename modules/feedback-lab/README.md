@@ -1,4 +1,4 @@
-# Feedback Lab 0.2.0
+# Feedback Lab 0.3.0
 
 可独立复制的 Python 3.11+ 组件。只使用标准库，运行时无需原宿主、服务器、模型、网络或签名密钥。把这个目录整体移到另一个仓库就能构建、安装、试跑和测试。没有后台进程或自动上传入口。
 
@@ -13,14 +13,14 @@ uv pip install --python .venv/bin/python .
 .venv/bin/python -I -m feedback_lab evaluate < examples/review.json
 ```
 
-示例只使用临时目录和虚构观察。第一条演示 20 份周报去重、两款产品分别授权和证据不足时停止发布。第二条返回 `insufficient_evidence`，退出码 1 符合预期。附带 wheel 的使用者也可以直接安装 `feedback_lab-0.2.0-py3-none-any.whl`，无需在本地构建。
+示例只使用临时目录和虚构观察。`portable.py` 演示 20 份周报去重、两款产品分别授权和证据不足时停止发布。`evaluate` 返回 `insufficient_evidence`，退出码 1 符合预期。附带 wheel 的使用者也可以直接安装 `feedback_lab-0.3.0-py3-none-any.whl`，无需在本地构建。
 
 ## 可拔插接口
 
 | 目的 | 接口 | 接入方负责 |
 | --- | --- | --- |
 | 用户选择 | `Question`、`Lab.status()`、`Lab.choose(enabled=...)` | 固定公开用途、应用与项目范围，展示实际声明。缺省关闭，用户明确同意才开启 |
-| 提供本机观测 | `Source(window) → Iterable[Observation]` | 创建事件时固定授权代次，按项目与周期只读，定义一个可复核的布尔指标 |
+| 提供本机观测 | `Source(window) → Iterable[Observation]` | 创建事件时固定授权代次，按项目与周期只读，为所选问题提供可复核的布尔值 |
 | 本机进度 | `Lab.progress(source)` | 只显示当期去重样本向门槛的进度和交接状态。首个不完整周期不可导出，进度没有成功数或比例 |
 | [跨批收件](INBOX.md) | `inbox.ingest`、`inbox.inspect` | 为同一问题、声明和周期指定一个私有文件，核对来源和手动交接授权 |
 | 预览与交接 | `Lab.preview`、`stage`、`pending`、`take` | 仅接受获准的输出目的。交接前复核摘要。保管交出后的副本 |
@@ -47,13 +47,38 @@ lab = Lab(Path("private/choices.sqlite3"), question, "a" * 64)
 assert not lab.status()["enabled"]  # 新目录中，查看状态不创建授权文件
 ```
 
+### 同一声明下选择一个问题
+
+0.3.0 增加仅限关键字的 `metrics` 参数。省略它会沿用 0.2.0 的单项问题及原政策摘要。要让用户在多个问题之间选择，宿主须在征得同意前固定并公开问题清单。下面的两个问题共用一份授权，每期最多交接其中一份报告。
+
+```python
+from dataclasses import replace
+
+metrics = ("first-save-ok", "save-recovered")
+notice = (
+    "可选研究首次保存成功和重试后保存成功的比例，仅标记同意后的新记录。"
+    "每周可在本机预览两项分档，下一周内手动导出一项，不自动上传。"
+    "在设置中关闭可撤回授权并清空待导出内容。已导出的副本请自行管理。"
+)
+first = Question("sample-editor", metrics[0], 2, notice, metrics=metrics)
+retry = replace(first, metric=metrics[1])
+assert first.grant_policy == retry.grant_policy
+assert first.policy != retry.policy
+```
+
+- `metrics` 须是最多 8 个不重复公开标识组成的元组。非空时必须包含当前 `metric`。更换 `metric` 保留原元组及顺序，切换问题无需再次授权。单项改为多项时须重新获得同意。
+- 每个问题用同一个授权库和作用域构造 `Lab`。宿主按当前 `metric` 选择对应的只读来源，`Source` 只接收时间窗。若要比较同一批记录，应保持各问题的纳入条件、事件键和发生时间一致，仅改变 `hit` 判定。不同问题的命中可以重叠。
+- 可以分别调用 `preview`。只有用户选定一项后才调用对应的 `stage`。同一授权下，`pending` 和 `take` 可识别清单内已封存的问题，交接前要向用户展示报告实际的 `metric` 和摘要。收件与汇总时须用与该报告一致的 `Question`。
+
+Agent Dispatch 的第 2 版声明提供六项选择，分别统计首次直接通过、本地 JSON 修复通过、同单重试恢复、首次交付被拒、执行中止和服务故障。中止按首次尝试在当期触发的本地事件统计，上游是否仍在执行或扣额可能尚未核实。指标含义和历史报告的 `--legacy` 读取方式由宿主定义，独立模块不读取调度队列。
+
 ### 首日进度与完整周期
 
 `Lab.progress(source)` 的结果只留本机，时间为 Unix 秒。未授权时不读取来源，已授权时按 `epoch`、范围和起止时间过滤。当前窗可能只有一部分，来源须按窗口提供首次尝试。重复编号只计一次，矛盾记录拒绝。进度计数到 20 为止，不提供命中数。估计可用时间是第一个完整周期的结束时间，不能保证样本足够。查询不会预留名额或导出。
 
 - `current.full_consent` 为假表示当前窗仅用于查看本机采集是否运转。首个完整窗从 `first_full_start` 开始，直到 `first_preview_at` 才能检查。
 - `report_state` 取 `no_complete_period`、`insufficient_sample`、`ready`、`pending` 或 `period_used`。有完整窗且尚未占位时，`closed` 显示已结束周期的门槛进度。没有达到门槛不得手动拼接前后周期。
-- 同一应用的其他项目封存周报后，本项目只能看到本期名额已使用。最终以封存和交接时的授权校验为准。进度回执不能作为贡献输入。
+- 同一安装库内，同一应用的所有项目和问题共用每期一个名额。其他项目封存周报后，本项目只能看到名额已使用。最终以封存和交接时的授权校验为准。进度回执不能作为贡献输入。
 
 ### 统计和解释
 

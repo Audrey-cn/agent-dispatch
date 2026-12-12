@@ -77,6 +77,7 @@ def test_legacy_no_context_rows_keep_byte_identical_spec(tmp_path):
     del legacy["context"]
     del legacy["acceptance"]
     del legacy["vision"]
+    del legacy["repair_json"]
     db = sqlite3.connect(path)
     try:
         spec = db.execute("SELECT spec FROM jobs WHERE task_id=?", (task,)).fetchone()[0]

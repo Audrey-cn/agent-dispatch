@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from .acceptance import read_contract
 from .background import start_authorized
+from .briefing import brief as dispatch_brief
 from .inheritance import WARNING
 from .local_tools import LOCAL_TYPES
 from .project import Project, initialize_project, load_project
@@ -91,6 +92,11 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
     check.add_argument("--acceptance", type=Path)
     check.add_argument("--expect-sha256")
     ask.add_argument("--retry-on-reject", action="store_true")
+    ask.add_argument(
+        "--repair-json",
+        action="store_true",
+        help="纯文本 API 任务按完整验收条件在本地尝试去除 JSON 围栏和尾逗号",
+    )
     actions = ask.add_mutually_exclusive_group()
     actions.add_argument("--preview", action="store_true", help="只检查路线和预算，不建单")
     actions.add_argument("--submit-only", action="store_true", help="只建单，使用 resume 执行")
@@ -165,6 +171,7 @@ def preview(
             scope="local",
             kind="local",
             selected="local-" + kind,
+            dispatch_notice=dispatch_brief(kind, "local", "local-" + kind, None, None),
             pool=None,
             model=None,
         )
@@ -178,6 +185,15 @@ def preview(
         kind=b.kind if b else None,
         model=b.model if b else None,
         max_seconds_per_attempt=b.timeout if b else None,
+        **(
+            {
+                "dispatch_notice": dispatch_brief(
+                    kind, b.kind, b.route, b.model, policy.pool, info["dispatch_timing"]
+                )
+            }
+            if b
+            else {}
+        ),
         adaptive=policy.adaptive,
         excluded=[r for r in info["excluded"] if r["reason"] not in ("unsupported", "other_pool")],
         **({"warning": WARNING} if policy.scope == "inherit" else {}),
@@ -410,6 +426,8 @@ def agent_command(
     if args.optimize is not None:
         from .optimizer import load_policy, optimize
 
+        if args.repair_json:
+            raise ValueError("invalid_json_repair_policy")
         if args.context or args.image or args.region or args.submit_only or args.background:
             raise ValueError("invalid_optimized_action")
         if not args.key:
@@ -469,10 +487,13 @@ def agent_command(
         vision=vision,
         acceptance=criteria,
         retry_on_reject=args.retry_on_reject,
+        repair_json=args.repair_json,
         expected_sha256=args.expect_sha256,
     )
     if args.preview:
         info = preview(project, q, kind, args.route)
+        if args.repair_json:
+            info["repair_json"] = True
         if info["selected"]:
             prepare_text(
                 profile=policy.registry.profile if policy else LOCAL_PROFILE,

@@ -84,6 +84,8 @@ def lab(tmp_path, monkeypatch, capfd):
         kind="api",
         metered=True,
         truncated=False,
+        model_id=None,
+        repair_json=False,
     ):
         q = qs[alias]
         job = Job(
@@ -94,9 +96,10 @@ def lab(tmp_path, monkeypatch, capfd):
             kind,
             pool=b.pool,
             binding_hash=b.fingerprint,
-            requested_model=b.model,
+            requested_model=model_id or b.model,
             acceptance=contract,
             retry_on_reject=first is not None,
+            repair_json=repair_json,
         )
         task = q.submit(job, decision=decision)
         for content in [body] if first is None else [first, body]:
@@ -114,7 +117,7 @@ def lab(tmp_path, monkeypatch, capfd):
                 claim,
                 Execution(
                     content,
-                    model=None if missing_model else b.model,
+                    model=None if missing_model else (model_id or b.model),
                     usage=usage,
                     exit_code=0 if kind == "cli" else None,
                     reported_success=not truncated,
@@ -547,3 +550,115 @@ def test_failed_managed_process_still_accounts_for_upstream_meter(lab):
     row = lab.report(x)["cases"][0]
     assert row["B"]["total_tokens"] == row["B"]["failed_tokens"] == 188
     assert not row["B"]["accepted"] and row["C_vs_B"]["total_tokens_delta"] is None
+
+
+@pytest.fixture
+def savings(lab, tmp_path, capfd):
+    def read(*rows, human=False, error=False):
+        path = tmp_path / "savings.json"
+        path.write_bytes(encode_json(dict(schema=delivery.SCHEMA, cases=list(rows))))
+        args = ["savings", "--manifest", str(path)]
+        if not human:
+            args.append("--json")
+        for k, p in lab.paths.items():
+            args.extend(["--queue", f"{k}={p}"])
+        before = {k: p.read_bytes() for k, p in lab.paths.items()}
+        capfd.readouterr()
+        status = main(args)
+        out, err = capfd.readouterr()
+        assert status == (2 if error else 0), err
+        assert all(p.read_bytes() == before[k] for k, p in lab.paths.items())
+        assert all(
+            value not in out + err for value in (TEXT, GOOD, "case-1", "fixture", str(tmp_path))
+        )
+        if error:
+            assert not out
+            return json.loads(err)["error"]
+        assert not err
+        return out if human else json.loads(out)
+
+    return read
+
+
+def test_savings_uses_actual_model_across_roles(lab, savings):
+    x = lab.case()
+    lab.direct("a", x["id"], 500, model_id="main-mode")
+    lab.direct("b", x["id"], 130)
+    lab.auto(x["id"])
+    x["C"]["host"] = dict(
+        coordination=[lab.direct("a", "supervise", 10, model_id="main-mode")],
+        acceptance=[lab.direct("a", "check", 20, model_id="main-mode")],
+    )
+    r = savings(x)
+    assert r["mode"] == "comparison" and r["case_count"] == 1
+    t = r["comparison"]
+    assert t["A"]["main_model_tokens"] == 500 and t["C"]["main_model_tokens"] == 30
+    assert t["C_vs_A"]["main_model_tokens_delta"] == -470
+    assert t["C_vs_A"]["main_model_reduction_ratio"] == 0.94
+    assert t["C_vs_A"]["total_tokens_delta"] == -370
+    assert t["C_vs_A"]["reduction_ratio"] == 0.74
+    assert t["C_vs_B"]["main_model_tokens_delta"] == 30
+    assert t["C_vs_B"]["main_model_reduction_ratio"] is None
+    assert t["C_vs_B"]["total_tokens_delta"] == 0
+    summary = savings(x, human=True)
+    assert "少用 370" in summary and "少用 470" in summary
+    assert "多用 30" in summary and "持平" in summary
+
+
+def test_savings_same_model_and_local_repair_are_not_free(lab, savings):
+    x = lab.case()
+    lab.direct("a", x["id"], 100, body='{"answer":17,}', repair_json=True)
+    lab.direct("b", x["id"], 80)
+    lab.auto(x["id"])
+    t = savings(x)["comparison"]
+    assert t["A"]["first_pass"] == 0 and t["A"]["accepted"] == t["A"]["json_repairs"] == 1
+    assert t["C"]["main_model_tokens"] == 100
+    assert t["C_vs_A"]["main_model_tokens_delta"] == 0
+    assert t["C_vs_B"]["main_model_tokens_delta"] == 20
+    assert t["C_vs_B"]["main_model_reduction_ratio"] == -0.25
+
+
+@pytest.mark.parametrize("missing", ["retained", "host", "meter", "approval", "model"])
+def test_savings_missing_evidence_never_borrows_comparable_cases(lab, savings, missing):
+    x = lab.case()
+    y = lab.case("two", retained=missing == "retained")
+    for row in (x, y):
+        lab.direct("a", row["id"], 500)
+        lab.direct("b", row["id"], 180)
+    lab.auto(x["id"])
+    if missing == "retained":
+        y["C"]["redo"] = lab.direct("a", "redo", 1)
+    else:
+        status = (
+            [("wrong", 10)]
+            if missing == "approval"
+            else [(GOOD, None)]
+            if missing == "meter"
+            else None
+        )
+        lab.auto(y["id"], status)
+    if missing == "host":
+        del y["C"]["host"]
+    elif missing == "model":
+        y["C"]["host"] = {
+            "coordination": [lab.direct("a", "aux", 25, missing_model=True)],
+            "acceptance": [],
+        }
+    totals = savings(x, y)["comparison"]
+    assert not totals["C_vs_A"]["comparable"]
+    for key in (
+        "total_tokens_delta",
+        "reduction_ratio",
+        "main_model_tokens_delta",
+        "main_model_reduction_ratio",
+    ):
+        assert totals["C_vs_A"][key] is totals["C_vs_B"][key] is None
+    assert "节省未知" in savings(x, y, human=True)
+
+
+def test_savings_delegates_manifest_errors_to_delivery(lab, savings):
+    x = lab.case()
+    lab.direct("a", x["id"], 400, text="something else")
+    lab.direct("b", x["id"], 150)
+    lab.auto(x["id"])
+    assert savings(x, error=True) == "delivery_case_mismatch"

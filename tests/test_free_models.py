@@ -130,5 +130,10 @@ def test_agnes_has_no_verified_per_model_pricing_feed(tmp_path, monkeypatch):
         report, ok = run("agnes")
     assert ok and report["status"] == "unconfirmed" and report["model_ids"] == []
     assert not report["enabled"] and not report["fetched"] and not report["direct_api"]
+    assert report["documentation"] == "https://agnes-ai.com/en/docs/pricing"
+    hint = report["trial_hint"]
+    assert hint["console"] == "https://platform.agnes-ai.com/"
+    assert hint["checked_on"] == "2026-12-12"
+    assert all(word in hint["note"] for word in ("default", "Agent Plan", "未启用"))
     assert not list(tmp_path.iterdir())
     assert free_command(argparse.Namespace(command="other")) is None

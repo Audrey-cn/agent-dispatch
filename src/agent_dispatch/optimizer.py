@@ -8,7 +8,7 @@ from typing import Any
 from . import cascade, cascade_plan, forecast
 from .local_tools import LOCAL_TYPES, verified
 from .optimization_plan import load_policy as load_policy
-from .optimization_plan import policy_for, recommend, sha
+from .optimization_plan import policy_for, recommend, savings_gate, sha
 from .preflight import MAX_BRIEF_BYTES
 from .private_files import encode_json
 from .project import Project
@@ -20,6 +20,32 @@ from .worker import LOCAL_PROFILE, prepare_text, run_job
 
 Json = dict[str, Any]
 _SCHEMA = "agent-dispatch.optimized/v1"
+_HOLD_REASONS = {
+    "external_not_approved": "当前策略未授权外发。",
+    "restricted_text": "任务涉及受限资料，需先核对外发范围。",
+    "effect_requires_review": "任务可能产生外部变更，需先核对执行范围。",
+    "requires_tools": "任务需要调用工具，超出自动派工范围。",
+    "requires_persistent": "任务依赖持久会话，超出自动派工范围。",
+    "vision_requires_review": "视觉任务需要独立复核。",
+    "ambiguous_request": "任务目标尚不明确。",
+    "brief_api_required": "当前路线不支持受限任务简报。",
+    "independent_check_required": "缺少独立的验收条件。",
+    "partial_check": "局部检查不能证明整份交付合格。",
+    "insufficient_history": "可比较的历史记录不足。",
+    "solo_baseline_unknown": "没有可核对的主模型独做基准。",
+    "first_pass_below_minimum": "执行模型的自然首过率未达到门槛。",
+    "final_below_minimum": "预计最终通过率未达到门槛。",
+    "budget_tokens": "预计用量超出预算。",
+    "token_usage_unknown": "历史 Token 用量不完整。",
+    "timing_unknown": "历史执行耗时不完整。",
+    "output_limit": "输出上限与任务预算不匹配。",
+    "attempt_limit": "可用尝试次数不足。",
+    "no_total_savings": "委派预计无法减少总用量。",
+    "savings_below_minimum": "预计节省量未达到门槛。",
+    "wait_limit": "预计执行时间超出等待预算。",
+    "no_eligible_route": "没有同时符合授权、证据和预算要求的路线。",
+    "no_eligible_worker": "没有合格的执行模型。",
+}
 
 
 def _pin(db: sqlite3.Connection, key: str, intent: str, save: Json | None = None) -> Json | None:
@@ -77,12 +103,26 @@ def _check(actual: str | None, approved: str | None) -> None:
         raise ValueError("stale_optimized_plan")
 
 
+def _cost_note(option: Json, required: int | None) -> str:
+    note = ""
+    if reserve := option.get("host_reserve_tokens"):
+        note += f"已计入宿主协调与复核预留 {reserve:,} Token。"
+    if required is not None:
+        note += f"策略要求至少节省 {required:,} Token。"
+    return note
+
+
 def _retain(result: Json, approved: str | None) -> Json:
     _check(None, approved)
-    msg = "建议由主模型处理"
+    msg = _HOLD_REASONS.get(result["reason"], "") + "建议由主模型处理"
     if result.get("candidates"):
-        cost = result["candidates"][0]["estimated_total_tokens"]
-        msg = f"预计独做 {result['solo_tokens']:,} Token，最低委派合计 {cost:,} Token。" + msg
+        option = result["candidates"][0]
+        cost = option["estimated_total_tokens"]
+        msg = (
+            f"预计独做 {result['solo_tokens']:,} Token，最低委派合计 {cost:,} Token。"
+            + _cost_note(option, result.get("required_savings_tokens"))
+            + msg
+        )
     return dict(result, state="retain_main", delegate=False, selected=None, token_summary=msg)
 
 
@@ -307,9 +347,14 @@ def optimize(
         id=plan.id,
         stages=[s.describe() for s in plan.stages],
     )
+    result.update(savings_gate(p, pin["solo_tokens"]))
+    executor = "执行器（含计划内接管）" if "lead" in best["stages"] else "执行器"
     result["token_summary"] = (
-        f"预计独做 {pin['solo_tokens']:,} Token，委派合计 {best['estimated_total_tokens']:,} Token"
-        f"（含主模型 {best['estimated_main_tokens']:,}，执行器 {best['estimated_external_tokens']:,}）"
+        f"预计独做 {pin['solo_tokens']:,} Token，委派合计 {best['estimated_total_tokens']:,} Token，"
+        f"其中宿主开销 {best['estimated_main_tokens']:,} Token，"
+        f"{executor} {best['estimated_external_tokens']:,} Token，"
+        f"预计节省 {pin['solo_tokens'] - best['estimated_total_tokens']:,} Token。"
+        + _cost_note(best, result.get("required_savings_tokens"))
     )
     if preview:
         result.pop("approval")

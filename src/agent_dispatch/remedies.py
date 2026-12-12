@@ -87,6 +87,9 @@ def catalog() -> dict[str, Any]:
 def add_remedy_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
     cmd = commands.add_parser("remedy", help="依据工单证据预览、短暂停用绑定，或离线复验修订稿")
     sub = cmd.add_subparsers(dest="remedy_action", required=True)
+    guide = sub.add_parser("guide", help="按原工单证据给出恢复建议，可离线复验修订稿，不执行操作")
+    guide.add_argument("task_id")
+    guide.add_argument("--candidate", type=Path)
     sub.add_parser("list", help="显示随内核发布的纠错规则")
     sub.add_parser("preview", help="按实际失败原因匹配规则，不应用").add_argument("task_id")
     apply = sub.add_parser("apply", help="确认预览摘要，仅暂停原绑定，不重放")
@@ -112,6 +115,8 @@ def remedy_command(args: argparse.Namespace) -> tuple[object, bool] | None:
         return catalog(), True
     if not args.db.is_file():
         raise ValueError("queue_required")
+    if action == "guide":
+        return guide_task(args.db, args.task_id, args.candidate)
     queue = Queue(args.db)
     if action == "preview":
         return preview(queue, args.task_id), True
@@ -390,3 +395,46 @@ def recheck(queue: "Queue", task: str, candidate: Path) -> dict[str, Any]:
         "verification": result,
         "review_required": not result["complete"],
     }
+
+
+def guide_task(path: Path, task: str, candidate: Path | None = None) -> tuple[dict[str, Any], bool]:
+    """One read snapshot. A preview grants no authority to apply or resubmit."""
+    from .feedback import FeedbackQueue
+    from .receipt import receipt
+    from .recovery import guidance
+
+    queue = FeedbackQueue(path)
+    with queue._connect() as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] != 5:
+            raise ValueError("unsupported_db_version")
+        record = queue._inspect(db, task)
+        result = receipt(record)
+        plan = _preview(db, task, time.time())
+    answer = dict(
+        schema="agent-dispatch.recovery/v1",
+        task_id=task,
+        state=record["state"],
+        reason=result["reason"],
+        revision=result["revision"],
+        attempts=result["attempts"],
+        total_tokens=result["total_tokens"],
+        offline_only=True,
+        **guidance(record),
+    )
+    if plan["applicable"]:
+        answer["pause_preview"] = plan
+    if plan["recheck_available"]:
+        answer.update(
+            action="offline_recheck",
+            hint="用 --candidate 在本机复验修订稿。检查不会替换原交付或修改工单状态。",
+        )
+    if candidate is not None:
+        if not plan["recheck_available"]:
+            raise ValueError("recheck_unavailable")
+        # Only a definitively failed, terminal job can be rechecked.
+        check = recheck(queue, task, candidate)
+        if check["attempt_id"] != record["attempts"][-1]["attempt_id"]:
+            raise ValueError("remedy_preview_stale")
+        answer["candidate"] = check
+        return answer, bool(check["verification"]["passed"])
+    return answer, True

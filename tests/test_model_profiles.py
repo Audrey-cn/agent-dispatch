@@ -12,8 +12,11 @@ from agent_dispatch.cli import main
 from agent_dispatch.delegation import decide
 from agent_dispatch.evidence import report
 from agent_dispatch.execution import Execution
+from agent_dispatch.model_profiles import execution_estimate
+from agent_dispatch.optimization_history import history
 from agent_dispatch.project import load_project
 from agent_dispatch.queue import Queue, digest
+from agent_dispatch.task_grade import grade
 
 
 @pytest.fixture
@@ -58,7 +61,7 @@ def host(tmp_path, monkeypatch, capfd):
     return call, load_project(Path("app")), Queue(Path("app/jobs.sqlite3"))
 
 
-def observe(host, key, *, route="sample-01", retry=False, manual=False, outcome=None):
+def observe(host, key, *, route="sample-01", retry=False, manual=False, outcome=None, elapsed=15):
     _, project, q = host
     selected = project.policy("draft", route)
     task = selected.submit(
@@ -77,7 +80,7 @@ def observe(host, key, *, route="sample-01", retry=False, manual=False, outcome=
     if retry:
         assert finish(Execution("wrong", model=binding.model, usage={"total_tokens": 10}), 10)
     assert not finish(
-        outcome or Execution("correct", model=binding.model, usage={"total_tokens": 30}), 15
+        outcome or Execution("correct", model=binding.model, usage={"total_tokens": 30}), elapsed
     )
     return task
 
@@ -276,3 +279,164 @@ def test_adaptive_advice_cannot_override_pool_identity(host, monkeypatch):
     assert {r["blocked_by"] for r in blocked["profiles"]} == {"pool_identity_changed"}
     assert call(*preview, "--route", "sample-02")["selected"] is None
     assert len(report(q)["groups"]) == 2
+
+
+def test_execution_median_and_profile_distinguish_bindings_and_incomplete_history(host):
+    call, project, q = host
+    b = project.registry.resolve("sample-01")
+    lookup = dict(
+        capability="draft",
+        route=b.route,
+        pool=b.pool,
+        binding_hash=b.fingerprint,
+        kind="api",
+        model=b.model,
+    )
+    elapsed = [1, 100, 2, 3, 29, 13]
+    for i, ms in enumerate(elapsed):
+        # Each successful call takes ms, plus the original (10 ns) rejected attempt.
+        observe(host, i, retry=True, elapsed=ms * 1_000_000)
+        if i == 3:
+            assert execution_estimate(report(q), **lookup) is None
+        if i == 4:
+            assert execution_estimate(report(q), **lookup) == 4
+    data = report(q)
+    assert execution_estimate(data, **lookup) == 9
+    for key in lookup:
+        assert execution_estimate(data, **(lookup | {key: "other"})) is None
+    profile = call("profiles", "--type", "draft")["profiles"][0]
+    assert profile["identity"]["binding_sha256"] == b.fingerprint
+    assert profile["identity"]["provider_preset"] == "deepseek"
+    assert profile["identity"]["harness"] == "direct"
+    assert profile["identity"]["context_mode"] == "brief"
+    assert profile["cost"]["verified_task_median_ms"] == 9
+    assert profile["cost"]["verified_timing_samples"] == 6
+    assert profile["cost"]["reasoning_share_bps"] is None
+    assert "https://" not in json.dumps(profile)
+    observe(host, 7, manual=True)
+    assert execution_estimate(report(q), **lookup) is None
+
+
+def test_local_json_repair_counts_delivery_cost_but_cannot_promote_model(host):
+    from agent_dispatch.acceptance import SCHEMA, compile_contract
+    from agent_dispatch.queue import Job
+
+    call, project, q = host
+    b = project.registry.resolve("sample-01")
+    text = "Draft a single count as a JSON object."
+    contract = compile_contract(
+        json.dumps({"schema": SCHEMA, "checks": [{"path": [], "equals": {"n": 3}}]}).encode()
+    )
+    for i in range(5):
+        job = Job(
+            f"fixed-{i}",
+            text,
+            "draft",
+            b.route,
+            "api",
+            pool=b.pool,
+            binding_hash=b.fingerprint,
+            requested_model=b.model,
+            acceptance=contract,
+            repair_json=True,
+        )
+        t = q.submit(job)
+        q.finish(
+            q.claim(t, b.limits, timeout=3, credential_refs=b.credential_refs),
+            Execution(
+                '{"n":3,}',
+                reported_success=True,
+                model=b.model,
+                usage={"total_tokens": 30, "completion_tokens": 10, "reasoning_tokens": 4},
+                progress={"first_output_ms": 11, "reasoning_chars": 8},
+            ),
+            12000000,
+        )
+    row = call("profiles", "--type", "draft", "--route", b.route)["profiles"][0]
+    assert row["quality"]["verified"] == row["quality"]["locally_repaired"] == 5
+    assert row["quality"]["verified_after_retry"] == row["quality"]["first_verified"] == 0
+    assert row["quality"]["first_verified_bps"] == 0 and row["quality"]["verified_bps"] == 10000
+    assert row["cost"]["tokens_per_verified"] == 30
+    assert row["cost"]["reasoning_share_bps"] == 4000
+    assert row["progress"]["first_output_ms"] == {"samples": 5, "mean": 11.0}
+    assert row["advice"]["priority_delta"] == 1
+    assert report(q)["groups"][0]["first_pass"] == 0
+    shape = grade("draft", text, contract=contract)
+    worker = history(q, "draft", shape, {b.route: b}, None)[b.route].worker
+    assert worker.count == 5 and worker.tokens == 150
+    assert worker.passed == worker.retryable == 0
+    for i in range(5):
+        observe(host, f"direct-{i}", route="sample-02")
+    assert call("profiles", "--type", "draft", "--adaptive")["selected"] == "sample-02"
+    policy = json.loads((Path(__file__).parents[1] / "examples" / "delegation.json").read_text())
+    policy["routes"][b.route] = policy["routes"].pop("mock-api")
+    assert decide(project, q, "draft", policy, route=b.route)["reason"] == "insufficient_history"
+
+
+def test_supervision_advice_only_uses_complete_first_pass_progress(host):
+    call, _, q = host
+    call(
+        "init",
+        "--add",
+        "--provider",
+        "deepseek",
+        "--prefix",
+        "watched",
+        "--model",
+        "model-c",
+        "--type",
+        "draft",
+        "--pool",
+        "demo",
+        "--max-attempts",
+        "90",
+        "--key-env",
+        "EXAMPLE_KEY",
+        "--progress-timeout",
+        "1",
+        "--reasoning-limit",
+        "1000",
+    )
+    watched = call, load_project(Path("app")), q
+    args = ("profiles", "--type", "draft", "--route")
+    assert call(*args, "sample-01")["profiles"][0]["supervision_advice"] is None
+
+    def advice():
+        return call(*args, "watched-01")["profiles"][0]["supervision_advice"]
+
+    def record(i, *, retry=False, first=850, reasoning=250):
+        progress = dict(
+            first_byte_ms=5, first_output_ms=first, last_progress_ms=max(first, 900), output_chars=7
+        )
+        if reasoning is not None:
+            progress["reasoning_chars"] = reasoning
+        observe(
+            watched,
+            i,
+            route="watched-01",
+            retry=retry,
+            outcome=Execution("correct", reported_success=True, model="model-c", progress=progress),
+            elapsed=1_100_000_000,
+        )
+
+    for i in range(4):
+        record(i)
+    record(4, retry=True)
+    assert advice()["first_output_ms"] == dict(
+        samples=4, limit=1000, p90=None, reason="insufficient_history"
+    )
+    record(5)
+    report = advice()
+    assert report["first_output_ms"] == dict(samples=5, limit=1000, p90=850, reason="near_limit")
+    assert report["reasoning_chars"] == dict(samples=5, limit=1000, p90=250, reason="observed")
+    assert not report["applied"] and "不能推断" in report["note"]
+    record(6, reasoning=None)
+    assert advice()["reasoning_chars"] == dict(
+        samples=5, limit=1000, p90=None, reason="incomplete_progress"
+    )
+    assert advice()["first_output_ms"]["p90"] == 850
+    record(7, first=1010)
+    assert advice()["first_output_ms"] == dict(
+        samples=7, limit=1000, p90=None, reason="inconsistent_progress"
+    )
+    watched[1].require_current()

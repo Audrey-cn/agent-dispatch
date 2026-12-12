@@ -75,6 +75,7 @@ def test_v2_migration_fences_old_workers_preserves_retry_and_spec(tmp_path):
     spec.pop("context")
     spec.pop("acceptance", None)
     spec.pop("vision", None)
+    del spec["repair_json"]
     db = sqlite3.connect(path)
     try:
         db.executescript(_SCHEMA)

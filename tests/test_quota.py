@@ -292,14 +292,20 @@ def test_legacy_fixed_mcp_binding_cannot_skip_gate(store, monkeypatch):
     assert store.inspect(task)["attempts"] == []
 
 
-def test_v1_upgrade_preserves_historical_work_and_unknown_claims(tmp_path):
-    path = tmp_path / "legacy.db"
-    path.touch(mode=0o600)
-    original = job()
+def _v1_spec(original):
     spec = asdict(original)
     del spec["context"]
     del spec["acceptance"]
     del spec["vision"]
+    del spec["repair_json"]
+    return spec
+
+
+def test_v1_upgrade_preserves_historical_work_and_unknown_claims(tmp_path):
+    path = tmp_path / "legacy.db"
+    path.touch(mode=0o600)
+    original = job()
+    spec = _v1_spec(original)
     db = sqlite3.connect(path)
     try:
         db.executescript(_SCHEMA)
@@ -408,7 +414,7 @@ def test_preexisting_v1_worker_cannot_bypass_gate_after_upgrade(tmp_path):
         db.execute(
             "INSERT INTO jobs(task_id,submit_key,spec,state,created_at) "
             "VALUES ('old','old',?,'running',80)",
-            (json.dumps(asdict(job("old"))),),
+            (json.dumps(_v1_spec(job("old")), sort_keys=True),),
         )
         db.execute(insert, ("started", "old"))
         db.commit()

@@ -2,16 +2,33 @@
   <img src="docs/assets/dispatch.jpg" alt="Agent Dispatch" width="100%">
 </p>
 
-<h3 align="center">给你的 Agent 配一位超级调度员</h3>
+<h3 align="center">让主力 Agent 当总工</h3>
 
 <p align="center">
-  主模型拆解把关，调度器派工验收。<br>
-  <strong>直连 API · API + Harness · 本地工具</strong>
+  把手里的模型 API、本机 Agent 和本地工具接到一起。<br>
+  <strong>一次配置 · 按任务派工 · 逐单验收</strong>
 </p>
 
 <p align="center">
   <a href="#怎么组合"><strong>怎么组合</strong></a> · <a href="#出错怎么办">出错怎么办</a> · <a href="#实测账单">实测账单</a> · <a href="#三步上手">上手</a>
 </p>
+
+> “Codex，你当总工。方案和验收你来，简单活分出去，别把主力额度都用完。优先用订阅池，周期额度先查再用，按量付费的等我指定。每次开工前告诉我，谁来做、用哪个模型、走哪个池、要多久。”
+
+换个项目，开个新对话，还要把这段话再说一遍吗？
+
+把常用模型、任务分工和额度限制存进一份私有配置。让常用 Agent 接入 [MCP](docs/04-mcp.md)，或用 [CLI 和 Skill](docs/57-supervisor.md) 复用同一份配置。即使宿主没有跨对话记忆，也能查到允许使用的路线，接着处理原来的工单。
+
+**下次只说「帮我准备这次发版」。** 主模型拆解任务，开工前给你一份分工说明。以下型号、额度池和时间均为虚构。
+
+> **提取变更项**　直连 API · 模型 Flash-A · 日常订阅池 · 预计 8 秒\
+> **复核发布说明**　Claude Code · 模型 Review-B · 团队池 · 预计 24 秒\
+> **核对清单**　本机工具 · 不调用模型\
+> **发布决策**　留给主模型。周期池读数已过期，本次不使用。
+
+**用得越久，分工越有依据。** 开启本地调序后，同池路线按交付表现排序。另可让[自动委派策略](docs/56-economy.md)把复核太费 Token 的活留给主模型。愿意参与[研究](docs/27-feedback-lab.md)时，可以手动分享分档统计，帮助维护者挑选值得改进的模板。
+
+[如何一次配置、跨项目复用](docs/57-supervisor.md) · [一条命令跑通本机演练](#三步上手)
 
 ## 怎么组合
 
@@ -38,7 +55,7 @@
 
 **一条 API 报错，其他路线还能接单。** 服务端连续报错时，调度器只暂停[故障路线](docs/06-routing.md)，新任务仍可选同池其他合格路线。若收到带有效等待时间的限流通知，同池任务一起等，避免接连发出无效请求。
 
-**JSON 有错，让模型按原标准重交。** 约定 `{"passed":true}`，交回 `{"passed":1}` 也会被拒收。格式损坏、缺字段或值不符时，对可安全重试的任务，你可以授权模型返工一次，再按[原规则验收](docs/11-supervision.md)。纠错提示不附参考答案。
+**JSON 多了代码围栏或尾逗号，先在本机处理。** 普通文本 API 可开启[有限格式修复](docs/54-json-repair.md)，按完整规则验收通过就省下一次重交。约定 `{"passed":true}` 却交回 `{"passed":1}` 仍会拒收。对可安全重试的任务，你可以另行授权模型返工一次。
 
 **断线重连，已完成的任务不用重跑。** 一次[双宿主本地压测](docs/29-mixed-stress.md)中，两个宿主共用同一任务库。按原计划重连后，调度器恢复了 1,024 张待处理工单，复查了 4,096 张已结束工单，额外请求 **0 次**。
 
@@ -51,7 +68,7 @@
 
 流式监督适用于兼容的流式 Chat Completions API 和自定义事件 CLI。它只能统计上游发来的思考字符，本地停止等待后，仍需核对上游是否停止计费。
 
-JSON 返工需预设验收条件，并在允许安全重放时开启 `--retry-on-reject`。调度器要求模型重交，不猜测缺失值。手头已有修订稿，可以[在本机复验](docs/24-remedies.md)，无需再次调用模型。
+用 `remedy guide ID` 查看原单建议。JSON 返工需预设验收条件，并在允许安全重放时开启 `--retry-on-reject`。调度器要求模型重交，不猜测缺失值。手头已有修订稿，可以[在本机复验](docs/24-remedies.md)，无需再次调用模型。
 
 </details>
 
@@ -124,6 +141,26 @@ uv run --no-sync agent-dispatch tokens --today
 
 结果是 `{"a":1,"b":2}`。用相同任务键再提交相同输入，就能取回原单。试着再查一次用量，执行次数仍为 **1**，模型消耗为 **0 Token**。
 
+<details>
+<summary><strong>🥚 彩蛋 · 总工，手里还缺一个能白嫖的模型？</strong></summary>
+
+去 [Agnes AI 控制台](https://platform.agnes-ai.com/) 看看。2026-12-12 核对时，[国际站 API 价目表](https://agnes-ai.com/en/docs/pricing)里，默认用户（`default`）试用 `agnes-3.0-flash` 的输入、缓存输入和输出都标为 **$0**。可以拿一段公开的更新日志，试试让它提取三条修复项。
+
+先确认自己的 Key 和试用价格。Agent Plan 另计，免费档也有[频率限制](https://agnes-ai.com/en/docs/faqs)。运行 `agent-dispatch free-models agnes` 可离线查看[核对提示](docs/17-free.md#agnes)。调度器无法确认你的账户档位，仍会拦住直连派工。
+
+</details>
+
+<details>
+<summary><strong>试试跨项目派工。两个工作目录，共用一份配置</strong></summary>
+
+```bash
+uv run --no-sync python integrations/supervisor_rehearsal.py
+```
+
+只使用临时目录、虚构凭据和本机模拟服务。看 CLI 与 MCP 怎样预告派工、按原单重连、在本地修复 JSON 格式，以及主池用完后怎样阻止未授权的换池。
+
+</details>
+
 ## 自动派工
 
 你可以按任务类型固定执行器，也可以让调度器在授权池内选。启用[自动委派策略](docs/47-optimize.md)后，它还会先算这项工作值不值得派出去。
@@ -135,7 +172,7 @@ uv run --no-sync agent-dispatch tokens --today
 | 让宿主跨会话取回结果 | [MCP 接入](docs/04-mcp.md) · [后台任务](docs/12-background.md) · [按需回收](docs/30-batch-results.md) |
 | 分步骤验收，只返工失败部分 | [工作流](docs/50-workflow.md) · [批次](docs/22-batch.md) · [主模型接管](docs/36-cascade.md) |
 
-调度器先核对权限、资料范围、能力和预算，再估算执行、协调、复核和可能的返工成本。可比记录不足、验收条件不完整或预计无法减少 Token 时，自动委派策略返回 `retain_main`，交给主模型处理。
+调度器先核对权限、资料范围、能力和预算，再估算执行、协调、复核和可能的返工成本。可比记录不足、验收条件不完整或预计无法减少 Token 时，自动委派策略返回 `retain_main`，交给主模型处理。现在也能[指定最低预期节省比例](docs/56-economy.md)，把历史上偏高的协调和复核开销算进去。
 
 <details>
 <summary><strong>接入 API 或 Agent Harness，预览第一次派工</strong></summary>
@@ -175,10 +212,10 @@ uv run --no-sync agent-dispatch workflow examples/workflow.json --if-plan PLAN_S
 
 ## 日常使用和研究反馈
 
-**不参加研究也能查看用量。** 在项目里查看今天的消耗，或按模型比较近七天的用量。
+**不参加研究也能查看用量。** 用 [savings](docs/55-savings.md) 看近七天交付、修复、返工和接管。只有提供同题对照且证据完整时才显示节省比例。
 
 ```bash
-uv run --no-sync agent-dispatch tokens --today
+uv run --no-sync agent-dispatch savings
 uv run --no-sync agent-dispatch tokens --days 7 --by-model
 uv run --no-sync agent-dispatch forecast
 ```
@@ -188,17 +225,19 @@ uv run --no-sync agent-dispatch forecast
 查看本机研究进度。
 
 ```bash
+uv run --no-sync agent-dispatch research metrics
 uv run --no-sync agent-dispatch research progress
 ```
 
-首次交互选择同意后，进度会显示本期有多少工单计入 20 单门槛，以及最早可查看完整周报的时间。中途开启的首周只用于本机检查，演示和同键重连不会增加样本。当前只研究首次自动验收通过比例。
+首次交互选择同意后，进度会显示本期有多少工单计入 20 单门槛，以及最早可查看完整周报的时间。中途开启的首周只用于本机检查，演示和同键重连不会增加样本。每期可以从首次直接通过、本地修复、返工恢复、拒收、空转、服务异常六项中选一项，手动导出分档。
 
 <details>
 <summary><strong>数据留在哪里，如何撤回？</strong></summary>
 
 - **任务库**　默认保存在 `.agent-dispatch/jobs.sqlite3`，含明文输入和候选产物。请放在私有目录。旧版升级先停止所有共库进程并[备份数据库](docs/06-routing.md)。v1 至 v4 首次打开会升级到 v5。
 - **研究反馈**　[Feedback Lab](docs/27-feedback-lab.md) 默认关闭。明确同意后才为该项目和任务库的新工单打标，报告由你预览和手动导出，不自动上传。用 `research disable` 撤回，已导出的副本需自行管理。
-- **模板更新**　默认使用内置模板。[订阅更新](docs/10-stable.md)与研究授权分开。涉及既有行为变化的模板需确认。
+- **本地调优**　可选[按实绩调序](docs/31-model-profiles.md)，只在已授权的同池候选中调整。
+- **模板更新**　研究汇总只用于选题，改动需独立评测和人工审查。默认使用内置模板。[订阅更新](docs/10-stable.md)与研究授权分开。涉及既有行为变化的模板需确认。
 
 </details>
 

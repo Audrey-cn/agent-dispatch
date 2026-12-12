@@ -35,6 +35,7 @@ from .registry import load_registry
 from .remedies import add_remedy_commands, remedy_command
 from .research import add_research_commands, research_command
 from .routing import plan
+from .savings import add_savings, render_savings, savings_command
 from .selection import Selection
 from .setup import choices, configure
 from .shared_pools import add_shared_pool_commands, shared_pool_command
@@ -60,10 +61,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.9.0rc2")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.10.0rc1")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
     add_tokens(commands)
+    add_savings(commands)
     add_forecast_commands(commands)
     add_delivery_commands(commands)
     add_workflow_commands(commands)
@@ -132,6 +134,11 @@ def _parser() -> argparse.ArgumentParser:
     criteria = submit.add_mutually_exclusive_group()
     criteria.add_argument("--expect-sha256", help="事先给出的准确交付物摘要")
     criteria.add_argument("--acceptance", type=Path, help="固定本地 JSON 验收条件，不发送给模型")
+    submit.add_argument(
+        "--repair-json",
+        action="store_true",
+        help="纯文本 API 任务按完整验收条件在本地尝试去除 JSON 围栏和尾逗号",
+    )
     for command in (preview, submit):
         group = command.add_mutually_exclusive_group()
         group.add_argument("--local-only", action="store_true", help="仅允许本地程序")
@@ -211,6 +218,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     cmd = args.command
     if cmd == "tokens":
         return token_command(args), True
+    if cmd == "savings":
+        return savings_command(args), True
     if cmd == "extend-pool":
         return Queue(args.db).extend_pool(
             args.pool, args.by, expected=args.if_max, execute=args.execute
@@ -293,6 +302,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
                 text=text,
                 context=context,
                 retry_on_reject=args.retry_on_reject,
+                repair_json=args.repair_json,
                 expected_sha256=args.expect_sha256,
                 acceptance=acceptance,
                 vision=vision,
@@ -315,6 +325,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
             acceptance=acceptance,
             vision=vision,
             retry_on_reject=args.retry_on_reject,
+            repair_json=args.repair_json,
             binding=selected,
         )
         queue = Queue(args.db)
@@ -423,6 +434,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "tokens" and not args.json:
         assert isinstance(result, dict)
         print(render(result, args.by_model))
+    elif args.command == "savings" and not args.json:
+        assert isinstance(result, dict)
+        print(render_savings(result))
     elif args.command == "batch-results":
         sys.stdout.buffer.write(encode_json(result) + b"\n")
     else:

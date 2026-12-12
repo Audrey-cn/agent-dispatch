@@ -203,7 +203,7 @@ def calibration(q: Queue, cohort: str, *, enabled: bool = True) -> Json:
         return out
     with q._connect() as db:
         rows = [r for _, r in _rows(db, cohort=cohort)]
-    ratios, coordination, acceptance = [], [], []
+    ratios, coordination, acceptance, host_totals = [], [], [], []
     for row in rows:
         raw = row["raw_external_tokens"]
         actual = row["actual_external_tokens"]
@@ -212,6 +212,9 @@ def calibration(q: Queue, cohort: str, *, enabled: bool = True) -> Json:
         ratios.append((actual * _BPS + raw - 1) // raw)
         if row["coordination_tokens"] is not None:
             coordination.append(row["coordination_tokens"])
+            # Host supplements cover a whole plan, including any repeated checks.
+            # Keep paired observations together rather than adding two percentiles.
+            host_totals.append(row["coordination_tokens"] + row["acceptance_tokens"])
             n = row["attempts"]
             acceptance.append((row["acceptance_tokens"] + n - 1) // n)
     out.update(samples=len(ratios), host_samples=len(coordination))
@@ -223,7 +226,9 @@ def calibration(q: Queue, cohort: str, *, enabled: bool = True) -> Json:
         out.update(reason="calibrated", factor_bps=max(8000, min(12000, _median(ratios))))
         if len(coordination) >= _MINIMUM:
             out.update(
-                coordination_tokens=_median(coordination), acceptance_tokens=_median(acceptance)
+                coordination_tokens=_median(coordination),
+                acceptance_tokens=_median(acceptance),
+                host_total_p90_tokens=sorted(host_totals)[(9 * len(host_totals) - 1) // 10],
             )
     return out
 

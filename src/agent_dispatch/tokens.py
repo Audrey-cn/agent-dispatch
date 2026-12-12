@@ -4,6 +4,7 @@ import argparse
 import json
 import sqlite3
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -46,7 +47,12 @@ def _window(days: int | None) -> tuple[dict[str, str], list[float]]:
 
 
 def _attempts(
-    db: sqlite3.Connection, scope: str, key: str | None, bounds: list[float]
+    db: sqlite3.Connection,
+    scope: str,
+    key: str | None,
+    bounds: list[float],
+    *,
+    activity: bool = False,
 ) -> sqlite3.Cursor:
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     filters = []
@@ -84,11 +90,20 @@ def _attempts(
     probe = ""
     if db.execute("PRAGMA user_version").fetchone()[0] >= 2:
         probe = "WHEN json_extract(j.decision, '$.probe')=1 THEN 'probe'"
+    detail = ""
+    if activity:
+        # Group separate cascade stage jobs by the approved part. Do not project
+        # submitted text, credentials, answer bodies, or original repair inputs.
+        chain = "s.plan_sha, s.part" if join else "NULL AS plan_sha, NULL AS part"
+        detail = f"""
+          a.task_id, j.state AS job_state, a.reason, {chain},
+          json_type(a.observation,'$.json_repair') AS repair_type,
+        """
     # Limit the projection to counters and configured identifiers. Never return
     # provider text. Keep usage as a JSON object so booleans cannot turn into 1.
     return db.execute(
         f"""
-        SELECT a.state, a.pool, json_extract(j.spec,'$.kind') AS kind,
+        SELECT {detail} a.state, a.pool, json_extract(j.spec,'$.kind') AS kind,
           json_extract(j.spec,'$.requested_model') AS model,
           json_type(a.observation,'$.model')='text' AND
           json_extract(a.observation,'$.model')=json_extract(j.spec,'$.requested_model') AS verified,
@@ -101,12 +116,15 @@ def _attempts(
              THEN 'repair' ELSE 'initial' END AS stage
         FROM attempts a JOIN jobs j ON a.task_id=j.task_id {join}
         WHERE {" AND ".join(filters) or "1"}
+        {"ORDER BY a.rowid" if activity else ""}
         """,
         params,
     )
 
 
-def _aggregate(rows: sqlite3.Cursor, scope: str, period: dict[str, str], host: int | None) -> Json:
+def _aggregate(
+    rows: Iterable[sqlite3.Row], scope: str, period: dict[str, str], host: int | None
+) -> Json:
     meter = TokenMeter()
     stages: dict[str, TokenMeter] = defaultdict(TokenMeter)
     outcomes: dict[str, TokenMeter] = defaultdict(TokenMeter)

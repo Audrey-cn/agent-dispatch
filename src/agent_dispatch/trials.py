@@ -167,6 +167,7 @@ class _Trial:
                 "executor_elapsed_ns": record["elapsed_ns"],
                 "model_mismatches": record["model_mismatches"],
                 "criterion_matched": criterion is not None,
+                **({"locally_repaired": True} if record.get("locally_repaired") else {}),
             }
         )
         return record["accepted"], record["attempts"]
@@ -222,14 +223,17 @@ class _Trial:
             _require(row[name] is None or _number(row[name]))
             costs[name] = known[name] = row[name]
         passed = accepted and not errors
+        repaired = row["repaired"] or (
+            linked and not self.plan and bool(self.evidence[-1].get("locally_repaired"))
+        )
         return {
             "accepted": passed,
             "attempts": attempts,
             "errors": errors,
             "takeover": row["takeover"],
-            "repaired": row["repaired"],
+            "repaired": repaired,
             "budget": row["within_budget"],
-            "first_pass": passed and attempts == 1 and not row["takeover"] and not row["repaired"],
+            "first_pass": passed and attempts == 1 and not row["takeover"] and not repaired,
             "metrics": costs,
             "known": known,
             "duplicates": removed,

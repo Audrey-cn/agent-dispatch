@@ -54,6 +54,10 @@ class Samples:
                 and ob.get("tool_receipt") is None
                 and (status is None or type(status) is int and 200 <= status < 300)
             ):
+                if "json_repair" in ob:
+                    # This automatic strategy does not request local repair. Charge
+                    # actual cost, but infer neither direct success nor retryability.
+                    return False
                 if state == "accepted" and reason == "verified" and not ob.get("error"):
                     self.passed += 1
                 elif (

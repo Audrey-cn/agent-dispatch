@@ -107,7 +107,22 @@ def free_command(args: argparse.Namespace) -> tuple[object, bool] | None:
         "error": None,
     }
     if args.provider == "agnes":
-        return {**result, "source": _AGNES, "reason": "no_verified_price_feed"}, True
+        # A public trial price cannot attest to the billing tier of a particular key.
+        result.update(
+            source=_AGNES,
+            reason="no_verified_price_feed",
+            documentation="https://agnes-ai.com/en/docs/pricing",
+            trial_hint={
+                "checked_on": "2026-12-12",
+                "console": "https://platform.agnes-ai.com/",
+                "note": (
+                    "核对当日，国际站 default 用户试用 agnes-3.0-flash 的输入、缓存输入和输出均标价 $0。"
+                    "Agent Plan 另计。请在控制台确认当前价格、Key 档位和限流。"
+                    "无法验证账户档位，未启用直连派工。"
+                ),
+            },
+        )
+        return result, True
     if args.provider != "opencode":
         raise ValueError("invalid_provider")
     result.update(source=_OPENCODE, documentation=_OPENCODE_AUTH, reason="official_client_only")

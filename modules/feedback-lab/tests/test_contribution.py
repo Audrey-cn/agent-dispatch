@@ -393,3 +393,47 @@ def test_progress_rechecks_grant_and_time(session, transition):
 
     with pytest.raises(ValueError, match="stale_consent"):
         lab.progress(change)
+
+
+def test_fixed_question_family_one_grant_one_report(session):
+    open_lab, now, _ = session
+    scope = ("invalid-format", "retry-recovered")
+    first = replace(QUESTION, metrics=scope)
+    second = replace(first, metric=scope[1])
+    a = open_lab(first)
+    b = open_lab(second)
+    assert first.policy != second.policy
+    assert a.choose(enabled=True) == b.status()
+    now[0] = WEEK * 3
+    assert a.preview(observations)["metric"] == scope[0]
+    original = b.stage(observations)
+    assert original["report"]["metric"] == scope[1]
+    assert original == a.pending()
+    with pytest.raises(ValueError, match="different_metric_pending"):
+        a.stage(observations)
+    raw = a.take(expected_sha256=original["sha256"])
+    with pytest.raises(ValueError, match="invalid_contribution"):
+        summarize(first, [raw])
+    assert summarize(second, [raw])["metric"] == "retry-recovered"
+    with pytest.raises(ValueError, match="contribution_period_used"):
+        a.stage(observations)
+    changed = open_lab(replace(first, metrics=(*scope, "new")))
+    assert changed.status()["state"] == "renewal_required"
+    assert not b.status()["enabled"]
+
+
+@pytest.mark.parametrize(
+    "metrics",
+    [
+        ("other",),
+        ("invalid-format", "invalid-format"),
+        ("invalid-format", "bad/name"),
+        ("invalid-format", *[f"case-{i}" for i in range(8)]),
+        ["invalid-format"],
+        None,
+        False,
+    ],
+)
+def test_only_bounded_frozen_questions(metrics):
+    with pytest.raises(ValueError, match="invalid_question"):
+        replace(QUESTION, metrics=metrics)

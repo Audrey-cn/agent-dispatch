@@ -13,6 +13,7 @@ from .batch import _summary, plan_batch, run_batch
 from .batch import compact as compact_batch
 from .batch_results import DEFAULT_BYTES, MAX_BYTES, batch_results
 from .bridge import DispatchTools
+from .briefing import HOST_INSTRUCTIONS, PLAN_INSTRUCTIONS
 from .delegation import decide
 from .local_tools import LOCAL_TYPES
 from .private_files import encode_json
@@ -270,7 +271,7 @@ async def _serve_fixed(pin: FixedCascade | FixedWorkflow) -> None:
         types = import_module("mcp.types")
     except ImportError:
         raise ValueError("install_mcp_extra") from None
-    server = sdk.Server("agent-dispatch")
+    server = sdk.Server("agent-dispatch", instructions=PLAN_INSTRUCTIONS)
     methods: tuple[Callable[..., dict[str, Any]], ...]
     if isinstance(pin, FixedWorkflow):
         methods = (pin.inspect_planned_workflow, pin.run_planned_workflow, pin.read_planned_node)
@@ -340,7 +341,11 @@ def serve_project(
         sdk = import_module("mcp.server.fastmcp")
     except ImportError:
         raise ValueError("install_mcp_extra") from None
-    server = sdk.FastMCP("agent-dispatch", log_level="WARNING")
+    server = sdk.FastMCP(
+        "agent-dispatch",
+        log_level="WARNING",
+        instructions=PLAN_INSTRUCTIONS if pin else HOST_INSTRUCTIONS,
+    )
     if pin:
         for batch_tool in (
             pin.run_planned_batch,

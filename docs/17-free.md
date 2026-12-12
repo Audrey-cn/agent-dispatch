@@ -29,7 +29,9 @@ uv run --no-sync agent-dispatch free-models agnes
 
 ## Agnes
 
-第二条为离线报告。[Agnes 主页](https://www.agnes-ai.com/)展示了免费入口与订阅选项，[Agnes Code 的供应商说明](https://agnescode.agnes-ai.com/docs/getting-started/providers/)也说明客户端免费不能证明底层供应商均免费。当前未确认能逐个验证输入、输出、缓存和超额收费的官方匿名目录。报告以 `status=unconfirmed` 和空候选返回。此时退出码 0 仅表示生成报告成功。
+[Agnes AI 控制台](https://platform.agnes-ai.com/)提供 API Key。2026-12-12 核对[国际站 API 价目表](https://agnes-ai.com/en/docs/pricing)时，默认用户（`default`）的 `agnes-3.0-flash` 试用价中，缓存输入、普通输入、输出三项均为 0 美元。Agent Plan 另行计费，其他型号、工具或云端沙箱也可能收费。[官方 FAQ](https://agnes-ai.com/en/docs/faqs)说明了免费 Key 的请求频率限制。活动、可用型号和价格会变化，先在控制台核对对应 Key、账户类型、当前试用价与账单。
+
+第二条命令返回的 `trial_hint` 是上述公开价格在核对当天的记录，附带控制台和价目表链接。命令只读内置说明，不会查询你的账户、验证实际扣费或发起请求。未取得能把 Key 的档位、当前价格和超额计费一起核实的证据，仍返回 `status=unconfirmed` 和空的 `model_ids`，直连派工继续被阻止。退出码 0 只表示成功生成报告。
 
 ## 离线复验
 

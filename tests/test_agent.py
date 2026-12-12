@@ -239,7 +239,8 @@ def test_project_real_mcp(call):
                 stdio_client(params, errlog=sys.stderr) as streams,
                 mcp.ClientSession(*streams) as client,
             ):
-                await client.initialize()
+                ready = await client.initialize()
+                assert "dispatch_notice" in ready.instructions and "额度池" in ready.instructions
                 task = (
                     await client.call_tool(
                         "submit_task",
@@ -247,6 +248,9 @@ def test_project_real_mcp(call):
                     )
                 ).structuredContent
                 info = await client.call_tool("dispatch_info", {"capability": "json"})
+                assert info.structuredContent["dispatch_notice"]["phase"] == "preview"
+                assert task["dispatch_notice"]["phase"] == "pinned"
+                assert task["dispatch_notice"]["executor"] == "local"
                 action = (
                     "start_task" if info.structuredContent["background_supported"] else "run_task"
                 )
@@ -522,3 +526,25 @@ def test_status_excludes_accepted_artifact_from_another_reported_model(call):
         )
     assert job["state"] == "accepted"
     assert call("status")["types"]["extract"]["previously_accepted"]
+
+
+def test_preflight_never_announces_an_endpoint_as_a_model():
+    from agent_dispatch.briefing import brief, pending_brief
+
+    unsafe = "https://example.invalid/model?token=synthetic-only"
+    record = dict(
+        state="pending",
+        kind="api",
+        route="demo",
+        capability="extract",
+        requested_model=unsafe,
+        pool="sample",
+    )
+    for notice in (
+        brief("extract", "api", "demo", unsafe, "sample"),
+        pending_brief(record)["dispatch_notice"],
+    ):
+        assert notice["model"] is None
+        assert "模型 未知" in notice["summary"]
+        assert "synthetic-only" not in json.dumps(notice)
+    assert brief("extract", "api", "demo", "vendor/flash-1", "sample")["model"] == "vendor/flash-1"

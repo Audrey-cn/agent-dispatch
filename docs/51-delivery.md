@@ -73,7 +73,9 @@ agent-dispatch --db shared/jobs.sqlite3 delivery single-queue.json
 
 | 字段 | 含义 |
 | --- | --- |
-| `first_pass`、`accepted` | 原任务首次独立验收通过、最终产物通过。汇总时是题数。宿主任务另看 `host_checks_passed` |
+| `first_pass`、`accepted` | 原任务首次独立验收通过、最终产物通过。汇总时是题数。经本地 JSON 修复后通过不计首过。宿主任务另看 `host_checks_passed` |
+| `json_repairs` | 通过完整验收的本地格式修复次数，含专属宿主工单，不另计模型调用 |
+| `main_model_tokens` | 各题按 A 的核实型号统计所有角色使用该型号的实际用量。不同型号或缺测情形见[收益报告](55-savings.md) |
 | `executor_tokens`、`coordination_tokens`、`acceptance_tokens`、`redo_tokens` | 四项互斥用量。执行器内已包含计划内返工与接管 |
 | `total_tokens`、`known_tokens` | 完整合计和有读数的尝试小计。任一实际用量缺测时总量未知 |
 | `attempts`、`metered_attempts`、`failed_attempts` | 所列的全部尝试、计量有效的尝试、未通过的尝试，均含宿主专属工单 |

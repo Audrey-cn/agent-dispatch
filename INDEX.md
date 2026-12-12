@@ -4,6 +4,9 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [派工预告](src/agent_dispatch/briefing.py)、[宿主测试](tests/test_agent.py)、[跨目录演练](integrations/supervisor_rehearsal.py) | [主 Agent 跨项目使用](docs/57-supervisor.md) · [ADR 0021](docs/decisions/0021-supervisor.md) |
+| [有限修复](src/agent_dispatch/json_repair.py)、[恢复建议](src/agent_dispatch/recovery.py)、[测试](tests/test_json_repair.py) | [原文、纠错与复验](docs/54-json-repair.md) |
+| [日常报告](src/agent_dispatch/savings.py)、[测试](tests/test_savings.py)、[离线演练](integrations/savings_rehearsal.py) | [日常与同题口径](docs/55-savings.md) · [成本预留及画像](docs/56-economy.md) |
 | [首页](README.md)、[命令速查](docs/quick-reference.md)、[头图](docs/assets/dispatch.jpg)、[恢复轨迹](docs/assets/recover.svg)、[计量图](docs/assets/tokens.svg)、[小屏恢复轨迹](docs/assets/recover-small.svg)、[小屏计量图](docs/assets/tokens-small.svg) | API 与 Agent Harness 组合、离线演示及[分模型用量](docs/52-engineering-pilot.md) |
 | [交互向导](src/agent_dispatch/project_wizard.py)、[引导回归](tests/test_project_wizard.py) | [本地初始化和授权](docs/18-agent.md) |
 | [研究进度](modules/feedback-lab/src/feedback_lab/contribution.py)、[收件](modules/feedback-lab/src/feedback_lab/inbox.py)、[收件测试](modules/feedback-lab/tests/test_inbox.py)、[首单入组](tests/test_research_routes.py) | [收件约定](modules/feedback-lab/INBOX.md) · [ADR 0020](docs/decisions/0020-daily-feedback.md) |

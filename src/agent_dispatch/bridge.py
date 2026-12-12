@@ -8,12 +8,14 @@ from typing import Any
 
 from .acceptance import summary as check_summary
 from .background import start_authorized
+from .briefing import HOST_INSTRUCTIONS, timing
+from .briefing import brief as dispatch_brief
 from .inheritance import WARNING
 from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
 from .queue import TRANSIENT_GATES, Job, Queue, digest
 from .receipt import receipt
 from .routing import identifier
-from .selection import Selection
+from .selection import Selection, history_reader
 from .waiting import wait_for_changes
 from .worker import Binding, check_context, prepare_text, run_job
 
@@ -110,6 +112,20 @@ class DispatchTools:
                 "max_brief_bytes": MAX_BRIEF_BYTES,
                 "context_required": inherit,
                 **(selected.session_info() if selected else {}),
+                **(
+                    {
+                        "dispatch_notice": dispatch_brief(
+                            policy.capability,
+                            selected.kind,
+                            selected.route,
+                            selected.model,
+                            policy.pool,
+                            preview["dispatch_timing"],
+                        )
+                    }
+                    if selected
+                    else {}
+                ),
                 **({"warning": WARNING, "max_context_bytes": MAX_CONTEXT_BYTES} if inherit else {}),
             }
         job = self.template
@@ -117,6 +133,16 @@ class DispatchTools:
         return {
             **extra,
             "capability": job.capability,
+            "dispatch_notice": dispatch_brief(
+                job.capability,
+                job.kind,
+                job.route,
+                job.requested_model,
+                job.pool,
+                timing(self.binding, job.capability, history_reader(self.queue)())
+                if self.binding
+                else None,
+            ),
             "route": job.route,
             "kind": job.kind,
             "pool": job.pool,
@@ -179,6 +205,12 @@ class DispatchTools:
         snapshot = self.queue.inspect(
             task_id, show_artifact=include_artifact, with_gate=True, initial_limits=limits
         )
+        if self.binding and snapshot["state"] == "pending":
+            snapshot["decision"] = {
+                "dispatch_timing": timing(
+                    self.binding, snapshot["capability"], history_reader(self.queue)()
+                )
+            }
         summary = receipt(snapshot)
         if include_artifact:
             summary["untrusted_artifact"] = snapshot["artifact"]
@@ -261,7 +293,7 @@ def serve(
         acceptance=acceptance,
         vision=vision,
     )
-    server = sdk.FastMCP("agent-dispatch", log_level="WARNING")
+    server = sdk.FastMCP("agent-dispatch", log_level="WARNING", instructions=HOST_INSTRUCTIONS)
     for tool in (
         tools.dispatch_info,
         tools.submit_task,

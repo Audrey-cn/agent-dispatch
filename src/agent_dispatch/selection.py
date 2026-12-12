@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
+from .briefing import timing
 from .evidence import report
 from .model_profiles import profile_for
 from .queue import Job, Queue
@@ -120,6 +121,11 @@ class Selection:
             "default": eligible[0]["id"] if eligible else None,
             "selected": selected.route if selected else None,
             "suggested": suggested[0]["id"] if suggested else None,
+            **(
+                {"dispatch_timing": timing(selected, self.capability, stats or {})}
+                if selected
+                else {}
+            ),
             "candidates": ordered,
             "excluded": excluded,
         }, selected
@@ -161,6 +167,7 @@ class Selection:
         acceptance: str | None = None,
         vision: str | None = None,
         retry_on_reject: bool = False,
+        repair_json: bool = False,
     ) -> str:
         if self.scope == "inherit" and context is None:
             raise ValueError("context_required")
@@ -183,6 +190,7 @@ class Selection:
                 or old.acceptance != acceptance
                 or old.vision != vision
                 or old.retry_on_reject != retry_on_reject
+                or old.repair_json != repair_json
             ):
                 raise ValueError("key_conflict")
             return task
@@ -208,6 +216,7 @@ class Selection:
             acceptance=acceptance,
             vision=vision,
             retry_on_reject=retry_on_reject,
+            repair_json=repair_json,
         )
         # Save the ranking that led to this choice. Never persist environment
         # checks, endpoint paths or personal context as routing evidence.
@@ -215,6 +224,7 @@ class Selection:
             name: preview[name]
             for name in ("scope", "adaptive", "default", "suggested", "selected")
         }
+        decision["dispatch_timing"] = preview["dispatch_timing"]
         decision["pinned"] = self.route is not None
         decision["candidates"] = [
             {k: row[k] for k in ("id", "priority", "suggested_priority", "advice")}

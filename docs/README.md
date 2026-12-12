@@ -2,6 +2,8 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [让主 Agent 当总工](57-supervisor.md) · [ADR 0021](decisions/0021-supervisor.md) | 一次配置、跨项目复用、预告与回收 |
+| [本机修复](54-json-repair.md) · [用量报告](55-savings.md) · [派工成本](56-economy.md) | 有限纠错、首过与最终交付、估算与实测 |
 | [命令速查](quick-reference.md) · [使用指南](18-agent.md) | 从初始化到首单、试跑与模板管理 |
 | [日常研究](27-feedback-lab.md) · [维护者离线收件](../modules/feedback-lab/INBOX.md) · [ADR 0020](decisions/0020-daily-feedback.md) | 首日进度、整周门槛、跨批去重和撤回 |
 | [受管 CLI](49-managed-optimization.md) · [工作流](50-workflow.md) · [ADR 0019](decisions/0019-engineering-workflows.md) | 双回执、固定计划、多节点预算与恢复、限定 MCP |

@@ -250,13 +250,19 @@ def describe(name: str | None) -> dict[str, object]:
     }
 
 
-def discovery_mode(endpoint: str) -> str:
-    """Only exact known origins can use a non-standard inventory request."""
-    for preset in PROVIDERS.values():
+def endpoint_preset(endpoint: str) -> str | None:
+    """Match registered API endpoints without exposing a private URL or workspace."""
+    for name, preset in PROVIDERS.items():
         if preset.discovery == "dashscope":
             label = endpoint.removeprefix("https://").partition(".")[0]
             if _WORKSPACE.fullmatch(label) and preset.endpoint(label) == endpoint:
-                return "dashscope"
+                return name
         elif endpoint == preset.endpoint(None):
-            return preset.discovery
-    return "openai"
+            return name
+    return None
+
+
+def discovery_mode(endpoint: str) -> str:
+    """Only exact known origins can use a non-standard inventory request."""
+    name = endpoint_preset(endpoint)
+    return PROVIDERS[name].discovery if name else "openai"

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent_dispatch.cascade import cascade
 from agent_dispatch.cli import main
 from agent_dispatch.execution import Execution
 from agent_dispatch.optimization_plan import load_policy, policy_for
@@ -102,7 +103,9 @@ def lab(tmp_path, monkeypatch, capfd):
         )
         return optimize(project, q, policy, **(opts | kw))
 
-    return SimpleNamespace(cli=cli, seed=seed, run=run, calls=calls, replies=replies, q=q, f=f)
+    return SimpleNamespace(
+        cli=cli, seed=seed, run=run, calls=calls, replies=replies, q=q, f=f, project=project
+    )
 
 
 @pytest.mark.parametrize(
@@ -119,6 +122,9 @@ def lab(tmp_path, monkeypatch, capfd):
         {"foo": False},
         {"lead_route": "../fake"},
         {"calibrate": 1},
+        {"min_savings_bps": False},
+        {"min_savings_bps": 0},
+        {"min_savings_bps": 10001},
     ],
 )
 def test_policy_is_closed(changes):
@@ -149,6 +155,7 @@ def test_cold_and_unsafe_requests_have_no_side_effects(lab):
     ]:
         r = lab.run(DEFAULT | change, preview=False, **kw)
         assert not r["delegate"] and r["reason"] == reason
+        assert r["token_summary"] != "建议由主模型处理"
     for change, reason in [
         ({"max_wait_ms": 5}, "wait_limit"),
         ({"context_tokens": 256}, "context_limit"),
@@ -168,6 +175,8 @@ def test_route_comparison_and_solo_history(lab):
     r = lab.run(policy)
     assert (r["solo_source"], r["solo_tokens"]) == ("lead_history", 700)
     assert r["selected"]["route"] == "test-02"
+    assert "宿主开销 96 Token，执行器 100 Token" in r["token_summary"]
+    assert "计划内接管" not in r["token_summary"]
     assert lab.run(route="test-01")["selected"]["route"] == "test-01"
     choices = lab.run()["candidates"]
     assert [c["estimated_total_tokens"] for c in choices] == [196, 796]
@@ -276,3 +285,101 @@ def test_required_cli_flags(lab):
         lab.cli("mcp-config", "--type", "extract", "--optimize", lab.f, rc=2)
     )
     assert not lab.calls
+
+
+def test_paired_host_overhead_keeps_expensive_work_in_host(lab):
+    # Synthetic reproduction of the 401 vs 980 engineering case. No model calls.
+    p = DEFAULT | {"solo_tokens": 401}
+    lab.seed(cost=272)
+    approvals = []
+    for i in range(5):
+        previous = lab.run(p)
+        assert previous["selected"]["estimated_total_tokens"] == 368
+        lab.replies.append(Execution("17", model="small", usage={"total_tokens": 272}))
+        done = lab.run(p, key=f"measured-{i}", preview=False)
+        approvals.append(done["plan_sha256"])
+        lab.cli(
+            "forecast",
+            done["plan_sha256"],
+            "--coordination-tokens",
+            295,
+            "--acceptance-tokens",
+            413,
+        )
+    held = lab.run(p, preview=False)
+    assert held["state"] == "retain_main" and held["reason"] == "no_total_savings"
+    item = held["candidates"][0]
+    assert item["calibration"]["host_total_p90_tokens"] == 708
+    assert item["host_reserve_tokens"] == 708 - 76 - 38
+    assert item["estimated_main_tokens"] == 708 and item["estimated_total_tokens"] == 980
+    assert "预留" in held["token_summary"]
+    with pytest.raises(ValueError, match="stale_optimized_plan"):
+        lab.run(p, approved=previous["plan_sha256"], preview=False)
+    # A stricter threshold cannot drop the guard by accidentally forking the cohort.
+    assert lab.run(p | {"min_savings_bps": 1})["reason"] == "no_total_savings"
+    # An already admitted task is pinned, even if future tasks would be retained.
+    original = lab.run(p, key="measured-0", approved=approvals[0], preview=False)
+    assert original["state"] == "accepted" and original["plan_sha256"] == approvals[0]
+    assert original["forecast"]["measured_tokens"] == 980
+    assert lab.calls == ["small"] * 5
+
+
+def test_small_paired_host_values_do_not_create_a_negative_reserve(lab):
+    lab.seed()
+    for i in range(5):
+        done = lab.run(key=f"scripted-{i}", preview=False)
+        lab.cli(
+            "forecast", done["plan_sha256"], "--coordination-tokens", 0, "--acceptance-tokens", 0
+        )
+    item = lab.run()["selected"]
+    assert item["calibration"]["host_total_p90_tokens"] == item["host_reserve_tokens"] == 0
+    # Keep the old 80% lower limits on both estimates, even with a scripted sample.
+    assert item["estimated_main_tokens"] == 52 + 26
+    assert "host_reserve_tokens" not in lab.run(DEFAULT | {"calibrate": False})["selected"]
+
+
+def test_minimum_total_savings_gate_is_exact_and_covered_by_approval(lab):
+    lab.seed()
+    p = DEFAULT | {"solo_tokens": 231}
+    # 231 - 196 = 35. A threshold of 15.15% clears by less than one Token.
+    ok = lab.run(p | {"min_savings_bps": 1515})
+    assert ok["delegate"] and ok["required_savings_tokens"] == 35
+    assert "至少节省 35" in ok["token_summary"]
+    assert "预计节省 35" in ok["token_summary"]
+    assert ok["plan_sha256"] != lab.run(p)["plan_sha256"]
+    with pytest.raises(ValueError, match="stale_optimized_plan"):
+        lab.run(p, approved=ok["plan_sha256"], preview=False)
+    rejected = lab.run(p | {"min_savings_bps": 1516}, preview=False)
+    assert rejected["reason"] == "savings_below_minimum" and not rejected["delegate"]
+    assert rejected["required_savings_tokens"] == 36
+    assert "至少节省 36" in rejected["token_summary"]
+    assert not lab.calls
+
+
+def test_planned_takeover_is_counted_once_on_executor_side(lab):
+    lab.seed()
+    lab.seed("test-01", 700)
+    data = dict(
+        schema="agent-dispatch.cascade/v1",
+        id="handoff",
+        replayable=True,
+        stages={
+            "worker": dict(type="extract", route="test-02"),
+            "lead": dict(type="extract", route="test-01"),
+        },
+        parts=[dict(id=f"p{i}", text=TEXT, expected_sha256=EXPECTED) for i in range(5)],
+        budget=dict(max_attempts=10, max_output_tokens=2560),
+    )
+    for body, model, cost in [("wrong", "small", 100), ("17", "large", 700)]:
+        lab.replies.extend(
+            Execution(body, model=model, usage={"total_tokens": cost}) for _ in range(5)
+        )
+    pin = cascade(lab.project, lab.q, data)["plan_sha256"]
+    assert cascade(lab.project, lab.q, data, approved=pin, execute=True)["accepted"] == 5
+    result = lab.run(DEFAULT | {"lead_route": "test-01", "min_first_pass_bps": 5000}, retry=True)
+    selected = result["selected"]
+    assert selected["stages"] == ["worker", "lead"]
+    assert selected["estimated_main_tokens"] == 64 + 32 + 16
+    assert selected["estimated_external_tokens"] == 100 + 350
+    assert selected["estimated_total_tokens"] == 562
+    assert "宿主开销 112 Token，执行器（含计划内接管） 450 Token" in result["token_summary"]

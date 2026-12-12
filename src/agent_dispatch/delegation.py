@@ -94,7 +94,11 @@ def _costs(
     if samples:
         # A host review can itself be a takeover. Only automated verification
         # demonstrates that this route delivered without that extra host work.
-        successes = checks["verified"] if retry else checks["first_verified"]
+        successes = (
+            checks["verified"] - checks.get("locally_repaired", 0)
+            if retry
+            else checks["first_verified"]
+        )
         failure = max(failure, _ceil((samples - successes) * _BPS, samples))
         if retry:
             rework = max(rework, _ceil(group["retries"] * _BPS, samples))
@@ -228,7 +232,7 @@ def _evaluate(
             return advice["reason"]
         if (
             candidate["quality_samples"] < MIN_QUALITY_SAMPLES
-            or not group["verification"]["verified"]
+            or group["verification"]["verified"] <= group["verification"].get("locally_repaired", 0)
             or group["elapsed_ns"] is None
         ):
             return "insufficient_history"

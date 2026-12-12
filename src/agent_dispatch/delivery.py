@@ -11,6 +11,7 @@ from typing import Any
 from . import acceptance, forecast
 from .cascade_plan import QUALITY
 from .feedback import FeedbackQueue
+from .json_repair import is_repaired
 from .local_tools import verified
 from .optimization_plan import sha
 from .optimizer import _pin
@@ -45,6 +46,8 @@ class _Attempt:
     state: str
     reason: str
     stage: str
+    model: str | None
+    repaired: bool
 
 
 @dataclass
@@ -180,6 +183,10 @@ class _Reader:
             model_ok = (
                 model_identifier(job.requested_model) and proof.get("model") == job.requested_model
             )
+            repaired = is_repaired(proof)
+            if repaired:
+                # _inspect also verifies the original content and the repair proof.
+                _require(job.repair_json and a["reason"] == "verified", _CHANGED)
             attempts.append(
                 _Attempt(
                     0 if local else total,
@@ -188,6 +195,8 @@ class _Reader:
                     a["state"],
                     a["reason"],
                     step["stage"] if step else ("repair" if i else "worker"),
+                    job.requested_model if model_ok and not local else None,
+                    repaired,
                 )
             )
         directed = (
@@ -306,7 +315,9 @@ def _tokens(attempts: list[_Attempt] | None) -> int | None:
     return None if attempts is None else _sum([a.tokens for a in attempts])
 
 
-def _arm(reader: _Reader, role: str, spec: Json) -> tuple[Json, _Work | None]:
+def _arm(
+    reader: _Reader, role: str, spec: Json, main_model: str | None
+) -> tuple[Json, _Work | None]:
     _require(isinstance(spec, dict) and spec.keys() <= {"key", "queue", "host", "retained", "redo"})
     alias = spec.get("queue", "default")
     retained = "retained" in spec
@@ -347,9 +358,22 @@ def _arm(reader: _Reader, role: str, spec: Json) -> tuple[Json, _Work | None]:
     complete = bool(all_attempts) and all(a.model_verified for a in all_attempts)
     # Retention is a host declaration. Without an optimizer pin it cannot prove a routing gain.
     assigned = bool(primary and (role == "C" or primary.directed))
+    # Match A's verified model across *all* roles. Changing an API client, stage
+    # or pool must never by itself earn a main-model saving.
+    if role == "A":
+        main_model = executor[0].model
+    main_tokens = (
+        _tokens([a for a in all_attempts if a.model == main_model])
+        if main_model is not None and complete and total is not None
+        else None
+    )
     return dict(
         retained=retained,
-        first_pass=bool(primary and primary.accepted and len(executor) == 1),
+        first_pass=bool(
+            primary and primary.accepted and len(executor) == 1 and not executor[0].repaired
+        ),
+        json_repairs=sum(a.repaired for a in all_attempts),
+        main_model_tokens=main_tokens,
         accepted=accepted,
         assignment_verified=assigned,
         models_verified=complete,
@@ -421,10 +445,13 @@ def _compare(data: object, reader: _Reader) -> Json:
         ids.add(item["id"])
         arms: Json = {}
         contracts = set()
+        main_model = None
         for role in "ABC":
-            arms[role], work = _arm(reader, role, item[role])
+            arms[role], work = _arm(reader, role, item[role], main_model)
             if work:
                 contracts.add(work.contract())
+                if role == "A" and arms[role]["models_verified"]:
+                    main_model = work.attempts[0].model
         _require(len(contracts) == 1, "delivery_case_mismatch")
         cases.append(dict(id=item["id"], **_paired(arms)))
     totals = _paired({k: _totals([c[k] for c in cases]) for k in "ABC"})
@@ -463,16 +490,21 @@ def add_delivery_commands(commands: "argparse._SubParsersAction[argparse.Argumen
     )
 
 
-def delivery_command(args: argparse.Namespace) -> tuple[object, bool] | None:
-    if args.command != "delivery":
-        return None
-    queues = {"default": args.db}
-    for raw in args.queue:
+def from_manifest(file: Path, db: Path, bindings: list[str]) -> Json:
+    """Use identical input validation and evidence replay for every comparison view."""
+    queues = {"default": db}
+    for raw in bindings:
         name, _, path = raw.partition("=")
         _require(identifier(name) and name not in queues and path, "invalid_delivery_queue")
         queues[name] = Path(path)
     try:
-        data = acceptance._json(read_regular(args.file, 1024 * 1024, _INVALID).decode())
+        data = acceptance._json(read_regular(file, 1024 * 1024, _INVALID).decode())
     except (ValueError, RecursionError, OverflowError):
         raise ValueError(_INVALID) from None
-    return compare(data, queues), True
+    return compare(data, queues)
+
+
+def delivery_command(args: argparse.Namespace) -> tuple[object, bool] | None:
+    if args.command != "delivery":
+        return None
+    return from_manifest(args.file, args.db, args.queue), True

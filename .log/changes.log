@@ -67,3 +67,6 @@
 2026-12-12 | modules/feedback-lab/, src/agent_dispatch/, tests/, docs/ | 0.9.0rc2 内含 Feedback Lab 0.2.0，首单入组、周报进度、跨批离线去重和 ADR 0020
 2026-12-12 | README.md, docs/assets/, INDEX.md, PROJECT_PANORAMA.md | 首页先讲 API 直连、Agent Harness 与混合分工，分列主模型和执行模型用量，补充派工预览
 2026-12-12 | README.md | 首页补充局部返工实测、空转监督、API 故障隔离、JSON 纠错、断线恢复与本机演练
+2026-12-12 | src/agent_dispatch/, integrations/, tests/, docs/54-57 | 0.10.0rc1 派工预告、JSON 有限修复、恢复建议、历史预留和日常及对照报告
+2026-12-12 | modules/feedback-lab/, src/agent_dispatch/research.py, docs/27-feedback-lab.md | 0.3.0 声明内六项指标、单份导出及旧报告兼容
+2026-12-12 | README.md, docs/17-free.md, src/agent_dispatch/free_models.py | 跨项目总工场景和 Agnes 免费档核对提示

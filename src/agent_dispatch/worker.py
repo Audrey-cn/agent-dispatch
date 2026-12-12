@@ -353,6 +353,7 @@ def prepare_job(
     acceptance: str | None = None,
     vision: str | None = None,
     retry_on_reject: bool = False,
+    repair_json: bool = False,
 ) -> Job:
     """Preflight and snapshot at submission. Credentials are never queued."""
     check_context(binding, context)
@@ -369,6 +370,7 @@ def prepare_job(
         acceptance=acceptance,
         vision=vision,
         retry_on_reject=retry_on_reject,
+        repair_json=repair_json,
     )
 
 
@@ -386,6 +388,7 @@ def prepare_text(
     acceptance: str | None = None,
     vision: str | None = None,
     retry_on_reject: bool = False,
+    repair_json: bool = False,
     origin: str = "cli",
 ) -> Job:
     preview = plan(profile, capability, local_only=pool is None, pool=pool, route_id=route_id)
@@ -420,6 +423,7 @@ def prepare_text(
         acceptance=acceptance,
         vision=vision,
         retry_on_reject=retry_on_reject,
+        repair_json=repair_json,
     )
 
 

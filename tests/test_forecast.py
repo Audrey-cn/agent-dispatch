@@ -154,6 +154,19 @@ def test_no_compounding_or_picking_only_first_pass_successes(q):
     c = forecast.calibration(q, GROUP)
     assert c["factor_bps"] == 11500  # compare with unadjusted 100, not adjusted 115
     assert c["coordination_tokens"] == 21 and c["acceptance_tokens"] == 6
+    assert c["host_total_p90_tokens"] == 32
+
+
+def test_host_guard_uses_paired_p90_including_failures_without_imputing_missing(q):
+    for i in range(10):
+        record(q, i, 100, state="failed" if i == 8 else "accepted", failed_attempts=int(i == 8))
+        host(q, i, coordination=100 if i < 8 else 1, acceptance=1 if i < 8 else 150 + i)
+    record(q, 10, 100)  # no paired host supplement
+    c = forecast.calibration(q, GROUP)
+    assert (c["samples"], c["host_samples"], c["host_total_p90_tokens"]) == (11, 10, 159)
+    assert "host_total_p90_tokens" not in forecast.calibration(q, GROUP, enabled=False)
+    record(q, 11, None)
+    assert "host_total_p90_tokens" not in forecast.calibration(q, GROUP)
 
 
 def test_concurrent_replay_and_conflicting_host_data(q):

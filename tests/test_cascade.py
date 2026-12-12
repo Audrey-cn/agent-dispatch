@@ -440,3 +440,17 @@ def test_lead_only_cascade_is_not_a_takeover(lab):
     report = lab.cli("tokens", "--cascade", "trial", "--json")
     assert list(report["by_stage"]) == ["lead"]
     assert report["total_tokens"] == 15
+
+
+def test_savings_rolls_up_jobs_into_parts_and_counts_failed_claims(lab):
+    lab.write([ONE, TWO])
+    lab.results.extend([BAD, "two-secret", BAD, GOOD])
+    assert lab.run()["state"] == "accepted"
+    r = lab.cli("savings", "--json")
+    assert r["tasks"] == r["verified"] == 2 and r["first_pass"] == 1
+    assert r["failed"] == 0
+    assert r["usage"]["attempts"] == 4 and r["usage"]["total_tokens"] == 60
+    assert r["usage"]["by_outcome"]["failed"]["total_tokens"] == 30
+    assert r["recovery"]["repairs"] == 1 and r["recovery"]["verified_after_retry"] == 0
+    assert r["recovery"]["takeovers"] == r["recovery"]["verified_after_takeover"] == 1
+    assert "two-secret" not in json.dumps(r)

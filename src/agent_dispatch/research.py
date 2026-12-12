@@ -22,7 +22,7 @@ from .update_cache import _private
 if TYPE_CHECKING:
     from feedback_lab.contribution import Lab, Observation, Question, Window
 
-NOTICE = (
+LEGACY_NOTICE = (
     "帮助改进 Agent Dispatch（可选，默认关闭）。仅为本项目和此任务库的新工单记录本地研究标记。"
     "按完整七天统计本地工具和有预设验收条件的直连 API 首次自动通过比例。"
     "只可手动导出分档、公开问题版本、公开声明摘要、周期和随机报告编号。"
@@ -32,17 +32,41 @@ NOTICE = (
 )
 
 
+FIRST = "first-auto-verified"
+METRICS = {
+    FIRST: "首次直接通过",
+    "format-recovered": "首次经本地 JSON 修复通过",
+    "retry-recovered": "同单第二次自动通过",
+    "output-rejected": "首次交付缺失、截断或未通过检查",
+    "execution-stalled": "首次无进展超时或思考超限",
+    "service-failure": "首次遇到限流或服务端错误",
+}
+NOTICE = (
+    "帮助改进 Agent Dispatch（可选，默认关闭）。仅为本项目和此任务库的新工单记录本地研究标记。"
+    "按完整七天统计本地工具和有预设验收条件的直连 API 工单。可研究"
+    + "、".join(METRICS.values())
+    + "的比例。每期只可手动导出一个指标的分档、公开问题版本、声明摘要、周期和随机报告编号。"
+    "不含任务正文、文件、模型名、账户或密钥。没有在线接收方，不联网，不额外调用模型。"
+    "本地标记随工单保留，报告仅在下一周期内可导出。research disable 可撤回并清空待导出内容，"
+    "已导出的文件需自行管理。关闭不影响模板更新。"
+)
+
+
 def _off() -> bool:
     return os.environ.get("AGENT_DISPATCH_RESEARCH", "on") != "on"
 
 
-def question() -> Question:
+def question(metric: str = FIRST, *, legacy: bool = False) -> Question:
     from feedback_lab.contribution import Question
 
-    return Question("agent-dispatch", "first-auto-verified", 1, NOTICE)
+    if legacy:
+        if metric != FIRST:
+            raise ValueError("invalid_legacy_metric")
+        return Question("agent-dispatch", FIRST, 1, LEGACY_NOTICE)
+    return Question("agent-dispatch", metric, 2, NOTICE, metrics=tuple(METRICS))
 
 
-def _lab(root: Path, db: Path, *, create: bool = False) -> Lab:
+def _lab(root: Path, db: Path, *, create: bool = False, metric: str = FIRST) -> Lab:
     from feedback_lab.contribution import Lab
 
     directory = operator_path().parent / "research"
@@ -55,7 +79,7 @@ def _lab(root: Path, db: Path, *, create: bool = False) -> Lab:
     if os.path.lexists(directory):
         _private(directory, directory=True)
     key = digest(encode_json([str(root.resolve()), str(db.resolve())]).decode())
-    return Lab(directory / "consent.sqlite3", question(), key)
+    return Lab(directory / "consent.sqlite3", question(metric), key)
 
 
 class _ProjectQueue(Queue):
@@ -112,7 +136,7 @@ def project_queue(root: Path, db: Path) -> Queue:
     return Queue(db) if _off() else _ProjectQueue(root, db)
 
 
-def _source(path: Path, window: Window) -> Iterator[Observation]:
+def _source(path: Path, window: Window, metric: str = FIRST) -> Iterator[Observation]:
     from feedback_lab.contribution import Observation
 
     if not path.exists():
@@ -122,17 +146,45 @@ def _source(path: Path, window: Window) -> Iterator[Observation]:
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_enrollment'"
         ).fetchone():
             return
-        # No task text, outputs, model names, route identities or usage fields are selected.
-        for task, epoch, started, passed in db.execute(
+        # The cohort and keyed sample stay identical across questions. Only
+        # settlements in this window count for completed work. A stall is a
+        # local stop event even if upstream settlement is unknown or delayed.
+        # Do not pull free text into Python.
+        if metric not in METRICS:
+            raise ValueError("invalid_question")
+        rows = db.execute(
             """SELECT e.task, e.epoch, a.started_at,
-                      CASE WHEN a.reason='verified' AND a.state='accepted'
-                           AND a.settled_at<? THEN 1 ELSE 0 END
+                      CASE WHEN a.reason IN ('progress_timeout','reasoning_limit')
+                           THEN CASE WHEN EXISTS (
+                               SELECT 1 FROM events v WHERE v.task_id=e.task
+                               AND v.state='uncertain' AND v.reason=a.reason
+                               AND v.at>=a.started_at AND v.at<:end
+                           ) THEN a.reason END
+                           WHEN a.settled_at<:end THEN a.reason END,
+                      a.state='accepted' AND a.settled_at<:end,
+                      json_type(a.observation, '$.json_repair')='object',
+                      json_extract(a.observation, '$.http_status') BETWEEN 500 AND 599,
+                      EXISTS(SELECT 1 FROM attempts r WHERE r.task_id=e.task
+                             AND r.rowid>a.rowid AND r.state='accepted'
+                             AND r.reason='verified' AND r.settled_at<:end)
                FROM research_enrollment e JOIN attempts a ON a.task_id=e.task
-               WHERE e.epoch=? AND a.started_at>=? AND a.started_at<?
+               WHERE e.epoch=:epoch AND a.started_at>=:start AND a.started_at<:end
                AND a.rowid=(SELECT min(b.rowid) FROM attempts b WHERE b.task_id=e.task)""",
-            (window.end, window.epoch, window.start, window.end),
-        ):
-            yield Observation(window.scope, epoch, task, int(started), bool(passed))
+            {"end": window.end, "start": window.start, "epoch": window.epoch},
+        )
+        for task, epoch, started, reason, accepted, repaired, server_error, retry in rows:
+            automatic = reason == "verified" and bool(accepted)
+            hit = {
+                FIRST: automatic and not repaired,
+                "format-recovered": automatic and bool(repaired),
+                "retry-recovered": bool(retry),
+                "output-rejected": reason
+                in ("check_failed", "digest_mismatch", "missing_artifact", "truncated"),
+                "execution-stalled": reason in ("progress_timeout", "reasoning_limit"),
+                "service-failure": reason == "rate_limited"
+                or (reason == "http_error" and bool(server_error)),
+            }[metric]
+            yield Observation(window.scope, epoch, task, int(started), hit)
 
 
 def _interactive() -> bool:
@@ -219,17 +271,26 @@ def add_research_commands(commands: "argparse._SubParsersAction[argparse.Argumen
         ("progress", "本机查看本期进度、完整周期和可操作的下一步"),
         ("consent", "在终端明确选择是否参加"),
         ("disable", "停止标记并清除待导出数据"),
-        ("preview", "上一完整周期的分档预览"),
-        ("stage", "封存一份本地报告并返回摘要"),
+        ("metrics", "列出固定的研究问题及统计口径，不读工单"),
         ("pending", "查看已封存的报告"),
     ):
         actions.add_parser(name, help=desc)
+    for verb, label in (
+        ("preview", "上一完整周期的分档预览"),
+        ("stage", "手动封存本期唯一一份报告"),
+    ):
+        actions.add_parser(verb, help=label).add_argument(
+            "--metric", choices=METRICS, default=FIRST
+        )
     export = actions.add_parser("export", help="按已复核摘要一次性导出至新文件")
     export.add_argument("--if-sha256", required=True)
     export.add_argument("--output", type=Path, required=True)
     summary = actions.add_parser("summarize", help="汇总同一周期的独立报告，仅用于研究选题")
     summary.add_argument("reports", type=Path, nargs="+")
     inbox = actions.add_parser("inbox", help="维护者手动归集同一期报告，省略报告时只读查看")
+    for parser in (inbox, summary):
+        parser.add_argument("--metric", choices=METRICS, default=FIRST)
+        parser.add_argument("--legacy", action="store_true", help="只读入先前版本的首过率报告")
     inbox.add_argument("file", type=Path)
     inbox.add_argument("reports", type=Path, nargs="*")
     actions.add_parser("evaluate", help="从成对证据复算研究结论").add_argument("file", type=Path)
@@ -256,6 +317,10 @@ def _export(lab: Lab, path: Path, sha: str) -> dict[str, Any]:
 
 def _action(args: argparse.Namespace) -> tuple[object, bool]:
     action = args.action
+    if action == "metrics":
+        return dict(
+            metrics=METRICS, default=FIRST, revision=2, exports_per_period=1, notice=NOTICE
+        ), True
     if action == "evaluate":
         from feedback_lab.review import evaluate
 
@@ -268,20 +333,22 @@ def _action(args: argparse.Namespace) -> tuple[object, bool]:
     if action in ("summarize", "inbox"):
         from feedback_lab.contribution import summarize
 
+        selected = question(args.metric, legacy=args.legacy)
         reports = (read_regular(p, 1024, "invalid_contribution") for p in args.reports)
         if action == "inbox":
             from feedback_lab.inbox import ingest, inspect
 
             if not args.reports:
-                return inspect(question(), args.file), True
-            return ingest(question(), args.file, reports), True
-        return summarize(question(), reports), True
+                return inspect(selected, args.file), True
+            return ingest(selected, args.file, reports), True
+        return summarize(selected, reports), True
     if action not in ("disable", "status", "progress"):
         load_project(args.project)
-    lab = _lab(args.project, args.db, create=action == "disable")
+    metric = getattr(args, "metric", FIRST)
+    lab = _lab(args.project, args.db, create=action == "disable", metric=metric)
 
     def source(window: Window) -> Iterator[Observation]:
-        return _source(args.db, window)
+        return _source(args.db, window, metric)
 
     if action == "progress":
         return _progress(lab, args.db), True
@@ -304,6 +371,7 @@ def _action(args: argparse.Namespace) -> tuple[object, bool]:
         enabled=state["enabled"] and not _off(),
         notice=NOTICE,
         policy_sha256=lab.question.policy,
+        grant_policy_sha256=lab.question.grant_policy,
         local_only=True,
     ), True
 

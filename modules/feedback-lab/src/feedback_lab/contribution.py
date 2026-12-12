@@ -9,7 +9,7 @@ import secrets
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -44,6 +44,7 @@ class Question:
     metric: str
     revision: int
     notice: str
+    metrics: tuple[str, ...] = field(default=(), kw_only=True)
 
     def __post_init__(self) -> None:
         if not (
@@ -53,6 +54,11 @@ class Question:
             and 1 <= self.revision <= 9999
             and type(self.notice) is str
             and 0 < len(self.notice.strip()) <= 8192
+            and type(self.metrics) is tuple
+            and len(self.metrics) <= 8
+            and all(_name(name) for name in self.metrics)
+            and len(set(self.metrics)) == len(self.metrics)
+            and (not self.metrics or self.metric in self.metrics)
         ):
             raise ValueError("invalid_question")
 
@@ -67,7 +73,17 @@ class Question:
 
     @property
     def policy(self) -> str:
+        if self.metrics:
+            # The selected metric also binds each inbox, digest and review.
+            return _hash(_encode([self.grant_policy, self.metric]))
         return _hash(_encode([_SCHEMA, self.app, self.metric, self.revision, self.notice]))
+
+    @property
+    def grant_policy(self) -> str:
+        """One grant, one period slot, a bounded list fixed before enrollment."""
+        if not self.metrics:
+            return self.policy
+        return _hash(_encode([_SCHEMA, self.app, self.metrics, self.revision, self.notice]))
 
 
 @dataclass(frozen=True)
@@ -174,7 +190,19 @@ class Lab:
 
     @property
     def _identity(self) -> tuple[str, str, str]:
-        return self.question.app, self.scope, self.question.policy
+        return self.question.app, self.scope, self.question.grant_policy
+
+    def _sealed(self, raw: bytes) -> dict[str, Any]:
+        # Operators may inspect and take a sealed report without guessing which
+        # question was staged. Never let the payload define the vocabulary.
+        if not self.question.metrics:
+            return _validate(raw, self.question)
+        for name in self.question.metrics:
+            try:
+                return _validate(raw, replace(self.question, metric=name))
+            except ValueError:
+                continue
+        raise ValueError("invalid_contribution")
 
     def status(self, *, wait: bool = True) -> dict[str, Any]:
         return self._store.status(*self._identity, wait=wait)
@@ -254,7 +282,7 @@ class Lab:
         raw = self._store.pending(*self._identity)
         if raw is None:
             return None
-        report = _validate(raw, self.question)
+        report = self._sealed(raw)
         if report["period"] != self._period():
             raise ValueError("invalid_contribution_period")
         return dict(report=report, sha256=_hash(raw))
@@ -262,6 +290,8 @@ class Lab:
     def stage(self, source: Source) -> dict[str, Any]:
         queued = self.pending()
         if queued is not None:
+            if queued["report"]["metric"] != self.question.metric:
+                raise ValueError("different_metric_pending")
             return queued
         epoch, fields = self._preview(source)
         raw = _encode(dict(fields, report_id=secrets.token_hex(16)))
@@ -273,7 +303,7 @@ class Lab:
 
     def take(self, *, expected_sha256: str) -> bytes:
         raw = self._store.take(*self._identity, expected_sha256=expected_sha256)
-        if _validate(raw, self.question)["period"] != self._period():
+        if self._sealed(raw)["period"] != self._period():
             raise ValueError("invalid_contribution_period")
         return raw
 

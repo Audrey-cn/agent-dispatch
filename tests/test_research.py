@@ -400,3 +400,106 @@ def test_status_gives_actionable_reminder_without_staging(host, capfd, monkeypat
     assert main(["--project", "alpha", "--db", "jobs.db", "status"]) == 0
     out, err = capfd.readouterr()
     assert "research status" in err and isinstance(json.loads(out), dict)
+
+
+def test_research_questions_share_one_grant_and_weekly_slot(host, monkeypatch, tmp_path):
+    from feedback_lab.contribution import Lab
+
+    from agent_dispatch import acceptance
+    from agent_dispatch.project import load_project
+
+    monkeypatch.setenv("EXAMPLE_KEY", "fictional")
+    host(
+        "init",
+        "--provider",
+        "deepseek",
+        "--model",
+        "toy",
+        "--key-env",
+        "EXAMPLE_KEY",
+        "--type",
+        "extract",
+        "--pool",
+        "private-pool",
+        "--max-attempts",
+        "60",
+    )
+    lab = research._lab(Path("alpha"), Path("jobs.db"), create=True)
+    legacy = Lab(lab.path, research.question(legacy=True), lab.scope)
+    legacy.choose(enabled=True)
+    assert host("research", "status")["state"] == "renewal_required"
+    host.state["tty"] = True
+    host("research", "consent", data="y")
+    host.state["tty"] = False
+    host.state["now"] = START + 1
+    q = research.project_queue(Path("alpha"), Path("jobs.db"))
+    policy = load_project(Path("alpha")).policy("extract")
+    contract = acceptance.compile_contract(
+        b'{"schema":"agent-dispatch.acceptance/v1","checks":[{"path":[],"equals":{"n":1}}]}'
+    )
+
+    stalled = []
+
+    def run(i):
+        t = policy.submit(
+            q,
+            key=f"sample{i}",
+            text="private brief",
+            acceptance=contract,
+            repair_json=True,
+            retry_on_reject=True,
+        )
+        binding = policy.binding_for(q.get_job(t))
+
+        def finish(body):
+            claim = q.claim(t, binding.limits, timeout=1)
+            q.finish(claim, body, 10)
+            return claim
+
+        correct = Execution('{"n":1}', reported_success=True, model="toy")
+        if i < 5:
+            finish(correct)
+        elif i < 10:
+            finish(Execution('{"n":1,}', reported_success=True, model="toy"))
+        elif i < 15:
+            finish(Execution('{"n":2}', reported_success=True, model="toy"))
+            finish(correct)
+        elif i < 20:
+            claim = finish(Execution(error="reasoning_limit"))
+            stalled.append((t, claim.attempt_id))
+        else:
+            finish(Execution(error="rate_limited", http_status=429))
+
+    for i in [*range(15), *range(20, 25), *range(15, 20)]:
+        run(i)
+        if i in (15, 16, 17, 18):
+            q.resolve(*stalled[-1])
+    host.state["now"] = START + WEEK
+    metrics = host("research", "metrics")["metrics"]
+    assert len(metrics) == 6
+    for key in metrics:
+        report = host("research", "preview", "--metric", key)
+        assert report["rate"] == "20-39%" and report["size"] == "20-49", (key, report)
+        assert report["metric"] == key
+    q.resolve(*stalled[-1])
+    assert host("research", "preview", "--metric", "execution-stalled")["rate"] == "20-39%"
+    staged = host("research", "stage", "--metric", "format-recovered")
+    assert host("research", "stage", code=2) == "different_metric_pending"
+    assert host("research", "pending")["pending"] == staged
+    destination = tmp_path / "data.json"
+    host("research", "export", "--if-sha256", staged["sha256"], "--output", destination)
+    raw = destination.read_text()
+    assert all(x not in raw for x in ("private", "toy", "sample", "epoch", "brief", "pool"))
+    assert host("research", "summarize", destination, code=2) == "invalid_contribution"
+    assert (
+        host("research", "summarize", "--metric", "format-recovered", destination)["metric"]
+        == "format-recovered"
+    )
+    assert (
+        host("research", "stage", "--metric", "service-failure", code=2)
+        == "contribution_period_used"
+    )
+    host("research", "disable")
+    assert (
+        host("research", "preview", "--metric", "execution-stalled", code=2) == "consent_required"
+    )

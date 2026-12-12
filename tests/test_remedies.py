@@ -423,3 +423,38 @@ def test_late_incident_cannot_stack_a_second_pause_or_extend_the_window(queue):
             queue.pool_status("test", LIMITS, binding_hash=BASE.binding_hash)["cooldown_until"]
             == 700
         )
+
+
+def test_guide_pins_existing_remedy_never_replays_and_preserves_failures(queue, capsys, tmp_path):
+    def cli(task, *extra, code=0):
+        assert main(["--db", str(queue.path), "remedy", "guide", task, *extra]) == code
+        out, err = capsys.readouterr()
+        assert "private brief" not in out + err and "untrusted" not in out + err
+        return json.loads(err if code == 2 else out)
+
+    pending = queue.submit(BASE)
+    assert cli(pending)["action"] == "refresh_receipt"
+    queue.finish(queue.claim(pending, LIMITS, timeout=1), AUTH, 50)
+    result = cli(pending)
+    assert result["action"] == "check_credentials"
+    assert (
+        result["pause_preview"]["preview_sha256"]
+        == remedies.preview(queue, pending)["preview_sha256"]
+    )
+    assert remedies.history(queue, limit=10, active=True)["patches"] == []
+    rejected = finish(queue, Execution("untrusted"), replace(BASE, key="wrong"))
+    fix = tmp_path / "answer"
+    fix.write_bytes(b"untrusted")
+    check = cli(rejected, "--candidate", str(fix), code=1)
+    assert not check["candidate"]["verification"]["passed"]
+    fix.write_bytes(b"ok")
+    original = queue.path.read_bytes()
+    check = cli(rejected, "--candidate", str(fix))
+    assert check["action"] == "offline_recheck" and check["candidate"]["verification"]["passed"]
+    assert check["state"] == "failed" and queue.path.read_bytes() == original
+    unknown = finish(queue, Execution(error="reasoning_limit"), replace(BASE, key="stall"))
+    guide = cli(unknown)
+    assert guide["category"] == "stall" and guide["action"] == "reconcile"
+    assert receipt(queue.inspect(unknown))["recovery"]["action"] == "reconcile"
+    assert cli(unknown, "--candidate", str(fix), code=2)["error"] == "recheck_unavailable"
+    assert queue.inspect(unknown)["state"] == "uncertain"

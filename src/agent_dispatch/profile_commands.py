@@ -6,6 +6,7 @@ from typing import Any
 
 from .model_profiles import profile_for
 from .project import Project, load_project
+from .providers import endpoint_preset
 from .queue import Queue
 from .selection import history_reader
 
@@ -69,6 +70,7 @@ def profiles(
     # Include blocked, authorized bindings so exhausted pools can still be studied.
     # Never let an excluded route enter the set ranked by Selection.
     reasons = {row["id"]: row["reason"] for row in info["excluded"]}
+    eligible = {row["id"]: row for row in info["candidates"]}
     items = []
     for name, ref in policy.registry.entries.items():
         row = policy.registry.routes[name]
@@ -80,6 +82,7 @@ def profiles(
             or capability not in row["capabilities"]
         ):
             continue
+        source = eligible.get(name, {})
         profile = profile_for(
             summary,
             capability=capability,
@@ -88,6 +91,20 @@ def profiles(
             kind=row["kind"],
             binding_hash=ref.fingerprint,
             model=ref.model,
+            supervision=source.get("supervision"),
+        )
+        # Use the exact fingerprint already scoped by the registry. A custom relay
+        # or a CLI model name does not establish the upstream provider's identity.
+        direct = row["kind"] == "api"
+        preset = None
+        if direct and source:
+            preset = endpoint_preset(policy.registry.resolve(name).endpoint)
+        profile["identity"].update(
+            binding_sha256=ref.fingerprint,
+            provider_preset=preset,
+            harness="direct" if direct else source.get("client"),
+            context_mode="brief" if direct else source.get("context_mode"),
+            metered_cli=bool(source.get("metered_cli")) if source else None,
         )
         items.append(
             dict(

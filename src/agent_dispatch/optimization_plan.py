@@ -39,6 +39,7 @@ _REQUIRED = {
 _OPTIONAL = {
     "solo_tokens",
     "allow_managed_cli",
+    "min_savings_bps",
     "lead_route",
     "max_total_tokens",
     "stop_after_tokens",
@@ -98,6 +99,13 @@ def _bounded(base: int, observed: int | None) -> int:
     return max(ceil(base * 4 / 5), min(base * 6 // 5, observed))
 
 
+def savings_gate(policy: Json, solo: int) -> dict[str, int]:
+    if "min_savings_bps" not in policy:
+        return {}
+    bps = policy["min_savings_bps"]
+    return {"min_savings_bps": bps, "required_savings_tokens": (solo * bps + 9999) // 10000}
+
+
 def _adjust(q: Queue, p: Json, shape: Json, option: Json, cohort: str, solo: int) -> None:
     """Apply one correction to raw estimates. No feedback can relax a hard gate."""
     learned = forecast.calibration(q, cohort, enabled=p["calibrate"])
@@ -113,7 +121,13 @@ def _adjust(q: Queue, p: Json, shape: Json, option: Json, cohort: str, solo: int
         cost["tokens"] = max(floor, (cost["tokens"] * learned["factor_bps"] + 9999) // 10000)
         cost["expected_tokens"] = ceil(reach * cost["tokens"])
         external += cost["expected_tokens"]
-    main = coord + checks + option["expected_host_redo_tokens"]
+    # The median calibration can only shift the initial estimates by ±20%.
+    # Charge only the gap to the observed upper tail, once for the entire plan.
+    # The fallback allowance is separate: host supplements never include redo.
+    reserve = max(0, learned.get("host_total_p90_tokens", 0) - coord - checks)
+    if "host_total_p90_tokens" in learned:
+        option["host_reserve_tokens"] = reserve
+    main = coord + checks + reserve + option["expected_host_redo_tokens"]
     option.update(
         cohort=cohort,
         calibration=learned,
@@ -235,6 +249,9 @@ def recommend(
     )
     excluded.extend(estimates["excluded"])
     eligible = result["candidates"]
+    # A stricter savings gate must not reset existing cost evidence. The entire
+    # policy (including this gate) remains part of the intent and approval.
+    cost_policy = sha({k: v for k, v in p.items() if k != "min_savings_bps"})
     for option in estimates["candidates"]:
         chosen = bindings[option["route"]]
         if chosen.metered_cli:
@@ -243,7 +260,7 @@ def recommend(
             [
                 SCHEMA,
                 project.generation,
-                sha(p),
+                cost_policy,
                 kind,
                 shape["complexity"],
                 shape["verification"],
@@ -278,6 +295,9 @@ def recommend(
         )
     )
     best = eligible[0]
+    result.update(savings_gate(p, solo))
     if best["estimated_total_tokens"] >= solo:
         return hold("no_total_savings")
+    if solo - best["estimated_total_tokens"] < result.get("required_savings_tokens", 0):
+        return hold("savings_below_minimum")
     return dict(result, delegate=True, selected=best, reason="lower_estimated_total_tokens")

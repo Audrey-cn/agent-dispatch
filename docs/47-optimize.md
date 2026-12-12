@@ -64,11 +64,18 @@ agent-dispatch forecast
 | `solo_tokens`、`lead_route` | 可选。独做估值优先取显式值，否则用指定主模型可比首轮记录的平均量向下取整。该路线只用于基准和接管，不能自动切换账户 |
 | `coordination_tokens`、`acceptance_tokens` | 默认每单 64、每次 32。是初始估值，另计最终交回宿主补做的预期量 |
 | `min_first_pass_bps`、`min_final_bps` | 首次、整条方案的历史通过率下限，单位为万分之一。缺省均 9000，示例的最终门槛为 9500 |
+| `min_savings_bps` | 可选。取 1 到 10000 的整数。设为 1500 时，预计委派总量须比独做至少减少 15%，要求节省的 Token 数向上取整。省略时仍须严格少于独做 |
 | `max_total_tokens` | 约束含宿主开销的预计总量，无法保证实际总用量 |
 | `stop_after_tokens` | 按执行器累计实际读数决定是否停发。若前面阶段预计已达阈值，后续组合不参与推荐。无法中断已发出的单次生成 |
 | `requires_tools`、`requires_persistent` | 默认均为 false。需要工具或持续会话时交回宿主 |
 | `allow_managed_cli` | 缺省不启用。设为 true 时仅允许额外考虑通过计量预检的受管空状态 Claude Code 单轮绑定。需先用 `init --metered-cli` 注册。通用自动 MCP 仍限 API，固定工作流 MCP 按事先批准的清单执行 |
 | `calibrate` | 默认 true。停用时仍记录预估和结果，不应用校正 |
+
+## 如何核对预计节省量
+
+预览时，`token_summary` 把委派总量分成两项。宿主开销（`estimated_main_tokens`）包括协调、复核、历史预留和委派失败后的预计补做。执行器开销（`estimated_external_tokens`）按各阶段预计触发概率计入首轮、返工与计划内接管。即使接管路线调用主模型，这次调用也归入执行器开销，只计一次。
+
+例如在策略顶层加入 `"min_savings_bps": 1500`，独做基准为 401 Token 时，至少要省 61 Token，委派合计最多 340 Token。预计能省但未达门槛会返回 `retain_main` 和 `savings_below_minimum`。调整门槛后请用新任务键重新预览。参见[宿主开销预留和路线画像](56-economy.md)。
 
 ## 证据与计量
 

@@ -98,6 +98,8 @@ j.task_id, j.state, json_extract(j.spec, '$.capability') AS capability,
        a.state AS attempt_state, a.reason, a.elapsed_ns,
        CASE WHEN json_type(a.observation, '$.progress') = 'object'
             THEN json_extract(a.observation, '$.progress') END AS progress,
+       json_type(a.observation, '$.json_repair') IS NOT NULL AS local_repair,
+       json_type(a.observation, '$.reported_success') = 'true' AS reported_success,
        json_type(a.observation, '$.model') = 'text' AS model_reported,
        json_extract(a.observation, '$.model') != json_extract(j.spec, '$.requested_model')
          AS mismatch,
@@ -169,6 +171,16 @@ def advice(
     return _suggest(0, 0, unresolved=False, mismatch=False)
 
 
+def _verified_metric(values: list[int], expected: int, trusted: bool) -> dict[str, int | None]:
+    n = len(values)
+    ordered = sorted(values) if trusted and n >= MIN_QUALITY_SAMPLES and n == expected else []
+    return {
+        "samples": n,
+        "max": ordered[-1] if ordered else None,
+        "p90": ordered[(9 * n - 1) // 10] if ordered else None,
+    }
+
+
 @dataclass
 class _Group:
     states: Counter[str] = field(default_factory=Counter)
@@ -182,6 +194,8 @@ class _Group:
     request_models: set[str | None] = field(default_factory=set)
     outcomes: Counter[str] = field(default_factory=Counter)
     execution_times: list[int] = field(default_factory=list)
+    verified_times: list[int] = field(default_factory=list)
+    verified_progress: dict[str, list[int]] = field(default_factory=dict)
     progress_totals: Counter[str] = field(default_factory=Counter)
     progress_samples: Counter[str] = field(default_factory=Counter)
 
@@ -202,11 +216,35 @@ class _Group:
             for key, value in known.items():
                 self._measure(key, value)
 
+    def _first_output(self, row: sqlite3.Row) -> None:
+        """Only single-attempt, independently verified API results with model receipts."""
+        if row["kind"] != "api" or not row["progress"] or not row["reported_success"]:
+            return
+        values = json.loads(row["progress"])
+        start, first, last, length = (
+            values.get(name)
+            for name in ("first_byte_ms", "first_output_ms", "last_progress_ms", "output_chars")
+        )
+        if (
+            not all(type(v) is int for v in (start, first, last, length))
+            or not 0 <= start <= first <= last <= row["elapsed_ns"] // 1_000_000
+            or not 0 < length < 2**63
+        ):
+            return
+        self.verified_progress.setdefault("first_output_ms", []).append(first)
+        reasoning = values.get("reasoning_chars")
+        if type(reasoning) is int and 0 <= reasoning < 2**63:
+            self.verified_progress.setdefault("reasoning_chars", []).append(reasoning)
+
     def add(self, rows: list[sqlite3.Row]) -> None:
         state = rows[0]["state"]
         self.states[state] += 1
         self.excluded += int(state == "failed" and rows[0]["reason"] in _INFRA_FAILURES)
-        self.first_pass += int(state == "accepted" and len(rows) == 1)
+        # A locally corrected answer is deliverable but not a natural first pass.
+        # Keep even malformed correction markers out of the model's numerator.
+        corrected = any(row["local_repair"] for row in rows)
+        natural_first = len(rows) == 1 and not corrected
+        self.first_pass += int(state == "accepted" and natural_first)
         self.attempts += len(rows)
         model = rows[0]["requested_model"]
         self.request_models.add(digest(model) if model else None)
@@ -215,7 +253,9 @@ class _Group:
             first = rows[0]["reason"]
             verified = state == "accepted" and last == "verified"
             self.outcomes["verified"] += int(verified)
-            self.outcomes["first_verified"] += int(verified and len(rows) == 1)
+            self.outcomes["first_verified"] += int(verified and natural_first)
+            self.outcomes["verified_after_retry"] += int(verified and len(rows) > 1)
+            self.outcomes["locally_repaired"] += int(verified and corrected)
             self.outcomes["manual_approved"] += int(state == "accepted" and last == "approved")
             self.outcomes["manual_rejected"] += int(state == "failed" and last == "rejected")
             self.outcomes["quality_samples"] += int(
@@ -227,6 +267,14 @@ class _Group:
             times = [r["elapsed_ns"] for r in rows]
             if all(type(t) is int and 0 <= t < 2**63 for t in times):
                 self.execution_times.append(sum(times))
+                if (
+                    verified
+                    and model
+                    and all(row["model_reported"] and not row["mismatch"] for row in rows)
+                ):
+                    self.verified_times.append(sum(times))
+                    if natural_first:
+                        self._first_output(rows[0])
         for row in rows:
             self._measure("elapsed_ns", row["elapsed_ns"])
             if row["progress"]:
@@ -254,6 +302,17 @@ class _Group:
         in_progress = self.states["pending"] + self.states["running"] + self.states["cancelling"]
         unresolved = bool(self.states["uncertain"] or self.states["review"] or in_progress)
         total = self._sum("total_tokens")
+        times = sorted(self.verified_times)
+        n = len(times)
+        median_ms = None
+        if (
+            n >= MIN_QUALITY_SAMPLES
+            and not unresolved
+            and not self.diagnostics["model_mismatch"]
+            and len(self.request_models) == 1
+        ):
+            # An even sample uses the two middle values. Round up only once.
+            median_ms = (times[(n - 1) // 2] + times[n // 2] + 1_999_999) // 2_000_000
         return {
             "tasks": tasks,
             "attempts": self.attempts,
@@ -278,6 +337,14 @@ class _Group:
             "model_reports": self.model_reports,
             "verification": {
                 **dict(self.outcomes),
+                "verified_timing_samples": n,
+                "verified_task_median_ms": median_ms,
+                "verified_progress": {
+                    key: _verified_metric(
+                        values, self.outcomes["first_verified"], median_ms is not None
+                    )
+                    for key, values in self.verified_progress.items()
+                },
                 "mixed_models": len(self.request_models) > 1,
                 "model_sha256": next(iter(self.request_models))
                 if len(self.request_models) == 1

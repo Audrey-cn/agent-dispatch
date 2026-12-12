@@ -14,6 +14,7 @@ def _contract(job: Job) -> tuple[object, ...]:
         job.capability,
         job.expected_sha256,
         job.retry_on_reject,
+        job.repair_json,
         job.acceptance,
         job.vision,
     )
@@ -23,6 +24,9 @@ def _side(queue: Queue, task: str, job: Job) -> dict[str, Any]:
     # Job specs are immutable. Only terminal results are usable, so an earlier
     # read cannot become stale while we collect the second side of the pair.
     with queue._connect() as db:
+        if job.repair_json:
+            # Check the private repair source before trusting the summary flag.
+            Queue._inspect(db, task)
         if (
             db.execute("PRAGMA user_version").fetchone()[0] >= 2
             and db.execute(
@@ -60,6 +64,7 @@ def _side(queue: Queue, task: str, job: Job) -> dict[str, Any]:
         "requested_model": model,
         "state": state,
         "first_pass": bool(stats.first_pass),
+        **({"locally_repaired": True} if stats.outcomes["locally_repaired"] else {}),
         "accepted": state == "accepted",
         **{
             key: summary[key]

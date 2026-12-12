@@ -396,6 +396,9 @@ def test_end_to_end_replay_cost_and_opt_in(lab):
     ledger = task_ledger(queue.inspect(r["task_id"]))
     assert ledger["attempts"][0]["usage"] == RAW
     assert report(queue)["groups"][0]["usage"]["total_tokens"] == 500
+    identity = lab.call("profiles", "--type", "extract")["profiles"][0]["identity"]
+    assert identity["harness"] == "claude" and identity["context_mode"] == "empty"
+    assert identity["metered_cli"] and identity["provider_preset"] is None
     args = [*basic, "--key", "single", "--optimize", lab.path, "--retry-on-reject"]
     lab.path.write_bytes(encode_json({k: v for k, v in POLICY.items() if k != "allow_managed_cli"}))
     assert lab.call(*args)["state"] == "retain_main" and len(lab.calls) == 5

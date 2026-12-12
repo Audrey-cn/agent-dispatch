@@ -3,7 +3,9 @@
 from typing import Any
 
 from . import pool_identity
+from .briefing import pending_brief
 from .evidence import _DIAGNOSTICS, PROGRESS_FIELDS
+from .recovery import for_receipt
 from .token_usage import TokenMeter, validated_executor_usage
 
 _NEXT = {
@@ -95,6 +97,8 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
             row["model_matches"] = ob["model"] == record["requested_model"]
         if ob.get("verification"):
             row["verification"] = ob["verification"]
+        if ob.get("json_repair"):
+            row["json_repair"] = ob["json_repair"]
         if ob.get("retry_after") is not None:
             row["retry_after"] = _count(ob["retry_after"])
         status = _count(ob.get("http_status"))
@@ -138,6 +142,7 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
                 "artifact_sha256",
                 "context_bytes",
                 "acceptance",
+                "repair_json",
                 "vision",
                 "blocked_by",
                 "cooldown_until",
@@ -145,6 +150,8 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
             if k in record
         },
         "reason": reason if reason in _KNOWN else "other",
+        **pending_brief(record),
+        **for_receipt(record),
         "revision": len(record["events"]),
         "next_action": action,
         "attempts": len(attempts),
