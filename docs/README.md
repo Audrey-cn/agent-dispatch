@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [ADR 0025](decisions/0025-client-takeover.md) | 客户端接管、CC Switch 研究、验证口径和恢复边界 |
 | [ADR 0024](decisions/0024-dispatch-execution.md) | 同类任务的路线表现、受管 Claude Code 与人工验收研究 |
 | [ADR 0023](decisions/0023-mirage-mvp.md) | 工作台、并发派发、验收与中断语义 |
 | [Mirage 桌面整合](58-mirage.md) · [ADR 0022](decisions/0022-mirage-desktop.md) | 任务调度、统一用量统计、独立无头包与隔离复验 |

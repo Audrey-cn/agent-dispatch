@@ -1,6 +1,6 @@
 {
   "name": "@agy-mirage/desktop",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "description": "Mirage (agy-mirage) — Universal GenAI Gateway & Hot-Switch Control Deck for Antigravity",
   "homepage": "https://github.com/Audrey-cn/agy-mirage",
   "author": {
@@ -45,7 +45,7 @@
       {
         "from": "branding",
         "to": "branding",
-        "filter": ["*.png", "icon.ico"]
+        "filter": ["*.png", "icon.ico", "CLIENT-NOTICES.txt"]
       },
       {
         "from": "../../packages/ui/dist",

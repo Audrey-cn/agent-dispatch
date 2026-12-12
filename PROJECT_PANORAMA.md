@@ -1,5 +1,9 @@
 # 项目全景与对话交接
 
+## 2026-12-12 · Mirage 0.5.0 客户端接管试用
+
+桌面端直接配置八组客户端，复用网关槽位与独立密钥。Antigravity 在同页单独确认。CC Switch 导入和手动接入仍可用。研究、格式和验证范围见[决策 0025](docs/decisions/0025-client-takeover.md)。macOS arm64、x64 已验收隔离桌面流程，尚未逐个真实客户端完成上游请求。无头发行物不变。
+
 ## 2026-12-12 · Mirage 0.4.5 桌面试用
 
 新增供应商范围内的单路推荐、受管 Claude Code 单轮执行、路线表现和独立可选的人工验收研究。新研究只允许手动导出分档周报。桌面桥接协议升级到 2，无头包仍为 0.10.0rc1。详见[桌面指南](docs/58-mirage.md)和[决策与验收边界](docs/decisions/0024-dispatch-execution.md)。本轮在 macOS arm64 验证，Windows 和 Linux 尚未实测。

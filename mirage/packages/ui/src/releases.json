@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.5.0",
+    "zh": [
+      "在「客户端接入」选择槽位，预览将修改的文件，再单独或批量接管兼容客户端。手动配置与 CC Switch 导入仍可使用。",
+      "每个客户端使用独立密钥。可以查看成功请求、恢复原配置。检测到外部修改时会停止覆盖。"
+    ],
+    "en": [
+      "Choose a slot in Clients, review the files and connect compatible clients individually or together. Manual setup and CC Switch imports remain available.",
+      "Each client has a separate key. Check for successful requests or restore the previous settings. External changes block overwrites."
+    ]
+  },
+  {
     "version": "0.4.5",
     "zh": [
       "派工可在勾选的供应商内按交付表现或参考成本推荐一路。你可以手动改选，确认后才会发送。",

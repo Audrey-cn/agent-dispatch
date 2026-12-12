@@ -95,7 +95,7 @@ export class ClientKeyStore {
     return keys.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  create(input: unknown, slots: ModelSlot[]) {
+  create(input: unknown, slots: ModelSlot[], beforeWrite?: (issued: {key: string; client: Grant}) => void) {
     const { name, slotIds } = object(input);
     const allowed = new Set(discoverableSlots(slots).groups.map(g => g.slot.slotId));
     if (typeof name !== "string" || !name.trim() || name.length > 60 || /[\x00-\x1f\x7f]|mrg_|[0-9a-f]{48}/i.test(name) ||
@@ -105,6 +105,8 @@ export class ClientKeyStore {
     const id = randomBytes(12).toString("hex");
     const key = "mrg_" + id + "_" + randomBytes(32).toString("base64url");
     const client: Grant = { id, name: name.trim(), slotIds: [...new Set<string>(slotIds)], createdAt: new Date().toISOString() };
+    // Journal the grant before it can become active, even across a process crash.
+    beforeWrite?.({key, client});
     atomicWrite(this.path(id), jsonText({ ...client, hash: digest(key) }), true);
     return { key, client };
   }

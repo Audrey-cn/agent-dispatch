@@ -1272,9 +1272,15 @@ export default function App() {
                         )
                     }
                   />
-                ) : page === 'ecosystem' || page === 'cc-switch' ? (
+                ) : page === 'ecosystem' || page === 'cc-switch' || page === 'client-manual' ? (
                   <EcosystemDeck
+                    agents={window.mirageDesktop?.agents}
+                    bridge={takeover ? {
+                      state: takeover, toggle: requestBridge, busy: switching || saving || offline, refresh,
+                    } : undefined}
                     importing={page === 'cc-switch'}
+                    manual={page === 'client-manual'}
+                    openManual={() => setPage('client-manual')}
                     setImporting={(enabled) => setPage(enabled ? 'cc-switch' : 'ecosystem')}
                     client={client}
                     getKey={() => client.clientKey()}

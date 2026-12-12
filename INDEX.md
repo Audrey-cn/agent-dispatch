@@ -4,6 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [原生客户端接管](docs/decisions/0025-client-takeover.md) | 配置模板、快照与预览在 `mirage/packages/core/src/config/agent-*.ts`。窗口入口为 `AgentAccess.tsx` 和 `AgentPoster.tsx`。 |
 | [受管执行和推荐](docs/decisions/0024-dispatch-execution.md) | 选路规则在 `mirage/packages/ui/src/dispatch-advice.ts`，原生授权在 `mirage/apps/desktop/src/dispatch.ts`，网关在 `mirage/packages/core/src/router/dispatch-gateway.ts`。 |
 | [桌面派工决策](docs/decisions/0023-mirage-mvp.md) | 工作台、任务编辑和执行中心在 `mirage/packages/ui/src/components/`。原生回归入口为 `mirage/scripts/smoke-desktop.cjs`。 |
 | [桌面整合](docs/58-mirage.md) · [ADR 0022](docs/decisions/0022-mirage-desktop.md) | Mirage 桌面项目位于 `mirage/`，单次执行器位于 `integrations/mirage_worker.py`。无头发行物省略桌面工程。 |

@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AgentManager,
   ccSwitchImportUrl,
   createMirageServer,
   getMirageMcpStatus,
@@ -35,6 +36,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const UI_DEV_URL = process.env.MIRAGE_UI_DEV_URL;
 const PORT = Number(process.env.MIRAGE_PORT || 18765);
 const DATA_DIR = process.env.MIRAGE_DATA_DIR || join(homedir(), ".agy-mirage");
+const localClients = app.isPackaged && !UI_DEV_URL && !process.env.MIRAGE_DATA_DIR &&
+  !process.env.MIRAGE_CONFIG_PATH && !process.env.MIRAGE_PORT;
+let agents: AgentManager;
 const LANGUAGE_PATH = join(DATA_DIR, "language.txt");
 let language = "zh";
 try { if (readFileSync(LANGUAGE_PATH, "utf8") === "en") language = "en"; } catch { /* first run */ }
@@ -368,6 +372,7 @@ function createDeckWindow(): BrowserWindow {
     backgroundColor: "#0d1017",
     show: false,
     webPreferences: {
+      additionalArguments: localClients ? ["--mirage-local-clients"] : [],
       preload: join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
@@ -448,6 +453,16 @@ async function requestQuit(): Promise<void> {
         detail: L("已发出的请求可能产生费用。中断后请先核实执行状态，系统不会自动重发。",
           "Requests already sent may incur charges. Check the task status after interruption. It will not be retried automatically."),
         buttons: [L("继续运行", "Keep running"), L("退出", "Quit")],
+        defaultId: 0, cancelId: 0,
+      });
+      if (choice.response !== 1) return;
+    }
+    if (localClients && agents?.list().some(row => row.keyId && row.issue !== "revoked")) {
+      const choice = await dialog.showMessageBox({
+        type: "warning",
+        message: L("仍有客户端配置了 Mirage 网关", "Clients are configured to use Mirage"),
+        detail: L("退出会中断这些客户端的本机连接。可先在「客户端接入」恢复原配置。", "Quitting will disconnect these clients. You can restore their settings in Clients first."),
+        buttons: [L("保持运行", "Keep running"), L("直接退出", "Quit anyway")],
         defaultId: 0, cancelId: 0,
       });
       if (choice.response !== 1) return;
@@ -718,6 +733,24 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     }
     return deckWindow;
   };
+  ipcMain.handle("mirage:agents", (event, op: unknown, input: unknown) => {
+    requireLocalDeck(event);
+    if (installing || isQuitting || quitPromptOpen || !agents) throw Error("busy");
+    try {
+      if (op === "list") return agents.list();
+      if (op === "reveal") {
+        const path = agents.backupPath(input);
+        if (!path) return false;
+        shell.showItemInFolder(path);
+        return true;
+      }
+      if (op === "preview") return agents.preview(input as Parameters<AgentManager["preview"]>[0]);
+      if (op === "apply" && typeof input === "string") return agents.apply(input);
+    } catch (error) {
+      if (error instanceof Error && error.message === "expired") throw Error("expired");
+    }
+    throw Error("invalid");
+  });
   // Only the installed local deck can operate the private queue.
   ipcMain.handle("mirage:dispatch", (event, op: unknown, ...args: unknown[]) => {
     requireLocalDeck(event);
@@ -950,6 +983,24 @@ if (!hasSingleInstanceLock) {
       dataDir: DATA_DIR,
     });
     await mirage.start();
+    const gateway = mirage;
+    agents = new AgentManager({
+      port: gateway.port, dataDir: DATA_DIR, slots: () => gateway.store.getRoutes().slots,
+      home: localClients ? homedir() : join(DATA_DIR, "agent-sandbox"),
+      // Device-only snapshots must never be exported in a gateway backup.
+      stateDir: join(app.getPath("userData"), "agent-snapshots", localClients ? "local" : "sandbox-" + scope),
+      installed: ({ command, id }) => {
+        if (!localClients) return false;
+        const appName = id === "codex" ? "Codex" : id === "claude-desktop" ? "Claude" : undefined;
+        if (appName && process.platform === "darwin" && existsSync("/Applications/" + appName + ".app")) return true;
+        if (!command) return false;
+        const dirs = process.platform === "win32"
+          ? [join(homedir(), "AppData/Roaming/npm"), join(homedir(), ".local/bin")]
+          : [join(homedir(), ".local/bin"), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"];
+        return dirs.some(dir => (process.platform === "win32" ? [".exe", ".cmd"] : [""])
+          .some(ext => existsSync(join(dir, command + ext))));
+      },
+    });
     attachInspectorNotifications(mirage);
 
     const prefs = readDesktopPrefs();

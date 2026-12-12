@@ -73,3 +73,4 @@
 2026-12-12 | mirage/, integrations/mirage_worker.py, docs/58-mirage.md | 单仓预览接入桌面任务、独立验收和统一统计，保留无头发行边界及原首页
 2026-12-12 | mirage/, integrations/mirage_worker.py, docs/decisions/0023-mirage-mvp.md | 工作台、三路并发、执行中心、绑定产物的验收与未开始任务取消
 2026-12-12 | mirage/, integrations/mirage_worker.py, docs/decisions/0024-dispatch-execution.md | 0.4.5 选路、受管 Claude Code 单轮执行、质量统计和独立验收研究
+2026-12-12 | mirage/, docs/decisions/0025-client-takeover.md | 0.5.0 原生客户端接管、批量预览、独立授权与本机恢复，保留手动接入和 CC Switch 导入

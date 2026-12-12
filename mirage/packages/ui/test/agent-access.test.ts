@@ -1,0 +1,145 @@
+import { createElement as h, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it, vi } from 'vitest';
+import type { AgentAPI, AgentInfo, AgentPlan, AgentRequest, Routes, Slot, Takeover } from '../src/api/client';
+import { AgentDetails, AgentOutcome, AgentPreview, agentModels, agentStatus, batchTargets, matchesPlan } from '../src/components/AgentAccess';
+import EcosystemDeck from '../src/components/EcosystemDeck';
+import { Workspace } from '../src/components/Workspace';
+import { I18nContext, type Lang } from '../src/i18n';
+
+const view = (node: ReactNode, lang: Lang) => renderToStaticMarkup(h(I18nContext.Provider, { value: lang }, node));
+const base: AgentInfo = { id: 'claude', name: 'Claude Code', state: 'off', actions: ['takeover'], detected: true,
+  kind: 'cli', files: ['.fixture/settings.json'] };
+const managed: AgentInfo = { ...base, id: 'codex', name: 'Codex', state: 'managed', verified: true, model: 'daily',
+  keyId: 'do-not-display-key-id', actions: ['restore', 'takeover', 'add'] };
+const conflict: AgentInfo = { ...base, id: 'gemini', name: 'Gemini CLI', state: 'conflict', actions: ['forget'], issue: 'changed' };
+const slot: Slot = { slotId: 'daily', displayName: 'Daily', maxTokens: 4096, maxOutputTokens: 512, supportsImages: false,
+  targets: [{ upstreamId: 'sensitive-upstream-id', model: 'not-for-client' }] };
+const routes: Routes = { version: 1, defaultSlotId: slot.slotId, slots: [slot] };
+const api = (): AgentAPI => ({ sandbox: true, list: vi.fn(async () => [base, managed, conflict]), preview: vi.fn(), apply: vi.fn() });
+
+it('scopes bulk changes to detected off agents and safe restores to managed or added records', () => {
+  const added: AgentInfo = { ...managed, id: 'pi', state: 'added' };
+  const agents: AgentInfo[] = [
+    base, managed, added, conflict, { ...base, id: 'antigravity' },
+    { ...base, id: 'grokbuild', detected: false }, { ...base, id: 'hermes', actions: ['add'] },
+    { ...conflict, id: 'opencode', issue: 'interrupted', actions: ['restore'] },
+    { ...base, id: 'claude-desktop', state: 'assisted' },
+  ];
+  expect(batchTargets(agents, 'takeover')).toEqual([base]);
+  expect(batchTargets(agents, 'restore')).toEqual([managed, added]);
+});
+
+it('offers only discoverable IDs including effort variants and never exposes private upstream IDs', () => {
+  const options = agentModels({ ...routes, slots: [slot, { ...slot, slotId: 'studio', effortVariants: [{ effort: 'high' }, { effort: 'max' }] },
+    { ...slot, slotId: 'studio@effort-high' }] });
+  expect(options.map(o => o.id)).toEqual(['daily', 'studio@effort-max']);
+  expect(options[0]?.preferred).toBe(true);
+  expect(JSON.stringify(options)).not.toContain('sensitive-upstream-id');
+});
+
+it('binds the preview to the entire approved scope, including skipped members', () => {
+  const request: AgentRequest = { ids: ['codex', 'claude'], action: 'takeover', model: 'daily' };
+  const plan: AgentPlan = { id: 'one-use', request, items: [
+    { id: 'codex', ok: true, files: ['.fixture/config.toml'] },
+    { id: 'claude', ok: false, issue: 'conflict', files: [] },
+  ] };
+  expect(matchesPlan(plan, request)).toBe(true);
+  for (const invalid of [{ ...request, model: 'studio' }, { ...request, ids: ['codex'] as const },
+    { ...request, action: 'add' as const }]) {
+    expect(matchesPlan(plan, { ...invalid, ids: [...invalid.ids] })).toBe(false);
+  }
+  expect(matchesPlan({ ...plan, items: plan.items.slice(1) }, request)).toBe(false);
+  expect(matchesPlan({ ...plan, items: [plan.items[0]!, plan.items[0]!] }, request)).toBe(false);
+  expect(matchesPlan({ ...plan, id: '' }, request)).toBe(false);
+});
+
+it.each(['zh', 'en'] as const)('makes native setup the desktop default while preserving manual and CC Switch options (%s)', lang => {
+  const agents = api();
+  const props = { agents, routes, status: null, getKey: vi.fn(), importing: false, setImporting: vi.fn(),
+    bridge: { state: { status: 'bridged', configExists: true } as Takeover, toggle: vi.fn(), refresh: vi.fn(), busy: false } };
+  const page = view(h(EcosystemDeck, props), lang);
+  for (const control of ['overview', 'manual', 'keys', 'refresh', 'master', 'batch', 'sandbox', 'cc-switch'])
+    expect(page).toContain('data-agent="' + control + '"');
+  expect(page).toContain('data-agent-row="antigravity"');
+  expect(page).toMatch(/data-agent="toggle"[^>]*disabled/);
+  expect(page).not.toContain('sensitive-upstream-id');
+  expect(page).toContain(lang === 'zh' ? '隔离演示' : 'Sandbox');
+  const imported = view(h(EcosystemDeck, { ...props, importing: true }), lang);
+  expect(imported.match(/eco-deeplink-btn/g)).toHaveLength(8);
+  expect(imported).toContain('data-agent="overview"');
+  expect(imported).toContain('data-agent="manual"');
+  // App remounts the stage on every page transition, including CC Switch → manual.
+  const manual = view(h(Workspace, { desktop: true, lang, page: 'client-manual', setPage: vi.fn(), mac: false,
+    issue: false, diagnose: vi.fn(), notice: null,
+    children: h(EcosystemDeck, { ...props, key: 'client-manual', manual: true, openManual: vi.fn() }),
+  }), lang);
+  expect(manual).toMatch(/data-page="ecosystem" aria-current="page"/);
+  expect(manual).toContain('class="panel client-manual">');
+  expect(manual).toMatch(/class="panel client-import" hidden/);
+  expect(manual).not.toContain('data-agent="access"');
+  expect(manual).toContain('data-agent="cc-switch"');
+  expect(view(h(EcosystemDeck, { ...props, key: 'ecosystem' }), lang)).toContain('data-agent="access"');
+  expect(props.getKey).not.toHaveBeenCalled();
+  expect(agents.apply).not.toHaveBeenCalled();
+});
+
+it.each(['zh', 'en'] as const)('separates configuration, observed traffic and revoked keys (%s)', lang => {
+  const zh = lang === 'zh';
+  expect(agentStatus(managed, zh)).toBe(zh ? '请求已验证' : 'Request verified');
+  expect(agentStatus({ ...managed, verified: false }, zh)).toBe(zh ? '已配置' : 'Configured');
+  expect(agentStatus({ ...managed, issue: 'revoked' }, zh)).toBe(zh ? '密钥已撤销' : 'Key revoked');
+  const info = (agent: AgentInfo) => view(h(AgentDetails, {
+    agent, disabled: false, start: vi.fn(), close: vi.fn(), manual: vi.fn(), ccSwitch: vi.fn(),
+  }), lang);
+  const details = info(managed);
+  expect(details).not.toContain(managed.keyId);
+  for (const action of ['takeover', 'add', 'restore']) expect(details).toContain('data-agent="' + action + '"');
+  const drift = info(conflict);
+  expect(drift).toContain('data-agent="forget"');
+  expect(drift).not.toContain('data-agent="restore"');
+  expect(info({ ...conflict, issue: 'interrupted', actions: ['restore'] })).toContain('data-agent="restore"');
+});
+
+it.each(['zh', 'en'] as const)('guards native mutations with preview, skipped conflicts and destructive acknowledgement (%s)', lang => {
+  const agents = api();
+  const apply = vi.fn();
+  const props = { api: agents, routes, apply, cancel: vi.fn() };
+  const single = view(h(AgentPreview, { ...props, operation: { action: 'takeover', targets: [managed] } }), lang);
+  expect(single).toContain('data-agent="mode"');
+  expect(single).toContain('value="add"');
+  expect(single).toContain('value="takeover"');
+  const add = view(h(AgentPreview, { ...props, operation: { action: 'add', targets: [managed], skipped: [conflict] } }), lang);
+  expect(add).not.toContain('data-agent="mode"');
+  for (const text of ['daily', 'Gemini CLI', lang === 'zh' ? '可能产生费用' : 'Charges may apply',
+    lang === 'zh' ? '保留当前默认路由' : 'keep the current default']) expect(add).toContain(text);
+  expect(add).not.toContain('do-not-display-key-id');
+  expect(add).toMatch(/data-agent="confirm" disabled/);
+  const forget = view(h(AgentPreview, { ...props, operation: { action: 'forget', targets: [conflict] } }), lang);
+  expect(forget).not.toContain('<select');
+  expect(forget).toContain('data-agent="ack-forget"');
+  expect(forget).toContain(lang === 'zh' ? '当前文件保持不变' : 'Current files stay unchanged');
+  expect(forget).toContain(lang === 'zh' ? '删除原配置备份' : 'deletes the original backup');
+  expect(forget).toMatch(/data-agent="confirm" disabled/);
+  expect(apply).not.toHaveBeenCalled();
+  expect(agents.apply).not.toHaveBeenCalled();
+});
+
+it.each(['zh', 'en'] as const)('aggregates batch outcomes and explains a forgotten client without a restart prompt (%s)', lang => {
+  const clients = [base, managed, conflict];
+  const outcome = view(h(AgentOutcome, { clients, outcome: {
+    action: 'takeover', conflicts: [conflict], results: [
+      { id: 'claude', ok: true, files: [] }, { id: 'codex', ok: true, files: [] },
+      { id: 'pi', ok: false, files: [], issue: 'unsupported' }, { id: 'hermes', ok: false, files: [], issue: 'unsupported' },
+    ],
+  } }), lang);
+  expect(outcome).toContain(lang === 'zh' ? '已完成 2 项' : '2 completed');
+  expect(outcome).toContain(lang === 'zh' ? '跳过或未完成 3 项' : '3 skipped or incomplete');
+  expect(outcome).toContain('pi, hermes');
+  expect(outcome.match(lang === 'zh' ? /重新打开/g : /Reopen/g)).toHaveLength(1);
+  const forgotten = view(h(AgentOutcome, { clients, outcome: {
+    action: 'forget', conflicts: [], results: [{ id: conflict.id, ok: true, files: [] }],
+  } }), lang);
+  expect(forgotten).toContain(lang === 'zh' ? '请手动检查' : 'manually');
+  expect(forgotten).not.toContain(lang === 'zh' ? '重新打开' : 'Reopen');
+});

@@ -1,0 +1,34 @@
+/** No credential, raw configuration or executable path ever crosses the desktop bridge. */
+export type AgentId = "antigravity" | "claude" | "codex" | "gemini" | "opencode" | "pi" | "hermes" | "grokbuild" | "claude-desktop";
+export type AgentAction = "takeover" | "add" | "restore" | "forget";
+export type AgentIssue = "conflict" | "unsupported" | "unsafe" | "changed" | "invalid" | "missing" | "permission" | "revoked" | "failed" | "interrupted" | "busy" | "expired" | "unavailable";
+export interface AgentInfo {
+  id: AgentId;
+  name: string;
+  kind: "desktop" | "cli" | "shared";
+  detected: boolean;
+  state: "off" | "added" | "managed" | "conflict" | "assisted";
+  actions: AgentAction[];
+  issue?: AgentIssue;
+  model?: string;
+  verified?: boolean;
+  keyId?: string;
+  restart?: boolean;
+  // Only static home-relative labels and bilingual hints, never file contents.
+  files: string[];
+  hint?: { zh: string; en: string };
+}
+export interface AgentRequest { ids: AgentId[]; action: AgentAction; model?: string }
+export interface AgentResult { id: AgentId; ok: boolean; issue?: AgentIssue; files: string[] }
+export interface AgentPlan {
+  id: string;
+  request: AgentRequest;
+  items: AgentResult[];
+}
+export interface AgentAPI {
+  readonly sandbox: boolean;
+  list(): Promise<AgentInfo[]>;
+  revealBackup?(id: AgentId): Promise<boolean>;
+  preview(request: AgentRequest): Promise<AgentPlan>;
+  apply(id: string): Promise<AgentResult[]>;
+}

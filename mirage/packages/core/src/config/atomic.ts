@@ -2,19 +2,20 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fchmodSync, fsyncSync, linkSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-export function atomicWrite(path: string, content: string, exclusive = false): void {
+export function atomicWrite(path: string, content: string, exclusive = false, beforePublish?: () => void, mode = 0o600): void {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = join(dir, "." + basename(path) + "." + randomUUID() + ".tmp");
   const fd = openSync(tmp, "wx", 0o600);
   try {
     try {
-      if (process.platform !== "win32") fchmodSync(fd, 0o600);
+      if (process.platform !== "win32") fchmodSync(fd, mode);
       writeFileSync(fd, content, "utf8");
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
+    beforePublish?.();
     if (exclusive) {
       linkSync(tmp, path);
     } else {

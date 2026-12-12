@@ -32,6 +32,7 @@ async function checkDock(deck) {
   await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.researchChoose(true)'));
   await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.studyChoose(true)'));
   await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.dispatch.list()'));
+  await assert.rejects(panel.webContents.executeJavaScript('window.mirageDesktop.agents.list()'));
   await panel.webContents.executeJavaScript('window.mirageDesktop.openDeck()');
   await eventually(visible, 'tray should reopen the deck and Dock icon');
   assert.ok(!panel.isVisible());
@@ -195,9 +196,9 @@ async function smoke() {
   assert.equal(await evaluate("document.querySelectorAll('.eco-deeplink-btn').length"), 8);
   assert.equal(await evaluate("document.querySelector('.client-manual').hidden"), true);
   await wait('[data-page=ecosystem][aria-current=page]');
-  await click('.client-switch button:first-child');
+  await click('.client-switch [data-agent=manual]');
   await wait('.client-manual:not([hidden])');
-  await click('.client-switch button:last-child');
+  await click('.client-switch [data-agent=cc-switch]');
   await wait('.client-import:not([hidden])');
   await click('[data-page=dispatch]');
   await wait('[data-dispatch=input]');
@@ -655,6 +656,87 @@ async function smoke() {
     assert.equal(ledger.dispatchTokens,128);
     assert.equal(ledger.totalTokens,128);
     await capture('quality');
+    // Exercise the real deck and main process against synthetic, user-scoped client files.
+    const agentHome = join(process.env.MIRAGE_DATA_DIR, 'agent-sandbox');
+    const support = process.platform === 'darwin' ? 'Library/Application Support' :
+      process.platform === 'win32' ? 'AppData/Local' : '.config';
+    const examples = {
+      '.claude/settings.json':'{"theme":"dark"}\n', '.codex/config.toml':'model="old"\n',
+      '.gemini/settings.json':'{}', '.config/opencode/opencode.jsonc':'{ // preserve\n "providers":{} }',
+      '.pi/agent/models.json':'{"providers":{}}', '.grok/config.toml':'[models]\ndefault = "old"\n',
+      [(process.platform === 'win32' ? 'AppData/Local/hermes' : '.hermes') + '/config.yaml']:'model: old\n',
+      [support + '/Claude/claude_desktop_config.json']:'{"deploymentMode":"1p"}',
+    };
+    for (const [path, body] of Object.entries(examples)) {
+      require('node:fs').mkdirSync(require('node:path').dirname(join(agentHome,path)), {recursive:true});
+      writeFileSync(join(agentHome,path), body);
+    }
+    await click('[data-page=ecosystem]');
+    await wait('[data-agent=sandbox]');
+    const listAgents = () => evaluate('window.mirageDesktop.agents.list()');
+    assert.equal((await listAgents()).filter(a=>a.detected).length,8);
+    const one = '[data-agent-row=claude]';
+    await click(one + ' [data-agent=focus]');
+    await wait('[data-agent-banner=claude]');
+    await checkWidth();
+    await capture('agent-focus');
+    await click(one + ' [data-agent=toggle]');
+    await wait('[data-agent-plan=claude][data-eligible=true]');
+    assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
+    await capture('agent-plan');
+    await click('[data-agent=cancel]');
+    await click(one + ' [data-agent=toggle]');
+    await click('[data-agent=confirm]:enabled');
+    await wait(one + '[data-state=managed]');
+    assert.equal((await listAgents()).find(a=>a.id==='claude').verified,false);
+    const currentFile = join(agentHome,'.claude/settings.json');
+    const secret = JSON.parse(readFileSync(currentFile,'utf8')).env.ANTHROPIC_AUTH_TOKEN;
+    assert.ok(secret && !JSON.stringify(await listAgents()).includes(secret));
+    const access = async () => (await fetch(baseUrl + '/v1/models',{headers:{Authorization:'Bearer '+secret}})).status;
+    assert.equal(await access(),200);
+    assert.equal((await listAgents()).find(a=>a.id==='claude').verified,false);
+    await click('[data-agent=master]');
+    await wait('[data-agent-plan=claude-desktop][data-eligible=false]');
+    await wait('[data-agent=confirm]:enabled');
+    assert.equal(await evaluate('document.querySelectorAll("[data-agent-plan][data-eligible=true]").length'),6);
+    await capture('agent-batch');
+    await click('[data-agent=confirm]');
+    await wait('[data-agent-row=gemini][data-state=managed]');
+    await wait('[data-agent-banner=joint]');
+    assert.equal((await listAgents()).filter(a=>a.state==='managed').length,7);
+    assert.equal(await evaluate("document.body.textContent.includes('mrg_')"),false);
+    await click('[data-agent=refresh]');
+    await wait('[data-agent=access][aria-busy=false]');
+    await capture('agent-joint');
+    window.setSize(888,594);
+    await delay(170);
+    await checkWidth();
+    await evaluate("document.documentElement.dataset.theme = 'light'");
+    await capture('agent-compact');
+    window.setSize(...dims);
+    await evaluate("document.documentElement.dataset.theme = 'dark'");
+    writeFileSync(currentFile,'{"theme":"external"}');
+    await click('[data-agent=refresh]');
+    await wait(one+'[data-state=conflict]');
+    await click('[data-agent=restore-all]');
+    await click('[data-agent=confirm]:enabled');
+    await wait('[data-agent-row=gemini][data-state=off]');
+    assert.equal(readFileSync(currentFile,'utf8'),'{"theme":"external"}');
+    await click(one+' [data-agent=details]');
+    await click('[data-agent=forget]');
+    await wait('[data-agent=ack-forget]');
+    await wait('[data-agent=confirm]:disabled');
+    await click('[data-agent=ack-forget]');
+    await click('[data-agent=confirm]:enabled');
+    await wait(one+'[data-state=off]');
+    assert.equal(await access(),401);
+    assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
+    for (const [path,body] of Object.entries(examples)) {
+      if (path!=='.claude/settings.json') assert.equal(readFileSync(join(agentHome,path),'utf8'),body);
+    }
+    assert.equal(hits,5);
+
+
     await click('[data-page=settings]');
     await click('[data-section=privacy]');
     await wait('[data-research=study-toggle]:checked:enabled');

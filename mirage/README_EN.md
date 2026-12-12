@@ -187,11 +187,13 @@ Screenshots use sample data. Usage and latency figures are for illustration only
 
 ## Connect other clients
 
-For local API access alone, skip the Antigravity bridge. Under Clients → Client keys, select the slots each client can use. Copy the new key immediately and enter it in the client along with its endpoint and slot ID. Send a message and check for the first successful request in Mirage. The default address is `127.0.0.1:18765`. Check the running app for the actual port.
+The integrated 0.5.0 desktop preview supports eight client profiles directly. Close the target app, open Clients, toggle one client or use the batch switch, choose a slot and review the file list. Reopen the client, send one request and refresh to verify. Toggle again to restore. Antigravity has its own confirmation. [Compatibility and recovery](../docs/decisions/0025-client-takeover.md)
+
+For local API access alone, skip the Antigravity bridge. Under Clients → Manage keys, select the slots each client can use. Copy the new key immediately and enter it in the client along with its endpoint and slot ID. Send a message and check for the first successful request in Mirage. The default address is `127.0.0.1:18765`. Check the running app for the actual port.
 
 **Share routes across clients.** In our example, Antigravity displays Polaris and other clients use the model ID `polaris` for the same route. A slot with several reasoning levels can expose more than one ID. Copy the exact ID from Clients.
 
-Open Clients → CC Switch to choose from eight import options. Leave “Switch after import” or “Add to app config” off. After importing, edit `Mirage Local`, replace the placeholder with your client key and save before enabling it.
+CC Switch users can still choose from eight optional imports at the bottom of Clients. Leave “Switch after import” or “Add to app config” off. After importing, edit `Mirage Local`, replace the placeholder with your client key and save before enabling it.
 
 <details>
 <summary><strong>See all eight import options, API endpoints and key setup</strong></summary>

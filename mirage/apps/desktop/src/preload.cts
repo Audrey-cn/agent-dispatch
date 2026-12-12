@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-import type { DispatchAPI } from "@agy-mirage/core";
+import type { AgentAPI, DispatchAPI } from "@agy-mirage/core";
 import type {DesktopPrefs,UpdateState} from './update-types.js';
 import type { DeliveryAction, ResearchStatus } from "./research-types.js";
 declare const location: { readonly protocol: string };
@@ -15,6 +15,7 @@ export interface MirageDesktopBridge {
   installUpdate(version:string):Promise<UpdateState|undefined>;
   cancelUpdate():Promise<void>;
   highlights(legacy:boolean,ack:boolean):Promise<string|null>;
+  agents?: AgentAPI;
   dispatch?: DispatchAPI;
   researchDelivery?(action: DeliveryAction): Promise<ResearchStatus>;
   studyStatus?(): Promise<ResearchStatus>;
@@ -58,6 +59,13 @@ const api: MirageDesktopBridge = {
   cancelUpdate:()=>ipcRenderer.invoke("mirage:cancel-update"),
   highlights:(legacy,ack)=>ipcRenderer.invoke("mirage:highlights",legacy,ack),
   ...(location.protocol === "file:" && {
+    agents: {
+      sandbox: !process.argv.includes("--mirage-local-clients"),
+      list: () => ipcRenderer.invoke("mirage:agents", "list"),
+      revealBackup: (id: string) => ipcRenderer.invoke("mirage:agents", "reveal", id),
+      preview: (request: Parameters<AgentAPI["preview"]>[0]) => ipcRenderer.invoke("mirage:agents", "preview", request),
+      apply: (id: string) => ipcRenderer.invoke("mirage:agents", "apply", id),
+    },
     dispatch: {
       overview: () => ipcRenderer.invoke("mirage:dispatch", "overview"),
       status: () => ipcRenderer.invoke("mirage:dispatch", "status"),

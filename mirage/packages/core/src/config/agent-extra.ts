@@ -1,0 +1,315 @@
+// Pure configuration patches. No path expansion, processes, network or credentials from the host.
+import { isDeepStrictEqual } from "node:util";
+import { applyEdits, getNodeValue, modify, parseTree, type Node } from "jsonc-parser";
+import { parse as parseToml, stringify as writeToml } from "smol-toml";
+import { isAlias, isMap, isNode, isScalar, parseDocument, visit } from "yaml";
+import type { AgentAdapter, AgentEdit } from "./agent-adapter.js";
+
+type Fields = Record<string, unknown>;
+const id = "mirage";
+function reject(reason: "invalid" | "conflict" | "unsupported"): never { throw Error(reason); }
+function fields(value: unknown): Fields {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) reject("invalid");
+  return value as Fields;
+}
+function reserved(name: unknown) {
+  return typeof name === "string" && name.trim().toLowerCase() === id;
+}
+function checkRegistry(registry: unknown) {
+  if (registry !== undefined && Object.keys(fields(registry)).some(reserved)) reject("conflict");
+}
+function checkAllowed(patterns: unknown, choices: string[]) {
+  if (patterns === undefined) return;
+  if (!Array.isArray(patterns) || patterns.some(p => typeof p !== "string")) reject("invalid");
+  if (!patterns.length) return;
+  const allowed = patterns.some(pattern => choices.some(choice =>
+    pattern === choice || (pattern.endsWith("*") && choice.startsWith(pattern.slice(0, -1))) ||
+    (pattern.startsWith("*") && choice.endsWith(pattern.slice(1)))));
+  if (!allowed) reject("conflict");
+}
+function checkLiteral(model: string) {
+  // OpenCode expands {file:...} and {env:...}, Hermes expands environment references.
+  if (!model || model.trim() !== model || /[$\x00-\x1f\x7f{}]/.test(model)) reject("unsupported");
+}
+function eol(text: string) { return text.includes("\r\n") ? "\r\n" : "\n"; }
+
+// Reject ambiguous documents before editing. jsonc-parser otherwise edits the first duplicate
+// while many clients use the last. Keep original comments, unrelated numbers, BOM and newlines.
+function checkKeys(node: Node) {
+  if (node.type === "object") {
+    const seen = new Set<string>();
+    for (const property of node.children ?? []) {
+      const key = property.children![0]!.value as string;
+      if (seen.has(key)) reject("conflict");
+      seen.add(key);
+    }
+  }
+  node.children?.forEach(checkKeys);
+}
+function jsonFile(ctx: AgentEdit, path: string, strict = false) {
+  const original = ctx.files[path] ?? "";
+  const bom = original.startsWith("\uFEFF") ? "\uFEFF" : "";
+  let text = original.slice(bom.length);
+  const errors: import("jsonc-parser").ParseError[] = [];
+  const tree = parseTree(text, errors, { allowEmptyContent: true, allowTrailingComma: !strict, disallowComments: strict });
+  if (errors.length || (tree && tree.type !== "object")) reject("invalid");
+  if (tree) checkKeys(tree);
+  else text += (text ? eol(text) : "") + "{}" + eol(text);
+  const data = tree ? fields(getNodeValue(tree)) : {};
+  const formattingOptions = { insertSpaces: !/^\t+"/m.test(text), tabSize: 2, eol: eol(text) };
+  return {
+    data,
+    set(keys: (string | number)[], value: unknown) {
+      if (keys.length === 1 && data[String(keys[0])] === value) return;
+      text = applyEdits(text, modify(text, keys, value, { formattingOptions }));
+    },
+    changes() { return bom + text === original ? {} : { [path]: bom + text }; },
+  };
+}
+
+const openJson = ".config/opencode/opencode.json";
+const openJsonc = openJson + "c";
+function editOpenCode(ctx: AgentEdit) {
+  checkLiteral(ctx.model);
+  if (ctx.files[openJson] !== undefined && ctx.files[openJsonc] !== undefined) reject("conflict");
+  const config = jsonFile(ctx, ctx.files[openJsonc] !== undefined ? openJsonc : openJson);
+  const { provider, providers, enabled_providers, disabled_providers } = config.data;
+  checkRegistry(provider);
+  checkRegistry(providers);
+  if (enabled_providers !== undefined && (!Array.isArray(enabled_providers) || !enabled_providers.includes(id))) reject("conflict");
+  if (disabled_providers !== undefined && (!Array.isArray(disabled_providers) || disabled_providers.some(reserved))) reject("conflict");
+  const legacy = provider !== undefined && providers === undefined;
+  const settings = { baseURL: ctx.root + "/v1", apiKey: ctx.key };
+  const limit = ctx.maxTokens && ctx.maxOutputTokens ? { context: ctx.maxTokens, output: ctx.maxOutputTokens } : undefined;
+  const model = { name: ctx.model, ...(limit && { limit }) };
+  // The singular provider map uses the AI SDK package. The plural map is OpenCode's native schema.
+  const entry = legacy
+    ? { name: "Mirage", npm: "@ai-sdk/openai-compatible", options: settings, models: { [ctx.model]: model } }
+    : { name: "Mirage", package: "@opencode/ai/providers/openai-compatible", settings,
+        models: { [ctx.model]: { ...model, modelID: ctx.model } } };
+  config.set([legacy ? "provider" : "providers", id], entry);
+  if (ctx.action === "takeover") {
+    if (config.data.model !== undefined && typeof config.data.model !== "string") reject("conflict");
+    config.set(["model"], id + "/" + ctx.model);
+  }
+  return config.changes();
+}
+
+const piModels = ".pi/agent/models.json";
+const piSettings = ".pi/agent/settings.json";
+function editPi(ctx: AgentEdit) {
+  const models = jsonFile(ctx, piModels);
+  checkRegistry(models.data.providers);
+  models.set(["providers", id], {
+    name: "Mirage", api: "openai-completions", baseUrl: ctx.root + "/v1", apiKey: ctx.key, authHeader: true,
+    models: [{ id: ctx.model, name: ctx.model, contextWindow: ctx.maxTokens, maxTokens: ctx.maxOutputTokens }],
+  });
+  if (ctx.action === "add") return models.changes();
+  const settings = jsonFile(ctx, piSettings);
+  checkAllowed(settings.data.enabledModels, [ctx.model, id + "/" + ctx.model]);
+  for (const key of ["defaultProvider", "defaultModel"]) {
+    if (settings.data[key] !== undefined && typeof settings.data[key] !== "string") reject("conflict");
+  }
+  settings.set(["defaultProvider"], id);
+  settings.set(["defaultModel"], ctx.model);
+  return { ...models.changes(), ...settings.changes() };
+}
+
+const hermesPath = (process.platform === "win32" ? "AppData/Local/hermes" : ".hermes") + "/config.yaml";
+function editHermes(ctx: AgentEdit) {
+  checkLiteral(ctx.model);
+  const raw = ctx.files[hermesPath] ?? "";
+  const doc = parseDocument(raw, { intAsBigInt: true, uniqueKeys: true });
+  if (doc.errors.length || doc.warnings.length) reject("invalid");
+  if (doc.contents && !isMap(doc.contents)) reject("invalid");
+  // References can implicitly change settings outside model/provider. Do not expand or rewrite them.
+  visit(doc, (_, node) => {
+    if (isAlias(node) || (isNode(node) && node.anchor) ||
+        (isScalar(node) && node.value === "<<")) reject("unsupported");
+  });
+  const config = fields(doc.toJS({ maxAliasCount: 0 }) ?? {});
+  checkRegistry(config.providers);
+  const legacy = config.custom_providers;
+  if (legacy !== undefined && !Array.isArray(legacy)) reject("invalid");
+  const entries = [...Object.values(fields(config.providers ?? {})), ...(legacy ?? [])];
+  if (entries.some(p => reserved(fields(p).name))) reject("conflict");
+  const models = { [ctx.model]: {} };
+  const address = ctx.root + "/v1";
+  // Hermes migrated custom_providers to providers in config v12. Keep older documents
+  // readable without running the client's migration or touching its version marker.
+  const version = Number(config._config_version);
+  if (version < 12 || (!config.providers && (legacy || !Number.isFinite(version)))) {
+    const entry = doc.createNode({
+      name: id, base_url: address, api_key: ctx.key, api_mode: "chat_completions", model: ctx.model, models,
+    });
+    if (legacy) doc.addIn(["custom_providers"], entry);
+    else doc.set("custom_providers", doc.createNode([entry]));
+  } else {
+    doc.setIn(["providers", id], doc.createNode({
+      api: address, api_key: ctx.key, transport: "chat_completions", default_model: ctx.model, models,
+    }));
+  }
+  if (ctx.action === "takeover") {
+    const current = config.model;
+    if (current === undefined || typeof current === "string") {
+      const node = doc.createNode({provider: "custom:" + id, default: ctx.model});
+      const previous = doc.get("model", true);
+      if (isNode(previous)) node.commentBefore = previous.comment;
+      doc.set("model", node);
+    } else {
+      const old = fields(current);
+      if (old.openai_runtime === "codex_app_server" ||
+          ["api_key","key_cmd","extra_headers"].some(k => Object.hasOwn(old, k))) reject("conflict");
+      // References select the previous endpoint's credentials. Do not resolve,
+      // forward or edit the variables. The journal restores the references.
+      for (const field of ["key_env","api_key_env"]) {
+        if (!Object.hasOwn(old, field)) continue;
+        const name = old[field];
+        if (typeof name !== "string" || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) reject("conflict");
+        doc.deleteIn(["model", field]);
+      }
+      if (old.base_url !== undefined) doc.setIn(["model", "base_url"], address);
+      if (old.api_mode !== undefined) doc.setIn(["model", "api_mode"], "chat_completions");
+      doc.setIn(["model", "provider"], "custom:" + id);
+      doc.setIn(["model", "default"], ctx.model);
+    }
+  }
+  // Hermes also reads YAML through Python, whose plain scalars include yes/no and on/off.
+  const selected = ctx.action === "takeover" ? doc.getIn(["model", "default"], true) : undefined;
+  visit(doc, (_, node) => {
+    if (isScalar(node) && (!node.range || node === selected) && node.value === ctx.model) node.type = "QUOTE_DOUBLE";
+  });
+  const result = doc.toString({ lineWidth: 0 }).replaceAll("\n", eol(raw));
+  return { [hermesPath]: result };
+}
+
+const grokPath = ".grok/config.toml";
+function toml(text: string) {
+  try { return parseToml(text, { integersAsBigInt: "asNeeded" }); }
+  catch { return reject("invalid"); }
+}
+function editGrok(ctx: AgentEdit) {
+  const original = ctx.files[grokPath] ?? "";
+  const config = toml(original);
+  checkRegistry(config.model);
+  const nl = eol(original);
+  const entry = {
+    name: "Mirage", model: ctx.model, api_backend: "chat_completions", base_url: ctx.root + "/v1", api_key: ctx.key,
+    ...(ctx.maxTokens && { context_window: ctx.maxTokens }),
+    ...(ctx.maxOutputTokens && { max_completion_tokens: ctx.maxOutputTokens }),
+  };
+  let text = original;
+  if (ctx.action === "takeover") {
+    const models = config.models === undefined ? {} : fields(config.models);
+    checkAllowed(models.allowed_models, [id, ctx.model]);
+    const use = 'default = "mirage"';
+    if (config.models === undefined) text += (text ? nl : "") + "[models]" + nl + use + nl;
+    else {
+      const header = /^[ \t]*\[[ \t]*(?:models|"models"|'models')[ \t]*\][ \t]*(?:#.*)?$/m;
+      if (models.default === undefined) text = text.replace(header, line => line + nl + use);
+      else {
+        if (typeof models.default !== "string") reject("conflict");
+        const section = header.exec(text);
+        const start = section ? section.index + section[0].length : 0;
+        const tail = text.slice(start);
+        const key = section ? /^([ \t]*(?:default|"default"|'default')[ \t]*=[ \t]*)("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')/m
+          : /^([ \t]*models\.default[ \t]*=[ \t]*)("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')/m;
+        text = text.slice(0, start) + tail.replace(key, '$1"mirage"');
+      }
+    }
+    config.models ??= Object.create(null);
+    fields(config.models).default = id;
+  }
+  const section = writeToml({ model: { [id]: entry } });
+  text += (text ? nl : "") + section.replaceAll("\n", nl);
+  config.model ??= Object.create(null);
+  fields(config.model)[id] = fields(toml(section).model)[id];
+  // TOML permits multiline strings, dotted keys and inline tables. Never trust a text match
+  // unless the parser proves that only the desired fields changed.
+  if (!isDeepStrictEqual(toml(text), config)) reject("unsupported");
+  return { [grokPath]: text };
+}
+
+const support = process.platform === "darwin" ? "Library/Application Support" :
+  process.platform === "win32" ? "AppData/Local" : ".config";
+const normal = support + "/Claude/claude_desktop_config.json";
+const thirdParty = support + "/Claude-3p/claude_desktop_config.json";
+const library = support + "/Claude-3p/configLibrary/";
+const profileId = "b7b3cfc5-08e3-4eb2-9a0e-f019eb7b71b9";
+const profile = library + profileId + ".json";
+const metadata = library + "_meta.json";
+function editDesktop(ctx: AgentEdit) {
+  // The desktop validates the entire allowlist. Do not alias unrelated slots to a Claude name.
+  if (!/^(?:anthropic\/)?claude-(?:opus|sonnet|haiku|fable)-[a-z0-9][a-z0-9.-]*$/.test(ctx.model)) reject("unsupported");
+  const deployment = [normal, thirdParty].map(path => jsonFile(ctx, path, true));
+  for (const {data} of deployment) {
+    if (data.deploymentMode !== undefined && !["1p","3p"].includes(String(data.deploymentMode))) reject("conflict");
+    if (data.managedConfig !== undefined || data.managedSettings !== undefined || data.disableDeploymentModeChooser ||
+        Object.keys(data).some(key => key.startsWith("inference")) ||
+        (data.enterpriseConfig !== undefined && Object.keys(fields(data.enterpriseConfig)).length)) reject("conflict");
+  }
+  const meta = jsonFile(ctx, metadata, true);
+  const entries = meta.data.entries === undefined ? [] : meta.data.entries;
+  if (!Array.isArray(entries) || (meta.data.appliedId != null && typeof meta.data.appliedId !== "string")) reject("invalid");
+  if (ctx.files[profile] !== undefined || meta.data.appliedId === profileId ||
+      entries.some(item => fields(item).id === profileId || reserved(fields(item).name))) reject("conflict");
+  const entry = { id: profileId, name: "Mirage" };
+  if (meta.data.entries === undefined) meta.set(["entries"], [entry]);
+  else meta.set(["entries", -1], entry);
+  const gateway = {
+    inferenceProvider: "gateway", inferenceGatewayBaseUrl: ctx.root, inferenceGatewayAuthScheme: "bearer",
+    inferenceGatewayApiKey: ctx.key, inferenceModels: [ctx.model],
+  };
+  const output: Record<string,string> = { [profile]: JSON.stringify(gateway, null, 2) + "\n" };
+  if (ctx.action === "takeover") {
+    meta.set(["appliedId"], profileId);
+    for (const file of deployment) if (file.data.deploymentMode !== "3p") file.set(["deploymentMode"], "3p");
+  }
+  Object.assign(output, meta.changes());
+  if (ctx.action === "takeover") for (const file of deployment) Object.assign(output, file.changes());
+  return output;
+}
+
+export const extraAdapters: AgentAdapter[] = [
+  {
+    id: "opencode", name: "OpenCode", kind: "cli", command: "opencode",
+    files: [openJson, openJsonc], markers: [".config/opencode", ".local/share/opencode"], canAdd: true, edit: editOpenCode,
+    hint: {
+      zh: "支持全局 JSON 与 JSONC 配置。项目配置和启动参数可能覆盖默认模型。",
+      en: "Supports global JSON and JSONC settings. Project settings and command-line flags may override the default model.",
+    },
+  },
+  {
+    id: "pi", name: "Pi / Pi Desktop", kind: "shared", command: "pi", restart: true,
+    files: [piModels, piSettings], markers: [".pi/agent"], canAdd: true, edit: editPi,
+    hint: {
+      zh: "共用默认 Pi 目录。重新打开桌面端或新建会话后使用新默认模型。",
+      en: "Uses the shared default Pi directory. Reopen the desktop app or start a new session to use the new default.",
+    },
+  },
+  {
+    id: "hermes", name: "Hermes", kind: "cli", command: "hermes", restart: true,
+    files: [hermesPath], markers: [hermesPath.slice(0, hermesPath.lastIndexOf("/"))], canAdd: true, edit: editHermes,
+    hint: {
+      zh: "接管期间会移除旧模型的密钥变量引用，恢复时还原。自定义 HERMES_HOME 请另行设置。",
+      en: "Takeover removes old key references until restore. Custom HERMES_HOME directories require separate setup.",
+    },
+  },
+  {
+    id: "grokbuild", name: "Grok Build", kind: "cli", command: "grok",
+    files: [grokPath], markers: [".grok"], canAdd: true, edit: editGrok,
+    hint: {
+      zh: "添加名为 mirage 的模型。组织策略和项目设置可能限制模型选择。",
+      en: "Adds the mirage model profile. Organization policies and project settings can restrict model selection.",
+    },
+  },
+  {
+    id: "claude-desktop", name: "Claude Desktop", kind: "desktop", restart: true,
+    files: [normal, thirdParty, metadata, profile], markers: [support + "/Claude", support + "/Claude-3p"],
+    canAdd: true, edit: editDesktop,
+    hint: {
+      zh: "请先完全退出。仅支持 claude-sonnet-、claude-opus-、claude-haiku- 或 claude-fable- 开头的槽位，可带 anthropic/ 前缀。接管会切换到第三方模式。",
+      en: "Quit the app first. Use a slot starting with claude-sonnet-, claude-opus-, claude-haiku- or claude-fable-, optionally prefixed by anthropic/. Takeover switches to third-party mode.",
+    },
+  },
+];

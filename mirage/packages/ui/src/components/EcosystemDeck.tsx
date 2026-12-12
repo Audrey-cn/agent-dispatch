@@ -6,6 +6,7 @@ import {
   Copy,
   ExternalLink,
   Layers,
+  LayoutGrid,
   Terminal,
   Monitor,
   SquareTerminal,
@@ -20,7 +21,8 @@ import {
 import { clientModelIds, discoverableSlots } from '../../../core/src/sanitizer/effort';
 import { Prompt } from './Workspace';
 import { isGroup } from '../orchestration';
-import type { MirageAdminClient, Routes } from '../api/client';
+import type { AgentAPI, MirageAdminClient, Routes } from '../api/client';
+import { AgentAccess, type AgentBridge } from './AgentAccess';
 import { ClientAccess, type ClientSetup } from './ClientAccess';
 import { CC_SWITCH_TARGETS, type DeepLinkTarget } from '../../../core/src/config/cc-switch-link';
 import { useI18n } from '../i18n.js';
@@ -28,6 +30,10 @@ import { useI18n } from '../i18n.js';
 export { clientModelIds };
 
 export interface EcosystemDeckProps {
+  agents?: AgentAPI;
+  bridge?: AgentBridge;
+  manual?: boolean;
+  openManual?: () => void;
   client?: MirageAdminClient;
   importing: boolean;
   setImporting: (enabled: boolean) => void;
@@ -185,7 +191,7 @@ function ClientModels({
 }
 
 export default function EcosystemDeck({
-  getKey, status, routes, ccSwitchDetected, importing, setImporting, client,
+  getKey, status, routes, ccSwitchDetected, importing, setImporting, client, agents, bridge, manual, openManual,
 }: EcosystemDeckProps) {
   const { lang } = useI18n();
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
@@ -265,15 +271,23 @@ export default function EcosystemDeck({
     },
   ];
 
+  const showManual = () => { setSetup(null); if (openManual) openManual(); else setImporting(false); };
+  if (agents && !importing && !manual) return (
+    <AgentAccess api={agents} routes={routes} bridge={bridge} manual={showManual} ccSwitch={() => setImporting(true)} />
+  );
   return (
     <div className="eco-page">
       <div className="client-switch">
         <div className="route-tabs" role="group" aria-label={L('接入方式', 'Connection method')}>
-          <button aria-pressed={!importing} onClick={() => setImporting(false)}>
+          {agents && <button data-agent="overview" aria-pressed={false}
+            onClick={() => { setSetup(null); setImporting(false); }}>
+            <LayoutGrid size={15} />{L('接管总览', 'Overview')}
+          </button>}
+          <button data-agent="manual" aria-pressed={!importing} onClick={showManual}>
             <Terminal size={15} />
             {L('手动接入', 'Manual setup')}
           </button>
-          <button aria-pressed={importing} onClick={() => setImporting(true)}>
+          <button data-agent="cc-switch" aria-pressed={importing} onClick={() => setImporting(true)}>
             <Layers size={15} />
             CC Switch <span>{CC_SWITCH_TARGETS.length}</span>
           </button>
@@ -286,7 +300,7 @@ export default function EcosystemDeck({
         </p>
       </div>
       {client && <ClientAccess client={client} routes={routes} root={rootUrl} setup={setup} setSetup={setSetup}
-        manual={() => { setSetup(null); setImporting(false); }} />}
+        manual={showManual} />}
       {copied === 'error' && (
         <div role="alert">{L('复制失败，请检查剪贴板权限', 'Copy failed. Check clipboard permissions.')}</div>
       )}

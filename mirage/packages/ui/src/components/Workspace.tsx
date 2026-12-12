@@ -42,7 +42,7 @@ const navigation = [
   ['ecosystem', Cable, '客户端接入', 'Clients'],
   ['settings', Settings2, '设置', 'Settings'],
 ] as const;
-export type Page = (typeof navigation)[number][0] | 'orchestrator' | 'cc-switch';
+export type Page = (typeof navigation)[number][0] | 'orchestrator' | 'cc-switch' | 'client-manual';
 type BridgeControl = {
   state: Takeover;
   toggle: () => void;
@@ -88,7 +88,7 @@ export function Workspace({
   };
 }) {
   const zh = lang === 'zh',
-    current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' ? 'ecosystem' : page;
+    current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' || page === 'client-manual' ? 'ecosystem' : page;
   const item = navigation.find((x) => x[0] === current)!;
   const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue'].includes(id) || desktop || page === id;
   const [searching, showSearch] = useState(false);
@@ -296,6 +296,7 @@ export function Workspace({
           {bridge?.state.status === 'bridged' && !bridge.state.configInvalid && (
             <BridgeMenu bridge={bridge} zh={zh} />
           )}
+          {page === 'ecosystem' && <div id="agent-banner-host" />}
           <Ribbon />
           {notice}
           <button
