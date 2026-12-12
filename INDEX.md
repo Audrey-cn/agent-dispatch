@@ -11,6 +11,10 @@
 | [queue.py](src/agent_dispatch/queue.py) | SQLite 状态、预留、验收、取消和失联恢复 |
 | [execution.py](src/agent_dispatch/execution.py) | 传输回执数据 |
 | [http_api.py](src/agent_dispatch/http_api.py) 与 [process.py](src/agent_dispatch/process.py) | 单轮 API 与无头 CLI 传输 |
+| [environment.py](src/agent_dispatch/environment.py) 与 [sessions.py](src/agent_dispatch/sessions.py) | 独立配置目录、保留变量和 Codex / Claude Code 预设 |
+| [preferences.py](src/agent_dispatch/preferences.py) | 受限个人偏好和技能摘要渲染 |
+| [discovery.py](src/agent_dispatch/discovery.py) | 兼容 API 的同源模型目录查询 |
+| [integrations](integrations/) | 单独启动真实 CLI 与本地模拟服务做历史对照 |
 | [ledger.py](src/agent_dispatch/ledger.py) | UAEK 终态账本及未知用量处理 |
 | [demo.py](src/agent_dispatch/demo.py) 与 [runtime.py](src/agent_dispatch/runtime.py) | 独立内存演示 |
 | [examples](examples/) | 本地任务书、无凭据清单和不可直用的外部绑定模板 |

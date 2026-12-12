@@ -2,9 +2,9 @@
 
 让宿主 Agent 把一项文本工作交给本地程序、受信 CLI 或兼容的模型 API，跨进程取回结果，再独立决定能否交付。默认只运行本地计数。外部任务需要显式选择额度池和执行配置。
 
-**当前可用**　SQLite 任务队列、幂等提交、预检、共享额度池占位、独立复核、有限返工、UAEK 账本和可选 MCP 标准输入输出服务。CLI 核心只使用 Python 3.11+ 标准库。文件预检和进程管理面向 macOS、Linux。
+**当前可用**　SQLite 任务队列、幂等提交、预检、共享额度池占位、兼容 API 的模型目录查询、隔离 CLI 会话、精选偏好快照、独立复核、有限返工、UAEK 账本和可选 MCP 标准输入输出服务。CLI 核心只使用 Python 3.11+ 标准库。文件预检和进程管理面向 macOS、Linux。
 
-**验证边界**　测试使用本地程序、假 CLI 和回环 HTTP 服务，未验证真实供应商、订阅扣费或具体 Agent 的命令行参数。当前处理单份文本，不提供代码工作区沙箱。
+**验证边界**　使用真实 Codex 和 Claude Code 配合回环模拟服务做过会话对照。未验证桌面侧栏、真实供应商或订阅扣费。当前处理单份文本，不提供代码工作区沙箱。
 
 ## 跑第一份真实本地任务
 
@@ -36,8 +36,11 @@ JOB=$("$D" submit --workspace examples --brief brief.txt --key first-count \
 | 演练首次空交付和一次返工 | `uv run --no-sync agent-dispatch demo --scenario recover` |
 | 预览两个共享额度池的候选 | `uv run --no-sync agent-dispatch plan examples/profile.json --capability summarize` |
 | 连接外部文本执行器、核对产物、取消和恢复 | [操作手册](docs/03-operations.md) |
+| 复用已安装的客户端并控制历史与偏好 | [会话配置和跨平台对照](docs/05-sessions.md) |
 | 让其他 Agent 调用 | [MCP 接入](docs/04-mcp.md) |
 | 了解当前证据、计划与设计取舍 | [项目交接](PROJECT_PANORAMA.md) · [设计文档](docs/README.md) |
 | 本地开发 | [开发约定](AGENTS.md) · [文件索引](INDEX.md) |
 
 `doctor` 仅查看部分命令是否出现在 PATH，可选检查绑定的环境条件。它不会启动 Agent、请求模型或查询账户余额。预览静态排序不会占用额度。
+
+需要读取供应商目录时，先配置自己的 API 绑定，再显式使用 `agent-dispatch discover --binding profiles/api.local.json`。此命令会发起一次联网查询，保留手填模型与未知额度，不改路由。

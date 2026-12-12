@@ -368,3 +368,48 @@ def test_cli_remote_receipt_lost_holds_reservation_without_replay(api, cli):
     assert cli("run", task, code=2)["error"] == "not_pending"
     assert cli("pools")["pools"][0]["held"] == 1
     assert len(api.requests) == 1
+
+
+def test_portable_inline_api_delivery_across_restart(api, tmp_path):
+    """Inline requests do not depend on POSIX file snapshots or child processes."""
+    import asyncio
+
+    from agent_dispatch.bridge import DispatchTools
+    from agent_dispatch.queue import Pool, Queue
+    from agent_dispatch.worker import Binding
+
+    binding = Binding(
+        route="demo",
+        kind="api",
+        pool="shared",
+        model=MODEL,
+        limits=Pool(1, 2),
+        timeout=3,
+        endpoint=api.url,
+        key_env=KEY_ENV,
+        max_tokens=32,
+    )
+    profile = {
+        "version": 1,
+        "routes": [
+            {
+                "id": "demo",
+                "kind": "api",
+                "pool": "shared",
+                "enabled": True,
+                "priority": 1,
+                "capabilities": ["summarize"],
+            }
+        ],
+    }
+    db = tmp_path / "jobs.db"
+    tools = DispatchTools(Queue(db), profile, "summarize", binding)
+    task = tools.submit_task("demo", REQUEST)["task_id"]
+    assert not api.requests
+    assert asyncio.run(tools.run_task(task))["state"] == "review"
+    other = DispatchTools(Queue(db), profile, "summarize", binding)
+    result = other.inspect_task(task, include_artifact=True)
+    assert result["untrusted_artifact"] == "2"
+    Queue(db).review(task, hashlib.sha256(b"2").hexdigest(), accept=True)
+    assert other.inspect_task(task)["state"] == "accepted"
+    assert len(api.requests) == 1 and TOKEN.encode() not in db.read_bytes()

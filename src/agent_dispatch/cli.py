@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .demo import demo_ledger, run_demo
+from .discovery import discover_models
 from .queue import Queue
 from .routing import plan
 from .worker import LOCAL_PROFILE, prepare_job, read_binding, read_config, run_job
@@ -27,6 +28,8 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="检查 PATH 和可选绑定，不运行 Agent，不连接服务")
     doctor.add_argument("--binding", type=Path, help="可信绑定，仅检查配置和环境就绪情况")
+    discover = commands.add_parser("discover", help="显式读取一个 API 的模型目录，保留手填 ID")
+    discover.add_argument("--binding", type=Path, required=True)
     preview = commands.add_parser("plan", help="预览静态排序，不调用执行器")
     preview.add_argument("profile", type=Path, help="v1 JSON 路线清单")
     preview.add_argument("--capability", required=True)
@@ -96,12 +99,16 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         if args.binding:
             binding = read_binding(args.binding)
             info.update(route=binding.route, pool=binding.pool, model=binding.model)
+            info.update(binding.session_info())
             try:
                 binding.preflight()
             except ValueError as error:
                 return {**info, "preflight": str(error)}, False
             info["preflight"] = "ready"
         return info, True
+    if cmd == "discover":
+        result = discover_models(read_binding(args.binding))
+        return result, result["error"] is None
     if cmd == "plan":
         result = plan(
             read_config(args.profile),

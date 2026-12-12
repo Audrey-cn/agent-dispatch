@@ -14,6 +14,8 @@
 - `tests/test_http_api.py` 用回环服务验证请求、响应、失败、回执丢失、显式复核和缓存计数。测试没有使用真实模型。
 - `tests/test_bridge.py` 使用可选 SDK 启动 stdio 子进程，并在重启服务后取回结果。未安装 SDK 时跳过真实 stdio 测试。
 - `tests/test_ledger.py` 覆盖终态导出和多次尝试。用独立 UAEK 工具复算了首次失败后成功、再次失败、中途取消等模拟记录。尚无真实扣费验证。
+- `tests/test_discovery.py` 验证目录、手填 ID、缺失额度、拒绝跳转和不完整响应。`tests/test_sessions.py` 与 `tests/test_preferences.py` 验证环境隔离、指纹变动、偏好越界和密钥回显。
+- [真实 CLI 对照](05-sessions.md)使用单独的本地模拟服务，不进入默认 pytest，也不计入真实任务的降本样本。Windows 原生仅验证 API、模型目录和偏好文本等可移植子集，未验证原生 CLI 进程控制。
 
 ## 持续验收目标（含未实现项）
 

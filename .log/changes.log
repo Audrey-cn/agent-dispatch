@@ -5,3 +5,5 @@
 2026-12-12 | src/agent_dispatch/ | 引入 SQLite 任务与额度池、输入预检、单轮 API 和 CLI、回收及核销
 2026-12-12 | pyproject.toml, uv.lock, .github/, tests/ | 增加可选 MCP 入口和跨进程、故障注入、回环服务测试
 2026-12-12 | examples/, docs/ | 提供无凭据绑定样例、手册与阶段交接
+2026-12-12 | src/agent_dispatch/, examples/, tests/ | 显式发现模型目录，增加分次隔离、CLI 会话预设和可携带偏好快照
+2026-12-12 | integrations/, docs/ | 合成上游验证真实 CLI 的本地会话写入、请求工具和提示传递

@@ -13,7 +13,7 @@ uv run --no-sync pytest -q tests/test_bridge.py
 
 | 工具 | 输入示例 | 结果 |
 | --- | --- | --- |
-| dispatch_info | `{}` | 固定能力、路线、模型、额度池与复核要求 |
+| dispatch_info | `{}` | 固定能力、路线、模型、额度池与复核要求。CLI 还返回客户端、会话策略和可选偏好摘要 |
 | submit_task | `{"key":"trial-1","text":"first\n\nsecond"}` | 只保存文本并返回 task_id |
 | run_task | `{"task_id":"返回的ID"}` | 等待一次任务运行，返回摘要 |
 | inspect_task | `{"task_id":"返回的ID","include_artifact":true}` | 取回 untrusted_artifact，本地示例为 2 |
@@ -22,3 +22,5 @@ uv run --no-sync pytest -q tests/test_bridge.py
 服务重启后可用原数据库与相同绑定取回任务。调用方不能通过工具传入文件路径、命令、目标地址、额度池、返工许可或审批结果。外部路线仅在操作者启动服务时同时指定 `--capability`、`--profile` 与 `--binding` 后生效。外部候选进入 review，由独立验收方使用 CLI 核对。宿主应在派工前展示执行方与额度池，在确认交付前检查状态。
 
 当前面向同一信任域的本地宿主。持有任务 ID 且使用同一绑定的 MCP 客户端能访问该任务。它不能直接操作 CLI 来源的工单。不要把共享库当作多租户权限隔离。中断客户端等待无法证明外部操作已终止，按[恢复流程](03-operations.md)处理。
+
+[会话预设和精选偏好](05-sessions.md)由操作者在启动时固定。MCP 调用方无法通过工具改选偏好文件或恢复原生会话。模型发现只通过操作端 CLI 显式触发。

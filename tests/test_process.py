@@ -40,7 +40,9 @@ print(json.dumps([sys.stdin.read(), sys.argv[1:], os.getcwd(), os.environ['HOME'
     assert result.reported_success and result.exit_code == 0
     prompt, args, cwd, home, allowed, other = json.loads(result.artifact)
     assert (prompt, args, allowed, other) == (text, [], True, None)
-    assert Path(cwd).resolve() == Path(home).resolve()
+    assert Path(cwd).resolve() != Path(home).resolve()
+    assert Path(cwd).resolve().parent == Path(home).resolve().parent
+    assert not Path(home).exists()
     assert not Path(cwd).exists()
     assert result.usage is None
 

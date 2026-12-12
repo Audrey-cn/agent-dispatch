@@ -10,8 +10,11 @@ import tempfile
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from pathlib import Path
 
+from .environment import RESERVED, private_env
 from .execution import Execution
+from .sessions import ClientSession
 
 _MAX_STDOUT = 64 * 1024
 _POLL_SECONDS = 0.05
@@ -27,7 +30,7 @@ def validate_cli(argv: tuple[str, ...], env_names: tuple[str, ...] = ()) -> None
         or not isinstance(env_names, tuple)
         or any(
             not isinstance(name, str)
-            or name in {"HOME", "TMPDIR", "PYTHONUTF8"}
+            or name.upper() in RESERVED
             or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
             for name in env_names
         )
@@ -104,12 +107,15 @@ def run_cli(
     timeout: float,
     cancelled: Callable[[], bool],
     env_names: tuple[str, ...] = (),
+    session: ClientSession | None = None,
 ) -> Execution:
     """Run a configured executable once. Prompt and stderr never enter argv or logs."""
     if os.name != "posix":
         return Execution(error="unsupported_platform")
     try:
         validate_cli(argv, env_names)
+        if session is not None and (len(argv) != 1 or env_names):
+            return Execution(error="invalid_command")
     except ValueError:
         return Execution(error="invalid_command")
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
@@ -118,16 +124,28 @@ def run_cli(
     if cancelled():
         return Execution(error="cancelled")
 
-    with tempfile.TemporaryDirectory(prefix="agent-dispatch-") as home:
-        env = {"HOME": home, "TMPDIR": home, "PATH": os.defpath, "PYTHONUTF8": "1"}
+    with tempfile.TemporaryDirectory(prefix="agent-dispatch-") as root:
+        work = Path(root) / "work"
+        work.mkdir(mode=0o700)
+        env = private_env(Path(root))
+        secrets = []
+        if session:
+            try:
+                token = session.credential()
+            except ValueError:
+                return Execution(error="missing_environment")
+            argv, extra = session.launch(argv[0], token)
+            env.update(extra)
+            secrets.append(token)
         for name in env_names:
             value = os.environ.get(name)
             if not value:
                 return Execution(error="missing_environment")
             env[name] = value
+            secrets.append(value)
 
         # Preload anonymous stdin so a child that never reads cannot block the supervisor.
-        with tempfile.TemporaryFile(dir=home) as stdin:
+        with tempfile.TemporaryFile(dir=root) as stdin:
             stdin.write(prompt.encode("utf-8"))
             stdin.seek(0)
             if cancelled():
@@ -141,7 +159,7 @@ def run_cli(
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     env=env,
-                    cwd=home,
+                    cwd=work,
                     start_new_session=True,
                     shell=False,
                 )
@@ -150,7 +168,7 @@ def run_cli(
             try:
                 result = _collect(process, deadline, cancelled)
                 # Explicitly passed variables may hold credentials. Do not persist literal echoes.
-                if result.artifact and any(env[name] in result.artifact for name in env_names):
+                if result.artifact and any(secret in result.artifact for secret in secrets):
                     return Execution(
                         error="invalid_output",
                         exit_code=result.exit_code,

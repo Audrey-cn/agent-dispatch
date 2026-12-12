@@ -4,16 +4,18 @@ import json
 import os
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .execution import Execution
 from .http_api import run_api, validate_api
+from .preferences import render_preferences
 from .preflight import read_brief
 from .process import run_cli, validate_cli
 from .queue import Job, Pool, Queue, digest
 from .routing import identifier, plan
+from .sessions import ClientSession
 
 LOCAL_PROFILE = {
     "version": 1,
@@ -61,16 +63,38 @@ class Binding:
     endpoint: str = ""
     key_env: str = ""
     max_tokens: int = 0
+    session: ClientSession | None = None
+    preferences: str = field(default="", repr=False)
+
+    def session_info(self) -> dict[str, object]:
+        if self.kind != "cli":
+            return {}
+        return {
+            "client": self.session.client if self.session else "generic",
+            "state_directory": "per_attempt",
+            "native_history": "disable_requested" if self.session else "unknown",
+            "preferences_sha256": digest(self.preferences) if self.preferences else None,
+        }
 
     @property
     def fingerprint(self) -> str:
-        return digest(json.dumps(asdict(self), sort_keys=True))
+        spec = asdict(self)
+        # Preserve the identity of existing v1 bindings without new options.
+        if self.session is None:
+            del spec["session"]
+        if not self.preferences:
+            del spec["preferences"]
+        return digest(json.dumps(spec, sort_keys=True))
 
     def preflight(self) -> None:
         if self.kind == "api":
             if not re.fullmatch(r"[!-~]{1,8192}", os.environ.get(self.key_env, "")):
                 raise ValueError("missing_credential")
         else:
+            if os.name != "posix":
+                raise ValueError("unsupported_platform")
+            if self.session:
+                self.session.credential()
             if not os.path.isfile(self.argv[0]) or not os.access(self.argv[0], os.X_OK):
                 raise ValueError("cli_unavailable")
             if any(not os.environ.get(name) for name in self.env_names):
@@ -92,7 +116,12 @@ def read_binding(path: Path) -> Binding:
     if not isinstance(data, dict) or data.get("kind") not in ("cli", "api"):
         raise ValueError("invalid_binding")
     kind = data["kind"]
-    fields.update(("argv", "env_names") if kind == "cli" else ("endpoint", "key_env", "max_tokens"))
+    if kind == "api":
+        fields.update(("endpoint", "key_env", "max_tokens"))
+    else:
+        fields.update(("argv", "session" if "session" in data else "env_names"))
+        if "preferences" in data:
+            fields.add("preferences")
     if (
         data.keys() != fields
         or type(data["version"]) is not int
@@ -121,13 +150,31 @@ def read_binding(path: Path) -> Binding:
             key_env=data["key_env"],
             max_tokens=data["max_tokens"],
         )
-    if not isinstance(data["argv"], list) or not isinstance(data["env_names"], list):
+    raw_names = data.get("env_names", [])
+    if not isinstance(data["argv"], list) or not isinstance(raw_names, list):
         raise ValueError("invalid_binding")
-    argv, names = tuple(data["argv"]), tuple(data["env_names"])
+    argv, names = tuple(data["argv"]), tuple(raw_names)
     validate_cli(argv, names)
     if any(any(0xD800 <= ord(c) <= 0xDFFF for c in arg) for arg in argv):
         raise ValueError("invalid_command")
-    return Binding(**common, argv=argv, env_names=names)
+    session = None
+    if "session" in data:
+        raw = data["session"]
+        if (
+            not isinstance(raw, dict)
+            or raw.keys() != {"client", "base_url", "key_env"}
+            or len(argv) != 1
+        ):
+            raise ValueError("invalid_session")
+        session = ClientSession(**raw, model=data["model"])
+    preferences = ""
+    if "preferences" in data:
+        try:
+            snapshot = read_brief(path.parent, data["preferences"])
+            preferences = render_preferences(json.loads(snapshot, object_pairs_hook=_unique_fields))
+        except (ValueError, RecursionError):
+            raise ValueError("invalid_preferences") from None
+    return Binding(**common, argv=argv, env_names=names, session=session, preferences=preferences)
 
 
 def prepare_job(
@@ -232,10 +279,11 @@ def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:
         elif binding.kind == "cli":
             result = run_cli(
                 binding.argv,
-                claim.job.brief,
+                claim.job.brief + binding.preferences,
                 timeout=binding.timeout,
                 cancelled=cancelled,
                 env_names=binding.env_names,
+                session=binding.session,
             )
         else:
             result = run_api(

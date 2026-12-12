@@ -36,6 +36,7 @@ class DispatchTools:
             "requested_model": job.requested_model,
             "max_brief_bytes": 65536,
             "requires_review": job.kind != "local",
+            **(self.binding.session_info() if self.binding else {}),
         }
 
     def _check_scope(self, task_id: str) -> None:
