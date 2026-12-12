@@ -16,6 +16,8 @@ from typing import Any, Protocol
 from .consent import ConsentStore
 
 WEEK = 604800
+_MINIMUM = 20
+_LIMIT = 50
 _SCHEMA = "feedback-lab.contribution/v1"
 _RATES = tuple(f"{n}-{n + 19}%" for n in range(0, 100, 20)) + ("suppressed",)
 
@@ -95,7 +97,7 @@ def _rate(n: int, hits: int) -> str:
     return _RATES[-1] if min(hits, n - hits) < 5 else _RATES[5 * hits // n]
 
 
-def _sample(source: Source, w: Window) -> dict[str, str] | None:
+def _observations(source: Source, w: Window) -> dict[bytes, bool]:
     # Only local keyed ranks survive sampling. Choose uniformly, not the last N failures.
     ranks: dict[bytes, bool] = {}
     for count, row in enumerate(source(w), 1):
@@ -116,10 +118,18 @@ def _sample(source: Source, w: Window) -> dict[str, str] | None:
         ).digest()
         if ranks.setdefault(rank, row.hit) != row.hit:
             raise ValueError("conflicting_observations")
-    if len(ranks) < 20:
+    return ranks
+
+
+def _sample(source: Source, w: Window) -> dict[str, str] | None:
+    ranks = _observations(source, w)
+    if len(ranks) < _MINIMUM:
         return None
-    sample = [ranks[k] for k in sorted(ranks)[:50]]
-    return {"size": "20-49" if len(sample) < 50 else "50", "rate": _rate(len(sample), sum(sample))}
+    sample = [ranks[k] for k in sorted(ranks)[:_LIMIT]]
+    return {
+        "size": "20-49" if len(sample) < _LIMIT else "50",
+        "rate": _rate(len(sample), sum(sample)),
+    }
 
 
 def _validate(raw: bytes, question: Question) -> dict[str, Any]:
@@ -174,6 +184,53 @@ class Lab:
 
     def _period(self) -> int:
         return int(self.clock()) // WEEK - 1
+
+    def progress(self, source: Source) -> dict[str, Any]:
+        """Local diagnostics only. Never disclose hits or reserve the contribution slot."""
+        grant = self.status()
+        result: dict[str, Any] = dict(
+            schema="feedback-lab.progress/v1",
+            state=grant["state"],
+            enabled=grant["enabled"],
+            local_only=True,
+        )
+        if not grant["enabled"]:
+            return result
+        now = int(self.clock())
+        since = grant["since"]
+        if now < since:
+            raise ValueError("stale_consent")
+        period = now // WEEK
+        first = (since + WEEK - 1) // WEEK
+
+        def count(p: int) -> dict[str, Any]:
+            start = max(p * WEEK, since)
+            end = min(now + 1, (p + 1) * WEEK)
+            w = Window(self.scope, grant["epoch"], start, end)
+            n = min(len(_observations(source, w)), _MINIMUM)
+            return dict(period=p, full_consent=p >= first, toward_minimum=n, remaining=_MINIMUM - n)
+
+        result.update(
+            minimum=_MINIMUM,
+            first_full_start=first * WEEK,
+            first_preview_at=(first + 1) * WEEK,
+            next_boundary=(period + 1) * WEEK,
+            current=count(period),
+        )
+        if period <= first:
+            result["report_state"] = "no_complete_period"
+        else:
+            slot = self._store.availability(
+                *self._identity, epoch=grant["epoch"], period=period - 1
+            )
+            if slot == "available":
+                closed = count(period - 1)
+                result["closed"] = closed
+                slot = "insufficient_sample" if closed["remaining"] else "ready"
+            result["report_state"] = slot
+        if self.status() != grant or self._period() != period - 1:
+            raise ValueError("stale_consent")
+        return result
 
     def _preview(self, source: Source) -> tuple[str, dict[str, Any]]:
         grant = self.status()

@@ -1,4 +1,4 @@
-# Feedback Lab 0.1.0
+# Feedback Lab 0.2.0
 
 可独立复制的 Python 3.11+ 组件。只使用标准库，运行时无需原宿主、服务器、模型、网络或签名密钥。把这个目录整体移到另一个仓库就能构建、安装、试跑和测试。没有后台进程或自动上传入口。
 
@@ -13,7 +13,7 @@ uv pip install --python .venv/bin/python .
 .venv/bin/python -I -m feedback_lab evaluate < examples/review.json
 ```
 
-示例只使用临时目录和虚构观察。第一条演示 20 份周报去重、两款产品分别授权和证据不足时停止发布。第二条返回 `insufficient_evidence`，退出码 1 符合预期。附带 wheel 的使用者也可以直接安装 `feedback_lab-0.1.0-py3-none-any.whl`，无需在本地构建。
+示例只使用临时目录和虚构观察。第一条演示 20 份周报去重、两款产品分别授权和证据不足时停止发布。第二条返回 `insufficient_evidence`，退出码 1 符合预期。附带 wheel 的使用者也可以直接安装 `feedback_lab-0.2.0-py3-none-any.whl`，无需在本地构建。
 
 ## 可拔插接口
 
@@ -21,6 +21,8 @@ uv pip install --python .venv/bin/python .
 | --- | --- | --- |
 | 用户选择 | `Question`、`Lab.status()`、`Lab.choose(enabled=...)` | 固定公开用途、应用与项目范围，展示实际声明。缺省关闭，用户明确同意才开启 |
 | 提供本机观测 | `Source(window) → Iterable[Observation]` | 创建事件时固定授权代次，按项目与周期只读，定义一个可复核的布尔指标 |
+| 本机进度 | `Lab.progress(source)` | 只显示当期去重样本向门槛的进度和交接状态。首个不完整周期不可导出，进度没有成功数或比例 |
+| [跨批收件](INBOX.md) | `inbox.ingest`、`inbox.inspect` | 为同一问题、声明和周期指定一个私有文件，核对来源和手动交接授权 |
 | 预览与交接 | `Lab.preview`、`stage`、`pending`、`take` | 仅接受获准的输出目的。交接前复核摘要。保管交出后的副本 |
 | 研究选题 | `summarize(question, reports)` | 审核报告来源和适用范围，不能把报告数量当作用户数量 |
 | 独立评估 | `evaluate(evidence)`、`verify_review(...)` | 预先批准计划、审查原始证据、核验独立留出和版本，评估结束后决定是否发布 |
@@ -44,6 +46,14 @@ question = Question("sample-editor", "first-save-ok", 1, "汇总首次保存成�
 lab = Lab(Path("private/choices.sqlite3"), question, "a" * 64)
 assert not lab.status()["enabled"]  # 新目录中，查看状态不创建授权文件
 ```
+
+### 首日进度与完整周期
+
+`Lab.progress(source)` 的结果只留本机，时间为 Unix 秒。未授权时不读取来源，已授权时按 `epoch`、范围和起止时间过滤。当前窗可能只有一部分，来源须按窗口提供首次尝试。重复编号只计一次，矛盾记录拒绝。进度计数到 20 为止，不提供命中数。估计可用时间是第一个完整周期的结束时间，不能保证样本足够。查询不会预留名额或导出。
+
+- `current.full_consent` 为假表示当前窗仅用于查看本机采集是否运转。首个完整窗从 `first_full_start` 开始，直到 `first_preview_at` 才能检查。
+- `report_state` 取 `no_complete_period`、`insufficient_sample`、`ready`、`pending` 或 `period_used`。有完整窗且尚未占位时，`closed` 显示已结束周期的门槛进度。没有达到门槛不得手动拼接前后周期。
+- 同一应用的其他项目封存周报后，本项目只能看到本期名额已使用。最终以封存和交接时的授权校验为准。进度回执不能作为贡献输入。
 
 ### 统计和解释
 

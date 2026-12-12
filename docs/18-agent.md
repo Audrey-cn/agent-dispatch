@@ -1,8 +1,8 @@
-# Agent Dispatch 0.9.0rc1 使用指南
+# Agent Dispatch 0.9.0rc2 使用指南
 
 你在主模型里说清目标、能外发的材料和验收条件。派工 Agent 在本机维护队列和额度，按已经授权的任务类型选择执行方。外部返回值默认只作为候选，独立检查通过后才交付。
 
-本版增加[受管 Claude Code 单轮计量](49-managed-optimization.md)和[可恢复的工程工作流](50-workflow.md)。宿主显式给出可外发正文和完整验收条件。可为不同节点声明额外协调和复核成本，用 [delivery](51-delivery.md) 汇总独做、宿主指定和自动委派三组实际用量。候选包复验见[检查指南](53-release-candidate.md)。
+本版支持[受管 Claude Code 单轮计量](49-managed-optimization.md)和[可恢复的工程工作流](50-workflow.md)。宿主显式给出可外发正文和完整验收条件。可为不同节点声明额外协调和复核成本，用 [delivery](51-delivery.md) 汇总独做、宿主指定和自动委派三组实际用量。候选包复验见[检查指南](53-release-candidate.md)。
 
 想自动决定是否派工，先看[自动委派](47-optimize.md)。用 `ask --optimize FILE --preview` 核对任务风险、验收方式、同池候选和预计总用量。缺少独立验收、可比样本或预期收益时，返回 `retain_main`。只读 API 可使用[专用 MCP](43-task-grade.md)。用 [forecast](45-forecast.md) 查询预估与实际偏差。
 
@@ -30,12 +30,14 @@ printf '{"b":2,"a":1}' | "$D" ask --type json --key demo-1
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python './agent_dispatch-0.9.0rc1-py3-none-any.whl[mcp]'
+uv pip install --python .venv/bin/python './agent_dispatch-0.9.0rc2-py3-none-any.whl[mcp]'
 D=.venv/bin/agent-dispatch
 "$D" init
 ```
 
-首次交互式 `init` 或 `status` 会展示[研究选择](27-feedback-lab.md)。回车或未选择时关闭。选择只保存在操作者的私有配置目录，不会写入项目策略。`research status` 查当前状态，`research disable` 撤回并清除待导出报告。无头调用不会代为同意。
+首次交互式 `init` 或 `status` 会展示[研究选择](27-feedback-lab.md)。直接回车关闭，稍后可运行 `research consent` 重新选择。选择只保存在操作者的私有配置目录，按项目与任务库分别生效。`research status` 查授权，`research progress` 查本机样本进度，`research disable` 撤回并清除待导出报告。无头调用不会代为同意。是否参加研究与是否授权模型执行分开选择。
+
+首次运行可先只用本地工具。用 `"$D" demo --scenario recover` 看一次拒收和恢复，演示不调用模型，也不生成日常研究样本。上面的 JSON 示例会创建实际工单。重复执行普通 `init` 返回 `already_initialized`，保留现有项目。
 
 `init` 默认将项目配置写入当前目录下的私有 `.agent-dispatch`。重复初始化会拒绝覆盖。每条命令前可加全局参数 `--project DIR` 指向同一配置目录，例如 `"$D" --project profiles/team status`。数据库默认在其中的 `jobs.sqlite3`，包含明文输入、候选和图像。使用同一池的多个调用方须共用同一台机器的同一任务库，可以统一在子命令前传 `--db ABSOLUTE_PATH`。不要把运行中的数据库放入同步盘。
 
@@ -50,7 +52,13 @@ D=.venv/bin/agent-dispatch
 
 ## 加入模型或 Agent
 
-`"$D" init --add --wizard` 可选 API、受管 Codex 或 Claude Code。首次初始化也可直接用 `init --wizard`。支持目录的预设会先询问是否联网，多选序号或手填模型 ID。若不提供目录，使用已在账户中启用的精确 ID。凭据一栏填写环境变量**名**。让受信宿主从自己的凭据管理器注入对应的值。不要把密钥写进命令行、日志、配置或 Skill。
+`"$D" init --add --wizard` 可选 API、受管 Codex 或 Claude Code。首次初始化也可直接用 `init --wizard`。在终端里填错型号、池名或次数时可以单独重填，向导提示发往标准错误，标准输出保留 JSON。
+
+1. 选来源。新项目直接回车选 `local`，仅启用本地工具。已有项目追加时选 `local` 表示保留当前路线及外发授权。没有其他改动时返回 `saved=false`，原配置代不变。
+2. 凭据只填环境变量**名**。由受信宿主注入变量值。缺少凭据也能先保存，之后设置好环境变量，用 `status` 看 `missing_credential` 是否解除。不要把密钥贴进向导、命令行、日志、配置或 Skill。
+3. 选择模型。支持目录的 API 会先说明请求目的地并询问是否联网，回车不查询。目录最多显示前 100 项，可输入序号、完整 ID 或混合选择，中英文逗号均可。看到目录时，纯数字型号前加 `=`，如 `=123`。无目录时直接手填已开通的精确 ID。受管 CLI 会列出 Skill 数、字节数和继承范围，默认使用空状态。明确指定 `--mode empty` 或使用 `--metered-cli` 时直接跳过个人资料扫描。
+4. 设定额度池、允许外发的类型和同池累计次数。已有池使用原限制，累计用量不清零。向导对同名新路线另取前缀。新路线未覆盖旧映射或已撤销类型时会提示，可通过 `status` 复核。
+5. 交互终端会在登记外部路线前显示摘要，输入 `y` 才保存，回车取消并保留原设置。通过管道自动化时保持原有问答顺序，不额外等待确认，输入无效则停止。脚本优先使用下方显式参数。用 `ask --preview` 确认实际选路后再派工。
 
 以下均为虚构配置示例，执行 `init` 本身不会试跑模型。
 
@@ -65,7 +73,7 @@ printf '总结这段话\n登记已通过。' | "$D" ask --auto --preview
 
 - `status` 只查本机，查看 `types` 中的 `pool`、`selected`、`model` 和 `excluded`。已配置、预检就绪、历史同类型验收通过是三种证据。`previously_accepted` 排除探测，不能证明此刻账户可用。`registry` 给出当前资源登记文件路径。
 - 支持重复 `--model`、`--type` 和 `--registry`。自定义 Chat Completions 须用 `--endpoint` 指向完整可信地址。MiMo 中国区订阅使用独立的 `mimo-plan-cn`。受管客户端使用 `--client codex` 或 `--client claude`，另给 `--base-url`、`--key-env` 和 `--mode empty`。进程在独立目录运行。`inherit` 会随任务发送个人指令、Skill 正文及宿主显式传入的会话，可能显著增加上下文。用 `--workspace DIR --brief brief.txt --context session.txt` 传入。详见[会话隔离](05-sessions.md)。
-- 同一来源再次追加使用不同的 `--prefix`，避免重名。多条路线共池时保持池名和限制一致。`--max-attempts` 是该任务库中同池累计尝试上限，含失败、探测与返工，默认 5。`--max-parallel` 默认 1。次数不是金额。同步账户余额、订阅窗口、短时保留量的方法见[供应商](07-providers.md)和[额度](06-routing.md)。
+- 通过显式参数再次追加同一来源时，指定不同的 `--prefix`，避免重名。多条路线共池时保持池名和限制一致。`--max-attempts` 是该任务库中同池累计尝试上限，含失败、探测与返工，默认 5。`--max-parallel` 默认 1。次数不是金额。同步账户余额、订阅窗口、短时保留量的方法见[供应商](07-providers.md)和[额度](06-routing.md)。
 - 默认按登记顺序及路线优先级在一个池内选择。新增其他池保留旧映射。`init --add --map summarize=sample-pool:brief:deepseek-01` 固定路线，省略末段恢复同池择优。`ask --route deepseek-02` 只能缩小当次范围。`init --add --adaptive` 允许按近期同组合结果有限调序，`--no-adaptive` 恢复静态顺序。没有合格候选就停止。
 - `init --add --revoke summarize` 撤销此项目入口的该类型授权。恢复需显式 `--map`。每次修改产生新配置代，保留原引用，勿删除旧目录。改映射、撤权或关闭宿主不会中止已发出的工单及原先授权的返工。要中止时先 `cancel ID` 并核实执行结果。低层 CLI 仍为本机操作者保留原始检查和管理权限。
 - 若供应商只允许免费档，用[免费目录检查](17-free.md)查看证据。无法验证档位的 OpenCode 和 AgNES 直连绑定会被阻止。使用自定义中转或 CLI 时，操作者须另行核实其实际去向及计费。

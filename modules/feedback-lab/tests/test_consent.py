@@ -305,3 +305,13 @@ else:
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(run, range(2))) == ["no_pending_contribution", "ok"]
+
+
+def test_corrupt_period_cannot_be_replaced_or_counted(staged):
+    db, _, epoch = staged
+    with closing(sqlite3.connect(db.path)) as sql, sql:
+        sql.execute("UPDATE slots SET period='broken'")
+    with pytest.raises(ValueError, match="invalid_contribution_period"):
+        db.availability(*KEY, epoch=epoch, period=3)
+    with pytest.raises(ValueError, match="invalid_contribution_period"):
+        db.stage(*KEY, epoch=epoch, period=3, payload=BODY)

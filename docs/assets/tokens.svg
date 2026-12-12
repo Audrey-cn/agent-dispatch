@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 268" role="img" aria-labelledby="title desc">
+  <title id="title">三种方案交付同一套规则的用量</title>
+  <desc id="desc">主模型独做 1440 Token。宿主指定 1379，其中执行 662，协调及复核 717。自动派工 1328，其中执行 620，协调及复核 708。横向比例尺从零开始。</desc>
+  <defs>
+    <pattern id="check" width="11" height="11" patternTransform="skewX(-32)" patternUnits="userSpaceOnUse">
+      <rect width="11" height="11" fill="#ff7247"/><rect width="4" height="11" fill="#fb5123"/>
+    </pattern>
+    <linearGradient id="bar">
+      <stop stop-color="#21e0e8"/><stop offset="1" stop-color="#7effec"/>
+    </linearGradient>
+    <style>
+      text { font: 600 24px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; fill:#fff1d8 }
+      .num { font:bold 29px "SFMono-Regular",Consolas,"Liberation Mono",monospace }
+      .legend { font-size:19px; fill:#c1d6db }
+    </style>
+  </defs>
+  <rect width="840" height="268" rx="12" fill="#061b22"/>
+  <path fill="#ff5627" d="M28 40l11-16h10L38 40zm17 0 11-16h10L55 40zm17 0 11-16h10L72 40z"/>
+  <text x="96" y="40" style="font:bold 21px monospace;letter-spacing:1px">TOKEN / 03</text>
+  <rect x="465" y="24" width="23" height="16" fill="#35edec"/>
+  <text x="500" y="40" class="legend">执行</text>
+  <rect x="563" y="24" width="23" height="16" fill="url(#check)"/>
+  <text x="598" y="40" class="legend">主模型协调与复核</text>
+  <path stroke="#28505a" d="M28 60h784M186 73v171m180-171v171m180-171v171m180-171v171"/>
+  <g>
+    <text x="28" y="107">主模型独做</text>
+    <text x="28" y="167">宿主指定</text>
+    <text x="28" y="227">自动派工</text>
+  </g>
+  <!-- One plot unit per Token. The same scale applies to all three groups. -->
+  <g transform="translate(186 0) scale(.36 1)" fill="url(#bar)">
+    <rect y="84" width="1440" height="28"/>
+    <rect y="144" width="662" height="28"/>
+    <rect y="204" width="620" height="28"/>
+    <g fill="url(#check)">
+      <rect x="662" y="144" width="717" height="28"/>
+      <rect x="620" y="204" width="708" height="28"/>
+    </g>
+  </g>
+  <g text-anchor="end">
+    <text x="812" y="108" class="num">1,440</text>
+    <text x="812" y="168" class="num">1,379</text>
+    <text x="812" y="228" class="num" style="fill:#49f2ef">1,328</text>
+  </g>
+</svg>

@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -67,21 +68,25 @@ class _ProjectQueue(Queue):
     def _submit(
         self, db: sqlite3.Connection, job: Job, *, decision: dict[str, object] | None = None
     ) -> str:
+        from .cascade_store import InitialApiWorker
+
         changes = db.total_changes
         task = super()._submit(db, job, decision=decision)
+        metadata = decision or {}
+        brief = isinstance(decision, InitialApiWorker) or (
+            metadata.get("scope") == "brief"
+            and metadata.get("selected") == job.route
+            and not {"cascade", "part", "stage"}.intersection(metadata)
+        )
         if (
             db.total_changes == changes
             or _off()
-            or (decision or {}).get("probe")
+            or metadata.get("probe")
             or job.context
             or job.vision
             or (
                 job.kind != "local"
-                and not (
-                    job.kind == "api"
-                    and (job.expected_sha256 or job.acceptance)
-                    and (decision or {}).get("scope") == "brief"
-                )
+                and not (job.kind == "api" and brief and (job.expected_sha256 or job.acceptance))
             )
         ):
             return task
@@ -134,6 +139,34 @@ def _interactive() -> bool:
     return sys.stdin.isatty() and sys.stderr.isatty() and sys.stdout.isatty()
 
 
+def _progress(lab: Lab, path: Path) -> dict[str, Any]:
+    data = lab.progress(lambda w: _source(path, w))
+    if not data["enabled"]:
+        data["summary"] = "本项目未启用研究。可在终端运行 research consent 自主选择。"
+        return data
+
+    def utc(timestamp: int) -> str:
+        return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+    current = data["current"]
+    minimum = data["minimum"]
+    n = current["toward_minimum"]
+    label = "本期进度" if current["full_consent"] else "首个不完整周期，仅供本机查看"
+    status = data["report_state"]
+    if status == "no_complete_period":
+        message = f"最早可在 {utc(data['first_preview_at'])} 检查完整周报。"
+    elif status == "insufficient_sample":
+        message = f"上期距门槛还差 {data['closed']['remaining']} 单，不能跨期合并。"
+    elif status == "ready":
+        message = "上期已达样本门槛，可用 research preview 查看分档。"
+    elif status == "pending":
+        message = f"有待导出报告，在 {utc(data['next_boundary'])} 前可用 research pending 复核。"
+    else:
+        message = "本机本应用已使用上期名额，当前项目没有待导出报告。"
+    data["summary"] = f"{label} {n}/{minimum}，计数到门槛为止。{message}不会自动上传。"
+    return data
+
+
 def _choose(root: Path, path: Path) -> dict[str, Any]:
     if not _interactive():
         raise ValueError("interactive_consent_required")
@@ -157,16 +190,18 @@ def first_use(root: Path, path: Path) -> None:
     if _off() or not _interactive():
         return
     try:
-        state = _lab(root, path).status()["state"]
+        lab = _lab(root, path)
+        state = lab.status()["state"]
         if state in ("unasked", "renewal_required"):
-            _choose(root, path)
+            state = _choose(root, path)["state"]
+        if state == "enabled":
+            print(_progress(lab, path)["summary"], file=sys.stderr)
         else:
-            label = "已开启本机统计" if state == "enabled" else "已关闭"
-            print(f"研究贡献{label}。可用 research consent 更改选择。", file=sys.stderr)
+            print("研究贡献已关闭。可用 research consent 更改选择。", file=sys.stderr)
     except ImportError:
         return
-    except (OSError, ValueError, RuntimeError):
-        print("无法记录研究选择，跳过本次研究设置。", file=sys.stderr)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, OverflowError):
+        print("暂时无法确认研究状态，请用 research status 核对。", file=sys.stderr)
 
 
 def read_evaluation(path: Path) -> object:
@@ -181,6 +216,7 @@ def add_research_commands(commands: "argparse._SubParsersAction[argparse.Argumen
     actions = cli.add_subparsers(dest="action", required=True)
     for name, desc in (
         ("status", "查看本项目选择和声明"),
+        ("progress", "本机查看本期进度、完整周期和可操作的下一步"),
         ("consent", "在终端明确选择是否参加"),
         ("disable", "停止标记并清除待导出数据"),
         ("preview", "上一完整周期的分档预览"),
@@ -193,6 +229,9 @@ def add_research_commands(commands: "argparse._SubParsersAction[argparse.Argumen
     export.add_argument("--output", type=Path, required=True)
     summary = actions.add_parser("summarize", help="汇总同一周期的独立报告，仅用于研究选题")
     summary.add_argument("reports", type=Path, nargs="+")
+    inbox = actions.add_parser("inbox", help="维护者手动归集同一期报告，省略报告时只读查看")
+    inbox.add_argument("file", type=Path)
+    inbox.add_argument("reports", type=Path, nargs="*")
     actions.add_parser("evaluate", help="从成对证据复算研究结论").add_argument("file", type=Path)
     review = actions.add_parser("review-pack", help="复算证据并核对原始 starter 包，不签发")
     review.add_argument("file", type=Path)
@@ -226,19 +265,26 @@ def _action(args: argparse.Namespace) -> tuple[object, bool]:
         from .research_pack import review_pack
 
         return review_pack(read_evaluation(args.file), args.pack, plan_sha256=args.if_plan), True
-    if action == "summarize":
+    if action in ("summarize", "inbox"):
         from feedback_lab.contribution import summarize
 
-        return summarize(
-            question(), (read_regular(p, 1024, "invalid_contribution") for p in args.reports)
-        ), True
-    if action not in ("disable", "status"):
+        reports = (read_regular(p, 1024, "invalid_contribution") for p in args.reports)
+        if action == "inbox":
+            from feedback_lab.inbox import ingest, inspect
+
+            if not args.reports:
+                return inspect(question(), args.file), True
+            return ingest(question(), args.file, reports), True
+        return summarize(question(), reports), True
+    if action not in ("disable", "status", "progress"):
         load_project(args.project)
     lab = _lab(args.project, args.db, create=action == "disable")
 
     def source(window: Window) -> Iterator[Observation]:
         return _source(args.db, window)
 
+    if action == "progress":
+        return _progress(lab, args.db), True
     if action == "preview":
         return lab.preview(source), True
     if action == "stage":
@@ -266,12 +312,12 @@ def research_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     if args.command != "research":
         return None
     if _off() and args.action != "disable":
-        if args.action == "status":
+        if args.action in ("status", "progress"):
             return dict(state="disabled", enabled=False, local_only=True), True
         raise ValueError("research_disabled")
     try:
         return _action(args)
     except ImportError:
-        if args.action == "status":
+        if args.action in ("status", "progress"):
             return dict(state="unavailable", enabled=False, local_only=True), True
         raise ValueError("feedback_lab_required") from None

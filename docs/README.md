@@ -2,6 +2,8 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [命令速查](quick-reference.md) · [使用指南](18-agent.md) | 从初始化到首单、试跑与模板管理 |
+| [日常研究](27-feedback-lab.md) · [维护者离线收件](../modules/feedback-lab/INBOX.md) · [ADR 0020](decisions/0020-daily-feedback.md) | 首日进度、整周门槛、跨批去重和撤回 |
 | [受管 CLI](49-managed-optimization.md) · [工作流](50-workflow.md) · [ADR 0019](decisions/0019-engineering-workflows.md) | 双回执、固定计划、多节点预算与恢复、限定 MCP |
 | [交付复算](51-delivery.md) · [实测](52-engineering-pilot.md) · [发行验收](53-release-candidate.md) | 宿主和模型成本、未测项与候选包复验 |
 | [自动委派](47-optimize.md) · [ADR 0018](decisions/0018-automatic-delegation.md) | 策略、授权、预览和执行 |

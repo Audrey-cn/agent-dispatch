@@ -303,3 +303,93 @@ def test_public_purpose_change_rejects_already_exported_reports(ready):
     old = ready.take(expected_sha256=packet["sha256"])
     with pytest.raises(ValueError, match="invalid_contribution"):
         summarize(replace(QUESTION, notice="different public study"), [old])
+
+
+def test_progress_before_enrollment_and_after_decline(session):
+    open_lab, _, path = session
+    lab = open_lab()
+
+    def deny(_):
+        pytest.fail("read source without permission")
+
+    assert lab.progress(deny)["state"] == "unasked"
+    assert not path.exists()
+    lab.choose(enabled=False)
+    assert lab.progress(deny)["state"] == "declined"
+
+
+def test_partial_week_keeps_local_progress_out_of_reports(session):
+    open_lab, now, _ = session
+    lab = open_lab()
+    epoch = lab.choose(enabled=True)["epoch"]
+    now[0] += 100
+
+    def first(w):
+        rows = observations(w, count=5)
+        yield from rows
+        yield from rows
+        yield replace(rows[0], local_id="before", occurred_at=WEEK)
+        yield replace(rows[0], local_id="future", occurred_at=now[0] + 1)
+        yield replace(rows[0], local_id="outside", epoch="unrelated")
+
+    info = lab.progress(first)
+    assert info["current"] == {
+        "period": 1,
+        "toward_minimum": 5,
+        "remaining": 15,
+        "full_consent": False,
+    }
+    assert info["first_full_start"] == WEEK * 2
+    assert info["first_preview_at"] == WEEK * 3
+    assert info["next_boundary"] == WEEK * 2
+    assert info["report_state"] == "no_complete_period"
+    for private in ("epoch", "scope", "rate", "hits", epoch, SCOPE, "local-source-"):
+        assert private not in json.dumps(info)
+    now[0] = WEEK * 2
+    assert lab.progress(observations)["current"]["full_consent"]
+    with pytest.raises(ValueError, match="no_complete_period"):
+        lab.stage(observations)
+
+
+def test_progress_never_reserves_or_consumes_and_honors_app_limit(session):
+    open_lab, now, _ = session
+    lab = open_lab()
+    other = open_lab(scope="b" * 64)
+    now[0] = 2 * WEEK
+    for x in (lab, other):
+        x.choose(enabled=True)
+    now[0] = 3 * WEEK + 200
+    small = lab.progress(lambda w: observations(w, count=18))
+    assert small["closed"]["remaining"] == 2
+    assert small["report_state"] == "insufficient_sample"
+    snapshot = lab.progress(lambda w: observations(w, count=96))
+    assert snapshot["report_state"] == "ready"
+    assert snapshot["current"]["toward_minimum"] == snapshot["closed"]["toward_minimum"] == 20
+    assert lab.pending() is None
+    pending = lab.stage(observations)
+    assert lab.progress(observations)["report_state"] == "pending"
+    assert other.progress(observations)["report_state"] == "period_used"
+    assert lab.pending() == pending
+    lab.take(expected_sha256=pending["sha256"])
+    assert lab.progress(observations)["report_state"] == "period_used"
+    now[0] += WEEK
+    assert lab.progress(observations)["report_state"] == "ready"
+
+
+@pytest.mark.parametrize("transition", ["rollover", "revoke", "renew", "rewind"])
+def test_progress_rechecks_grant_and_time(session, transition):
+    open_lab, now, _ = session
+    lab = open_lab()
+    lab.choose(enabled=True)
+
+    def change(w):
+        if transition == "rollover":
+            now[0] += WEEK
+        elif transition == "rewind":
+            now[0] -= WEEK
+        else:
+            lab.choose(enabled=transition == "renew")
+        return observations(w)
+
+    with pytest.raises(ValueError, match="stale_consent"):
+        lab.progress(change)

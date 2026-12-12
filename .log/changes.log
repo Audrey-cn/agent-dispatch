@@ -62,3 +62,6 @@
 2026-12-12 | integrations/, .github/workflows/ci.yml, docs/ | 回环及规则复验、真实小样本与失败计量、源码和 wheel 一致性检查
 2026-12-12 | README.md, INDEX.md, PROJECT_PANORAMA.md, docs/, pyproject.toml, uv.lock | ADR 0019、跨平台验收、离线安装、升级和回退说明，待内部发行审批
 2026-12-12 | PROJECT_PANORAMA.md, docs/ | 记录源码公开与候选包审批边界，验收记录按平台说明测试环境
+2026-12-12 | README.md, docs/assets/, docs/quick-reference.md | 超级调度员首页、恢复演示和 Token 对照图，单独适配小屏
+2026-12-12 | src/agent_dispatch/, tests/, docs/18-agent.md | 交互引导、保留原授权和审批代、模型目录纠错、保存前核对与取消
+2026-12-12 | modules/feedback-lab/, src/agent_dispatch/, tests/, docs/ | 0.9.0rc2 内含 Feedback Lab 0.2.0，首单入组、周报进度、跨批离线去重和 ADR 0020

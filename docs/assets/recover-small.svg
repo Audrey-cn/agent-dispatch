@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 186" role="img" aria-labelledby="title">
+  <title id="title">首次缺少产物。授权重试后验收通过，模型调用为零。</title>
+  <style>
+    text { fill:#ffefd4; font:bold 17px "PingFang SC","Microsoft YaHei",sans-serif }
+    .code { font:14px "SFMono-Regular",Consolas,monospace; fill:#c3dce0 }
+    @media (prefers-reduced-motion:no-preference) {
+      .pulse { animation:pass 4.5s ease-in-out infinite }
+      @keyframes pass { 0%,8% {stroke-dashoffset:16} 70%,100% {stroke-dashoffset:-84} }
+    }
+  </style>
+  <rect width="360" height="186" rx="9" fill="#061b22"/>
+  <path fill="#ff5627" d="M18 28l9-13h8l-9 13zm13 0 9-13h8l-9 13zm13 0 9-13h8l-9 13z"/>
+  <text x="71" y="28" style="font:bold 16px monospace">RECOVER</text>
+  <text x="342" y="28" text-anchor="end" class="code" style="fill:#4cfaf7">0 MODEL CALLS</text>
+  <path d="M18 42h128l7-6h48l7 6h134M31 68v84" stroke="#3f7781" fill="none"/>
+  <path class="pulse" d="M31 68v84" stroke-width="2" stroke="#36ebea" stroke-dasharray="16 100"/>
+  <g fill="#061b22" stroke-width="2.3">
+    <g stroke="#ff7952"><circle cx="31" cy="68" r="12"/><path d="m27 64 8 8m0-8-8 8"/></g>
+    <g stroke="#ffefd4"><circle cx="31" cy="110" r="12"/><path d="M36 111a5.5 5.5 0 1 1-2-5m1-4v5h-5" fill="none"/></g>
+    <g stroke="#37fbf0"><circle cx="31" cy="152" r="12"/><path d="m25 152 4 4 8-9" fill="none"/></g>
+  </g>
+  <text x="56" y="74" style="fill:#ff8059">空结果拒收</text>
+  <text x="56" y="116">授权重试</text>
+  <text x="56" y="158" style="fill:#37fbf0">验收通过</text>
+  <g text-anchor="end">
+    <text x="342" y="73" class="code">missing_artifact</text>
+    <text x="342" y="115" class="code">retrying</text>
+    <text x="342" y="157" class="code">accepted</text>
+  </g>
+</svg>

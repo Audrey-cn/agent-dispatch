@@ -324,3 +324,79 @@ def test_offline_signature_checks_pinned_review_before_secret(tmp_path):
         verify_release(result.read_bytes(), public_key(key.read_bytes()), now=120).payload
         == payload
     )
+
+
+def test_private_progress_works_on_day_one_without_new_reports(host, monkeypatch):
+    assert host("research", "progress")["state"] == "unasked"
+    assert not Path("jobs.db").exists() and not Path("settings").exists()
+    enroll(host)
+    for _ in range(2):
+        host("ask", "--type", "count", "--key", "private-id", data="no disclosure")
+    status = host("research", "progress")
+    assert status["report_state"] == "no_complete_period"
+    assert status["current"]["toward_minimum"] == 1
+    assert not status["current"]["full_consent"]
+    assert status["first_preview_at"] == START + WEEK
+    assert "1/20" in status["summary"]
+    for x in ("private-id", "no disclosure", "jobs.db", "alpha", "epoch", "scope", "rate"):
+        assert x not in json.dumps(status)
+    assert host("research", "pending") == {"pending": None}
+    assert host("research", "progress", project="other")["state"] == "unasked"
+    host.state["now"] = START + 1
+    assert host("research", "progress")["current"]["toward_minimum"] == 0
+    host.state["now"] = START + WEEK
+    assert host("research", "progress")["report_state"] == "insufficient_sample"
+    host("research", "disable")
+    assert host("research", "progress")["state"] == "declined"
+    monkeypatch.setenv("AGENT_DISPATCH_RESEARCH", "off")
+    assert host("research", "progress")["state"] == "disabled"
+    monkeypatch.delenv("AGENT_DISPATCH_RESEARCH")
+    monkeypatch.setitem(sys.modules, "feedback_lab.contribution", None)
+    assert host("research", "progress")["state"] == "unavailable"
+
+
+def test_progress_export_and_offline_inbox_across_commands(host):
+    directory = Path("private")
+    directory.mkdir(mode=0o700)
+    path = directory / "inbox"
+    report = directory / "original"
+    empty = host("research", "inbox", path)
+    assert empty["added"] == 0 and not path.exists()
+    queued = populate(host)
+    assert host("research", "progress")["report_state"] == "pending"
+    assert host("research", "export", "--if-sha256", queued["sha256"], "--output", report)
+    assert host("research", "progress")["report_state"] == "period_used"
+    first = host("research", "inbox", path, report)
+    assert first["added"] == 1 and not first["uploaded"]
+    assert first["summary"]["reports"] is None
+    again = host("research", "inbox", path, report, report)
+    assert again["added"] == 0 and again["duplicates"] == 2
+    assert host("research", "inbox", path)["summary"] == first["summary"]
+    bad = directory / "bad"
+    bad.write_text('{"unexpected":"secret-data"}')
+    before = path.read_bytes()
+    assert host("research", "inbox", path, report, bad, code=2) == "invalid_contribution"
+    assert path.read_bytes() == before
+    assert queued["report"]["report_id"].encode() not in before
+    assert host("research", "disable")["state"] == "declined"
+    assert host("research", "progress")["state"] == "declined"
+    assert path.read_bytes() == before
+
+
+def test_status_gives_actionable_reminder_without_staging(host, capfd, monkeypatch):
+    enroll(host)
+    host.state["now"] = START + 1
+    for i in range(20):
+        host("ask", "--type", "count", "--key", f"sample-{i}", data="sensitive")
+    host.state["now"] = START + WEEK
+    assert host("research", "progress")["report_state"] == "ready"
+    host.state["tty"] = True
+    assert main(["--project", "alpha", "--db", "jobs.db", "status"]) == 0
+    out, err = capfd.readouterr()
+    assert isinstance(json.loads(out), dict)
+    assert "research preview" in err and "sensitive" not in err
+    assert host("research", "pending") == {"pending": None}
+    monkeypatch.setattr(research, "_source", lambda *_: (_ for _ in ()).throw(sqlite3.Error()))
+    assert main(["--project", "alpha", "--db", "jobs.db", "status"]) == 0
+    out, err = capfd.readouterr()
+    assert "research status" in err and isinstance(json.loads(out), dict)

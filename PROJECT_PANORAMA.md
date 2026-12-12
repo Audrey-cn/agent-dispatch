@@ -1,12 +1,14 @@
 # 项目全景与对话交接
 
-## 2026-12-12 · Agent Dispatch 0.9.0rc1
+## 2026-12-12 · Agent Dispatch 0.9.0rc2
 
 项目面向已有 Agent 宿主。主模型提出目标和验收标准，调度器负责筛选、预检、预留、回收和成本证据。以 Token 统一比较执行量。质量、主模型占用、实际扣减与等待分别衡量。一套规则集已测得组间差异，长期收益未知。参见[原始 36 项](docs/20-design-audit.md)、[修订方案](docs/21-roadmap.md)和[队列 v5 决策](docs/decisions/0012-batch-scheduling.md)。
 
 | 范围 | 当前进度 |
 | --- | --- |
-| 发行候选 | [GitHub 源码仓库](https://github.com/Audrey-cn/agent-dispatch)公开，0.9.0rc1 已获内部试用批准。公开历史中对应的候选提交为 `4ecab8f`。见[源码复验与候选包说明](docs/53-release-candidate.md) |
+| 日常试用 | 0.9.0rc2 更新[首页](README.md)、[速查页](docs/quick-reference.md)和[首次引导](docs/18-agent.md)。已有项目在添加向导中保留原配置时不切换配置代。公开源码和向用户交付的本地候选包分开管理 |
+| 研究模块 | Feedback Lab 0.2.0 支持[首日进度](docs/27-feedback-lab.md)、自动派工首单和[跨批离线去重](modules/feedback-lab/INBOX.md)。只做本机观察和手动导出。尚无用户真实回流或联网接收服务，不能从测试夹具推断实际用户表现。见 [ADR 0020](docs/decisions/0020-daily-feedback.md) |
+| 先前候选 | [GitHub 源码仓库](https://github.com/Audrey-cn/agent-dispatch)公开，0.9.0rc1 已获内部试用批准。公开历史中对应的候选提交为 `4ecab8f`。见[源码复验与候选包说明](docs/53-release-candidate.md) |
 | 工程交付 | [固定流程](docs/50-workflow.md)按节点复用自动决策，支持依赖、同键续跑、明确的宿主交回、本地汇总、整包验收与限定 MCP。预先声明的 `host_estimate` 可以收紧该节点成本判断 |
 | 受管 CLI | [计量路线](docs/49-managed-optimization.md)支持显式授权的空状态 Claude Code，单轮、无工具、核对服务端和客户端回执。原生 Windows 请使用 WSL。继承、Codex 及任意 CLI 仍须走原显式流程 |
 | 对照成本 | [delivery](docs/51-delivery.md)只读复算同题执行、失败、协调、复核与补做。[发行规则试点](docs/52-engineering-pilot.md)的 C 比 A 少 112 Token，耗时更长。第三题额外协调与复核共 708 Token，单题贵于独做。见 [ADR 0019](docs/decisions/0019-engineering-workflows.md) |

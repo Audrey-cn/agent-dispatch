@@ -15,6 +15,7 @@ from .background import start_authorized
 from .inheritance import WARNING
 from .local_tools import LOCAL_TYPES
 from .project import Project, initialize_project, load_project
+from .project_wizard import next_steps
 from .queue import TRANSIENT_GATES, Pool, Queue
 from .receipt import receipt
 from .research import first_use, project_queue
@@ -29,7 +30,9 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
         "--output", required=True, type=Path
     )
     init = commands.add_parser("init", help="初始化本地 Agent，--wizard 引导添加常用服务")
-    init.add_argument("--wizard", action="store_true")
+    init.add_argument(
+        "--wizard", action="store_true", help="选择本地、供应商或已安装的受管客户端，不试跑模型"
+    )
     init.add_argument("--add", action="store_true", help="保留已授权的池，追加其他资源或调整映射")
     init.add_argument(
         "--registry", type=Path, default=[], action="append", help="合并已审核的登记库，可重复"
@@ -300,6 +303,7 @@ def agent_command(
     if args.command == "init":
         initialized = initialize_project(args)
         first_use(args.project, args.db)
+        next_steps(args, initialized)
         return initialized, True
     if args.command not in ("status", "ask", "resume", "mcp-config", "serve"):
         return None

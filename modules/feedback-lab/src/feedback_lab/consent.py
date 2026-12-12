@@ -32,6 +32,11 @@ def _valid_hash(value: object) -> bool:
     return type(value) is str and _HEX.fullmatch(value) is not None
 
 
+def _check_period(value: object) -> None:
+    if type(value) is not int or not 0 <= value <= 2**31:
+        raise ValueError("invalid_contribution_period")
+
+
 def _check(app: str, scope: str, policy: str) -> None:
     if (
         type(app) is not str
@@ -211,11 +216,14 @@ class ConsentStore:
         with self._authorized(app, scope, policy) as (db, grant, latest):
             if type(epoch) is not str or epoch != grant["epoch"]:
                 raise ValueError("stale_consent")
-            if type(period) is not int or period != latest or period * _WEEK < grant["since"]:
+            _check_period(period)
+            if period != latest or period * _WEEK < grant["since"]:
                 raise ValueError("invalid_contribution_period")
             row = db.execute(
                 "SELECT period,scope,epoch,digest,payload FROM slots WHERE app=?", (app,)
             ).fetchone()
+            if row:
+                _check_period(row[0])
             if row and row[0] >= period:
                 if row != (period, scope, epoch, digest, payload):
                     raise ValueError("contribution_period_used")
@@ -259,6 +267,20 @@ class ConsentStore:
             if not grant["enabled"]:
                 return None
             return self._read(db, app, scope, grant, int(self._clock()) // _WEEK - 1)
+
+    def availability(self, app: str, scope: str, policy: str, *, epoch: str, period: int) -> str:
+        """Describe the last period's app-wide slot without exposing another scope."""
+        with self._authorized(app, scope, policy) as (db, grant, latest):
+            if grant["epoch"] != epoch or period != latest:
+                raise ValueError("stale_consent")
+            row = db.execute("SELECT period FROM slots WHERE app=?", (app,)).fetchone()
+            if row:
+                _check_period(row[0])
+            if row is None or row[0] < latest:
+                return "available"
+            if row[0] == latest and self._read(db, app, scope, grant, latest) is not None:
+                return "pending"
+            return "period_used"
 
     def take(self, app: str, scope: str, policy: str, *, expected_sha256: str) -> bytes:
         """Consume exactly once, after checking that consent and preview still match."""

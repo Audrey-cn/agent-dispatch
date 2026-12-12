@@ -5,25 +5,22 @@ import hashlib
 import os
 import re
 import shutil
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .discovery import discover_provider
 from .inheritance import WARNING, ContextProfile
 from .local_tools import LOCAL_TYPES
 from .private_files import encode_json, write_new
-from .providers import PROVIDERS, model_identifier, provider
+from .project_wizard import MIMO, review_bindings, wizard
+from .providers import model_identifier, provider
 from .registry import Registry, compile_registry, load_registry
 from .routing import identifier
 from .selection import Selection
-from .setup import choices
 from .worker import Binding, check_tier, parse_binding, read_config
 
 SCHEMA = "agent-dispatch.project/v1"
-MIMO = "https://token-plan-cn.xiaomimimo.com/v1/chat/completions"
 
 
 @dataclass(frozen=True)
@@ -105,84 +102,6 @@ def load_project(root: Path) -> Project:
             raise ValueError("registry_changed")
         reg = load_registry(regpath)
     return Project(root, reg, _validate_grants(reg, data["grants"]), data["adaptive"], generation)
-
-
-def _prompt(s: str, default: str = "") -> str:
-    print(s + (f" [{default}]" if default else "") + " > ", file=sys.stderr, end="", flush=True)
-    raw = sys.stdin.readline()
-    if not raw:
-        raise ValueError("choice_required")
-    return raw.strip() or default
-
-
-def _wizard(args: argparse.Namespace) -> None:
-    if any(
-        (
-            args.provider,
-            args.client,
-            args.endpoint,
-            args.registry,
-            args.model,
-            args.types,
-            args.maps,
-            args.revoke,
-        )
-    ):
-        raise ValueError("wizard_conflict")
-    available = [x for x in ("codex", "claude") if shutil.which(x)]
-    print("本地工具随时可用。已发现受管客户端", ", ".join(available) or "无", file=sys.stderr)
-    print("API 预设", ", ".join([*PROVIDERS, "mimo-plan-cn"]), file=sys.stderr)
-    source = _prompt("选择预设或客户端，local 为纯本地", "local")
-    if source == "local":
-        return
-    models: list[str] = []
-    if source in available:
-        args.client = source
-        args.base_url = _prompt("可信服务 Base URL")
-        args.key_env = _prompt("凭据环境变量名，请勿输入密钥")
-        report = choices(source)
-        print("检测到 Skill 数量", report.get("skill_count"), file=sys.stderr)
-        if not report.get("error"):
-            print(WARNING, file=sys.stderr)
-            args.mode = _prompt("会话模式 empty 或 inherit", "empty")
-    else:
-        args.provider = source
-        if source == "mimo-plan-cn":
-            args.key_env = _prompt("订阅凭据环境变量名", "MIMO_PLAN_KEY")
-        else:
-            p = provider(source)
-            args.key_env = _prompt("凭据环境变量名，请勿输入密钥", p.key_env)
-            if p.discovery == "dashscope":
-                args.workspace_id = _prompt("工作空间 ID")
-            if (
-                p.discovery != "manual"
-                and _prompt("现在联网查询该供应商模型目录？y/N", "n").lower() == "y"
-            ):
-                result = discover_provider(source, args.key_env, args.workspace_id)
-                raw = result.get("models")
-                if isinstance(raw, list):
-                    models = sorted(x for x in raw if isinstance(x, str) and model_identifier(x))[
-                        :100
-                    ]
-                for i, name in enumerate(models, 1):
-                    print(f"{i}. {name}", file=sys.stderr)
-                if not models:
-                    print("目录暂不可用，可手填模型 ID", file=sys.stderr)
-    items = _prompt("常用模型，逗号分隔，使用目录序号或手填 ID").split(",")
-    args.model = [
-        models[int(v) - 1]
-        if len(v) < 4 and v.isascii() and v.isdecimal() and 1 <= int(v) <= len(models)
-        else v
-        for v in map(str.strip, items)
-    ]
-    args.pool = _prompt("实际额度池别名")
-    args.types = [
-        v.strip() for v in _prompt("允许的任务类型，逗号分隔", "summarize,extract").split(",")
-    ]
-    limit = _prompt("该池累计允许的执行次数", "5")
-    if not re.fullmatch("[1-9][0-9]{0,8}", limit):
-        raise ValueError("invalid_pool_limit")
-    args.max_attempts = int(limit)
 
 
 def _generate(args: argparse.Namespace, folder: Path) -> list[tuple[Path, Binding, list[str], int]]:
@@ -388,7 +307,11 @@ def initialize_project(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("already_initialized")
     previous = load_project(root) if args.add else None
     if args.wizard:
-        _wizard(args)
+        wizard(args, previous)
+        if previous and not (args.client or args.provider) and args.adaptive is None:
+            # Keeping an existing configuration must not invalidate pinned plans.
+            previous.require_current()
+            return _summary(previous.generation, previous.grants, previous.adaptive, saved=False)
     generation = uuid4().hex
     folder = root / generation
     folder.mkdir(mode=0o700)
@@ -396,6 +319,8 @@ def initialize_project(args: argparse.Namespace) -> dict[str, Any]:
     published = False
     try:
         data = _assemble(args, folder, previous)
+        if args.wizard:
+            review_bindings(args, data["grants"])
         write_new(tmp, data)
         # Serialize the short pointer swap only, never the interactive wizard or file reads.
         lock = root / ".config-lock"
@@ -417,17 +342,19 @@ def initialize_project(args: argparse.Namespace) -> dict[str, Any]:
         if not published:
             shutil.rmtree(folder)
         raise
+    return _summary(generation, data["grants"], data["adaptive"], saved=True)
+
+
+def _summary(
+    generation: str, grants: dict[str, dict[str, str | None]], adaptive: bool, *, saved: bool
+) -> dict[str, Any]:
     return {
-        "saved": True,
+        "saved": saved,
         "schema": SCHEMA,
         "generation": generation,
         "local": list(LOCAL_TYPES),
-        "types": data["grants"],
-        "adaptive": data["adaptive"],
+        "types": grants,
+        "adaptive": adaptive,
         "live_probe": False,
-        **(
-            {"warning": WARNING}
-            if any(g["scope"] == "inherit" for g in data["grants"].values())
-            else {}
-        ),
+        **({"warning": WARNING} if any(g["scope"] == "inherit" for g in grants.values()) else {}),
     }

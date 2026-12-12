@@ -16,6 +16,10 @@ Json = dict[str, Any]
 _CHANGED = "cascade_evidence_changed"
 
 
+class InitialApiWorker(dict[str, object]):
+    """Transient provenance of a compiled brief-only worker, never a new stored field."""
+
+
 def _setup(db: sqlite3.Connection) -> None:
     db.execute(
         "CREATE TABLE IF NOT EXISTS cascades(id TEXT PRIMARY KEY,plan_sha TEXT UNIQUE NOT NULL)"
@@ -353,7 +357,12 @@ class Snapshot:
             db.execute("INSERT INTO cascades VALUES (?,?)", (self.plan.id, self.plan.sha))
         if db.execute("SELECT 1 FROM jobs WHERE submit_key=?", (job.key,)).fetchone():
             raise ValueError("cascade_key_conflict")
-        task = q._submit(db, job, decision=_decision(self.plan, item, stage))
+        decision = _decision(self.plan, item, stage)
+        # Only a new primary worker carries this marker. Replayed JSON, repair and
+        # takeover jobs must not turn into independent research observations.
+        if i == 0 and stage.name == "worker" and stage.binding.kind == "api":
+            decision = InitialApiWorker(decision)
+        task = q._submit(db, job, decision=decision)
         db.execute(
             "INSERT INTO cascade_steps VALUES (?,?,?,?,?,NULL)",
             (self.plan.sha, item.id, stage.name, task, digest(job.serialize())),

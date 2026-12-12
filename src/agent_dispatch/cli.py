@@ -60,7 +60,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.9.0rc1")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.9.0rc2")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
     add_tokens(commands)

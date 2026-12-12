@@ -10,6 +10,7 @@ from .cascade_plan import compile_plan
 from .cascade_store import Snapshot
 from .project import Project, load_project
 from .queue import Queue
+from .research import project_queue
 from .routing import identifier
 from .worker import _attempt
 
@@ -166,7 +167,7 @@ def cascade_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     if args.command not in ("cascade", "cascade-compare"):
         return None
     project = load_project(args.project)
-    q = Queue(args.db)
+    q = project_queue(project.root, args.db)
     if args.command == "cascade-compare":
         a = cascade(project, q, args.baseline, approved=args.if_base)
         b = cascade(project, q, args.candidate, approved=args.if_plan)

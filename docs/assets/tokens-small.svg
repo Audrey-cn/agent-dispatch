@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 226" role="img" aria-labelledby="title">
+  <title id="title">主模型独做 1440 Token，宿主指定 1379，自动派工 1328。</title>
+  <style>
+    text { fill:#ffefd4; font:bold 17px "PingFang SC","Microsoft YaHei",sans-serif }
+    .key { fill:#c7dee3; font-size:14px }
+    .num { font:bold 18px monospace; text-anchor:end }
+  </style>
+  <defs>
+    <pattern id="hatch" width="23" height="12" patternUnits="userSpaceOnUse" patternTransform="skewX(-65)">
+      <rect width="23" height="12" fill="#ff7749"/><rect width="8" height="12" fill="#f54a21"/>
+    </pattern>
+  </defs>
+  <rect width="360" height="226" rx="9" fill="#061b22"/>
+  <path fill="#ff5627" d="M18 28l9-13h8l-9 13zm13 0 9-13h8l-9 13zm13 0 9-13h8l-9 13z"/>
+  <text x="71" y="28" style="font:bold 16px monospace">TOKEN</text>
+  <rect x="145" y="16" width="16" height="12" fill="#44eee7"/><text x="167" y="28" class="key">执行</text>
+  <rect x="211" y="16" width="16" height="12" fill="#ff6438"/><text x="233" y="28" class="key">协调与复核</text>
+  <path d="M18 42h324" stroke="#36616a"/>
+  <text x="18" y="69">主模型独做</text><text x="342" y="69" class="num">1,440</text>
+  <text x="18" y="125">宿主指定</text><text x="342" y="125" class="num">1,379</text>
+  <text x="18" y="181">自动派工</text><text x="342" y="181" class="num" style="fill:#37fbf0">1,328</text>
+  <g transform="translate(18 0) scale(.225 1)" fill="#44eee7">
+    <rect y="77" width="1440" height="14"/>
+    <rect y="133" width="662" height="14"/><rect x="662" y="133" width="717" height="14" fill="url(#hatch)"/>
+    <rect y="189" width="620" height="14"/><rect x="620" y="189" width="708" height="14" fill="url(#hatch)"/>
+  </g>
+</svg>
