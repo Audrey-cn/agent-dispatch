@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Braces, Check, Cloud, Copy, Cpu, Inbox, RefreshCw, Route, Terminal } from 'lucide-react';
-import type { DesktopPrefs, DispatchAPI, DispatchFilter, DispatchKind, DispatchStats, DispatchTask, MirageAdminClient, UsageStats } from '../api/client';
+import type { DesktopPrefs, DispatchAPI, HeadlessAccess, HeadlessControl, DispatchFilter, DispatchKind, DispatchStats, DispatchTask, MirageAdminClient, UsageStats } from '../api/client';
 import { useLang } from '../i18n';
 import type { Page } from './Workspace';
 import { TaskRow, useDispatchRevision } from './TaskRows';
@@ -19,15 +19,87 @@ interface Snapshot {
   usage?: UsageStats;
   routeCount?: number;
 }
-export function HomeView({ snapshot, loading, reload, compose, showQueue, navigate, changeAccess, saving, saveFailed }: HomeActions & {
-  snapshot: Snapshot; loading: boolean; reload: () => void;
+function HeadlessPermissions({api}: {api?: DispatchAPI}) {
+  const zh = useLang() === 'zh';
+  const t = (cn: string, en: string) => zh ? cn : en;
+  const [policy, setPolicy] = useState<HeadlessAccess>();
+  const [error, setError] = useState<'read' | 'write'>();
+  const [busy, setBusy] = useState(false);
+  const revision = useRef(0);
+  const writing = useRef(false);
+  const reload = async (afterFailure = false) => {
+    if (writing.current) return;
+    const id = ++revision.current;
+    try {
+      const current = await api?.headlessAccess?.();
+      if (!current) throw Error();
+      if (id === revision.current) {
+        setPolicy(current);
+        setError(afterFailure ? 'write' : undefined);
+      }
+    } catch {
+      if (id === revision.current) { setPolicy(undefined); setError('read'); }
+    }
+  };
+  useEffect(() => {
+    const refresh = () => { void reload(); };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => { ++revision.current; window.removeEventListener('focus', refresh); };
+  }, [api]);
+  const change = async (key: HeadlessControl) => {
+    if (!policy || writing.current || !api?.setHeadlessAccess) return;
+    ++revision.current;
+    writing.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const saved = await api.setHeadlessAccess(key, !policy[key], policy);
+      if (saved[key] === policy[key]) throw Error();
+      setPolicy(saved);
+    } catch {
+      writing.current = false;
+      await reload(true);
+    } finally { writing.current = false; setBusy(false); }
+  };
+  const toggle = (key: HeadlessControl, name: string) => policy &&
+    <button type="button" role="switch" className="executor-switch" data-headless={key}
+      disabled={busy || !api?.setHeadlessAccess || (key !== 'enabled' && !policy.enabled)}
+      aria-label={name} aria-checked={policy[key]} onClick={() => void change(key)} />;
+  const title = t('允许无头调用','Allow headless jobs');
+  const executors = [
+    {key:'api', icon:Cloud, name:t('模型 API 直调','Direct model API'), note:t('使用项目配置的模型与密钥。','Use the project’s model and credentials.')},
+    {key:'agents', icon:Terminal, name:t('本机 Agent','Local agents'), note:t('调用本机命令行工具，可能消耗其额度。','Run local CLIs, which may use their own quota.')},
+  ] as const;
+  return <section className="job-panel dispatch-access" data-headless-state={policy ? (policy.enabled ? 'on':'off') : 'unknown'}>
+    <header><h3>{title}</h3>{toggle('enabled',title)}
+      {error === 'read' && <button type="button" onClick={() => void reload()}><RefreshCw size={14}/>{t('重试','Retry')}</button>}
+    </header>
+    {error === 'read' ? <p role="alert">{t('无法读取无头权限，请检查 dispatch-access.json。','Cannot read access settings. Check dispatch-access.json.')}</p> :
+      <p>{policy ? policy.enabled
+        ? t('按项目原有授权派工。关停任一通路后，该通路不再接收或启动任务，正在运行的任务不受影响。','Project permissions still apply. Disabled paths reject new submissions and starts. Running jobs continue.')
+        : t('已暂停接收和启动新任务。正在运行的任务不受影响，重新开启后沿用下方设置。','Submissions and starts paused. Running jobs continue. Reopening keeps the settings below.')
+        : t('正在读取权限…','Loading permissions…')}</p>}
+    {error === 'write' && <p role="alert">{t('未能保存，已重新读取当前权限。','Save failed. Current permissions reloaded.')}</p>}
+    {policy && <div className="executor-grid">
+      {executors.map(({key,icon:Icon,name,note}) => <div key={key}>
+        <span className="job-symbol"><Icon size={16}/></span>
+        <div className="job-description"><strong>{name}</strong><small>{note}</small></div>
+        {toggle(key,name)}
+      </div>)}
+    </div>}
+  </section>;
+}
+
+export function HomeView({ api, snapshot, loading, reload, compose, showQueue, navigate, changeAccess, saving, saveFailed }: HomeActions & {
+  api?: DispatchAPI; snapshot: Snapshot; loading: boolean; reload: () => void;
   changeAccess?: (key: Access, next: boolean) => void; saving?: boolean; saveFailed?: boolean;
 }) {
   const zh = useLang() === 'zh';
   const t = (cn: string, en: string) => zh ? cn : en;
   const { tasks, waiting, today, usage, routeCount, runtime } = snapshot;
   const [copied, setCopied] = useState<'yes' | 'no'>();
-  const command = 'agent-dispatch --help';
+  const command = 'agent-dispatch access-status';
   const number = (n?: number) => n === undefined ? '—' : n.toLocaleString(zh ? 'zh-CN' : 'en-US');
   const reports = () => navigate('inspector');
   const openJobs = () => showQueue();
@@ -47,22 +119,24 @@ export function HomeView({ snapshot, loading, reload, compose, showQueue, naviga
         <div className="headless-copy">
           <span className="dispatch-wordmark" lang="en"><i aria-hidden="true"/>AGENT DISPATCH</span>
           <h2>{t('从 Agent 或终端发起任务','Start from an agent or terminal')}</h2>
-          <p>{t('独立命令行可在 Mirage 关闭时运行，使用自己的项目配置和任务队列。','The standalone CLI runs without Mirage and uses its own project settings and queue.')}</p>
+          <p>{t('这里管理共用本机数据目录的 CLI、MCP 和后台服务。退出 Mirage 后设置仍生效。','Manage CLI, MCP and server jobs sharing this data directory. Settings apply even when Mirage is closed.')}</p>
         </div>
         <div className="headless-actions">
-          <button className="dispatch-command" type="button" aria-label={t('复制帮助命令','Copy help command')}
+          <button className="dispatch-command" type="button" aria-label={t('复制权限核对命令','Copy permission check command')}
             data-home-action="copy" onClick={async () => {
               try { await navigator.clipboard.writeText(command); setCopied('yes'); }
               catch { setCopied('no'); }
             }}>
             <code>{command}</code>{copied === 'yes' ? <Check size={14}/> : <Copy size={14}/>}
           </button>
-          <div><small role="status">{copied === 'yes' ? t('已复制','Copied') : copied === 'no' ? t('请手动复制','Copy manually') : t('需单独安装 CLI','Separate CLI required')}</small>
+          <div><small role="status">{copied === 'yes' ? t('已复制','Copied') : copied === 'no' ? t('请手动复制','Copy manually') : t('需 CLI 0.10.0rc2 或更高版本','Requires CLI 0.10.0rc2+')}</small>
             <button type="button" data-home-action="tools" onClick={() => navigate('dispatch-tools')}>{t('命令与演练','CLI & demos')}<ArrowRight size={13}/></button>
           </div>
         </div>
       </section>
-      <section className="job-panel dispatch-access">
+      <HeadlessPermissions api={api}/>
+      <details className="job-panel dispatch-access manual-permissions">
+        <summary data-home-action="manual-access">{t('手动调试权限','Manual test permissions')}</summary>
         <header>
           <h3>{t('桌面端执行权限','Desktop executors')}</h3>
           <button type="button" onClick={() => navigate('routing')}><Route size={14}/>
@@ -79,7 +153,7 @@ export function HomeView({ snapshot, loading, reload, compose, showQueue, naviga
           </div>)}
         </div>
         {saveFailed && <p role="alert">{t('保存失败，执行权限未更改。请重试。','Could not save permissions. Try again.')}</p>}
-      </section>
+      </details>
       <div className="desktop-activity">
         <h3>{t('桌面任务与网关','Desktop tasks & gateway')}</h3>
         <button type="button" data-home-action="queue" onClick={() => showQueue(undefined, hasWaiting ? 'review' : 'all')}>
@@ -169,6 +243,6 @@ export default function DispatchHome({api, client, online, lastRequest, ...actio
     return () => { current = false; };
   }, [api,revision]);
   const runtime = snapshot.runtime && {...snapshot.runtime,...policy};
-  return <HomeView {...actions} snapshot={{...snapshot,runtime,usage}} loading={loading} reload={refresh}
+  return <HomeView {...actions} api={api} snapshot={{...snapshot,runtime,usage}} loading={loading} reload={refresh}
     saving={saving} saveFailed={saveFailed} changeAccess={window.mirageDesktop?.setPrefs ? changeAccess : undefined}/>;
 }

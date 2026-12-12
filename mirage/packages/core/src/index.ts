@@ -26,3 +26,5 @@ export { AgentManager } from "./config/agent-manager.js";
 export { ccSwitchImportUrl } from "./config/cc-switch-link.js";
 export * from "./server.js";
 export { localAccessKey } from "./config/access.js";
+
+export { readHeadlessAccess, changeHeadlessAccess } from "./config/headless-access.js";

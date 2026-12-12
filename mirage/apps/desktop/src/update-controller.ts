@@ -11,13 +11,18 @@ import {
 } from './updates.js';
 import type { DesktopPrefs, UpdateState } from './update-types.js';
 
+type UpdatePreferences = Pick<DesktopPrefs, 'autoCheckUpdates' | 'autoDownload'>;
+
+// Automatic checks include reminders. Ignore the obsolete independent reminder
+// flag from older installs, but retain explicit check and download choices.
+export function updatePreferences(saved: Partial<UpdatePreferences> = {}): UpdatePreferences {
+  return { autoCheckUpdates: saved.autoCheckUpdates !== false, autoDownload: saved.autoDownload !== false };
+}
+
 interface Options {
   root: string;
   current: string;
-  prefs: () => Pick<
-    DesktopPrefs,
-    'autoCheckUpdates' | 'autoDownload' | 'updateReminders' | 'skippedUpdateVersion'
-  >;
+  prefs: () => UpdatePreferences & Pick<DesktopPrefs, 'skippedUpdateVersion'>;
   now: () => number;
   online: () => boolean;
   publish: (state: UpdateState) => void;
@@ -51,7 +56,7 @@ export class UpdateController {
       ...patch,
       active: this.active > 0,
       skipped,
-      remind: !this.snoozeUntil && !skipped && prefs.updateReminders && prefs.autoCheckUpdates,
+      remind: !this.snoozeUntil && !skipped && prefs.autoCheckUpdates,
     };
     this.o.publish(this.state);
   }

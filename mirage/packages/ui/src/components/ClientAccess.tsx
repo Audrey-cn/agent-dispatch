@@ -83,7 +83,7 @@ export function ClientAccess({ client, routes, root, setup, setSetup, manual }: 
       <div className="client-key-heading">
         <div>
           <strong><KeyRound size={15} />{L('独立密钥', 'Client keys')}</strong>
-          <p>{L('每个客户端一把密钥，可限定槽位、查看活动或单独撤销。', 'Assign slots, track activity and revoke access for each client.')}</p>
+          <p>{L('拉取模型和转发请求都需要密钥。建议每个客户端单独创建，可限制槽位或撤销。', 'Model lists and requests require a key. Give each client its own key to limit routes or revoke access.')}</p>
         </div>
         <div className="client-actions">
           <button className="secondary-button" onClick={() => setSetup({ mode: 'verify', started: Date.now() })}>

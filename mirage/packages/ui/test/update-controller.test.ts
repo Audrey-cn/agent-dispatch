@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { installer } from '../../../apps/desktop/src/updates';
+import { updatePreferences } from '../../../apps/desktop/src/update-controller';
 
 const name = installer('1.1.0', process.platform, process.arch, !process.env.APPIMAGE);
 const digest = createHash('sha256').update('abc').digest('hex');
@@ -19,7 +20,6 @@ async function fixture() {
   const prefs = {
     autoCheckUpdates: true,
     autoDownload: true,
-    updateReminders: true,
     skippedUpdateVersion: '',
   };
   vi.stubGlobal('fetch', async (url: string) =>
@@ -45,6 +45,49 @@ async function fixture() {
   await c.check();
   return { c, options, prefs, installs, advance: (n: number) => (now += n) };
 }
+it('enables checks by default and respects choices from before the reminder switch was removed', () => {
+  expect(updatePreferences()).toEqual({autoCheckUpdates:true, autoDownload:true});
+  const old = {autoCheckUpdates:true,autoDownload:false,updateReminders:false};
+  expect(updatePreferences(old)).toEqual({autoCheckUpdates:true,autoDownload:false});
+  expect(updatePreferences({...old,autoCheckUpdates:false,autoDownload:true})).toEqual({
+    autoCheckUpdates:false, autoDownload:true,
+  });
+});
+it('reminds without transferring or installing when idle download is off', async () => {
+  const { c, prefs, advance, installs } = await fixture();
+  prefs.autoDownload = false;
+  c.preferencesChanged();
+  expect(c.state).toMatchObject({available:true, remind:true, transfer:undefined});
+  const network = vi.fn();
+  vi.stubGlobal('fetch',network);
+  advance(180000);
+  await c.tick();
+  expect(network).not.toHaveBeenCalled();
+  expect(installs).toEqual([]);
+  prefs.autoCheckUpdates = false;
+  c.preferencesChanged();
+  expect(c.state?.remind).toBe(false);
+  prefs.autoDownload = true;
+  c.preferencesChanged();
+  await c.tick();
+  expect(c.state?.transfer).toBeUndefined();
+  expect(network).not.toHaveBeenCalled();
+  prefs.autoCheckUpdates = true;
+  c.preferencesChanged();
+  expect(c.state).toMatchObject({remind:true, transfer:'waiting'});
+});
+it('keeps ready installers manual even after disabling automatic downloads and checks', async () => {
+  const { c, prefs, installs } = await fixture();
+  await c.download('1.1.0');
+  prefs.autoDownload = false;
+  prefs.autoCheckUpdates = false;
+  c.preferencesChanged();
+  expect(c.state).toMatchObject({ready:true, remind:false});
+  await c.tick();
+  expect(installs).toEqual([]);
+  await c.confirm('1.1.0');
+  expect(installs).toEqual(['1.1.0']);
+});
 it('resets idle after a short request, caches across restarts and never assumes consent', async () => {
   const { c, advance, options, installs } = await fixture();
   advance(179999);
@@ -112,8 +155,8 @@ it('skipping a queued version cancels authorization and prevents future backgrou
   expect(installs).toEqual([]);
   expect(c.state?.remind).toBe(false);
 });
-it('pauses an active prefetch on work and requires a new idle window', async () => {
-  const { c, advance } = await fixture();
+it.each(['work','disable'] as const)('stops a background transfer on %s', async (reason) => {
+  const { c, advance, prefs, installs } = await fixture();
   const original = fetch;
   let requested!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -130,6 +173,19 @@ it('pauses an active prefetch on work and requires a new idle window', async () 
   advance(180000);
   const task = c.tick();
   await started;
+  if (reason === 'disable') {
+    prefs.autoDownload = false;
+    c.preferencesChanged();
+    await task;
+    expect(c.state).toMatchObject({ transfer: undefined, remind: true });
+    const network = vi.fn();
+    vi.stubGlobal('fetch',network);
+    advance(600000);
+    await c.tick();
+    expect(network).not.toHaveBeenCalled();
+    expect(installs).toEqual([]);
+    return;
+  }
   c.work(1);
   await task;
   expect(c.state?.transfer).toBe('paused');

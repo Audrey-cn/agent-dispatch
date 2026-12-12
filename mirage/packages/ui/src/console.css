@@ -32,7 +32,7 @@
   .workspace.rail-folded {grid-template-columns: 84px minmax(0, 1fr)}
   .rail-folded .rail {padding-inline: 12px}
   .rail-folded .rail-brand, .rail-folded .rail nav button, .rail-folded .rail-status {justify-content: center}
-  .rail-folded .rail-brand span, .rail-folded .rail-status div, .rail-folded .nav-title {display: none}
+  .rail-folded .rail-brand span, .rail-folded .rail-status span, .rail-folded .rail-status small, .rail-folded .nav-title {display: none}
   .rail-folded .rail nav small {height: 10px; font-size: 0; padding: 0}
   .rail-folded .rail nav button {position: relative}
   .rail-folded .rail nav button svg + span + span {position: absolute; right: 9px; top: 8px}
@@ -394,3 +394,14 @@
 .bridge-comparison > div {display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0;border-bottom:1px solid var(--line)}
 .bridge-comparison code {font-size:12px; overflow-wrap:anywhere}
 .bridge-comparison > div span {font-size:13px;color:var(--muted);flex:none}
+
+.rail button.rail-status {
+  display:flex; align-items:center; gap:9px; min-width:0; font:inherit; font-size:12px;
+  padding:14px 9px 7px; background:transparent; color:var(--muted); text-align:left;
+  border:0; border-top:1px solid var(--line); border-radius:0; margin:9px 3px 0; white-space:nowrap;
+}
+.rail button.rail-status small {font:inherit; font-variant-numeric:tabular-nums; margin-left:auto}
+.rail button.rail-status:enabled:hover, .rail button.rail-status:enabled:hover small {color:var(--accent)}
+@media(max-width:780px) { .rail button.rail-status {display:none} }
+.workspace-dialog .bridge-choices {display:flex; flex-wrap:wrap; justify-content:flex-end; gap:9px}
+.workspace-dialog .bridge-choices button {width:auto; min-width:84px}

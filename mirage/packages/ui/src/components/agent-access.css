@@ -87,7 +87,7 @@ SOFTWARE.
   display:grid; grid-template-columns:minmax(0,1fr); gap:16px; container-type:inline-size;
   font-size:13px;
 }
-.agent-access button, .agent-tools, .agent-summary, .agent-footer, .agent-footer span,
+.agent-access button, .agent-tools, .agent-footer, .agent-footer span,
 .agent-status, .agent-others summary, .agent-dialog .agent-issue, .agent-actions, .agent-risk {
   display:flex; align-items:center; gap:7px;
 }
@@ -95,30 +95,18 @@ SOFTWARE.
 .agent-tools .icon-button, .agent-row .icon-button { width:31px; height:31px; color:var(--muted); justify-content:center }
 .agent-tools .icon-button:hover, .agent-row .icon-button:hover { background:var(--soft); color:var(--accent) }
 .agent-panel { min-width:0; border:1px solid var(--line); border-radius:14px; overflow:hidden; background:var(--surface); box-shadow:var(--shadow) }
-.agent-summary {
-  gap:12px; padding:16px 20px;
-  border-bottom:1px solid var(--line);
-  background:linear-gradient(104deg,color-mix(in srgb,var(--hero) 58%,var(--surface)),var(--surface));
-}
-.agent-stack { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; flex:none; background:var(--hero); color:var(--accent) }
-.agent-summary-label { flex:1; min-width:0 }
-.agent-summary-label strong { font-size:15px; font-weight:620 }
-.agent-summary-label > span { color:var(--muted); margin-left:9px; font-variant-numeric:tabular-nums }
-.agent-summary-label small, .agent-focus small, .agent-others summary, .agent-footer, .agent-footer button, .agent-dialog small {
+.agent-focus small, .agent-others summary, .agent-footer, .agent-footer button, .agent-dialog small {
   font-size:12px; color:var(--muted); line-height:1.5; font-weight:400;
 }
-.agent-summary-label small, .agent-focus small { display:block; margin-top:3px }
-.agent-batch-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; justify-content:flex-end }
-.agent-batch-actions button {
-  white-space:nowrap; min-height:32px; color:var(--accent); font-size:12px;
-  border-radius:7px; padding:4px 6px; font-weight:520;
-}
-.agent-batch-actions button:hover:not(:disabled) { background:var(--soft) }
-.agent-batch-actions .agent-master { padding-right:0; gap:10px }
-.agent-batch-actions button + button { position:relative }
-.agent-batch-actions button + button::before {
-  content:''; height:15px; width:1px; background:var(--line); position:absolute; left:-6px;
-}
+.agent-focus small { display:block; margin-top:3px }
+.agent-bulk { margin-left:auto; min-width:0 }
+.agent-bulk summary { display:flex; align-items:center; gap:5px; cursor:pointer; padding:6px 0; list-style:none }
+.agent-bulk summary::-webkit-details-marker {display:none}
+.agent-bulk summary:hover, .agent-bulk[open] summary {color:var(--accent)}
+.agent-bulk[open] summary svg {transform:rotate(180deg)}
+.agent-batch-actions {display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.agent-batch-actions button {padding:5px 0}
+.agent-footer .agent-bulk + button {margin-left:8px}
 .agent-row {
   --agent-hue:var(--accent);
   display:grid; grid-template-columns:minmax(0,1fr) minmax(122px,14%) auto auto;
@@ -149,10 +137,8 @@ SOFTWARE.
   border-radius:20px; background:light-dark(#818999,#525c6b); box-shadow:inset 0 0 0 1px var(--line);
 }
 .agent-switch:after { content:''; width:17px; height:17px; border-radius:50%; background:white; box-shadow:0 1px 4px #0003 }
-:is(.agent-switch[aria-checked=true],.agent-master[aria-checked=true] .agent-switch) { background:var(--brand) }
-:is(.agent-switch[aria-checked=true],.agent-master[aria-checked=true] .agent-switch):after { transform:translateX(15px) }
-.agent-master[aria-checked=mixed] .agent-switch { background:color-mix(in srgb,var(--brand) 62%,var(--muted)) }
-.agent-master[aria-checked=mixed] .agent-switch:after { width:14px; height:3px; transform:translateX(9px); border-radius:3px }
+.agent-switch[aria-checked=true] { background:var(--brand) }
+.agent-switch[aria-checked=true]:after { transform:translateX(15px) }
 .agent-others { border-top:1px solid var(--line) }
 .agent-others summary { padding:13px 20px; cursor:pointer; list-style:none }
 .agent-others summary:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
@@ -189,16 +175,11 @@ SOFTWARE.
   @keyframes agent-spin { to { transform:rotate(360deg) } }
 }
 @container (max-width:650px) {
-  .agent-summary { padding:13px; gap:9px }
   .agent-row { padding-inline:13px; gap:8px; grid-template-columns:minmax(0,1fr) 116px auto auto }
   .agent-access .agent-focus { gap:10px; padding-inline:1px }
   .agent-row+.agent-row:before { left:53px }
 }
 @container (max-width:480px) {
-  .agent-stack { display:none }
-  .agent-summary { flex-wrap:wrap }
-  .agent-summary-label { flex-basis:100% }
-  .agent-batch-actions { margin-left:auto }
   .agent-row { grid-template-columns:minmax(0,1fr) auto auto; gap:0 10px; padding-block:8px }
   .agent-focus { grid-column:1; grid-row:1 }
   .agent-access .agent-focus { min-height:44px; padding-block:0 }

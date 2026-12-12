@@ -136,14 +136,17 @@ def test_demo_never_creates_a_job(db):
         ("recover", "accepted", ["missing_artifact", "verified"]),
         ("exhausted", "failed", ["missing_artifact", "missing_artifact"]),
     ]:
-        assert success(db, op="demo", scenario=scenario) == {"outcome": outcome, "attempts": attempts}
+        assert success(db, op="demo", scenario=scenario) == {
+            "outcome": outcome,
+            "attempts": attempts,
+        }
     assert not invoke(db, {"op": "demo", "scenario": "run"})["ok"]
     assert not invoke(db, {"op": "demo", "scenario": "ok", "input": "text"})["ok"]
     assert not db.exists()
 
 
 def test_local_history_and_conflicts(db):
-    assert success(db, op="status") == {"version": "0.10.0rc1", "protocol": 2}
+    assert success(db, op="status") == {"version": "0.10.0rc2", "protocol": 2}
     assert not db.exists()
     request = run("count", "  \n甲\n\t\n乙")
     task = success(db, **request)

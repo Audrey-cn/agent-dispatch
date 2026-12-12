@@ -232,8 +232,8 @@ export default function EcosystemDeck({
       id: 'oai',
       label: L('OpenAI / Responses 入口', 'OpenAI / Responses'),
       hint: L(
-        '同时支持 /v1/chat/completions 与 Codex /v1/responses',
-        'Supports both /v1/chat/completions & Codex /v1/responses',
+        'Base URL 含 /v1。客户端会自动添加 /v1 时，请改用下方根地址。',
+        'Includes /v1. If your client adds /v1, use the root URL below.',
       ),
       value: openaiUrl,
     },
@@ -241,8 +241,8 @@ export default function EcosystemDeck({
       id: 'root',
       label: L('Anthropic / Google 原生入口', 'Anthropic / Google Native'),
       hint: L(
-        '支持 Claude Code (/v1/messages + count_tokens) 与 Gemini CLI',
-        'Supports Claude Code (/v1/messages + count_tokens) & Gemini CLI',
+        '根地址，适用于自带版本路径的 Claude Code 和 Gemini CLI',
+        'Root URL for Claude Code and Gemini CLI, which add their own version paths.',
       ),
       value: rootUrl,
     },

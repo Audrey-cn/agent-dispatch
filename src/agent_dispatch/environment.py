@@ -21,6 +21,7 @@ _PRIVATE = {
     "GEMINI_CLI_HOME": "gemini",
 }
 RESERVED = frozenset(_PRIVATE) | {
+    "MIRAGE_DATA_DIR",
     "PYTHONUTF8",
     "USERPROFILE",
     "APPDATA",

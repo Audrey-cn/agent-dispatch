@@ -12,6 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from . import access
 from .inheritance import ContextProfile
 from .queue import Claim, Pool, Queue
 from .receipt import receipt
@@ -110,10 +111,11 @@ def _launch(payload: bytes) -> None:
     if len(payload) > _MAX_PACKET:
         raise ValueError("background_packet_too_large")
     # Isolated Python excludes cwd, PYTHONPATH and the user's site directory.
-    env: dict[str, str] = {}
+    # The detached interpreter has no HOME. Pin the directory, not a stale policy.
+    env = {"MIRAGE_DATA_DIR": str(access.directory())}
     flags = 0
     if sys.platform == "win32":
-        env = {"SystemRoot": os.environ["SystemRoot"]}
+        env["SystemRoot"] = os.environ["SystemRoot"]
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
     try:
         p = subprocess.Popen(
@@ -163,6 +165,7 @@ def start_authorized(
     if snapshot["state"] != "pending":
         raise ValueError("not_pending")
     job = queue.get_job(task_id)
+    queue.require_access(job)
     if selection is not None:
         if binding is not None:
             raise ValueError("conflicting_selection")

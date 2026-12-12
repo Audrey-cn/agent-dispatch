@@ -15,7 +15,6 @@ const preferences = {
   systemNotifications: true,
   autoCheckUpdates: true,
   autoDownload: true,
-  updateReminders: true,
 };
 type Kind = "routes" | "upstreams" | "import" | "extensions" | "preferences" | "manual" | "daily" | "restore";
 interface Settings {
@@ -177,6 +176,9 @@ export class ConfigVersions {
     const config = this.read(id);
     if (importRevision([id, this.current()]) !== revision) throw new SyncConflict("Configuration changed");
     const prefs = { ...this.prefs(), ...config.preferences };
+    // A snapshot captured before reminders were merged into automatic checks
+    // can still contain the retired field.
+    delete prefs.updateReminders;
     const { next, routing } = this.store.prepareBundle(config.upstreams, config.routes);
     this.capture("restore");
     this.restoring = true;

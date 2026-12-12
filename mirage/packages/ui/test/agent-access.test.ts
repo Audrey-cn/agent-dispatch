@@ -36,18 +36,19 @@ it.each(['zh','en'] as const)('offers exactly one restore path and a distinct re
   const show = (managed: number, remaining: number, needsSetup = false) =>
     view(h(BatchControls, {managed, remaining, needsSetup, disabled:false, preview}), lang);
   const mixed = show(7,1);
-  expect(mixed).toContain('aria-checked="mixed"');
-  expect(mixed).toContain(lang === 'zh' ? '接管剩余 1 个' : 'Connect remaining 1');
+  expect(mixed).toContain('data-agent="batch-connect"');
+  expect(mixed).toContain(lang === 'zh' ? '预览接管 1 个' : 'Preview setup (1)');
   expect(mixed).toContain(lang === 'zh' ? '预览恢复 7 个' : 'Preview restore (7)');
-  expect(show(7,1,true)).toMatch(/data-agent="master"[^>]*disabled/);
+  expect(show(7,1,true)).toMatch(/data-agent="batch-connect"[^>]*disabled/);
   expect(show(7,1,true)).not.toMatch(/data-agent="restore-all"[^>]*disabled/);
   const full = show(8,0,true);
-  expect(full).toContain('aria-checked="true"');
-  expect(full).not.toContain('data-agent="restore-all"');
+  expect(full).not.toContain('data-agent="batch-connect"');
+  expect(full).toContain('data-agent="restore-all"');
   expect(full).not.toContain('disabled');
   expect(full).toContain(lang === 'zh' ? '预览恢复 8 个' : 'Preview restore (8)');
   expect(show(0,8)).toContain(lang === 'zh' ? '预览接管 8 个' : 'Preview setup (8)');
-  expect(show(0,0)).toMatch(/data-agent="master"[^>]*disabled/);
+  expect(show(0,0)).toBe('');
+  expect(mixed).not.toContain('aria-checked');
   expect(preview).not.toHaveBeenCalled();
 });
 
@@ -91,8 +92,9 @@ it.each(['zh', 'en'] as const)('makes native setup the desktop default while pre
   const props = { agents, routes, status: null, getKey: vi.fn(), importing: false, setImporting: vi.fn(),
     bridge: { state: { status: 'bridged', configExists: true } as Takeover, toggle: vi.fn(), refresh: vi.fn(), busy: false } };
   const page = view(h(EcosystemDeck, props), lang);
-  for (const control of ['overview', 'manual', 'search', 'refresh', 'master', 'sandbox', 'cc-switch'])
+  for (const control of ['overview', 'manual', 'search', 'refresh', 'sandbox', 'cc-switch'])
     expect(page).toContain('data-agent="' + control + '"');
+  expect(page).not.toContain('data-agent="master"');
   expect(page).toContain('data-agent-row="antigravity"');
   expect(page).toMatch(/data-agent="toggle"[^>]*disabled/);
   expect(page).not.toContain('sensitive-upstream-id');

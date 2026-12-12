@@ -289,13 +289,14 @@ export function Workspace({
           )}
           {button('settings')}
         </nav>
-        <div className="rail-status">
-          <i className={'signal ' + (!port ? 'inactive' : '')} />
-          <div>
-            {port ? (zh ? '本机网关在线' : 'Gateway online') : zh ? '网关未连接' : 'Disconnected'}
-            <small>{port ? '127.0.0.1:' + port : 'Mirage'}</small>
-          </div>
-        </div>
+        <button type="button" className="rail-status" data-gateway="access" disabled={!port}
+          aria-label={port ? (zh ? '本机网关在线，查看地址与密钥' : 'Gateway online, view endpoints and keys') : (zh ? '网关未连接' : 'Disconnected')}
+          title={port ? (zh ? '查看地址与密钥' : 'View endpoints and keys') : (zh ? '网关未连接' : 'Disconnected')}
+          onClick={() => setPage('client-manual')}>
+          <i className={'signal ' + (!port ? 'inactive' : '')} aria-hidden="true" />
+          <span>{port ? (zh ? '网关在线' : 'Online') : zh ? '网关未连接' : 'Disconnected'}</span>
+          {port && <small>:{port}</small>}
+        </button>
       </aside>
       <div className="workspace-body">
         <header className="deskbar drag-region">

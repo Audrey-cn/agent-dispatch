@@ -1,3 +1,4 @@
+import { readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './mac-update.js';
 import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
@@ -6,7 +7,7 @@ import { ResearchStore, dispatchStudy } from "./research.js";
 import { ResearchLink, readPair } from "./research-link.js";
 import { createHash } from "node:crypto";
 import { shouldShowHighlights, UpdateCheckError, type CheckTrace, type VerifiedDownload } from './updates.js';
-import { UpdateController } from './update-controller.js';
+import { UpdateController, updatePreferences } from './update-controller.js';
 import { installedWindowsApp, launchWindowsUpdate } from './windows-update.js';
 import type { DesktopPrefs, UpdateState } from './update-types.js';
 import { net, app, screen, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from "electron";
@@ -66,7 +67,7 @@ let cachedUpdate: UpdateState | undefined;
 let notifiedUpdateVersion: string | undefined;
 
 function readDesktopPrefs(): DesktopPrefs {
-  const defaults: DesktopPrefs = { autoLaunch: false, autoTakeoverOnLaunch: false, systemNotifications: true, autoCheckUpdates: true, autoDownload:true, updateReminders:true };
+  const defaults: DesktopPrefs = { autoLaunch: false, autoTakeoverOnLaunch: false, systemNotifications: true, ...updatePreferences() };
   try {
     if (existsSync(PREFS_PATH)) {
       const parsed = JSON.parse(readFileSync(PREFS_PATH, "utf8")) as Partial<DesktopPrefs>;
@@ -75,13 +76,9 @@ function readDesktopPrefs(): DesktopPrefs {
       if (typeof parsed.systemNotifications === "boolean") {
         defaults.systemNotifications = parsed.systemNotifications;
       }
-      if (typeof parsed.autoCheckUpdates === "boolean") {
-        defaults.autoCheckUpdates = parsed.autoCheckUpdates;
-      }
+      Object.assign(defaults, updatePreferences(parsed));
       defaults.dispatchAPI = parsed.dispatchAPI !== false;
       defaults.dispatchClaude = parsed.dispatchClaude !== false;
-      defaults.autoDownload=parsed.autoDownload!==false;
-      defaults.updateReminders=parsed.updateReminders!==false;
       if (typeof parsed.skippedUpdateVersion === "string" && parsed.skippedUpdateVersion.trim()) {
         defaults.skippedUpdateVersion = parsed.skippedUpdateVersion.trim();
       }
@@ -117,7 +114,6 @@ function updateDesktopPrefs(patch: Partial<DesktopPrefs>): DesktopPrefs {
       ? patch.autoCheckUpdates
       : current.autoCheckUpdates,
     autoDownload:typeof patch.autoDownload==='boolean'?patch.autoDownload:current.autoDownload,
-    updateReminders:typeof patch.updateReminders==='boolean'?patch.updateReminders:current.updateReminders,
     ...(patch.skippedUpdateVersion !== undefined
       ? (patch.skippedUpdateVersion ? { skippedUpdateVersion: patch.skippedUpdateVersion } : {})
       : (current.skippedUpdateVersion ? { skippedUpdateVersion: current.skippedUpdateVersion } : {})),
@@ -542,7 +538,11 @@ function setupTray(): void {
         }))
       : [{ label: L("尚未配置模型槽位", "No model slots"), enabled: false }];
 
-    const hasNewUpdate = Boolean(cachedUpdate?.available && cachedUpdate.latest !== prefs.skippedUpdateVersion);
+    const hasNewUpdate = Boolean(
+      cachedUpdate?.available &&
+      (cachedUpdate.queued || cachedUpdate.remind) &&
+      cachedUpdate.latest !== prefs.skippedUpdateVersion
+    );
     const menu = Menu.buildFromTemplate([
       { label: statusHeader, enabled: false },
       ...(hasNewUpdate && cachedUpdate
@@ -673,7 +673,8 @@ function publishUpdate(state: UpdateState) {
   cachedUpdate = state;
   if (!state.remind) notifiedUpdateVersion = undefined;
   if (deckWindow && !deckWindow.isDestroyed()) deckWindow.webContents.send("mirage:update-available", state);
-  if (!state.available || !state.remind || state.queued || state.installing || state.transfer) return;
+  if (!state.available || !state.remind || state.queued || state.installing ||
+      (state.transfer && state.transfer !== 'failed')) return;
   const key = state.latest + (state.ready ? "-ready" : "-available");
   if (notifiedUpdateVersion === key) return;
   notifiedUpdateVersion = key;
@@ -739,6 +740,8 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     requireLocalDeck(event);
     if (installing || isQuitting || quitPromptOpen || !dispatch) throw Error("Dispatch unavailable");
     switch (op) {
+      case "headless-access": return readHeadlessAccess(DATA_DIR);
+      case "set-headless-access": return changeHeadlessAccess(DATA_DIR, args[0], args[1], args[2]);
       case "overview": return dispatch.overview();
       case "demo": return dispatch.demo(args[0]);
       case "status": return dispatch.status().then(status => ({

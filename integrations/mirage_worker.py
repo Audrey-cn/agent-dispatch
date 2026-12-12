@@ -439,7 +439,8 @@ def _dispatch(data: Any) -> object:
         raise ValueError
     if op == "run":
         job, binding = _prepare(data, path.parent)
-    queue = Queue(path)
+    # Desktop jobs have their own IPC permissions, independent from external projects.
+    queue = Queue(path, headless=False)
     queue.recover()
     if op in ("stats", "overview", "quality"):
         # A single process and database snapshot for a cold start, even when

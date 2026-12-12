@@ -212,3 +212,9 @@
   .executor-grid > div + div {border-left:0;border-top:1px solid var(--line)}
   .executor-grid > div {padding:12px}
 }
+
+.dispatch-access > header .executor-switch {min-height:21px}
+.dispatch-access .executor-switch:disabled {opacity:.52;cursor:default}
+.manual-permissions > summary {padding:11px 17px;cursor:pointer;font-size:13px;color:var(--muted)}
+.manual-permissions > summary:hover,.manual-permissions[open] > summary {color:var(--text)}
+.manual-permissions[open] > summary {border-bottom:1px solid var(--line)}

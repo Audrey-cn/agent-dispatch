@@ -22,6 +22,5 @@ export interface DesktopPrefs {
   dispatchClaude?: boolean;
   autoCheckUpdates: boolean;
   autoDownload: boolean;
-  updateReminders: boolean;
   skippedUpdateVersion?: string;
 }

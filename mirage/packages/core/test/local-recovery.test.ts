@@ -72,7 +72,7 @@ async function fixture(key = "key-of-one", sandbox = true) {
 }
 it("previews without secrets, restores providers, slots, extensions and preferences locally, and can undo the restore", async () => {
   const { app, api, path, root, update } = await fixture();
-  writeFileSync(join(root, "desktop-prefs.json"), JSON.stringify({ autoDownload: false }));
+  writeFileSync(join(root, "desktop-prefs.json"), JSON.stringify({ autoDownload: false, updateReminders: false }));
   const id = (await api("versions", {})).items[0].id;
   const unchanged = await api("versions/preview", { id });
   expect(unchanged).toMatchObject({
@@ -84,7 +84,7 @@ it("previews without secrets, restores providers, slots, extensions and preferen
   expect(readFileSync(join(root, "versions", id), "utf8")).not.toContain("key-of-one");
   update("Renamed");
   await api("capability-sidecars", { search: { mode: "off", maxResults: 9 } }, "PUT");
-  writeFileSync(join(root, "desktop-prefs.json"), JSON.stringify({ autoDownload: true, autoLaunch: true }));
+  writeFileSync(join(root, "desktop-prefs.json"), JSON.stringify({ autoDownload: true, autoLaunch: true, updateReminders: true }));
   const previous = app.store.getRoutes();
   previous.slots[0]!.displayName = "External name";
   app.store.setRoutes(previous);
@@ -114,6 +114,7 @@ it("previews without secrets, restores providers, slots, extensions and preferen
     revision: (await api("versions/preview", { id: back })).revision,
   });
   expect(app.store.getUpstream("one")!.name).toBe("Renamed");
+  expect(JSON.parse(readFileSync(join(root, "desktop-prefs.json"), "utf8"))).not.toHaveProperty("updateReminders");
   expect((await api("capability-sidecars")).search.maxResults).toBe(9);
   expect((await api("takeover/status")).modelsOutOfSync).toBe(false);
 });

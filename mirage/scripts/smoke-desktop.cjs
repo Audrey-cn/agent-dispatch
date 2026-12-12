@@ -61,6 +61,7 @@ async function launch() {
       MIRAGE_RESTART_DRY_RUN: '1',
       MIRAGE_SMOKE_CLAUDE: process.env.MIRAGE_SMOKE_CLAUDE || '',
       MIRAGE_SMOKE_PAGING: process.env.MIRAGE_SMOKE_PAGING || '',
+      MIRAGE_SMOKE_HEADLESS: process.env.MIRAGE_SMOKE_HEADLESS || '',
       MIRAGE_SMOKE_CAPTURE: process.env.MIRAGE_SMOKE_CAPTURE || '',
     };
     const electron = require('electron');
@@ -237,6 +238,11 @@ async function smoke() {
   await checkHeader('ecosystem');
   await wait('[data-agent=access][aria-busy=false]');
   await capture('start');
+  await click('[data-gateway=access]');
+  await wait('.client-manual:not([hidden])');
+  await capture('manual-access');
+  await click('.client-switch [data-agent=overview]');
+  await wait('[data-agent=routes]');
   assert.equal(await evaluate("!!document.querySelector('.modal-card[role=dialog]')"),false);
   await click('.rail .diag-trigger');
   await wait('.modal-card[role=dialog] .modal-header');
@@ -309,7 +315,41 @@ async function smoke() {
   };
   await wait('[data-home-action=example]');
   assert.match(await visibleText('[data-home-action=example]'), /无需模型|no model/i);
+  await wait('[data-headless=enabled][aria-checked=true]:enabled');
   await capture('home-empty');
+  const project = join(process.env.MIRAGE_DATA_DIR, '..', 'external');
+  const python = process.env.MIRAGE_SMOKE_HEADLESS;
+  const cli = (...args) => {
+    const result = require('node:child_process').spawnSync(python,
+      ['-I','-m','agent_dispatch','--project',project,...args], {
+        cwd:project, encoding:'utf8', input:'{"test":true}', timeout:8000,
+        env:{...process.env, HOME:project, USERPROFILE:project},
+      });
+    if (result.error) throw result.error;
+    return JSON.parse(result.stdout || result.stderr);
+  };
+  if (python) {
+    require('node:fs').mkdirSync(project);
+    assert.equal(cli('init').saved,true);
+    assert.equal(cli('access-status').configured,false);
+  }
+  for (const key of ['api','agents','enabled']) {
+    const selector = '[data-headless=' + key + ']';
+    await click(selector);
+    await wait(selector + '[aria-checked=false]:enabled');
+    if (python) assert.equal(cli('access-status')[key],false);
+    if (key === 'enabled') {
+      await wait('[data-headless=agents]:disabled');
+      await wait('[data-headless=api]:disabled');
+      if (python) assert.equal(cli('ask','--type','json','--key','paused').error,'dispatch_disabled');
+      await capture('paused');
+    }
+    await click(selector);
+    await wait(selector + '[aria-checked=true]:enabled');
+    if (python) assert.equal(cli('access-status')[key],true);
+  }
+  if (python) assert.equal(cli('ask','--type','json','--key','resumed').state,'accepted');
+  await click('[data-home-action=manual-access]');
   for (const key of ['dispatchAPI','dispatchClaude']) {
     const trigger = '[data-access=' + key + ']';
     await click(trigger + '[aria-checked=true]:enabled');
@@ -324,6 +364,7 @@ async function smoke() {
     await wait(trigger + '[aria-checked=true]:enabled');
   }
   assert.equal((await evaluate('window.mirageDesktop.dispatch.list()')).length,0);
+  await click('[data-home-action=manual-access]');
   await click('[data-home-action=example]');
   await wait('[data-dispatch-kind=json][aria-pressed=true]');
   assert.deepEqual(JSON.parse(await evaluate("document.querySelector('[data-dispatch=input]').value")), {status:'ready',items:[3,2,1]});
@@ -378,7 +419,19 @@ async function smoke() {
   await click('[data-page=settings]');
   await wait('.settings-links');
   await checkHeader('settings');
+  await wait('[data-pref=autoCheckUpdates]');
+  assert.equal(await evaluate("document.querySelector('[data-settings-updates]').children.length"),2);
+  assert.equal(await evaluate("document.querySelectorAll('.update-options [data-pref]').length"),2);
+  assert.equal(await evaluate("!!document.querySelector('[data-pref=updateReminders]')"),false);
+  if (process.platform === 'darwin') {
+    await click('[data-pref=autoCheckUpdates]');
+    await wait('[data-pref=autoDownload]:enabled');
+  }
   await capture('settings');
+  if (process.platform === 'darwin') {
+    await click('[data-pref=autoCheckUpdates]');
+    await wait('[data-pref=autoDownload]:disabled');
+  }
   assert.equal(await evaluate("document.querySelectorAll('.settings-links button').length"), 2);
   await click('[data-section=privacy]');
   await wait('[data-research=toggle]:not(:checked)');
@@ -391,19 +444,22 @@ async function smoke() {
   await click('[data-page=routing]');
   await wait('.route-toolbar');
   await checkHeader('routing', 'routing');
-  // Simulate an external change without editing a real gateway configuration.
-  await evaluate(`{
-    const original = window.fetch;
-    void (window.fetch = async (...args) => {
-      const response = await original(...args);
-      if (!String(args[0]).endsWith('/admin/takeover/status')) return response;
-      window.fetch = original;
-      return Response.json({...await response.json(), status:'external_drift',
-        gatewayEnabled:true, currentGatewayUrl:'http://127.0.0.1:18765'});
-    });
-  }`);
-  wc.send('mirage:refresh-state');
-  await wait('[data-bridge=review] .signal.caution');
+  const simulateDrift = async () => {
+    // Simulate an external change without editing a real gateway configuration.
+    await evaluate(`{
+      const original = window.fetch;
+      void (window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (!String(args[0]).endsWith('/admin/takeover/status')) return response;
+        window.fetch = original;
+        return Response.json({...await response.json(), status:'external_drift',
+          gatewayEnabled:true, currentGatewayUrl:'http://127.0.0.1:18765'});
+      });
+    }`);
+    wc.send('mirage:refresh-state');
+    await wait('[data-bridge=review] .signal.caution');
+  };
+  await simulateDrift();
   assert.equal(await evaluate("!!document.querySelector('.gateway-panel')"),false);
   await capture('drift');
   await click('[data-bridge=review]');
@@ -438,7 +494,7 @@ async function smoke() {
   window.setSize(880,580);
   await delay(150);
   await evaluate("document.querySelector('[data-settings-updates]').scrollIntoView({block:'end'})");
-  await wait('[data-pref=updateReminders]');
+  await wait('[data-pref=autoCheckUpdates]');
   await capture('updates-compact');
   window.setSize(...settingsDims);
   await wait('[data-pref=autoDownload]');
@@ -861,15 +917,19 @@ async function smoke() {
     const listAgents = () => evaluate('window.mirageDesktop.agents.list()');
     assert.equal((await listAgents()).filter(a=>a.detected).length,8);
     const numbers = text => (text.match(/\d+/g) || []).map(Number);
-    // Fully managed clients restore via the main switch. In a mixed state
-    // that switch connects the remainder, so use only the separate restore action.
-    const restoreManaged = '[data-agent=restore-all], [data-agent=master][aria-checked=true]';
+    const restoreManaged = '[data-agent=restore-all]';
+    const openBulk = async () => {
+      await wait('[data-agent=batch-menu]');
+      if (!await evaluate("!!document.querySelector('details.agent-bulk[open]')")) await click('[data-agent=batch-menu]');
+    };
     const checkMixed = async () => {
-      await wait('[data-agent=master][aria-checked=mixed]:enabled');
+      await openBulk();
+      await wait('[data-agent=batch-connect]:enabled');
       await wait('[data-agent=restore-all]:enabled');
+      assert.equal(await evaluate("!!document.querySelector('.agent-summary,[data-agent=master]')"),false);
       const remaining = (await listAgents()).filter(a => a.detected && a.state === 'off' && a.actions.includes('takeover'));
-      const label = await visibleText('[data-agent=batch-label]');
-      assert.match(label, /接管剩余|remaining/i);
+      const label = await visibleText('[data-agent=batch-connect]');
+      assert.match(label, /预览接管|preview setup/i);
       assert.deepEqual(numbers(label), [remaining.length]);
     };
     const checkBatch = async (action, expected, skipped) => {
@@ -940,7 +1000,7 @@ async function smoke() {
     assert.equal(await access(),200);
     assert.equal((await listAgents()).find(a=>a.id==='claude').verified,false);
     await checkMixed();
-    await click('[data-agent=master]');
+    await click('[data-agent=batch-connect]');
     await wait('[data-agent-plan=claude-desktop][data-eligible=false]');
     await checkBatch('takeover',6,1);
     await visibleText('[data-agent-plan=claude-desktop][data-eligible=false][open] .agent-issue');
@@ -954,9 +1014,12 @@ async function smoke() {
     await wait('[data-agent=access][aria-busy=false]');
     await scrollClientsToTop();
     await checkMixed();
+    await click('[data-agent=batch-menu]');
+    await scrollClientsToTop();
     await capture('agent-joint');
+    await openBulk();
     // A detected client may be ineligible at preview time. Nothing can be applied.
-    await click('[data-agent=master]');
+    await click('[data-agent=batch-connect]');
     await wait('[data-agent-plan=claude-desktop][data-eligible=false][open]');
     await wait('[data-agent=confirm]:disabled');
     assert.deepEqual(numbers(await visibleText('[data-agent=counts]')), [0, 1]);
@@ -973,17 +1036,19 @@ async function smoke() {
     renameSync(desktopDir,desktopDir + '-hidden');
     try {
       await click('[data-agent=refresh]');
-      await wait('[data-agent=master][aria-checked=true]:enabled');
-      assert.equal(await evaluate("!!document.querySelector('[data-agent=restore-all]')"), false);
-      const label = await visibleText('[data-agent=batch-label]');
+      await openBulk();
+      await wait('[data-agent=restore-all]:enabled');
+      assert.equal(await evaluate("!!document.querySelector('[data-agent=batch-connect]')"), false);
+      const label = await visibleText('[data-agent=restore-all]');
       assert.match(label, /预览恢复|preview restore/i);
       assert.deepEqual(numbers(label), [7]);
       await scrollClientsToTop();
       await capture('agent-all');
-      await click('[data-agent=master]');
+      await click(restoreManaged);
       await checkBatch('restore',7,0);
       await click('[data-agent=cancel]');
-      await wait('[data-agent=master][aria-checked=true]:enabled');
+      await openBulk();
+      await wait('[data-agent=restore-all]:enabled');
       assert.deepEqual(snapshotFiles(),beforeCancel);
       assert.equal((await listAgents()).filter(a=>a.state==='managed').length,7);
     } finally {
@@ -1003,6 +1068,7 @@ async function smoke() {
     writeFileSync(currentFile,'{"theme":"external"}');
     await click('[data-agent=refresh]');
     await wait(one+'[data-state=conflict]');
+    await openBulk();
     await click(restoreManaged);
     await checkBatch('restore',6,1);
     await capture('agent-restore-batch');
@@ -1044,13 +1110,13 @@ async function smoke() {
     await setField('[data-agent=search]','qoder','HTMLInputElement');
     await wait('[data-agent-row=qoder-cn]');
     assert.equal(await evaluate("document.querySelectorAll('[data-agent-row]').length"),2);
-    assert.equal(await evaluate("!!document.querySelector('[data-agent=master]')"),false);
+    assert.equal(await evaluate("!!document.querySelector('[data-agent=batch-menu]')"),false);
     await click('[data-agent-row=qoder] [data-agent=setup]');
     await wait('[data-agent=info]');
     await capture('qoder');
     await click('[data-agent=close]');
     await setField('[data-agent=search]','','HTMLInputElement');
-    await wait('[data-agent=master]');
+    await wait('[data-agent=batch-menu]');
     await click('[data-agent-row=zcode] [data-agent=setup]');
     await wait('[data-agent-plan=zcode][data-eligible=true]');
     assert.match(await visibleText('[data-agent=confirm]'), /仅添加模型|add.*model/i);
@@ -1077,6 +1143,7 @@ async function smoke() {
     await capture('agent-more');
     await evaluate("document.querySelector('[data-agent-row=hermes]').scrollIntoView({block:'center'})");
     await capture('agent-icons');
+    await openBulk();
     await click(restoreManaged);
     await checkBatch('restore',automatic.length,0);
     await click('[data-agent=confirm]');
@@ -1094,6 +1161,15 @@ async function smoke() {
     await click('[data-page=routing]');
     await wait('.route-toolbar');
     await capture('routing');
+    await simulateDrift();
+    await click('[data-bridge=review]');
+    await wait('dialog[open] .bridge-choices .apply-bridge');
+    assert.match(await visibleText('[data-bridge=keep]'), /保留现状|Keep current/);
+    assert.match(await visibleText('.bridge-choices .apply-bridge'), /重新接管|Reconnect/);
+    await capture('drift-ready');
+    await click('[data-bridge=keep]');
+    wc.send('mirage:refresh-state');
+    await wait('[data-bridge=off], .connection-chip');
     await click('[data-section-page=upstreams]');
     await wait('.providers-page');
     await checkHeader('routing', 'upstreams');

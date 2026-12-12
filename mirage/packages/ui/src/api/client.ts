@@ -84,7 +84,7 @@ export type { ResearchDeliveryAction, ResearchStatus };
 import type { AgentAPI } from '../../../core/src/config/agent-api';
 export type * from '../../../core/src/config/agent-api';
 import type { DispatchAPI } from '../../../core/src/config/dispatch-api';
-export type { DispatchAPI, DispatchQuality, DispatchStats, DispatchFilter, DispatchKind, DispatchRoute, DispatchTask } from '../../../core/src/config/dispatch-api';
+export type { DispatchAPI, HeadlessAccess, HeadlessControl, DispatchQuality, DispatchStats, DispatchFilter, DispatchKind, DispatchRoute, DispatchTask } from '../../../core/src/config/dispatch-api';
 declare global { interface Window { mirageDesktop?: {version?():Promise<string>;getUpdateState?():Promise<UpdateState|null>;checkUpdate?():Promise<UpdateState|{error:string}>;downloadUpdate?(v:string):Promise<UpdateState|undefined>;
   agents?: AgentAPI;
   dispatch?: DispatchAPI;

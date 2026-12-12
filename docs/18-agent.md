@@ -1,4 +1,4 @@
-# Agent Dispatch 0.10.0rc1 使用指南
+# Agent Dispatch 0.10.0rc2 使用指南
 
 你在主模型里说清目标、能外发的材料和验收条件。派工 Agent 在本机维护队列和额度，按已经授权的任务类型选择执行方。外部返回值默认只作为候选，独立检查通过后才交付。
 
@@ -34,10 +34,12 @@ printf '{"b":2,"a":1}' | "$D" ask --type json --key demo-1
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python './agent_dispatch-0.10.0rc1-py3-none-any.whl[mcp]'
+uv pip install --python .venv/bin/python './agent_dispatch-0.10.0rc2-py3-none-any.whl[mcp]'
 D=.venv/bin/agent-dispatch
 "$D" init
 ```
+
+已在 Mirage 管理无头派工时，先用 `"$D" access-status` 查看权限。该命令不依赖项目。已有项目只需在升级后把宿主指向新版本，保留原有的 `--project` 参数与工作目录，重启旧的 MCP 或后台服务一次即可。[权限与范围](58-mirage.md)
 
 首次交互式 `init` 或 `status` 会展示[研究选择](27-feedback-lab.md)。直接回车关闭，稍后可运行 `research consent` 重新选择。选择只保存在操作者的私有配置目录，按项目与任务库分别生效。`research status` 查授权，`research progress` 查本机样本进度，`research disable` 撤回并清除待导出报告。无头调用不会代为同意。是否参加研究与是否授权模型执行分开选择。
 

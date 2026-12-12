@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.7",
+    "zh": [
+      "Agent 调度可管理本机无头调用，分别控制模型 API 直调与本机 Agent。请将外部调用端升级到 Agent Dispatch 0.10.0rc2 或更高版本。",
+      "客户端逐个接管，批量操作收至列表末尾。点击左下角网关状态可查看接入地址和密钥管理。",
+      "自动检查更新默认开启。可选择仅提醒或闲时自动下载，安装仍由你确认。"
+    ],
+    "en": [
+      "Manage headless jobs, direct API access and local agents with Agent Dispatch 0.10.0rc2 or later.",
+      "Connect clients individually. Batch actions are below the list. Click the gateway in the sidebar for endpoints and client keys.",
+      "Automatic checks are on by default. Choose notifications or idle downloads. Installation always requires confirmation."
+    ]
+  },
+  {
     "version": "0.5.6",
     "zh": [
       "启动后直接进入客户端接入，可从这里跳到模型路由。体检移到侧栏左下角，配置变化可点开核对。",

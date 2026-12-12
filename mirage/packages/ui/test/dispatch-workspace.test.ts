@@ -78,11 +78,13 @@ it('offers cancellation only while waiting and never suggests automatic replay',
   }
 });
 
-it('separates headless CLI help from the desktop controls and never runs a job on mount', () => {
+it('separates headless CLI access from the desktop controls and never runs a job on mount', () => {
   const compose = vi.fn();
   const panel=render(h(HomeView,{loading:false,compose,showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn(),
     snapshot:{tasks:[],waiting:0,runtime:{available:true,routes:[],dispatchAPI:false,dispatchClaude:true}}}));
-  expect(panel).toContain('agent-dispatch --help');
+  expect(panel).toContain('agent-dispatch access-status');
+  expect(panel).toContain('data-headless-state="unknown"');
+  expect(panel).toContain('data-home-action="manual-access"');
   expect(panel).toMatch(/data-access="dispatchAPI"[^>]*aria-checked="false"/);
   expect(panel).toMatch(/data-access="dispatchClaude"[^>]*aria-checked="true"/);
   expect(panel).not.toContain('data-dispatch="input"');

@@ -136,7 +136,6 @@ export default function SettingsDeck({
     systemNotifications: true,
     autoCheckUpdates: true,
     autoDownload: true,
-    updateReminders: true,
   });
   const [prefsError, setPrefsError] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -190,21 +189,24 @@ export default function SettingsDeck({
     connection: status ? status.host + ':' + status.port : t.shell.gatewayOffline,
     privacy: L('本机模板研究与隐私声明', 'Local template study and privacy notice'),
   };
-  const pref = (key: Exclude<keyof DesktopPrefs, 'skippedUpdateVersion'>, label: string, sub: string) => (
-    <label className="setting-row">
+  const pref = (
+    key: Exclude<keyof DesktopPrefs, 'skippedUpdateVersion'>, label: string, sub: string, compact = false,
+  ) => (
+    <label className="setting-row" title={compact ? sub : undefined}>
       <span>
         {label}
-        <small>{sub}</small>
+        {!compact && <small>{sub}</small>}
       </span>
       <input
         type="checkbox"
         role="switch"
+        aria-description={compact ? sub : undefined}
         data-pref={key}
         checked={key === 'systemNotifications' ? desktopPrefs[key] !== false : !!desktopPrefs[key]}
         disabled={
           !hasDesktopBridge ||
           updating ||
-          ((key === 'autoDownload' || key === 'updateReminders') && !desktopPrefs.autoCheckUpdates)
+          (key === 'autoDownload' && !desktopPrefs.autoCheckUpdates)
         }
         onChange={() => void toggleDesktopPref(key)}
       />

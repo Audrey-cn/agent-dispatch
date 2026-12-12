@@ -19,6 +19,8 @@
 
 把常用模型、任务分工和额度限制存进一份私有配置。让常用 Agent 接入 [MCP](docs/04-mcp.md)，或用 [CLI 和 Skill](docs/57-supervisor.md) 复用同一份配置。即使宿主没有跨对话记忆，也能查到允许使用的路线，接着处理原来的工单。
 
+使用 Mirage 桌面端时，可以在「Agent 调度」管理本机无头派工。Agent Dispatch 0.10.0rc2 起支持 `agent-dispatch access-status`，用于核对调用端的权限。[查看接入步骤](docs/58-mirage.md)
+
 **下次只说「帮我准备这次发版」。** 主模型拆解任务，开工前给你一份分工说明。以下型号、额度池和时间均为虚构。
 
 > **提取变更项**　直连 API · 模型 Flash-A · 日常订阅池 · 预计 8 秒\

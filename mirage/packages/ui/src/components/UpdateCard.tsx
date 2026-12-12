@@ -5,12 +5,12 @@ import type { useSoftwareUpdate } from '../useSoftwareUpdate';
 import { installLabel, UpdateNotes } from './UpdateDialogs';
 import './update-card.css';
 
-type UpdatePreference = 'autoDownload' | 'updateReminders' | 'autoCheckUpdates';
+type UpdatePreference = 'autoDownload' | 'autoCheckUpdates';
 interface UpdateCardProps {
   version: string;
   software: ReturnType<typeof useSoftwareUpdate>;
   prefs: Pick<DesktopPrefs, UpdatePreference>;
-  pref: (key: UpdatePreference, label: string, sub: string) => ReactNode;
+  pref: (key: UpdatePreference, label: string, sub: string, compact: boolean) => ReactNode;
   onSkip: () => void;
   onUpdateViewed: (version: string) => void;
 }
@@ -79,11 +79,13 @@ export function UpdateCard({ version, software, prefs, pref, onSkip, onUpdateVie
         return L('等待网关空闲三分钟后下载。', 'Waiting for three idle minutes.');
       default:
         if (update?.available) return L('可手动下载并校验。', 'Available for manual download.');
-        return update ? L('已是最新版本', 'Up to date') : L('从 GitHub 检查正式版本。', 'Check stable releases on GitHub.');
+        return update ? L('已是最新版本', 'Up to date') : null;
     }
   }
 
+  const message = status();
   const title = L('软件更新', 'Software updates');
+  const upToDate = update && !update.available && !failure;
   return (
     <section className="setting-block update-panel" data-settings-updates="" aria-label={title} tabIndex={-1}>
       <div className="update-main" ref={header}>
@@ -91,10 +93,31 @@ export function UpdateCard({ version, software, prefs, pref, onSkip, onUpdateVie
           <div className="update-title">
             <strong>{title}</strong>
             {version && <span>Mirage v{version}</span>}
+            {upToDate && <span role="status">{message}</span>}
           </div>
-          <div className="update-status" role={failure || update?.installFailed ? 'alert' : 'status'}>
-            {status()}
-          </div>
+          {message && !upToDate && (
+            <div className="update-status" role={failure || update?.installFailed ? 'alert' : 'status'}>
+              {message}
+            </div>
+          )}
+          {update?.available && (
+            <div className="update-candidate">
+              <details key={update.latest}>
+                <summary>
+                  {update.skipped ? L('已忽略', 'Skipped') : L('新版本', 'New version')} v{update.latest}
+                  {L(' · 查看说明', ' · Release notes')}
+                </summary>
+                <UpdateNotes update={update} />
+              </details>
+              {phase === 'downloading' && (
+                <progress
+                  aria-label={L('下载进度', 'Download progress')}
+                  value={update.size ? (update.bytes ?? 0) : undefined}
+                  max={update.size}
+                />
+              )}
+            </div>
+          )}
         </div>
         <div className="update-buttons">
           {update?.available && !update.skipped && !update.queued && (
@@ -128,43 +151,22 @@ export function UpdateCard({ version, software, prefs, pref, onSkip, onUpdateVie
           )}
         </div>
       </div>
-      {update?.available && (
-        <div className="update-candidate">
-          <details key={update.latest}>
-            <summary>
-              {update.skipped ? L('已忽略', 'Skipped') : L('新版本', 'New version')} v{update.latest}
-              {L(' · 查看说明', ' · Release notes')}
-            </summary>
-            <UpdateNotes update={update} />
-          </details>
-          {phase === 'downloading' && (
-            <progress
-              aria-label={L('下载进度', 'Download progress')}
-              value={update.size ? (update.bytes ?? 0) : undefined}
-              max={update.size}
-            />
-          )}
-        </div>
-      )}
-      {pref(
-        'autoDownload',
-        L('闲时自动下载，手动安装', 'Download when idle, install manually'),
-        L('网关空闲三分钟后下载，收到新请求时暂停。', 'Download after three idle minutes. New requests pause the download.'),
-      )}
       <div className="update-options">
-        {pref(
-          'updateReminders',
-          L('新版本安装提醒', 'Update reminders'),
-          prefs.autoDownload
-            ? L('安装包校验通过后提醒。', 'Notify after the download is verified.')
-            : L('发现新版本时提醒。', 'Notify when an update is available.'),
-        )}
         {pref(
           'autoCheckUpdates',
           L('自动检查更新', 'Check automatically'),
-          prefs.autoCheckUpdates
-            ? L('启动时及运行期间定期检查。', 'Check on startup and periodically.')
-            : L('已暂停自动下载和提醒。', 'Auto-downloads and reminders paused.'),
+          !prefs.autoCheckUpdates
+            ? L('已暂停自动下载和提醒。', 'Automatic downloads and reminders are paused.')
+            : prefs.autoDownload
+              ? L('定期检查，安装包校验通过后提醒。', 'Check periodically and notify when the download is verified.')
+              : L('有新版本时仅提醒，不自动下载。', 'Notify when an update is available without downloading it.'),
+          true,
+        )}
+        {pref(
+          'autoDownload',
+          L('闲时下载，手动安装', 'Download when idle, install manually'),
+          L('网关空闲三分钟后下载，收到新请求时暂停。关闭后仅提醒。', 'Download after three idle minutes. New requests pause the download. Turn off for reminders only.'),
+          true,
         )}
       </div>
     </section>

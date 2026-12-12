@@ -18,7 +18,11 @@ SCRIPT = Path(__file__).resolve().parents[1] / "integrations" / "trial_rehearsal
 @pytest.fixture(scope="module")
 def injected(tmp_path_factory):
     rehearse = runpy.run_path(str(SCRIPT))["rehearse"]
-    return rehearse(tmp_path_factory.mktemp("trial-injected"), inject=True)
+    # This module-scoped rehearsal runs before per-test home isolation.
+    root = tmp_path_factory.mktemp("trial-injected")
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("MIRAGE_DATA_DIR", str(root / "mirage-data"))
+        return rehearse(root, inject=True)
 
 
 def test_trial_cli_reports_no_unmeasured_savings(tmp_path):

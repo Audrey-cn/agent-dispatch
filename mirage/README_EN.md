@@ -174,7 +174,7 @@ Start with the [Agnes AI console](https://platform.agnes-ai.com/). When we check
 
 The desktop app opens on **Clients**. Use **Routes** above the client list to change models. **Health** is at the bottom of the sidebar. If another program changes the Antigravity configuration, use **Review changes** to compare the current gateway with the proposed one before choosing whether to reconnect.
 
-**Agent Dispatch** explains the standalone CLI and manages desktop executor permissions. Install the CLI separately. It uses its own project settings and queue. The Model API and Claude Code switches only affect new desktop tasks. Use **Manual test** to open the editor.
+**Agent Dispatch** manages headless jobs sharing the local data directory. Install Agent Dispatch 0.10.0rc2 or later, restart older services and verify with `agent-dispatch access-status`. Limit direct model APIs and local agents separately. Desktop jobs have their own Manual test permissions. [Setup](../docs/58-mirage.md)
 
 Screenshots from earlier versions use sample data. Usage and latency figures are for illustration only.
 
@@ -191,9 +191,9 @@ Screenshots from earlier versions use sample data. Usage and latency figures are
 
 ## Connect other clients
 
-The integrated 0.5.0 desktop preview supports eight client profiles directly. Close the target app, open Clients, toggle one client or use the batch switch, choose a slot and review the file list. Reopen the client, send one request and refresh to verify. Toggle again to restore. Antigravity has its own confirmation. [Compatibility and recovery](../docs/decisions/0025-client-takeover.md)
+Mirage supports direct client setup. Close the target app, open Clients, toggle the client, choose a slot and review the file list. Reopen the client, send one request and refresh to verify. Toggle again to restore. Batch actions are below the list. Antigravity has its own confirmation. [Compatibility and recovery](../docs/decisions/0025-client-takeover.md)
 
-For local API access alone, skip the Antigravity bridge. Under Clients → Manage keys, select the slots each client can use. Copy the new key immediately and enter it in the client along with its endpoint and slot ID. Send a message and check for the first successful request in Mirage. The default address is `127.0.0.1:18765`. Check the running app for the actual port.
+For local API access alone, skip the Antigravity bridge. Under Clients → Manual setup and keys, select the slots each client can use. Copy the new key immediately and enter it in the client along with its endpoint and slot ID. Send a message and check for the first successful request in Mirage. The default address is `127.0.0.1:18765`. Check the running app for the actual port.
 
 **Share routes across clients.** In our example, Antigravity displays Polaris and other clients use the model ID `polaris` for the same route. A slot with several reasoning levels can expose more than one ID. Copy the exact ID from Clients.
 
@@ -226,7 +226,7 @@ Port `18768` is an example. Copy the address from Clients in your own installati
 
 Mirage checks stable GitHub releases by default. After three idle minutes the gateway downloads an update in the background at up to 2 MiB/s. New requests pause the transfer until the gateway is idle again. A prompt appears after size and SHA-256 verification. Installation and the brief gateway restart require your confirmation. You can queue installation until active requests finish, cancel the wait, or postpone the reminder for two hours in the current session.
 
-Find Software updates at the bottom of Settings → General. Check, download, skip a version or change automatic checks, idle downloads and reminders. Installation requires confirmation. The first main window after an upgrade shows the current release highlights.
+Find Software updates at the bottom of Settings → General. Automatic checks include reminders and default to on. Disable idle downloads for notifications only. You can check manually or skip a version. Installation requires confirmation. The first main window after an upgrade shows the current release highlights.
 
 One-click installation requires default launch settings and a writable macOS installation in `/Applications` or `~/Applications`, or a standard per-user Windows x64 installation. On macOS, Mirage attempts to restore the old app if the replacement exits during startup. On Linux, portable Windows and unsupported installations, Mirage reveals the downloaded file for manual installation.
 

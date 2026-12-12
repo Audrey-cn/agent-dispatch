@@ -3,24 +3,23 @@
   margin: 12px 0 0;
   scroll-margin-block: 16px;
 }
-.settings-page .update-panel .update-main { flex-wrap: wrap; gap: 10px; padding-block: 12px; }
+.settings-page .update-panel .update-main { flex-wrap: wrap; gap: 10px; padding-block: 9px; }
 .update-panel .update-main > div:first-child { flex: 1 1 200px; min-width: 0; }
 .settings-page .update-panel .update-buttons { margin-inline-start: auto; gap: 8px; }
 .settings-page .update-panel .update-buttons button { min-width: auto; min-height: 32px; }
 .update-panel .update-title { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .update-panel .update-title > span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .update-panel .update-status { margin-top: 3px; font-weight: 400; }
-.update-panel .update-candidate { display: grid; min-height: 36px; gap: 8px; font-size: 12px; }
+.update-panel .update-candidate { display: grid; margin-top: 5px; gap: 8px; font-size: 12px; }
 .update-candidate summary { cursor: pointer; color: var(--accent); }
 .update-candidate .release-notes { margin: 8px 0 0; font-weight: 400; }
 .update-candidate progress { width: 100%; height: 5px; accent-color: var(--brand); }
 .settings-page .update-panel .setting-row { padding-block: 10px; }
-.update-panel .setting-row small { display: block; }
-.update-panel .update-options { display: grid; grid-template-columns: 1fr 1fr; padding: 0; gap: 0; align-items: stretch; }
+.update-panel .update-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-height: 46px; padding: 0; gap: 0; align-items: stretch; }
 .update-options .setting-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-inline: 17px; }
 .update-options .setting-row + .setting-row { border-inline-start: 1px solid var(--line); }
 .update-panel .setting-row:has(input:disabled) { cursor: default; }
-@media (max-width: 720px) {
+@media (max-width: 540px) {
   .update-panel .update-options { grid-template-columns: 1fr; }
   .update-options .setting-row + .setting-row { border-inline-start: 0; border-top: 1px solid var(--line); }
 }

@@ -780,7 +780,8 @@ export default function App() {
     availableUpdate?.available &&
     availableUpdate.latest &&
     availableUpdate.latest !== skippedUpdate &&
-    !availableUpdate.skipped && (availableUpdate.queued || (availableUpdate.remind !== false && !availableUpdate.transfer)),
+    !availableUpdate.skipped && (availableUpdate.queued || (availableUpdate.remind !== false &&
+      (!availableUpdate.transfer || availableUpdate.transfer === 'failed'))),
   );
   async function skipUpdate() {
     if (!availableUpdate?.latest || !window.mirageDesktop?.setPrefs) return;
@@ -1439,23 +1440,25 @@ export default function App() {
           ) : (
             <>
               {drift ? <div className="bridge-comparison" data-bridge="comparison">
-                <p>{L('检测到其他程序或手动修改了配置。保留现状不会写入文件。', 'Configuration was edited outside Mirage. Keeping it leaves the file untouched.')}</p>
+                <p>{L('配置已在 Mirage 外修改。要继续使用当前配置，还是切换到 Mirage？', 'Antigravity was changed outside Mirage. Keep its settings or switch to Mirage?')}</p>
                 <div><span>{L('当前网关','Current gateway')}</span><code>{gatewayHost(takeover) || (takeover?.gatewayEnabled ? L('地址未知','Unknown address') : L('官方直连','Direct'))}</code></div>
                 <div><span>{L('接管后','After connecting')}</span><code>{takeover?.bridgeUrl}</code></div>
               </div> : <p>{gatewayLabel(takeover, lang)} {gatewayHost(takeover)} → {takeover?.bridgeUrl}</p>}
               <p>
                 {L(
-                  '先备份当前配置，再写入本机网关和模型列表。重启 Antigravity 后生效。',
+                  drift ? '重新接管会先备份，再切换网关。重启 Antigravity 后生效。' : '先备份当前配置，再写入本机网关和模型列表。重启 Antigravity 后生效。',
                   'Back up the current configuration and write the local gateway and model list. Restart Antigravity to apply.',
                 )}
               </p>
               {(drift||takeover?.modelsOutOfSync)&&<>
                 {!!routes.slots.length && <p style={{overflowWrap:'anywhere'}}>{L('当前模型','Current models')} · {((preview?.before as {models?:{modelIds?:string[]}})?.models?.modelIds||[]).join(' · ')||'—'}<br/>{L('将写入','Proposed')} · {routes.slots.map(s=>s.displayName).join(' · ')||'—'}</p>}
-                <button className="secondary-button" data-bridge="keep" onClick={()=>setDecision(null)}>{L('保留外部配置','Keep external configuration')}</button>
               </>}
+              <div className="bridge-choices">
+              {(drift || takeover?.modelsOutOfSync) && <button className="secondary-button" data-bridge="keep"
+                onClick={()=>setDecision(null)}>{L('保留现状','Keep current')}</button>}
               {routes.slots.length ? (
                 <button className="primary-button apply-bridge" onClick={() => void confirmMode()}>
-                  {drift ? L('备份并重新接管','Back up and reconnect') : L('备份并写入', 'Back up and apply')}
+                  {drift ? L('重新接管','Reconnect') : L('备份并写入', 'Back up and apply')}
                 </button>
               ) : (
                 <button
@@ -1465,9 +1468,10 @@ export default function App() {
                     setPage('routing');
                   }}
                 >
-                  {L('先创建模型槽位', 'Create a model slot first')}
+                  {L('配置路由', 'Set up routes')}
                 </button>
               )}
+              </div>
             </>
           )}
         </Prompt>

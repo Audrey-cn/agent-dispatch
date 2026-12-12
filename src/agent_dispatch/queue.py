@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import acceptance, admission, json_repair, pool_identity, quota, remedies, windows
+from . import acceptance, access, admission, json_repair, pool_identity, quota, remedies, windows
 from .execution import Execution
 from .local_tools import LOCAL_TYPES, verified
 from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
@@ -370,7 +370,8 @@ def _repair_transport(job: Job, evidence: dict[str, Any]) -> bool:
 
 
 class Queue:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, headless: bool = True):
+        self._headless = headless
         self.path = path.absolute()
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
@@ -451,6 +452,10 @@ class Queue:
         with self._connect(write=True) as db:
             return self._submit(db, job, decision=decision)
 
+    def require_access(self, job: Job) -> None:
+        if self._headless:
+            access.require(job.kind)
+
     def _submit(
         self, db: sqlite3.Connection, job: Job, *, decision: dict[str, object] | None = None
     ) -> str:
@@ -460,6 +465,7 @@ class Queue:
             if row["spec"] != spec:
                 raise ValueError("key_conflict")
             return str(row["task_id"])
+        self.require_access(job)
         if (
             db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='optimized_plans_v1'"
@@ -563,6 +569,9 @@ class Queue:
             chain = json.loads(row["decision"]).get("cascade") if row["decision"] else None
             if chain is not None and (not permit or permit != chain):
                 raise ValueError("cascade_required")
+            # Recheck every attempt, including retries and jobs submitted before a switch
+            # changed. No claim, ticket consumption or budget reservation on denial.
+            self.require_access(job)
             reason = None
             capacity = 1
             if job.pool:

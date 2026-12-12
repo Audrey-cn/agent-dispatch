@@ -45,7 +45,11 @@ export interface DispatchTask {
 export type DispatchStats = Record<
   "total" | "count" | "json" | "summarize" | "prompt" | "reviewText" | "accepted" | "review" | "pending" | "running" | "uncertain" | "other", number
 >;
+export type HeadlessControl = "enabled" | "api" | "agents";
+export type HeadlessAccess = { version: 1; configured: boolean } & Record<HeadlessControl, boolean>;
 export interface DispatchAPI {
+  headlessAccess?(): Promise<HeadlessAccess>;
+  setHeadlessAccess?(key: HeadlessControl, value: boolean, expected: HeadlessAccess): Promise<HeadlessAccess>;
   demo?(scenario: 'ok'|'recover'|'exhausted'): Promise<{outcome:'accepted'|'failed'; attempts:string[]}>;
   overview(): Promise<{today: DispatchStats; waiting: number; tasks: DispatchTask[]; routeCount: number}>;
   quality(period: StatsPeriod): Promise<DispatchQuality[]>;

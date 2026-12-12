@@ -50,11 +50,21 @@ it('routes the existing update shortcut to one compact card at the end of Genera
   expect(html).toMatch(/data-section="home" aria-pressed="true"/);
   expect(html).not.toMatch(/data-section="about"|release-history|更新记录|download-update/);
   expect(html.match(/data-settings-updates/g)).toHaveLength(1);
-  const controls = ['settings-links', 'check-update', 'data-pref="autoDownload"', 'data-pref="updateReminders"', 'data-pref="autoCheckUpdates"'];
+  const controls = ['settings-links', 'check-update', 'data-pref="autoCheckUpdates"', 'data-pref="autoDownload"'];
   const positions = controls.map((key) => html.indexOf(key));
   expect(positions[0]).toBeGreaterThan(0);
   expect(positions).toEqual([...positions].sort((a, b) => a - b));
-  expect(html).toContain('闲时自动下载，手动安装');
+  expect(html).toContain('闲时下载，手动安装');
+  expect(html).not.toMatch(/updateReminders|新版本安装提醒|update-status|update-candidate/);
+  const panel = html.slice(html.indexOf('data-settings-updates'), html.indexOf('</section>',html.indexOf('data-settings-updates')));
+  expect(panel.match(/role="switch"/g)).toHaveLength(2);
+  expect(panel).not.toContain('<small>');
+  expect(panel).toMatch(/data-pref="autoCheckUpdates" checked/);
+  expect(panel).toMatch(/data-pref="autoDownload" checked/);
+  expect(render(null,'en')).not.toContain('Update reminders');
+  const current = render({ latest:'1.0.0',available:false });
+  expect(current).toContain('已是最新版本');
+  expect(current).not.toMatch(/update-status|update-candidate/);
 });
 
 it('keeps new-release notes folded and exposes download only until the package is ready', () => {

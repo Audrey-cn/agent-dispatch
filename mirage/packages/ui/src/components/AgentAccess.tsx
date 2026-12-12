@@ -99,23 +99,16 @@ export function BatchControls({ managed, remaining, disabled, needsSetup, previe
   managed: number; remaining: number; disabled: boolean; needsSetup: boolean; preview: (restore: boolean) => void;
 }) {
   const zh = useLang() === 'zh';
-  const mixed = managed > 0 && remaining > 0;
-  const restore = zh ? '预览恢复 ' + managed + ' 个' : 'Preview restore (' + managed + ')';
-  const label = mixed ? (zh ? '接管剩余 ' + remaining + ' 个…' : 'Connect remaining ' + remaining + '…')
-    : remaining ? (zh ? '预览接管 ' + remaining + ' 个' : 'Preview setup (' + remaining + ')')
-    : managed ? restore : (zh ? '暂无可接管项' : 'No eligible clients');
+  if (!managed && !remaining) return null;
   return <div className="agent-batch-actions">
-    {mixed && <button type="button" data-agent="restore-all" className="text-button"
-      aria-haspopup="dialog" disabled={disabled} onClick={() => preview(true)}>
-      <RotateCcw size={14}/>{restore}
+    {remaining > 0 && <button type="button" data-agent="batch-connect" className="text-button"
+      aria-haspopup="dialog" disabled={disabled || needsSetup} onClick={() => preview(false)}>
+      <Layers size={14}/>{zh ? '预览接管 ' + remaining + ' 个' : 'Preview setup (' + remaining + ')'}
     </button>}
-    <button type="button" data-agent="master" className="agent-master" role="checkbox"
-      aria-checked={mixed ? 'mixed' : managed > 0} aria-haspopup="dialog"
-      disabled={disabled || (!managed && !remaining) || (needsSetup && !!remaining)}
-      onClick={() => preview(!remaining)}>
-      <span data-agent="batch-label">{label}</span>
-      <span className="agent-switch" aria-hidden="true"/>
-    </button>
+    {managed > 0 && <button type="button" data-agent="restore-all" className="text-button"
+      aria-haspopup="dialog" disabled={disabled} onClick={() => preview(true)}>
+      <RotateCcw size={14}/>{zh ? '预览恢复 ' + managed + ' 个' : 'Preview restore (' + managed + ')'}
+    </button>}
   </div>;
 }
 
@@ -175,8 +168,6 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
   const selected = all.find(a => a.id === focused);
   const off = batchTargets(all, 'takeover');
   const on = batchTargets(all, 'restore');
-  const conflicts = items?.filter(a => a.state === 'conflict') ?? [];
-  const switchable = on.length + off.length;
   const begin = (a: AgentInfo, action: Action) => {
     setDetails(undefined);
     focus(a.id);
@@ -266,7 +257,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
       <div className="route-tabs" role="group" aria-label={zh ? '接入方式' : 'Connection method'}>
         <button data-agent="overview" aria-pressed={!selected} onClick={() => focus(undefined)}>
           {selected ? <ArrowLeft size={15}/> : <LayoutGrid size={15}/>}
-          {selected ? (zh ? '收起说明' : 'Hide details') : (zh ? '接管总览' : 'Overview')}
+          {selected ? (zh ? '收起说明' : 'Hide details') : (zh ? '客户端列表' : 'Clients')}
         </button>
         <button data-agent="manual" aria-pressed={false} onClick={manual}>
           <Terminal size={15}/>{zh ? '手动接入与密钥' : 'Setup & keys'}
@@ -300,22 +291,11 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
     {saving && <p role="status" className="agent-info">{zh ? '正在应用变更…' : 'Applying changes…'}</p>}
     {applied && <AgentOutcome outcome={applied} clients={all}/>}
     <section className="agent-panel">
-      {filter ? <div className="agent-filter" role="status">
+      {filter && <div className="agent-filter" role="status">
         {zh ? '匹配客户端' : 'Matching clients'} · {visible.length}
         <button type="button" onClick={() => setSearch('')}>{zh ? '清除筛选' : 'Clear filter'}</button>
-      </div> : <div className="agent-summary">
-        <span className="agent-stack"><Layers size={20}/></span>
-        <div className="agent-summary-label">
-          <strong>{zh ? '统一接管' : 'Batch setup'}</strong>
-          <span>{zh ? '已接管 ' : 'Managed '}{on.length} / {switchable}</span>
-          <small>{!items && loading ? zh ? '正在检测客户端…' : 'Detecting clients…'
-            : zh ? '“仅添加模型”和 Antigravity 单独管理。' : 'Review before switching. Added models and Antigravity stay separate.'}
-            {!!conflicts.length && <span className="agent-issue"> {zh ? '跳过冲突 ' : 'Conflicts skipped · '}{conflicts.length}</span>}
-          </small>
-        </div>
-        <BatchControls managed={on.length} remaining={off.length} disabled={busy || failed}
-          needsSetup={needsSetup} preview={batch}/>
       </div>}
+      {loading && !items && <div className="agent-filter" role="status">{zh ? '正在检测客户端…' : 'Detecting clients…'}</div>}
       {visible.map(row)}
       {!!others.length && <details className="agent-others" open={selected && others.includes(selected) ? true : undefined}>
         <summary><ChevronDown size={14}/>{zh ? '其他客户端' : 'Other clients'} · {others.length}</summary>
@@ -324,6 +304,11 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
     </section>
     <div className="agent-footer">
       <span><ShieldCheck size={15}/>{zh ? '已配置后，首个成功请求才算验证通过。' : 'Verification requires a successful request after setup.'}</span>
+      {!filter && !!(on.length || off.length) && <details className="agent-bulk">
+        <summary data-agent="batch-menu">{zh ? '批量操作' : 'Batch actions'}<ChevronDown size={13}/></summary>
+        <BatchControls managed={on.length} remaining={off.length} disabled={busy || failed}
+          needsSetup={needsSetup} preview={batch}/>
+      </details>}
       <button data-agent="cc-switch" className="text-button" onClick={ccSwitch}>
         <Layers size={15}/>{zh ? '导入到 CC Switch' : 'Import to CC Switch'}<ArrowUpRight size={14}/>
       </button>

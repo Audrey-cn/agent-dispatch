@@ -1,4 +1,4 @@
-# Agent Dispatch 0.10.0rc1 命令速查
+# Agent Dispatch 0.10.0rc2 命令速查
 
 [回到首页](../README.md) · [安装与配置](18-agent.md) · [全部文档](README.md)
 
@@ -6,7 +6,10 @@
 
 ## 只读查看与本地演练
 
+`access-status` 查看当前用户的[无头调用权限](58-mirage.md)，无需初始化项目。
+
 ```bash
+uv run --no-sync agent-dispatch access-status
 uv run --no-sync agent-dispatch tokens --today
 uv run --no-sync agent-dispatch tokens --days 7 --by-model
 uv run --no-sync agent-dispatch savings --days 7
