@@ -239,7 +239,7 @@ def _preview(db: sqlite3.Connection, path: Path, pool: str) -> None:
         version = source.execute("PRAGMA user_version").fetchone()[0]
         if version in (1, 2):
             return
-        if version not in (3, 4):
+        if version not in (3, 4, 5):
             raise ValueError("unsupported_db_version")
         row = source.execute("SELECT * FROM pool_windows WHERE pool=?", (pool,)).fetchone()
         if row:

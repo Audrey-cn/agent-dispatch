@@ -11,6 +11,8 @@ from pathlib import Path
 
 from .acceptance import read_contract
 from .agent_commands import add_agent_commands, agent_command
+from .batch import add_batch_commands, batch_command
+from .delegation import add_delegation_commands, delegation_command
 from .demo import demo_ledger, run_demo
 from .free_models import add_free_commands, free_command
 from .inheritance import MODES, WARNING
@@ -22,9 +24,11 @@ from .probe import add_probe_commands, probe_command
 from .provider_commands import add_provider_commands, provider_command
 from .queue import Queue
 from .registry import load_registry
+from .remedies import add_remedy_commands, remedy_command
 from .routing import plan
 from .selection import Selection
 from .setup import choices, configure
+from .study import add_study_commands, study_command
 from .trials import add_trial_commands, trial_command
 from .vision import read_vision
 from .window_commands import add_window_commands, window_command
@@ -44,7 +48,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.1.1")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.2.0")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
     extend = commands.add_parser("extend-pool", help="预览原池累计次数追加，确认原上限后才可写入")
@@ -52,6 +56,10 @@ def _parser() -> argparse.ArgumentParser:
     extend.add_argument("--by", type=int, required=True)
     extend.add_argument("--if-max", type=int)
     extend.add_argument("--execute", action="store_true")
+    add_remedy_commands(commands)
+    add_study_commands(commands)
+    add_delegation_commands(commands)
+    add_batch_commands(commands)
     add_operations(commands)
     add_patch_commands(commands)
     add_trial_commands(commands)
@@ -185,6 +193,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         ), True
     managed = (
         agent_command(args, _submission_input)
+        or remedy_command(args)
+        or study_command(args)
+        or delegation_command(args)
+        or batch_command(args)
         or free_command(args)
         or probe_command(args)
         or trial_command(args)

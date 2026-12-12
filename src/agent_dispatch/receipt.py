@@ -32,6 +32,11 @@ _KNOWN = set(_DIAGNOSTICS) | {
     "reconciled_without_acceptance",
     "execution_error",
     "pool_exhausted",
+    "batch_required",
+    "stale_baseline",
+    "dependency_pending",
+    "dependency_failed",
+    "resource_busy",
     "pool_cooldown",
     "route_cooldown",
     "retry_budget_exhausted",
@@ -117,6 +122,12 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
             in ("pool_busy", "pool_cooldown", "route_cooldown", "window_refreshing")
             else "check_budget"
         )
+    if record.get("blocked_by") in ("dependency_pending", "resource_busy"):
+        action = "wait"
+    elif record.get("blocked_by") in ("dependency_failed", "stale_baseline"):
+        action = "investigate"
+    elif record.get("blocked_by") == "batch_required":
+        action = "resume_batch"
     if reason == "permission_required" and record["state"] == "failed":
         action = "request_permission"
     return {

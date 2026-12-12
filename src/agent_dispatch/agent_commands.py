@@ -91,6 +91,8 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
         ("mcp-config", "生成 MCP 宿主配置片段，不写入宿主"),
     ):
         server = commands.add_parser(name, help=desc)
+        server.add_argument("--batch", type=Path, help="仅开放操作者事先核准的一份只读批次")
+        server.add_argument("--if-plan", help="指定批次的已审核预览摘要")
         server.add_argument(
             "--type", dest="types", action="append", default=[], help="限定提供的任务类型，可重复"
         )
@@ -299,13 +301,21 @@ def agent_command(
         return None
     project = load_project(args.project)
     if args.command in ("serve", "mcp-config"):
-        from .project_bridge import exposed, serve_project
+        from .project_bridge import exposed, pinned_batch, serve_project
 
         allowed = exposed(project, args.types)
-        if args.command == "serve":
-            serve_project(project, Queue(args.db), allowed)
-            return None
         flags = [v for c in args.types for v in ("--type", c)]
+        pin = None
+        if args.batch is not None or args.if_plan is not None:
+            if args.batch is None or not args.if_plan:
+                raise ValueError("batch_plan_required")
+            pin = pinned_batch(
+                project, Queue(args.db), allowed, args.batch.absolute(), args.if_plan
+            )
+            flags.extend(("--batch", str(args.batch.absolute()), "--if-plan", args.if_plan))
+        if args.command == "serve":
+            serve_project(project, Queue(args.db), allowed, pin)
+            return None
         return {
             "mcpServers": {
                 "agent-dispatch": {

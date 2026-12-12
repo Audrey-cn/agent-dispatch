@@ -11,6 +11,10 @@ uv run --no-sync pytest -q tests/test_bridge.py tests/test_registry.py
 
 `agent-dispatch mcp-config` 输出 stdio 配置，宿主以 `serve` 启动。默认包含本地类型和已授权的普通任务书类型，排除视觉。用 `mcp-config --type count --type json` 可固定只开两个本地工具。连接后无参数调用 `dispatch_info` 列举能力，再用 `{"capability":"count"}` 检查单个类型。项目版提交需要显式类型，如 `{"capability":"count","key":"trial-1","text":"first\n\nsecond"}`，其余工具与下表相同。修改项目授权后重启服务。服务仅使用进程获得的凭据，不会把密钥写进配置片段。详见[项目接入](18-agent.md)。
 
+普通项目服务还提供 `check_delegation(capability, policy)`，只为已暴露的任务类型做[委派估算](23-delegation.md)，不授予执行权限。
+
+要把宿主限定在一份事先核对的只读批次，使用 [固定批次模式](22-batch.md#限定-mcp-权限)。通过 `mcp-config --batch FILE --if-plan SHA` 生成独立配置。此模式只开放运行、检查和回收该批次的三个工具，不能另行提交普通工单。不要同时向同一宿主提供权限更宽的连接。
+
 ## 固定能力或受限资源库
 
 宿主启动项目虚拟环境内的 `agent-dispatch`，参数为 `--db`、私有 SQLite 文件绝对路径、`mcp`。请在宿主配置中使用本机绝对路径。服务通过 stdio 通信，不监听网络端口。基础版 `uv sync --locked` 可能移除可选依赖，启用 MCP 的环境继续使用带 extra 的命令。

@@ -189,7 +189,8 @@ def test_resume_only_verified_pending_retry_after_another_job_takes_slot(
     original = q.claim
     claims = []
 
-    def compete(task_id, limits, *, timeout):
+    def compete(task_id, limits, *, timeout, permit=None):
+        assert permit is None
         assert task_id == task
         if len(claims) == 1:
             claims.append(original(sibling, limits, timeout=timeout))

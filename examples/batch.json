@@ -1,0 +1,9 @@
+{
+  "schema": "agent-dispatch.batch/v1",
+  "id": "guide-check",
+  "tasks": [
+    {"id":"count-lines","type":"count","text":"red\nblue\nred","reads":["example/colors"]},
+    {"id":"unique","type":"unique-lines","text":"red\nblue\nred","reads":["example/colors"]},
+    {"id":"labels","type":"json","text":"{\"unique\":2,\"total\":3}","after":["count-lines","unique"]}
+  ]
+}

@@ -201,7 +201,7 @@ def test_existing_v3_database_is_migrated_and_denies_legacy_claim(queue):
     q = Queue(queue.path)
     assert q.submit(BASE) == task
     with q._connect(write=True) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         with pytest.raises(sqlite3.IntegrityError, match="unsupported_db_version"):
             db.execute(
                 "INSERT INTO attempts(attempt_id,task_id,pool,state,started_at,deadline,claim_version) VALUES('a',?,'demo','running',1,10,3)",

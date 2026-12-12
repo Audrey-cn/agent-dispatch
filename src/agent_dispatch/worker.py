@@ -394,12 +394,14 @@ def run_job(queue: Queue, task: str, binding: Binding | None = None) -> None:
             raise
 
 
-def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:
+def _attempt(
+    queue: Queue, task: str, binding: Binding | None, *, permit: str | None = None
+) -> bool:
     job = queue.get_job(task)
     if job.kind == "local":
         if binding is not None:
             raise ValueError("unexpected_binding")
-        claim = queue.claim(task, None, timeout=5)
+        claim = queue.claim(task, None, timeout=5, permit=permit)
     else:
         if (
             binding is None
@@ -409,7 +411,7 @@ def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:
             raise ValueError("binding_mismatch")
         check_context(binding, job.context)
         binding.preflight()
-        claim = queue.claim(task, binding.limits, timeout=binding.timeout)
+        claim = queue.claim(task, binding.limits, timeout=binding.timeout, permit=permit)
 
     def cancelled() -> bool:
         return queue.cancelled(claim)

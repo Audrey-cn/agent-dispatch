@@ -67,8 +67,10 @@ def _ack(message: str) -> None:
 
 
 class _NotifyingQueue(Queue):
-    def claim(self, task: str, limits: Pool | None, *, timeout: float) -> Claim:
-        claim = super().claim(task, limits, timeout=timeout)
+    def claim(
+        self, task: str, limits: Pool | None, *, timeout: float, permit: str | None = None
+    ) -> Claim:
+        claim = super().claim(task, limits, timeout=timeout, permit=permit)
         _ack("claimed")
         return claim
 

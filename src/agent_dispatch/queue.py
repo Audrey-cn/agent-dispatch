@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import acceptance, quota, windows
+from . import acceptance, admission, quota, remedies, windows
 from .execution import Execution
 from .local_tools import LOCAL_TYPES, verified
 from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
@@ -133,6 +133,17 @@ class Job:
             ):
                 raise ValueError("invalid_sha256")
 
+    def serialize(self) -> str:
+        fields = asdict(self)
+        if self.vision is None:
+            del fields["vision"]
+        if self.acceptance is None:
+            del fields["acceptance"]
+        if self.context is None:
+            # Older queues compare the serialized job byte for byte on resubmission.
+            del fields["context"]
+        return json.dumps(fields, sort_keys=True, ensure_ascii=self.context is None)
+
 
 @dataclass(frozen=True)
 class Pool:
@@ -244,9 +255,10 @@ def _pool_status(
             "SELECT until FROM route_health WHERE binding=? AND until>?",
             (binding_hash, time.time()),
         ).fetchone()
-        if pause:
+        manual = remedies.pause_until(db, name, binding_hash, time.time())
+        if pause or manual is not None:
             reason = "route_cooldown"
-            gates["cooldown_until"] = pause[0]
+            gates["cooldown_until"] = max(pause[0] if pause else 0, manual or 0)
     return {
         "pool": name,
         "max_parallel": current["max_parallel"] if current else limits.max_parallel,
@@ -339,7 +351,7 @@ class Queue:
                     if statement.strip():
                         db.execute(statement)
                 version = 1
-            elif app != 1094995012 or version not in (1, 2, 3, 4):
+            elif app != 1094995012 or version not in (1, 2, 3, 4, 5):
                 raise ValueError("unsupported_db_version")
             if version == 1:
                 db.execute("ALTER TABLE jobs ADD COLUMN decision TEXT")
@@ -371,7 +383,17 @@ class Queue:
                     "new_limit INTEGER NOT NULL, granted_at REAL NOT NULL,"
                     "PRIMARY KEY(pool,previous_limit),UNIQUE(pool,new_limit))"
                 )
-                db.execute("PRAGMA user_version=4")
+                version = 4
+            if version == 4:
+                admission.setup_sql(db)
+                remedies.setup_sql(db)
+                db.execute("DROP TRIGGER require_budget_check")
+                db.execute(
+                    "CREATE TRIGGER require_budget_check BEFORE INSERT ON attempts "
+                    "WHEN NEW.claim_version != 5 "
+                    "BEGIN SELECT RAISE(ABORT,'unsupported_db_version'); END"
+                )
+                db.execute("PRAGMA user_version=5")
 
     @contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -386,31 +408,26 @@ class Queue:
             db.close()  # Automatically roll back on exceptions.
 
     def submit(self, job: Job, *, decision: dict[str, object] | None = None) -> str:
-        fields = asdict(job)
-        if job.vision is None:
-            del fields["vision"]
-        if job.acceptance is None:
-            del fields["acceptance"]
-        if job.context is None:
-            # Older queues compare the serialized job byte for byte on resubmission.
-            del fields["context"]
-        spec = json.dumps(fields, sort_keys=True, ensure_ascii=job.context is None)
         with self._connect(write=True) as db:
-            row = db.execute(
-                "SELECT task_id,spec FROM jobs WHERE submit_key=?", (job.key,)
-            ).fetchone()
-            if row:
-                if row["spec"] != spec:
-                    raise ValueError("key_conflict")
-                return str(row["task_id"])
-            task = uuid4().hex
-            db.execute(
-                "INSERT INTO jobs(task_id,submit_key,spec,state,created_at,decision) "
-                "VALUES (?,?,?,'pending',?,?)",
-                (task, job.key, spec, time.time(), json.dumps(decision) if decision else None),
-            )
-            _event(db, task, "pending", "submitted")
-            return task
+            return self._submit(db, job, decision=decision)
+
+    def _submit(
+        self, db: sqlite3.Connection, job: Job, *, decision: dict[str, object] | None = None
+    ) -> str:
+        spec = job.serialize()
+        row = db.execute("SELECT task_id,spec FROM jobs WHERE submit_key=?", (job.key,)).fetchone()
+        if row:
+            if row["spec"] != spec:
+                raise ValueError("key_conflict")
+            return str(row["task_id"])
+        task = uuid4().hex
+        db.execute(
+            "INSERT INTO jobs(task_id,submit_key,spec,state,created_at,decision) "
+            "VALUES (?,?,?,'pending',?,?)",
+            (task, job.key, spec, time.time(), json.dumps(decision) if decision else None),
+        )
+        _event(db, task, "pending", "submitted")
+        return task
 
     def lookup(self, key: str) -> tuple[str, Job] | None:
         with self._connect() as db:
@@ -458,21 +475,26 @@ class Queue:
         with self._connect() as db:
             return Job(**json.loads(_row(db, task)["spec"]))
 
-    def claim(self, task: str, limits: Pool | None, *, timeout: float) -> Claim:
+    def claim(
+        self, task: str, limits: Pool | None, *, timeout: float, permit: str | None = None
+    ) -> Claim:
         if not 0 < timeout <= 3600:
             raise ValueError("invalid_timeout")
         with self._connect(write=True) as db:
             row = _row(db, task)
             if row["state"] != "pending":
                 raise ValueError("not_pending")
+            if permit is None and admission.node(db, task):
+                raise ValueError("batch_required")
             job = Job(**json.loads(row["spec"]))
             reason = None
+            capacity = 1
             if job.pool:
                 if limits is None:
                     raise ValueError("missing_pool_limits")
-                reason = _pool_status(db, job.pool, limits, _identity(job, row["decision"]))[
-                    "reason"
-                ]
+                status = _pool_status(db, job.pool, limits, _identity(job, row["decision"]))
+                reason = status["reason"]
+                capacity = status["max_parallel"] - status["held"]
                 if reason in ("pool_busy", "pool_limits_changed", "route_cooldown"):
                     raise ValueError(reason)
                 if not reason:
@@ -489,6 +511,7 @@ class Queue:
                     code = "retry_budget_exhausted" if reason == "pool_exhausted" else reason
                     _event(db, task, "failed", code)
             else:
+                admission.check_claim(db, task, job.pool, permit, capacity)
                 feedback = ""
                 if job.acceptance and job.retry_on_reject:
                     previous = db.execute(
@@ -501,7 +524,7 @@ class Queue:
                 now = time.time()
                 db.execute(
                     "INSERT INTO attempts(attempt_id,task_id,pool,state,started_at,deadline,claim_version) "
-                    "VALUES (?,?,?,'running',?,?,4)",
+                    "VALUES (?,?,?,'running',?,?,5)",
                     (claim.attempt_id, task, job.pool, now, now + timeout + 5),
                 )
                 _event(db, task, "running", "reserved")
@@ -539,6 +562,13 @@ class Queue:
                 and state in ("cancelled", "failed")
             ):
                 state = "uncertain"
+            batch_node = admission.node(db, task)
+            if batch_node and batch_node["effect_key"]:
+                # A declared write always needs a separate target-side check.
+                if state == "accepted":
+                    state, reason = "review", "independent_review_required"
+                elif state not in ("review", "uncertain"):
+                    state = "uncertain"
             artifact = observed.artifact if state in ("accepted", "review") else None
             raw = evidence.pop("artifact")
             evidence["artifact_sha256"] = digest(raw) if raw is not None else None
@@ -597,10 +627,17 @@ class Queue:
                     and _gates(db, job.pool)["reason"] is None
                 ):
                     _event(db, task, "pending", "retry_scheduled")
-                    if db.execute(
-                        "SELECT 1 FROM route_health WHERE binding=? AND until>?",
-                        (_identity(job, row["decision"]), time.time()),
-                    ).fetchone():
+                    if (
+                        batch_node
+                        or remedies.pause_until(
+                            db, job.pool, _identity(job, row["decision"]), time.time()
+                        )
+                        is not None
+                        or db.execute(
+                            "SELECT 1 FROM route_health WHERE binding=? AND until>?",
+                            (_identity(job, row["decision"]), time.time()),
+                        ).fetchone()
+                    ):
                         return False
                     return True
             _event(db, task, state, reason)
@@ -613,7 +650,9 @@ class Queue:
                 return
             if state not in ("pending", "running", "review"):
                 raise ValueError("cannot_cancel")
+            db.execute("DELETE FROM batch_tickets WHERE task=?", (task,))
             if state == "review":
+                admission.proof_required(db, task)
                 db.execute(
                     "UPDATE jobs SET artifact=NULL,artifact_sha256=NULL WHERE task_id=?", (task,)
                 )
@@ -632,6 +671,7 @@ class Queue:
                 raise ValueError("not_in_review")
             if sha256 != row["artifact_sha256"] or digest(row["artifact"]) != sha256:
                 raise ValueError("digest_mismatch")
+            admission.proof_required(db, task, accept=accept)
             state, reason = ("accepted", "approved") if accept else ("failed", "rejected")
             if not accept:
                 db.execute(
@@ -661,6 +701,7 @@ class Queue:
     def resolve(self, task: str, attempt: str) -> None:
         """Operator has reconciled effects and confirmed the worker has stopped."""
         with self._connect(write=True) as db:
+            admission.proof_required(db, task)
             changed = db.execute(
                 "UPDATE attempts SET state='failed',settled_at=? "
                 "WHERE task_id=? AND attempt_id=? AND state='uncertain'",
@@ -721,6 +762,14 @@ class Queue:
                     result["blocked_by"] = budget["reason"]
                     if budget["cooldown_until"]:
                         result["cooldown_until"] = budget["cooldown_until"]
+            if with_gate and row["state"] == "pending":
+                current = admission.node(db, task)
+                if current:
+                    result["blocked_by"] = (
+                        admission.blocked(db, current)
+                        or result.get("blocked_by")
+                        or "batch_required"
+                    )
             if row["decision"]:
                 result["decision"] = json.loads(row["decision"])
             if job.acceptance:

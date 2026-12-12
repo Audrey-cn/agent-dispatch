@@ -4,6 +4,11 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [批次](src/agent_dispatch/batch.py)、[认领及效果](src/agent_dispatch/admission.py)、[测试](tests/test_batch.py)、[示例](examples/batch.json) | [批次与 MCP](docs/22-batch.md)、[队列 v5](docs/decisions/0012-batch-scheduling.md) |
+| [委派判断](src/agent_dispatch/delegation.py)、[单元测试](tests/test_delegation.py)、[联测](tests/test_batch_policy.py)、[示例](examples/delegation.json) | [保留主模型与分层选路](docs/23-delegation.md) |
+| [故障补救](src/agent_dispatch/remedies.py)、[测试](tests/test_remedies.py) | [版本化暂停与离线复核](docs/24-remedies.md) |
+| [连续评估](src/agent_dispatch/study.py)、[存储](src/agent_dispatch/study_store.py)、[测试](tests/test_study.py)、[示例](examples/study.json) | [预登记、逐臂取证和复盘](docs/25-study.md) |
+| [双宿主压力脚本](integrations/batch_stress.py)、[测试](tests/test_batch_stress.py) | [争用和恢复](docs/26-batch-stress.md) |
 | [立项审计](docs/20-design-audit.md)、[技术路线](docs/21-roadmap.md)、[ADR 0011](docs/decisions/0011-health-and-evidence.md) | 版本差异、优先级与队列 v4 |
 | [工程压力脚本](integrations/engineering_stress.py)、[测试](tests/test_engineering_stress.py)、[说明](docs/19-stress.md) | 32 个模块、多进程回收、竞争和故障注入 |
 | [三组演练](integrations/trial_rehearsal.py)、[测试](tests/test_trial_rehearsal.py) | 固定计划、真队列关联与失败记账 |

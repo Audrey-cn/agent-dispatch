@@ -85,7 +85,7 @@ def test_v2_migration_fences_old_workers_preserves_retry_and_spec(tmp_path):
         )
         db.commit()
         q = Queue(path)
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert q.submit(original) == "t"
         with pytest.raises(sqlite3.IntegrityError, match="unsupported_db_version"):
             db.execute(

@@ -34,3 +34,7 @@
 2026-12-12 | src/agent_dispatch/, tests/ | 收紧自动识别、复用当次历史汇总、项目授权备份和受信提交行为对照
 2026-12-12 | integrations/, tests/ | 增加独立客户端计量、32 模块压力测试、按池限制执行的对照和队列关联三组演练
 2026-12-12 | README.md, PROJECT_PANORAMA.md, INDEX.md, docs/ | 更新安装和迁移，复核原始设计、四环境结果与下一阶段上游采纳条件
+2026-12-12 | src/agent_dispatch/, pyproject.toml, uv.lock | 0.2.0 队列 v5、固定摘要批次、声明资源、目标确认、有序候补与限定 MCP
+2026-12-12 | src/agent_dispatch/, examples/, tests/ | 增加委派估值与上下文续接、四项可撤销暂停、原合同复验、连续三组登记与回退暂停
+2026-12-12 | integrations/batch_stress.py, tests/ | 增加分段计时、同池双宿主、丢回执后的实际效果计数和恢复边界测试
+2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 升级说明、验收范围、试点口径和 ADR 0012
