@@ -173,8 +173,8 @@ it("records first successful inference across all protocols and revokes one clie
   expect(JSON.stringify(report.rows)).not.toContain(a.key);
 });
 
-it("only opens allowlisted import targets with a local endpoint, an inactive placeholder and a known Pi model", () => {
-  expect(CC_SWITCH_TARGETS).toHaveLength(8);
+it("only opens allowlisted import targets with a local endpoint, an inactive placeholder and a known model when required", () => {
+  expect(CC_SWITCH_TARGETS).toHaveLength(17);
   for (const target of CC_SWITCH_TARGETS) {
     const model = target.requiresModel ? "polaris@effort-high" : undefined;
     const url = new URL(ccSwitchImportUrl(target.app, model, 31080, slots));
@@ -184,7 +184,7 @@ it("only opens allowlisted import targets with a local endpoint, an inactive pla
     expect(url.searchParams.get("apiKey")).toBe("replace-with-local-key");
     expect(url.searchParams.get("model")).toBe(model ?? null);
   }
-  for (const [name, model] of [["pi", "unknown"], ["pi", ""], ["codex", "studio"], ["file:///tmp", undefined], ["claude&enabled=true", undefined]]) {
+  for (const [name, model] of [["codebuddy", "studio"], ["qoder", "studio"], ["copilot", "unknown"], ["pi", "unknown"], ["pi", ""], ["codex", "studio"], ["file:///tmp", undefined], ["claude&enabled=true", undefined]]) {
     expect(() => ccSwitchImportUrl(name, model, 31080, slots)).toThrow();
   }
 });

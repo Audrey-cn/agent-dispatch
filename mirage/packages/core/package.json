@@ -15,6 +15,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
+    "json5": "^2.2.3",
     "jsonc-parser": "^3.3.1",
     "smol-toml": "^1.9.1",
     "yaml": "^2.9.1"

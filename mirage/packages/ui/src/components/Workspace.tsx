@@ -24,6 +24,7 @@ import {
   Route,
   X,
 } from 'lucide-react';
+import dispatchArt from '../../../../../docs/assets/dispatch.jpg';
 import { QuickJump, type JumpItem } from './QuickJump';
 import { auxiliaryRoles, isGroup } from '../orchestration';
 import { MirageLogo } from './MirageLogo';
@@ -34,13 +35,14 @@ import type { Takeover, Routes } from '../api/client';
 const navigation = [
   ['home', LayoutDashboard, '工作台', 'Overview'],
   ['dispatch', Workflow, '任务调度', 'Dispatch'],
-  ['queue', ListChecks, '执行中心', 'Task center'],
+  ['queue', ListChecks, '执行与验收', 'Tasks & review'],
   ['routing', Route, '模型路由', 'Model routing'],
   ['upstreams', Server, '供应商', 'Providers'],
   ['inspector', FileClock, '请求与用量', 'Usage & logs'],
   ['capabilities', Puzzle, '扩展能力', 'Capabilities'],
   ['ecosystem', Cable, '客户端接入', 'Clients'],
   ['settings', Settings2, '设置', 'Settings'],
+  ['dispatch-tools', Box, '调度工具', 'Tools'],
 ] as const;
 export type Page = (typeof navigation)[number][0] | 'orchestrator' | 'cc-switch' | 'client-manual';
 type BridgeControl = {
@@ -89,8 +91,12 @@ export function Workspace({
 }) {
   const zh = lang === 'zh',
     current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' || page === 'client-manual' ? 'ecosystem' : page;
+  const group = ['queue','dispatch-tools'].includes(current) ? 'dispatch' :
+    ['upstreams','capabilities'].includes(current) ? 'routing' : current;
+  const childrenOf: Page[] = group === 'dispatch' ? ['dispatch','queue','dispatch-tools'] :
+    group === 'routing' ? ['routing','upstreams','capabilities'] : [];
   const item = navigation.find((x) => x[0] === current)!;
-  const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue'].includes(id) || desktop || page === id;
+  const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue', 'dispatch-tools'].includes(id) || desktop || page === id;
   const [searching, showSearch] = useState(false);
   const [compact, setCompact] = useState(false);
   const toggleRail = () => setCompact((value) => !value);
@@ -123,9 +129,10 @@ export function Workspace({
       routing: 'route mapping 路由',
       upstreams: 'api 服务商 provider endpoint 渠道 密钥 key',
       inspector: 'inspector 日志 logs history latency 费用 统计 请求记录 tokens 耗时 错误',
-      dispatch: 'agent dispatch 调度 计数 JSON 摘要 验收 count lines summarize review',
+      'dispatch-tools': 'demo doctor supervisor 演练 委派 终端 命令 工具 CLI MCP 重试 预算 恢复',
+      dispatch: 'agent dispatch 需求 目标 材料 条件 格式 新建任务 调度 计数 JSON 摘要 验收 count lines summarize review',
       capabilities: '思考 搜索 生图 reasoning search image',
-      ecosystem: '接入 claude code codex gemini cli api 手动配置 manual',
+      ecosystem: '接入 claude code codex gemini cli api 手动配置 manual 接管 hermes pi kimi openclaw opencode grok copilot codebuddy workbuddy qoder zcode dsh omp mcode',
       settings: '外观 语言 通知 启动 language appearance theme notifications',
     };
     const links: JumpItem[] = navigation.filter(visible).map(([key, icon, cn, en]) => ({
@@ -223,7 +230,7 @@ export function Workspace({
       key={id}
       type="button"
       data-page={id}
-      aria-current={current === id ? 'page' : undefined}
+      aria-current={group === id ? 'page' : undefined}
       aria-label={
         id === 'settings' && hasUpdate
           ? zh
@@ -263,14 +270,11 @@ export function Workspace({
           <span>Mirage</span>
         </div>
         <nav aria-label={zh ? '控制台' : 'Console'}>
-          {desktop && <>
-            <small>{zh ? '工作区' : 'Workspace'}</small>
-            {navigation.slice(0, 3).map(button)}
-          </>}
-          <small>{zh ? '模型网关' : 'Gateway'}</small>
-          {navigation.slice(3, 6).map(button)}
-          <small>{zh ? '集成' : 'Integrations'}</small>
-          {navigation.slice(6, 8).map(button)}
+          <small>{zh ? '工作区' : 'Workspace'}</small>
+          {desktop && navigation.slice(0, 2).map(button)}
+          {button(navigation[3])}
+          {button(navigation[7])}
+          {button(navigation[5])}
           <div className="rail-space" />
           {button(navigation[8])}
         </nav>
@@ -292,11 +296,21 @@ export function Workspace({
           >
             <PanelLeft size={17} />
           </button>
-          <h1>{zh ? item[2] : item[3]}</h1>
+          {childrenOf.length ? <div className="desk-sections" role="group" aria-label={zh ? '当前工作区' : 'Current section'}>
+            {childrenOf.map(id => {
+              const [, , cn, en] = navigation.find(([key]) => key === id)!;
+              return <button key={id} type="button" data-section-page={id} data-page={id === group ? undefined : id}
+                aria-current={id === current ? 'page' : undefined} onClick={() => setPage(id)}>
+                {id === 'dispatch' ? (zh ? '新建任务' : 'New task') : id === 'routing' ? (zh ? '模型路由' : 'Routes') : (zh ? cn : en)}
+              </button>;
+            })}
+          </div> : <h1>{zh ? item[2] : item[3]}</h1>}
           {bridge?.state.status === 'bridged' && !bridge.state.configInvalid && (
             <BridgeMenu bridge={bridge} zh={zh} />
           )}
-          {page === 'ecosystem' && <div id="agent-banner-host" />}
+          {current === 'ecosystem' && <div className="dispatch-masthead" aria-hidden="true">
+            <img src={dispatchArt} alt="" data-agent-banner="dispatch" />
+          </div>}
           <Ribbon />
           {notice}
           <button

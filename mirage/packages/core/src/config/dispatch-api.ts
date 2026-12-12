@@ -46,6 +46,7 @@ export type DispatchStats = Record<
   "total" | "count" | "json" | "summarize" | "prompt" | "reviewText" | "accepted" | "review" | "pending" | "running" | "uncertain" | "other", number
 >;
 export interface DispatchAPI {
+  demo?(scenario: 'ok'|'recover'|'exhausted'): Promise<{outcome:'accepted'|'failed'; attempts:string[]}>;
   overview(): Promise<{today: DispatchStats; waiting: number; tasks: DispatchTask[]; routeCount: number}>;
   quality(period: StatsPeriod): Promise<DispatchQuality[]>;
   stats(period: StatsPeriod): Promise<DispatchStats>;

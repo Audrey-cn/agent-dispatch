@@ -192,17 +192,21 @@ it.skipIf(process.platform === "win32")("rejects linked files, directory aliases
   expect(keys.list()).toEqual([]);
 });
 
-it("can connect all eight default profiles, then restore them after restart", () => {
+it("can connect the original eight default profiles, then restore them after restart", () => {
   const {options,keys,home} = setup();
   const installed = { ...options, installed: () => true };
   const desk = new AgentManager(installed);
-  const ids = desk.list().map(a=>a.id);
+  const inventory = desk.list();
+  expect(new Set(inventory.map(a=>a.id)).size).toBe(21);
+  expect(inventory.filter(a=>a.actions.includes("takeover"))).toHaveLength(13);
+  expect(inventory.filter(a=>a.state==="assisted").map(a=>a.id).sort()).toEqual(["qoder","qoder-cn"]);
+  const ids = inventory.filter(a=>["claude","codex","gemini","opencode","pi","hermes","grokbuild","claude-desktop"].includes(a.id)).map(a=>a.id);
   expect(new Set(ids).size).toBe(8);
   const plan = desk.preview({ids,action:"takeover",model});
   expect(plan.items.filter(item=>!item.ok)).toEqual([]);
   expect(desk.apply(plan.id).every(item=>item.ok)).toBe(true);
   const clients = new AgentManager(installed);
-  const active = clients.list();
+  const active = clients.list().filter(a => ids.includes(a.id));
   expect(active.every(a=>a.state==="managed" && a.model===model && !a.verified)).toBe(true);
   expect(new Set(active.map(a=>a.keyId)).size).toBe(8);
   expect(keys.list()).toHaveLength(8);

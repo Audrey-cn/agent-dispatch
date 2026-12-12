@@ -67,6 +67,7 @@ const api: MirageDesktopBridge = {
       apply: (id: string) => ipcRenderer.invoke("mirage:agents", "apply", id),
     },
     dispatch: {
+      demo: (scenario: "ok" | "recover" | "exhausted") => ipcRenderer.invoke("mirage:dispatch", "demo", scenario),
       overview: () => ipcRenderer.invoke("mirage:dispatch", "overview"),
       status: () => ipcRenderer.invoke("mirage:dispatch", "status"),
       list: () => ipcRenderer.invoke("mirage:dispatch", "list"),

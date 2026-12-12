@@ -189,7 +189,7 @@ it.each(['zh', 'en'] as const)('exposes a desktop workspace entry and handles a 
   const draft = screen(h(DispatchDeck, { api, initialKind: 'review', initialText: 'Check my draft', showQueue: vi.fn() }), lang);
   expect(draft).toContain('data-dispatch-kind="review" aria-pressed="true"');
   expect(draft).toContain('Check my draft');
-  expect(draft).toContain('data-dispatch="queue"');
+  expect(draft).not.toContain('data-dispatch="queue"');
   expect(html).toContain(lang === 'zh' ? '本机独立任务库' : 'separate task library');
   expect(html).toMatch(/data-dispatch="run"[^>]*disabled/);
   expect(api.run).not.toHaveBeenCalled();

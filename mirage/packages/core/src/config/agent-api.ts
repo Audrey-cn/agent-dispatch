@@ -1,5 +1,7 @@
 /** No credential, raw configuration or executable path ever crosses the desktop bridge. */
-export type AgentId = "antigravity" | "claude" | "codex" | "gemini" | "opencode" | "pi" | "hermes" | "grokbuild" | "claude-desktop";
+export type AgentId = "antigravity" | "claude" | "codex" | "gemini" | "opencode" | "pi" | "hermes" | "grokbuild" | "claude-desktop"
+  | "openclaw" | "mcode" | "kimi" | "dsh" | "omp" | "copilot" | "copilot-vscode" | "workbuddy"
+  | "codebuddy" | "zcode" | "qoder" | "qoder-cn" | "workbuddy-global";
 export type AgentAction = "takeover" | "add" | "restore" | "forget";
 export type AgentIssue = "conflict" | "unsupported" | "unsafe" | "changed" | "invalid" | "missing" | "permission" | "revoked" | "failed" | "interrupted" | "busy" | "expired" | "unavailable";
 export interface AgentInfo {

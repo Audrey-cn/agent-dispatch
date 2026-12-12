@@ -8,15 +8,6 @@ import {
   Layers,
   LayoutGrid,
   Terminal,
-  Monitor,
-  SquareTerminal,
-  CodeXml,
-  Braces,
-  Bot,
-  Orbit,
-  Blocks,
-  Command,
-  type LucideIcon,
 } from 'lucide-react';
 import { clientModelIds, discoverableSlots } from '../../../core/src/sanitizer/effort';
 import { Prompt } from './Workspace';
@@ -45,16 +36,7 @@ export interface EcosystemDeckProps {
 
 export { CC_SWITCH_TARGETS, ccSwitchLink } from '../../../core/src/config/cc-switch-link';
 
-const clientIcons: Record<string, LucideIcon> = {
-  claude: Terminal,
-  'claude-desktop': Monitor,
-  codex: CodeXml,
-  gemini: SquareTerminal,
-  opencode: Braces,
-  pi: Orbit,
-  grokbuild: Blocks,
-  hermes: Bot,
-};
+import { AgentLogo } from './AgentPoster';
 
 function ClientModels({
   routes,
@@ -285,7 +267,7 @@ export default function EcosystemDeck({
           </button>}
           <button data-agent="manual" aria-pressed={!importing} onClick={showManual}>
             <Terminal size={15} />
-            {L('手动接入', 'Manual setup')}
+            {agents ? L('手动接入与密钥', 'Setup & keys') : L('手动接入', 'Manual setup')}
           </button>
           <button data-agent="cc-switch" aria-pressed={importing} onClick={() => setImporting(true)}>
             <Layers size={15} />
@@ -366,12 +348,12 @@ export default function EcosystemDeck({
       </div>
 
       {importTarget && (
-        <Prompt title={L('为 Pi 选择模型', 'Choose a model for Pi')} close={() => setImportTarget(null)}>
+        <Prompt title={L('为 ' + importTarget.labelZh + ' 选择模型', 'Choose a model for ' + importTarget.labelEn)} close={() => setImportTarget(null)}>
           {!models.groups.length ? (
             <p>
               {L(
-                'Pi 需要模型 ID，请先在「模型路由」中新建路由。',
-                'Pi requires a model ID. Create a route in Model routing first.',
+                '需要模型 ID，请先在「模型路由」中新建路由。',
+                'A model ID is required. Create a route in Model routing first.',
               )}
             </p>
           ) : (
@@ -418,7 +400,7 @@ export default function EcosystemDeck({
 
         <div className="eco-deeplink-grid">
           {CC_SWITCH_TARGETS.map((target) => {
-            const Icon = clientIcons[target.app] ?? Command;
+            const agentId = target.app === 'agy' ? 'antigravity' : target.app;
             return (
               <button
                 key={target.app}
@@ -427,7 +409,7 @@ export default function EcosystemDeck({
                 onClick={() => launchDeepLink(target)}
               >
                 <span aria-hidden="true" className="client-initial">
-                  <Icon size={15} />
+                  <AgentLogo id={agentId}/>
                 </span>
                 <span>{lang === 'zh' ? target.labelZh : target.labelEn}</span>
                 <ExternalLink size={12} style={{ marginLeft: 'auto', opacity: 0.55 }} />

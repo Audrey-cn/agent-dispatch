@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ArrowUpRight, ChevronDown, CircleAlert, Ellipsis, KeyRound, Layers, LayoutGrid, LoaderCircle,
+  ArrowLeft, ArrowUpRight, ChevronDown, CircleAlert, Ellipsis, Search, Layers, LayoutGrid, LoaderCircle,
   RefreshCw, RotateCcw, ShieldCheck, Terminal,
 } from 'lucide-react';
 import { discoverableSlots } from '../../../core/src/sanitizer/effort';
@@ -54,7 +54,7 @@ export function agentStatus(a: AgentInfo, zh: boolean) {
 
 export function batchTargets(items: AgentInfo[], action: 'takeover' | 'restore') {
   return items.filter(a => a.id !== 'antigravity' && a.actions.includes(action) &&
-    (action === 'restore' ? active(a) : a.detected && a.state === 'off'));
+    (action === 'restore' ? a.state === 'managed' : a.detected && a.state === 'off'));
 }
 
 export function agentModels(routes: Routes) {
@@ -100,6 +100,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [applied, setApplied] = useState<Outcome>();
+  const [search, setSearch] = useState('');
   const [focused, focus] = useState<AgentId>();
   const [details, setDetails] = useState<AgentInfo>();
   const [operation, setOperation] = useState<Operation>();
@@ -132,8 +133,9 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
 
   const busy = loading || saving || !!bridge?.busy;
   const all = [...(bridge ? [bridgeInfo(bridge.state, api.sandbox)] : []), ...(items ?? [])];
-  const visible = all.filter(a => a.detected || active(a) || a.state === 'conflict' || a.id === 'antigravity');
-  const others = all.filter(a => !visible.includes(a));
+  const filter = search.trim().toLowerCase();
+  const visible = all.filter(a => filter ? (a.name + ' ' + a.id).toLowerCase().includes(filter) : a.detected || active(a) || a.state === 'conflict' || a.id === 'antigravity');
+  const others = filter ? [] : all.filter(a => !visible.includes(a));
   const selected = all.find(a => a.id === focused);
   const off = batchTargets(all, 'takeover');
   const on = batchTargets(all, 'restore');
@@ -146,7 +148,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
   };
   const batch = (restore: boolean) => {
     const targets = restore ? on : off;
-    if (busy || failed || !targets.length) return;
+    if (busy || failed || filter || !targets.length) return;
     focus(undefined);
     setOperation({ action: restore ? 'restore' : 'takeover', targets,
       skipped: all.filter(a => !targets.includes(a)) });
@@ -185,10 +187,13 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
     const label = antigravity ? (zh ? '管理网关接入' : 'Manage bridge')
       : primary ? actionTitle(primary, zh) : agentStatus(a, zh);
     return <div key={a.id} className="agent-row" data-agent-row={a.id} data-selected={focused === a.id} data-state={a.state}>
-      <button data-agent="focus" aria-pressed={focused === a.id} className="agent-focus"
+      <AgentPoster id={a.id}/>
+      <button data-agent="focus" aria-expanded={focused === a.id} className="agent-focus"
         onClick={() => focus(focused === a.id ? undefined : a.id)}>
         <AgentLogo id={a.id}/>
-        <span><strong>{a.name}</strong><small>{[kind, note, a.model].filter(Boolean).join(' · ')}</small></span>
+        <span><strong>{a.name}</strong><small>{[kind, note, a.model].filter(Boolean).join(' · ')}</small>
+          {focused === a.id && <small className="agent-row-hint">{a.hint?.[zh ? 'zh' : 'en'] ?? agentStatus(a,zh)}</small>}
+        </span>
       </button>
       <span className="agent-status" data-tone={warns ? 'warn' : active(a) ? a.verified ? 'ok' : 'set' : ''}>
         {agentStatus(a, zh)}
@@ -196,25 +201,34 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
       <button className="icon-button" data-agent="details" aria-haspopup="dialog"
         aria-label={a.name + (zh ? ' · 详情和操作' : ' · Details and actions')} disabled={busy}
         onClick={() => { focus(a.id); setDetails(a); }}><Ellipsis size={17}/></button>
-      <button className="agent-switch" data-agent="toggle" role="switch" aria-checked={active(a)}
+      {!antigravity && (a.state === 'assisted' || a.state === 'added' || !primary || primary === 'add') ?
+        <button data-agent="setup" className="agent-setup" disabled={busy} aria-haspopup="dialog"
+          onClick={() => {
+            focus(a.id);
+            if (primary === 'add' && !failed) begin(a, 'add');
+            else setDetails(a);
+          }}>
+          {a.state === 'assisted' ? (zh ? '向导' : 'Guide') :
+           primary === 'add' ? (zh ? '添加' : 'Add') : (zh ? '查看' : 'View')}
+        </button> :
+      <button className="agent-switch" data-agent="toggle" role="switch" aria-checked={a.state === 'managed'}
         aria-label={a.name + ' · ' + label} title={disabled ? a.hint?.[zh ? 'zh' : 'en'] ?? agentStatus(a, zh) : label}
         aria-haspopup="dialog" disabled={disabled} onClick={() => {
           focus(a.id);
           if (antigravity) bridge?.toggle();
           else if (primary) begin(a, primary);
-        }}/>
+        }}/>}
     </div>;
   };
   return <div className="agent-access" data-agent="access" aria-busy={loading || saving}>
-    {items && <AgentPoster selected={selected} managed={all.filter(active)} label={a => agentStatus(a, zh)}/>}
     <div className="client-switch">
       <div className="route-tabs" role="group" aria-label={zh ? '接入方式' : 'Connection method'}>
         <button data-agent="overview" aria-pressed={!selected} onClick={() => focus(undefined)}>
           {selected ? <ArrowLeft size={15}/> : <LayoutGrid size={15}/>}
-          {selected ? (zh ? '返回总览' : 'Back to overview') : (zh ? '接管总览' : 'Overview')}
+          {selected ? (zh ? '收起说明' : 'Hide details') : (zh ? '接管总览' : 'Overview')}
         </button>
         <button data-agent="manual" aria-pressed={false} onClick={manual}>
-          <Terminal size={15}/>{zh ? '手动接入' : 'Manual setup'}
+          <Terminal size={15}/>{zh ? '手动接入与密钥' : 'Setup & keys'}
         </button>
       </div>
       <div className="agent-tools">
@@ -222,9 +236,10 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
           disabled={busy} onClick={() => { setApplied(undefined); void refresh(); bridge?.refresh(); }}>
           <RefreshCw size={15} className={loading ? 'agent-spin' : ''}/>
         </button>
-        <button className="secondary-button" data-agent="keys" onClick={manual}>
-          <KeyRound size={15}/>{zh ? '管理密钥' : 'Manage keys'}
-        </button>
+        <label className="agent-search"><Search size={14}/>
+          <input data-agent="search" type="search" value={search} placeholder={zh ? '查找客户端' : 'Find a client'}
+            aria-label={zh ? '查找客户端' : 'Find a client'} onChange={e => {setSearch(e.target.value); focus(undefined);}}/>
+        </label>
       </div>
     </div>
     {api.sandbox && <p className="agent-info" data-agent="sandbox">{zh
@@ -235,13 +250,16 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
     {saving && <p role="status" className="agent-info">{zh ? '正在应用变更…' : 'Applying changes…'}</p>}
     {applied && <AgentOutcome outcome={applied} clients={all}/>}
     <section className="agent-panel">
-      <div className="agent-summary">
+      {filter ? <div className="agent-filter" role="status">
+        {zh ? '匹配客户端' : 'Matching clients'} · {visible.length}
+        <button type="button" onClick={() => setSearch('')}>{zh ? '清除筛选' : 'Clear filter'}</button>
+      </div> : <div className="agent-summary">
         <span className="agent-stack"><Layers size={20}/></span>
         <div className="agent-summary-label">
           <strong>{zh ? '统一接管' : 'Batch setup'}</strong>
           <span>{on.length} / {switchable}</span>
           <small>{!items && loading ? zh ? '正在检测客户端…' : 'Detecting clients…'
-            : zh ? '仅处理可批量管理的客户端，Antigravity 单独管理。' : 'Eligible clients only. Antigravity is managed separately.'}
+            : zh ? '只切换可接管的默认路由。仅添加的模型和 Antigravity 单独管理。' : 'Only eligible defaults. Added models and Antigravity stay separate.'}
             {!!conflicts.length && <span className="agent-issue"> {zh ? '跳过冲突 ' : 'Conflicts skipped · '}{conflicts.length}</span>}
           </small>
         </div>
@@ -251,7 +269,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
           disabled={!switchable || busy || failed} aria-haspopup="dialog" onClick={() => batch(!off.length)}
           aria-label={off.length ? zh ? '接管已检测到的可用客户端' : 'Manage eligible detected clients'
             : zh ? '恢复全部可恢复客户端' : 'Restore all eligible clients'}/>
-      </div>
+      </div>}
       {visible.map(row)}
       {!!others.length && <details className="agent-others" open={selected && others.includes(selected) ? true : undefined}>
         <summary><ChevronDown size={14}/>{zh ? '其他客户端' : 'Other clients'} · {others.length}</summary>
@@ -260,7 +278,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch }: Props) {
     </section>
     <div className="agent-footer">
       <span><ShieldCheck size={15}/>{zh ? '已配置后，首个成功请求才算验证通过。' : 'Verification requires a successful request after setup.'}</span>
-      {!!on.length && <button data-agent="restore-all" className="text-button" disabled={busy || failed} onClick={() => batch(true)}>
+      {!filter && !!on.length && <button data-agent="restore-all" className="text-button" disabled={busy || failed} onClick={() => batch(true)}>
         <RotateCcw size={14}/>{zh ? '批量恢复' : 'Restore all'}</button>}
       <button data-agent="cc-switch" className="text-button" onClick={ccSwitch}>
         <Layers size={15}/>{zh ? '导入到 CC Switch' : 'Import to CC Switch'}<ArrowUpRight size={14}/>
@@ -328,13 +346,14 @@ export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitc
       <div className="agent-actions">
         {assisted && a.id !== 'antigravity' && <>
           <button className="secondary-button" onClick={manual}>{zh ? '手动接入' : 'Manual setup'}</button>
-          <button className="secondary-button" onClick={ccSwitch}>CC Switch</button>
+          {!['qoder', 'qoder-cn', 'codebuddy'].includes(a.id) &&
+            <button className="secondary-button" onClick={ccSwitch}>CC Switch</button>}
         </>}
         {actions.map(action => <button key={action} className="secondary-button" data-agent={action} disabled={disabled}
           onClick={() => start(action)}>{active(a) && writing(action)
             ? (zh ? '更换槽位 / 重签 · ' : 'Change slot or reissue · ') + actionTitle(action, zh)
             : actionTitle(action, zh)}…</button>)}
-        <button className="secondary-button" onClick={close}>{zh ? '关闭' : 'Close'}</button>
+        <button className="secondary-button" data-agent="close" onClick={close}>{zh ? '关闭' : 'Close'}</button>
       </div>
     </div>
   </Prompt>;

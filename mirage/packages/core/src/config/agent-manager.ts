@@ -9,6 +9,8 @@ import { digest, privateFile, readImage, writeImage, type Images } from "./agent
 import { atomicWrite, jsonText } from "./atomic.js";
 import { ClientKeyStore } from "./client-keys.js";
 import { standardAdapters } from "./agent-standard.js";
+import { toolAdapters } from "./agent-tools.js";
+import { desktopAdapters } from "./agent-desktops.js";
 import { extraAdapters } from "./agent-extra.js";
 
 interface Options {
@@ -59,7 +61,7 @@ const placeholder = "mrg_" + "0".repeat(24) + "_" + "x".repeat(43);
 // The desktop runs one instance per profile. Each operation is synchronous and
 // bounded to a short allowlist. A renderer can neither pass paths nor supply a plan.
 export class AgentManager {
-  private readonly adapters = [...standardAdapters, ...extraAdapters];
+  private readonly adapters = [...standardAdapters, ...extraAdapters, ...toolAdapters, ...desktopAdapters];
   private readonly keys: ClientKeyStore;
   private readonly now: () => number;
   private readonly origin: string;
@@ -87,7 +89,11 @@ export class AgentManager {
     return j;
   }
 
-  private inspect(agent: AgentAdapter): Context {
+  private ensureIdle(agent: AgentAdapter) {
+    if (agent.locks?.some(p => existsSync(join(this.options.home, p)))) throw Error("busy");
+  }
+
+  private inspect(agent: AgentAdapter, listing = false): Context {
     const { home, installed } = this.options;
     const { id, name, kind, files, restart, hint } = agent;
     const info: AgentInfo = { id, name, kind, files, restart, hint, detected: false, state: "off", actions: [] };
@@ -101,10 +107,12 @@ export class AgentManager {
         info.state = "assisted";
         return { agent, info, current };
       }
-      for (const path of files) current[path] = readImage(home, path);
+      this.ensureIdle(agent);
+      // Detection alone never scans unmanaged client credentials.
+      if (!listing || journal) for (const path of files) current[path] = readImage(home, path);
       const actions: AgentAction[] = [];
-      if (!agent.addOnly) actions.push("takeover");
-      if (agent.canAdd || agent.addOnly) actions.push("add");
+      if (agent.edit && !agent.addOnly) actions.push("takeover");
+      if (agent.edit && (agent.canAdd || agent.addOnly)) actions.push("add");
       if (journal) {
         info.model = journal.model;
         info.keyId = journal.keyId;
@@ -148,7 +156,7 @@ export class AgentManager {
   }
 
   list(): AgentInfo[] {
-    return this.adapters.map(agent => this.inspect(agent).info);
+    return this.adapters.map(agent => this.inspect(agent, true).info);
   }
 
   private targets(ctx: Context, request: AgentRequest, key = placeholder): Images {
@@ -258,6 +266,7 @@ export class AgentManager {
       }
       if (!next) throw Error("invalid");
       for (const [name, desired] of Object.entries(targets)) {
+        this.ensureIdle(agent);
         writeImage(home, name, current[name]!, desired);
         written.push(name);
       }
@@ -279,6 +288,7 @@ export class AgentManager {
       if (published) throw Error("interrupted");
       try {
         if (!restore) this.keys.revoke(next.keyId);
+        if (written.length) this.ensureIdle(agent);
         for (const name of written.reverse()) writeImage(home, name, targets[name]!, current[name]!);
         if (journal) save(journal);
         else if (existsSync(path)) unlinkSync(path);

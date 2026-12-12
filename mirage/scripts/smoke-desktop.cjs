@@ -193,7 +193,7 @@ async function smoke() {
   await wait('.jump-list [role=option]:only-child');
   await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
   await wait('.client-import:not([hidden])');
-  assert.equal(await evaluate("document.querySelectorAll('.eco-deeplink-btn').length"), 8);
+  assert.equal(await evaluate("document.querySelectorAll('.eco-deeplink-btn').length"), 17);
   assert.equal(await evaluate("document.querySelector('.client-manual').hidden"), true);
   await wait('[data-page=ecosystem][aria-current=page]');
   await click('.client-switch [data-agent=manual]');
@@ -289,6 +289,7 @@ async function smoke() {
   assert.match(await evaluate("document.querySelector('.notice-content').innerText"), /9\.9\.9/);
   await click('.notice-content .primary-button');
   await wait('.download-update');
+  await click('[data-page=routing]');
   await click('[data-page=capabilities]');
   await wait('.cap-accordion');
   wc.send('mirage:navigate', 'updates');
@@ -526,6 +527,11 @@ async function smoke() {
     assert.equal(hits,4);
     assert.equal(peak,3);
     await capture('batch');
+    await click('[data-dispatch=compare]:enabled');
+    await wait('[data-dispatch=comparison] [data-dispatch=inspect-result]:enabled');
+    assert.equal(await evaluate("document.querySelectorAll('[data-compare-id]').length"),3);
+    await capture('compare');
+    await click('[data-dispatch=inspect-result]:enabled');
     await click('.request-problem .icon-button');
     const reviews = () => evaluate('window.mirageDesktop.dispatch.page("review",0)');
     const waiting = await reviews();
@@ -541,6 +547,32 @@ async function smoke() {
     await checkWidth();
     await evaluate("document.documentElement.dataset.theme = 'dark'");
     await capture('home');
+    await click('[data-home-action=tools]');
+    await wait('[data-dispatch=demo]:enabled');
+    await click('[data-dispatch=demo]');
+    await wait('[data-dispatch=demo-result]');
+    assert.match(await evaluate("document.querySelector('[data-dispatch=demo-result]').textContent"),/验收|Accepted/);
+    await checkWidth();
+    await capture('tools');
+    await click('[data-section-page=dispatch]');
+    await click('[data-dispatch-kind=prompt]');
+    await click('[data-dispatch=brief]');
+    await wait('[data-brief=goal]');
+    const setField = (selector,value,tag='HTMLTextAreaElement') => evaluate(`(() => {
+      const field = document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(${tag}.prototype,'value').set.call(field,${JSON.stringify(value)});
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    for (const [part,text] of Object.entries({goal:'整理版本验收报告',material:'客户端接入、离线演练、任务队列',constraints:'只使用附件中的测试记录',format:'按影响排序的表格',criteria:'每一项附复现步骤'})) {
+      await setField('[data-brief='+part+']',text);
+    }
+    await wait('[data-dispatch=apply-brief]:enabled');
+    await capture('brief');
+    await click('[data-dispatch=apply-brief]');
+    assert.match(await evaluate("document.querySelector('[data-dispatch=input]').value"),/复现步骤/);
+    await setField('[data-dispatch=input]', '');
+    await click('[data-page=home]');
+    await wait('[data-home=ready]');
     await evaluate("document.documentElement.dataset.theme = 'light'");
     await capture('home-light');
     window.setSize(888,594);
@@ -675,9 +707,33 @@ async function smoke() {
     await wait('[data-agent=sandbox]');
     const listAgents = () => evaluate('window.mirageDesktop.agents.list()');
     assert.equal((await listAgents()).filter(a=>a.detected).length,8);
+    const checkPortrait = async () => {
+      await wait('[data-agent-banner=dispatch]');
+      assert.ok(await evaluate(`(async () => {
+        const logo = document.querySelector('[data-agent-banner=dispatch]');
+        await logo.decode();
+        return logo.naturalWidth > 200 && logo.naturalHeight > 50 &&
+          document.querySelectorAll('[data-agent-row]').length === document.querySelectorAll('[data-agent-art]').length;
+      })()`));
+    };
+    await checkPortrait();
+    for (const id of ['hermes','pi']) {
+      await click('[data-agent-row='+id+'] [data-agent=focus]');
+      await wait('[data-agent-row='+id+'][data-selected=true] [data-agent-art='+id+']');
+      await checkPortrait();
+      await checkWidth();
+      await evaluate("document.querySelector('[data-agent-row="+id+"]').scrollIntoView({block:'nearest'})");
+      await capture('agent-'+id);
+    }
     const one = '[data-agent-row=claude]';
+    const scrollClientsToTop = () => evaluate(`(() => {
+      let parent = document.querySelector('[data-agent=overview]');
+      while (parent) { parent.scrollTop = 0; parent = parent.parentElement; }
+    })()`);
+    await scrollClientsToTop();
     await click(one + ' [data-agent=focus]');
-    await wait('[data-agent-banner=claude]');
+    await wait('[data-agent-row=claude][data-selected=true]');
+    await checkPortrait();
     await checkWidth();
     await capture('agent-focus');
     await click(one + ' [data-agent=toggle]');
@@ -702,11 +758,12 @@ async function smoke() {
     await capture('agent-batch');
     await click('[data-agent=confirm]');
     await wait('[data-agent-row=gemini][data-state=managed]');
-    await wait('[data-agent-banner=joint]');
+    await checkPortrait();
     assert.equal((await listAgents()).filter(a=>a.state==='managed').length,7);
     assert.equal(await evaluate("document.body.textContent.includes('mrg_')"),false);
     await click('[data-agent=refresh]');
     await wait('[data-agent=access][aria-busy=false]');
+    await scrollClientsToTop();
     await capture('agent-joint');
     window.setSize(888,594);
     await delay(170);
@@ -735,8 +792,62 @@ async function smoke() {
       if (path!=='.claude/settings.json') assert.equal(readFileSync(join(agentHome,path),'utf8'),body);
     }
     assert.equal(hits,5);
-
-
+    const vs = process.platform === 'win32' ? 'AppData/Roaming' : support;
+    for (const dir of ['.copilot','.codebuddy','.workbuddy','.workbuddy-ai','.zcode/v2','.qoder','.qoder-cn',vs+'/Code/User']) {
+      require('node:fs').mkdirSync(join(agentHome,dir), {recursive:true});
+    }
+    const added = {'.openclaw/openclaw.json':'{}','.kimi-code/config.toml':'','.omp/agent/models.yml':'providers: {}',
+      '.minimax/config.yaml':'custom_provider: {}','.dsh/profiles/web/cordis.patch.yml':'[]'};
+    for (const [path, body] of Object.entries(added)) {
+      require('node:fs').mkdirSync(require('node:path').dirname(join(agentHome,path)), {recursive:true});
+      writeFileSync(join(agentHome,path), body);
+    }
+    await click('[data-agent=refresh]');
+    await wait('[data-agent-row=workbuddy-global] [data-agent=setup]');
+    const inventory = await listAgents();
+    assert.equal(inventory.filter(a=>a.detected).length,21);
+    assert.equal(inventory.filter(a=>a.actions.includes('takeover')).length,13);
+    await checkPortrait();
+    await scrollClientsToTop();
+    await capture('agent-overview');
+    await setField('[data-agent=search]','qoder','HTMLInputElement');
+    await wait('[data-agent-row=qoder-cn]');
+    assert.equal(await evaluate("document.querySelectorAll('[data-agent-row]').length"),2);
+    assert.equal(await evaluate("!!document.querySelector('[data-agent=master]')"),false);
+    await click('[data-agent-row=qoder] [data-agent=setup]');
+    await wait('[data-agent=info]');
+    await capture('qoder');
+    await click('[data-agent=close]');
+    await setField('[data-agent=search]','','HTMLInputElement');
+    await wait('[data-agent=master]');
+    const allClients = (action,ids) => evaluate(`(async () => {
+      const api = window.mirageDesktop.agents;
+      const plan = await api.preview({action:${JSON.stringify(action)},ids:${JSON.stringify(ids)},model:'chat'});
+      return api.apply(plan.id);
+    })()`);
+    const automatic = ['openclaw','kimi','omp','copilot','codebuddy'];
+    const additive = ['mcode','dsh','copilot-vscode','workbuddy','workbuddy-global','zcode'];
+    for (const [action,ids] of [['takeover',automatic],['add',additive]]) {
+      const results = await allClients(action,ids);
+      assert.deepEqual(results.filter(row => !row.ok),[]);
+      assert.equal(results.length,ids.length);
+    }
+    await click('[data-agent=refresh]');
+    await wait('[data-agent-row=zcode][data-state=added]');
+    assert.equal(await evaluate("!!document.querySelector('[data-state=added] [role=switch]')"),false);
+    await evaluate("document.querySelector('[data-agent-row=copilot]').scrollIntoView({block:'center'})");
+    await capture('agent-more');
+    await evaluate("document.querySelector('[data-agent-row=hermes]').scrollIntoView({block:'center'})");
+    await capture('agent-icons');
+    await click('[data-agent=restore-all]');
+    await wait('[data-agent=confirm]:enabled');
+    assert.equal(await evaluate('document.querySelectorAll("[data-agent-plan][data-eligible=true]").length'),automatic.length);
+    await click('[data-agent=confirm]');
+    await wait('[data-agent-row=kimi][data-state=off]');
+    assert.equal((await listAgents()).filter(a=>a.state==='added').length,additive.length);
+    assert.deepEqual((await allClients('restore',additive)).filter(a=>!a.ok),[]);
+    assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
+    for (const [path,body] of Object.entries(added)) assert.equal(readFileSync(join(agentHome,path),'utf8'),body);
     await click('[data-page=settings]');
     await click('[data-section=privacy]');
     await wait('[data-research=study-toggle]:checked:enabled');

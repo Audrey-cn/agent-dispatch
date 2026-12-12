@@ -1264,3 +1264,34 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
   .rail-brand {padding-bottom:12px}
   .mac .rail-brand {padding-top:42px}
 }
+
+.desk-sections {display:flex;flex:none;align-items:center;gap:3px;background:var(--input);border-radius:10px;padding:3px; -webkit-app-region:no-drag}
+.workspace .desk-sections button {color:var(--muted);border-radius:7px;white-space:nowrap;height:29px;padding:4px 12px}
+.workspace .desk-sections button[aria-current],.tool-shortcuts button[aria-pressed=true] {background:var(--nav-active);color:var(--accent);font-weight:600}
+.dispatch-tools {display:grid;gap:16px}
+.tool-runtime,.tool-guide {background:var(--surface);border:1px solid var(--line);border-radius:15px;padding:19px}
+.tool-runtime {display:grid;grid-template-columns:1fr 1fr;gap:20px;background:linear-gradient(115deg,var(--hero),var(--surface) 65%)}
+.tool-runtime>div+div {padding-inline-start:20px;border-inline-start:1px solid var(--line)}
+.dispatch-tools :is(h2,label,header,.tool-shortcuts,.tool-entry,button) {display:flex;align-items:center;gap:8px}
+.dispatch-tools :is(h2,p) {margin:0}
+.dispatch-tools h2 {font-size:15px}
+.dispatch-tools p,.dispatch-tools small,.tool-entry {color:var(--muted);font-size:12px;font-weight:400;line-height:1.55}
+.dispatch-tools p {margin:7px 0 12px}
+.dispatch-tools .tool-shortcuts {flex-wrap:wrap;gap:6px}
+.dispatch-tools :is(button,select,input) {height:31px;padding:4px 10px;white-space:nowrap;font-size:12px}
+.tool-guide header {justify-content:space-between}
+.tool-entry {padding:6px 0;min-height:43px;border-top:1px solid var(--line)}
+.tool-guide .tool-shortcuts {margin:0 0 14px}
+.tool-entry code {width:140px;color:var(--text);font-size:12px}
+.tool-entry button {background:transparent;border:none;box-shadow:none;margin-inline-start:auto;color:var(--muted)}
+.tool-entry button:hover {background:var(--input);color:var(--accent)}
+.tool-entry code[role=alert] {width:auto;user-select:text}
+@media (max-width:1050px) {
+  .workspace .desk-sections button {font-size:12px;padding-inline:7px}
+  .workspace .deskbar:has(.desk-sections) .jump-trigger :is(span,kbd) {display:none}
+  .workspace .deskbar:has(.desk-sections) .jump-trigger {width:32px;min-width:32px}
+}
+@media (max-width:820px) {
+  .tool-runtime {grid-template-columns:1fr}
+  .tool-runtime>div+div {padding:14px 0 0;border:none;border-top:1px solid var(--line)}
+}

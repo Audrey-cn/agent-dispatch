@@ -63,7 +63,7 @@ it.each(['zh', 'en'] as const)(
       expect(markup).not.toContain('fixture');
       expect(markup).toContain(lang === 'zh' ? '验证接入' : 'Verify access');
       expect(markup).toContain(lang === 'zh' ? '新建密钥' : 'New key');
-      expect(markup.match(/eco-deeplink-btn/g)).toHaveLength(8);
+      expect(markup.match(/eco-deeplink-btn/g)).toHaveLength(17);
       const expected = slots.flatMap(expandSlotToAntigravityModels).map((model) => model.modelId);
       expect(slots.flatMap(clientModelIds)).toEqual(expected);
       expect(Array.from(markup.matchAll(/data-model-id="([^"]+)"/g), (m) => m[1])).toEqual(expected);
@@ -73,7 +73,7 @@ it.each(['zh', 'en'] as const)(
     }
   },
 );
-it('keeps CC Switch endpoint formats and restricts the model parameter to Pi', () => {
+it('keeps CC Switch endpoint formats and validates all v1 import targets', () => {
   const base = 'http://127.0.0.1:23765';
   expect(CC_SWITCH_TARGETS.map((t) => t.app)).toEqual([
     'claude',
@@ -84,6 +84,7 @@ it('keeps CC Switch endpoint formats and restricts the model parameter to Pi', (
     'pi',
     'grokbuild',
     'hermes',
+    'openclaw','mcode','kimi','dsh','omp','copilot','workbuddy','zcode','agy',
   ]);
   for (const target of CC_SWITCH_TARGETS) {
     const id = 'my-team@effort-high';
@@ -97,11 +98,12 @@ it('keeps CC Switch endpoint formats and restricts the model parameter to Pi', (
     expect(params.get('apiKey')).toBe('replace-with-local-key');
     expect(params.get('enabled')).toBe('false');
     expect(params.get('endpoint')).toBe(
-      ['claude', 'claude-desktop', 'gemini'].includes(target.app) ? base : base + '/v1',
+      ['claude', 'claude-desktop', 'gemini', 'agy'].includes(target.app) ? base : base + '/v1',
     );
-    expect(params.get('apiFormat')).toBe(target.app === 'claude-desktop' ? 'anthropic' : null);
-    expect(params.get('model')).toBe(target.app === 'pi' ? id : null);
-    if (target.app === 'pi') expect(() => ccSwitchLink(target, base)).toThrow();
+    expect(params.get('apiFormat')).toBe(target.app === 'claude-desktop' ? 'anthropic' : target.app === 'agy' ? 'gemini_native' :
+      ['openclaw','mcode','kimi','dsh','omp','copilot','workbuddy','zcode'].includes(target.app) ? 'openai_chat' : null);
+    expect(params.get('model')).toBe(target.requiresModel ? id : null);
+    if (target.requiresModel) expect(() => ccSwitchLink(target, base)).toThrow();
   }
 });
 

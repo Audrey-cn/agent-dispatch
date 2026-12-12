@@ -1,0 +1,258 @@
+// User-level model registries only. Never inspect sign-in state, extension storage or project files.
+import { applyEdits, getNodeValue, modify, parseTree, type Node, type ParseError } from "jsonc-parser";
+import type { AgentAdapter, AgentEdit } from "./agent-adapter.js";
+
+type Fields = Record<string, unknown>;
+function object(value: unknown): Fields {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("invalid");
+  return value as Fields;
+}
+function array(value: unknown = []): unknown[] {
+  if (!Array.isArray(value)) throw Error("invalid");
+  return value;
+}
+function identifier(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) throw Error("invalid");
+  return value.trim();
+}
+function reserved(value: unknown) {
+  return typeof value === "string" && value.trim().toLowerCase() === "mirage";
+}
+
+// Refuse duplicate keys, including escaped spellings. Otherwise the parser and
+// editor can disagree on which entry is active. Patch in place to retain unknown
+// fields, comments in JSONC, and integer literals beyond JS numeric precision.
+function uniqueKeys(node: Node) {
+  if (node.type === "object") {
+    const keys = node.children!.map(child => child.children![0]!.value);
+    if (keys.length !== new Set(keys).size) throw Error("conflict");
+  }
+  node.children?.forEach(uniqueKeys);
+}
+function document(ctx: AgentEdit, path: string, format: "json" | "jsonc" | "jsonc-array" = "json") {
+  const original = ctx.files[path] ?? "";
+  const bom = original.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const eol = original.includes("\r\n") ? "\r\n" : "\n";
+  const errors: ParseError[] = [];
+  let text = original.slice(bom.length);
+  const tree = parseTree(text, errors, {
+    allowEmptyContent: true, allowTrailingComma: format !== "json", disallowComments: format === "json",
+  });
+  if (errors.length) throw Error("invalid");
+  const empty = format === "jsonc-array" ? [] : {};
+  if (tree) uniqueKeys(tree);
+  else text += (text ? eol : "") + JSON.stringify(empty) + eol;
+  const formattingOptions = { insertSpaces: !/^\t+"/m.test(text), tabSize: 2, eol };
+  return {
+    data: tree ? getNodeValue(tree) as unknown : empty,
+    set(keys: (number | string)[], value: unknown) {
+      text = applyEdits(text, modify(text, keys, value, { formattingOptions }));
+    },
+    changes() { return bom + text === original ? {} : { [path]: bom + text }; },
+  };
+}
+
+function validate(ctx: AgentEdit, addOnly = false) {
+  if (addOnly && ctx.action !== "add") throw Error("unsupported");
+  if (!ctx.model || ctx.model.trim() !== ctx.model || /[$\x00-\x1f\x7f{}]/.test(ctx.model)) throw Error("unsupported");
+  for (const limit of [ctx.maxTokens, ctx.maxOutputTokens]) {
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw Error("invalid");
+  }
+}
+function selectDefault(ctx: AgentEdit, path: string, model: string, alias?: string) {
+  const settings = document(ctx, path, "jsonc");
+  const previous = object(settings.data).model;
+  if (previous !== undefined && typeof previous !== "string") throw Error("conflict");
+  if (ctx.action === "add") {
+    // A new local entry can shadow a built-in CodeBuddy model with the same ID.
+    // Never silently redirect a currently selected model on an add-only request.
+    if (previous && [model, alias].includes(previous.trim())) throw Error("conflict");
+    return {};
+  }
+  if (previous !== model) settings.set(["model"], model);
+  return settings.changes();
+}
+
+const copilotProviders = ".copilot/providers.json";
+const copilotSettings = ".copilot/settings.json";
+function editCopilot(ctx: AgentEdit) {
+  validate(ctx);
+  const doc = document(ctx, copilotProviders);
+  const registry = object(doc.data);
+  const providers = new Set<string>();
+  for (const entry of array(registry.providers).map(object)) {
+    const name = identifier(entry.name);
+    if (reserved(name) || providers.has(name)) throw Error("conflict");
+    if (name.includes("/") || typeof entry.baseUrl !== "string" || !entry.baseUrl.trim() ||
+        (entry.transport === "websockets" && entry.wireApi !== "responses")) throw Error("invalid");
+    providers.add(name);
+  }
+  const models = new Set<string>();
+  for (const entry of array(registry.models).map(object)) {
+    const provider = identifier(entry.provider);
+    const qualified = provider + "/" + identifier(entry.id);
+    if (reserved(provider) || models.has(qualified)) throw Error("conflict");
+    if (!providers.has(provider)) throw Error("invalid");
+    models.add(qualified);
+  }
+  // The CLI selects provider/id. Keep the actual wire model separate so even a
+  // model containing slashes can be selected unambiguously.
+  doc.set(["providers", -1], {
+    name: "mirage", type: "openai", wireApi: "completions", baseUrl: ctx.root + "/v1", apiKey: ctx.key,
+  });
+  doc.set(["models", -1], {
+    id: "primary", provider: "mirage", modelId: ctx.model, wireModel: ctx.model, name: "Mirage · " + ctx.model,
+    maxContextWindowTokens: ctx.maxTokens, maxOutputTokens: ctx.maxOutputTokens,
+  });
+  return { ...doc.changes(), ...selectDefault(ctx, copilotSettings, "mirage/primary") };
+}
+
+const codeUser = process.platform === "darwin" ? "Library/Application Support/Code/User"
+  : process.platform === "win32" ? "AppData/Roaming/Code/User" : ".config/Code/User";
+const codeModels = codeUser + "/chatLanguageModels.json";
+function editVsCode(ctx: AgentEdit) {
+  validate(ctx, true);
+  if (!ctx.maxTokens || !ctx.maxOutputTokens || ctx.maxOutputTokens >= ctx.maxTokens) throw Error("unsupported");
+  const doc = document(ctx, codeModels, "jsonc-array");
+  if (array(doc.data).map(object).some(group => reserved(group.name))) throw Error("conflict");
+  doc.set([-1], {
+    vendor: "customendpoint", name: "Mirage",
+    models: [{
+      id: ctx.model, name: "Mirage · " + ctx.model, apiType: "chat-completions",
+      url: ctx.root + "/v1/chat/completions", requestHeaders: { Authorization: "Bearer " + ctx.key },
+      contextWindow: ctx.maxTokens, maxOutputTokens: ctx.maxOutputTokens, toolCalling: true, vision: false,
+    }],
+  });
+  return doc.changes();
+}
+
+const buddySettings = ".codebuddy/settings.json";
+function editBuddy(ctx: AgentEdit, path: string, settings?: string) {
+  validate(ctx, !settings);
+  const rawId = (value: unknown) => identifier(value).replace(/^custom-local:/i, "");
+  if (rawId(ctx.model) !== ctx.model) throw Error("unsupported");
+  const doc = document(ctx, path);
+  const registry = object(doc.data);
+  const ids = new Set([ctx.model]);
+  for (const entry of array(registry.models).map(object)) {
+    const id = rawId(entry.id);
+    if (ids.has(id) || reserved(entry.vendor) || reserved(entry.name)) throw Error("conflict");
+    ids.add(id);
+  }
+  const visible = array(registry.availableModels).map(rawId);
+  // Empty/missing lists show all models. Creating a singleton list hides the rest.
+  if (visible.length && !visible.includes(ctx.model)) doc.set(["availableModels", -1], ctx.model);
+  doc.set(["models", -1], {
+    id: ctx.model, name: "Mirage", vendor: "Mirage", apiKey: ctx.key,
+    url: ctx.root + "/v1/chat/completions", supportsToolCall: true,
+    maxInputTokens: ctx.maxTokens, maxOutputTokens: ctx.maxOutputTokens,
+  });
+  return { ...doc.changes(), ...(settings && selectDefault(ctx, settings, "custom-local:" + ctx.model, ctx.model)) };
+}
+
+const zcodeFile = ".zcode/v2/provider_config.json";
+function editZCode(ctx: AgentEdit) {
+  validate(ctx, true);
+  const doc = document(ctx, zcodeFile);
+  const root = object(doc.data);
+  if (root.schemaVersion === undefined) doc.set(["schemaVersion"], 1);
+  else if (root.schemaVersion !== 1) throw Error("unsupported");
+  const config = object(root.config === undefined ? {} : root.config);
+  const providers = object(config.providerConfigRules === undefined ? {} : config.providerConfigRules);
+  if (config.templateRules !== undefined || providers.templateRules !== undefined) throw Error("unsupported");
+  for (const entry of array(providers.providerRules).map(object)) {
+    if (reserved(identifier(entry.providerId)) || reserved(entry.providerName)) throw Error("conflict");
+  }
+  const rulesPath = ["config", "modelConfigRules"];
+  if (config.modelConfigRules === undefined) {
+    doc.set(rulesPath, { providerModelRules: [], manualProviderModelRules: [] });
+  } else {
+    const modelRules = object(config.modelConfigRules);
+    for (const rules of [modelRules.providerModelRules, modelRules.manualProviderModelRules]) {
+      if (!Array.isArray(rules)) throw Error("invalid");
+      if (rules.map(object).some(rule => reserved(rule.providerId))) throw Error("conflict");
+    }
+  }
+  doc.set(["config", "providerConfigRules", "providerRules", -1], {
+    providerId: "mirage", providerName: "Mirage", enabled: true,
+    config: {
+      group: "standard-personal", access: { type: "api-key", apiKey: ctx.key },
+      api: { type: "openai-chat-completions", baseUrl: ctx.root + "/v1" },
+      personalModelIds: [ctx.model], modelOrder: [ctx.model],
+    },
+  });
+  if (ctx.maxTokens || ctx.maxOutputTokens) {
+    doc.set([...rulesPath, "providerModelRules", -1], {
+      providerId: "mirage", modelId: ctx.model, config: {
+        ...(ctx.maxTokens && { properties: { contextWindow: ctx.maxTokens } }),
+        ...(ctx.maxOutputTokens && { optionSpecs: { maxOutputTokens: { max: ctx.maxOutputTokens } } }),
+      },
+    });
+  }
+  return doc.changes();
+}
+
+function workBuddy(global: boolean): AgentAdapter {
+  const dir = global ? ".workbuddy-ai" : ".workbuddy";
+  const path = dir + "/models.json";
+  return {
+    id: global ? "workbuddy-global" : "workbuddy", name: global ? "WorkBuddy AI (Global)" : "WorkBuddy (CN)",
+    kind: "desktop", files: [path], markers: [dir], restart: true, addOnly: true,
+    edit: ctx => editBuddy(ctx, path),
+    hint: {
+      zh: "仅添加到本版本的默认目录。关闭应用后添加，重启后在模型选择器中选 Mirage。自定义目录请在模型配置中手动添加。",
+      en: "Quit before adding to this edition’s default folder. Restart and select Mirage in the model picker. For a custom folder, use Model Configuration manually.",
+    },
+  };
+}
+
+function qoder(cn: boolean): AgentAdapter {
+  // Both official catalogs require the account's interactive BYOK wizard.
+  return {
+    id: cn ? "qoder-cn" : "qoder", name: cn ? "Qoder CLI (CN)" : "Qoder CLI (Global)",
+    kind: "cli", files: [], markers: [cn ? ".qoder-cn" : ".qoder"], command: cn ? "qoderclicn" : "qodercli",
+    hint: {
+      zh: "Qoder 要求从账号目录选模型。请打开 /model → Custom。仅当向导允许自定义本地地址和模型时，填写 Mirage 的 /v1 地址及专用令牌。否则请用 OpenCode 连接 Mirage。",
+      en: "Qoder requires its account catalog. Open /model → Custom. Only if the wizard accepts a local endpoint and model, enter Mirage’s /v1 URL and a dedicated key. Otherwise use OpenCode with Mirage.",
+    },
+  };
+}
+
+const codeBuddyModels = ".codebuddy/models.json";
+export const desktopAdapters: AgentAdapter[] = [
+  {
+    id: "copilot", name: "GitHub Copilot CLI", kind: "cli", command: "copilot", markers: [".copilot"],
+    files: [copilotProviders, copilotSettings], restart: true, canAdd: true, edit: editCopilot,
+    hint: {
+      zh: "默认目录的 BYOK 配置。重启后用 /model 选择 mirage/primary，启动参数和环境变量可能覆盖默认模型。仅添加后若手动设为默认，恢复前请先切回。",
+      en: "Default BYOK folder. Restart and use /model to select mirage/primary. Flags and environment settings may override the default. If you set an added model as default, switch back before restoring.",
+    },
+  },
+  {
+    id: "copilot-vscode", name: "GitHub Copilot (VS Code)", kind: "desktop", markers: [codeUser],
+    files: [codeModels], restart: true, addOnly: true, edit: editVsCode,
+    hint: {
+      zh: "仅添加到 VS Code 稳定版默认配置，需允许自定义端点。重启后在聊天模型列表选 Mirage。其他配置请用“管理语言模型”。",
+      en: "Requires Custom Endpoint in the default VS Code Stable profile. Restart and select Mirage in chat. For other profiles use Manage Language Models.",
+    },
+  },
+  workBuddy(false), workBuddy(true),
+  {
+    id: "codebuddy", name: "CodeBuddy Code", kind: "cli", command: "codebuddy", markers: [".codebuddy"],
+    files: [codeBuddyModels, buddySettings], restart: true, canAdd: true,
+    edit: ctx => editBuddy(ctx, codeBuddyModels, buddySettings),
+    hint: {
+      zh: "接管会设置用户级默认模型。重启后用 /model 确认，项目配置可能覆盖选择。仅添加后若手动设为默认，恢复前请先切回。",
+      en: "Takeover sets the user default. Restart and check /model for project overrides. If you set an added model as default, switch back before restoring.",
+    },
+  },
+  {
+    id: "zcode", name: "ZCode", kind: "desktop", markers: [".zcode/v2"], files: [zcodeFile], locks: [zcodeFile + ".lock"],
+    restart: true, addOnly: true, edit: editZCode,
+    hint: {
+      zh: "请先退出 ZCode。仅添加个人供应商，当前选择由客户端加密管理。重启后在模型设置中选 Mirage。",
+      en: "Quit ZCode first. Only a personal provider is added. ZCode manages the active selection in encrypted storage. Restart and select Mirage in Model settings.",
+    },
+  },
+  qoder(false), qoder(true),
+];

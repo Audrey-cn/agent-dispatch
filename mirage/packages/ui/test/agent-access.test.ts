@@ -18,7 +18,7 @@ const slot: Slot = { slotId: 'daily', displayName: 'Daily', maxTokens: 4096, max
 const routes: Routes = { version: 1, defaultSlotId: slot.slotId, slots: [slot] };
 const api = (): AgentAPI => ({ sandbox: true, list: vi.fn(async () => [base, managed, conflict]), preview: vi.fn(), apply: vi.fn() });
 
-it('scopes bulk changes to detected off agents and safe restores to managed or added records', () => {
+it('scopes bulk changes to detected off agents and safe restores to managed defaults only', () => {
   const added: AgentInfo = { ...managed, id: 'pi', state: 'added' };
   const agents: AgentInfo[] = [
     base, managed, added, conflict, { ...base, id: 'antigravity' },
@@ -27,7 +27,7 @@ it('scopes bulk changes to detected off agents and safe restores to managed or a
     { ...base, id: 'claude-desktop', state: 'assisted' },
   ];
   expect(batchTargets(agents, 'takeover')).toEqual([base]);
-  expect(batchTargets(agents, 'restore')).toEqual([managed, added]);
+  expect(batchTargets(agents, 'restore')).toEqual([managed]);
 });
 
 it('offers only discoverable IDs including effort variants and never exposes private upstream IDs', () => {
@@ -59,14 +59,14 @@ it.each(['zh', 'en'] as const)('makes native setup the desktop default while pre
   const props = { agents, routes, status: null, getKey: vi.fn(), importing: false, setImporting: vi.fn(),
     bridge: { state: { status: 'bridged', configExists: true } as Takeover, toggle: vi.fn(), refresh: vi.fn(), busy: false } };
   const page = view(h(EcosystemDeck, props), lang);
-  for (const control of ['overview', 'manual', 'keys', 'refresh', 'master', 'batch', 'sandbox', 'cc-switch'])
+  for (const control of ['overview', 'manual', 'search', 'refresh', 'master', 'batch', 'sandbox', 'cc-switch'])
     expect(page).toContain('data-agent="' + control + '"');
   expect(page).toContain('data-agent-row="antigravity"');
   expect(page).toMatch(/data-agent="toggle"[^>]*disabled/);
   expect(page).not.toContain('sensitive-upstream-id');
   expect(page).toContain(lang === 'zh' ? '隔离演示' : 'Sandbox');
   const imported = view(h(EcosystemDeck, { ...props, importing: true }), lang);
-  expect(imported.match(/eco-deeplink-btn/g)).toHaveLength(8);
+  expect(imported.match(/eco-deeplink-btn/g)).toHaveLength(17);
   expect(imported).toContain('data-agent="overview"');
   expect(imported).toContain('data-agent="manual"');
   // App remounts the stage on every page transition, including CC Switch → manual.

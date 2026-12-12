@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useId, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
 import {
   AlignLeft, ChartNoAxesCombined, Braces, Check, CheckCheck, CircleAlert, CircleX, Clipboard, Clock3, Cloud,
   FileOutput, History, LoaderCircle, Monitor, Play, RefreshCw, Sparkles,
-  ClipboardCheck, ListChecks, Plus, SquarePen, Terminal, X,
+  ClipboardCheck, Columns3, Plus, SquarePen, Terminal, X,
 } from 'lucide-react';
 import type { DispatchAPI, DispatchKind, DispatchRoute, DispatchTask } from '../api/client';
 import {
@@ -13,7 +13,12 @@ import {
 import { useLang, type Lang } from '../i18n';
 import { Prompt } from './Workspace';
 import { RouteAdvisor } from './RouteAdvisor';
+import { referenceCost } from '../dispatch-advice';
+import { BriefTools } from './DispatchBrief';
+import { CheckBadge, CheckEditor, checkResult, compileCheck, manualReview, type Check as LocalCheck } from './DispatchChecks';
+import { CompareResults, type Receipt } from './DispatchCompare';
 import './dispatch.css';
+import './dispatch-editor.css';
 
 const kinds = ['prompt', 'review', 'summarize', 'count', 'json'] as const;
 const emptyRoutes: DispatchRoute[] = [];
@@ -26,7 +31,6 @@ interface EditorProps {
   showQueue?: (id?: string) => void;
   showStats?: () => void;
 }
-type Receipt = {route: DispatchRoute; id?: string; executor?: Executor};
 type Review = { task: DispatchTask; accept: boolean };
 type Busy = 'refresh' | 'get' | 'run' | 'review';
 type Failure = 'read' | 'run' | 'summary' | 'review' | 'route';
@@ -42,6 +46,7 @@ function useDispatch(api: DispatchAPI) {
   const [history, setHistory] = useState<DispatchTask[]>();
   const [detail, setDetail] = useState<DispatchTask>();
   const [batch, setBatch] = useState<Receipt[]>([]);
+  const [checks, setChecks] = useState(new Map<string, LocalCheck>());
   const [busy, setBusy] = useState<Busy>();
   const [failure, setFailure] = useState<Failure>();
   const revision = useRef(0);
@@ -103,7 +108,7 @@ function useDispatch(api: DispatchAPI) {
     }
   };
 
-  const execute = async (command: Submission | Review) => {
+  const execute = async (command: Submission | Review, check?: LocalCheck) => {
     if (locked.current) return;
     const reviewing = 'task' in command;
     if (reviewing && (!detail || !canReview(detail) || command.task.id !== detail.id ||
@@ -123,6 +128,16 @@ function useDispatch(api: DispatchAPI) {
         ? await api.review(command.task.id, command.accept, command.task.artifactSha256!)
         : await runOnce(api, command, current);
       if (!current()) return;
+      if (task && check && !reviewing) {
+        // Bind only acknowledged IDs to the reference from this exact submission.
+        const ids = Array.isArray(task) ? task.map(row => row.task?.id) : [task.id];
+        setChecks(previous => {
+          const next = new Map(previous);
+          for (const id of ids) if (id) next.set(id, check);
+          // The editor only exposes the 30 most recent jobs.
+          return next.size > 30 ? new Map([...next].slice(-30)) : next;
+        });
+      }
       if (Array.isArray(task)) {
         setBatch(task.map(row => ({
           route: row.route, id: row.task?.id,
@@ -130,7 +145,10 @@ function useDispatch(api: DispatchAPI) {
         })));
         setDetail(task.find(row => row.task?.state === 'review')?.task ?? task.find(row => row.task)?.task);
       } else if (task) setDetail(task);
-      else setFailure('route');
+      else {
+        setFailure('route');
+        return 'not-sent';
+      }
     } catch {
       if (current()) setFailure(reviewing ? 'review' : 'routes' in command ? 'summary' : 'run');
     } finally {
@@ -143,7 +161,7 @@ function useDispatch(api: DispatchAPI) {
     }
   };
 
-  return { runtime, history, detail, batch, busy, failure, select, execute, refresh: () => refresh(detail?.id) };
+  return { runtime, history, detail, batch, checks, busy, failure, select, execute, refresh: () => refresh(detail?.id) };
 }
 
 export default function DispatchDeck({ api, ...props }: EditorProps & { api?: DispatchAPI }) {
@@ -161,7 +179,7 @@ export default function DispatchDeck({ api, ...props }: EditorProps & { api?: Di
 function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind = 'prompt', initialText }: EditorProps & { api: DispatchAPI }) {
   const lang = useLang();
   const zh = lang === 'zh';
-  const { runtime, history, detail, batch, busy, failure, select, execute, refresh } = useDispatch(api);
+  const { runtime, history, detail, batch, checks, busy, failure, select, execute, refresh } = useDispatch(api);
   const [kind, setKind] = useState<DispatchKind>(initialKind);
   // Keep local input separate so switching tools never stages private data for an upstream.
   const [drafts, setDrafts] = useState(() => ({
@@ -182,6 +200,12 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
     setDrafts(old => ({...old, [kind]:text}));
   }
   const [reject, setReject] = useState<DispatchTask>();
+  const [override, setOverride] = useState<DispatchTask>();
+  const [reference, setReference] = useState(manualReview);
+  const check = useMemo(() => compileCheck(reference), [reference]);
+  const validCheck = reference.mode === 'manual' || !!check;
+  const detailCheck = detail && checks.get(detail.id);
+  const batchCheck = batch.find(row => row.id && checks.has(row.id))?.id;
   const text = drafts[kind];
   const { bytes, issue } = checkInput(text);
   const external = kind !== 'count' && kind !== 'json';
@@ -189,7 +213,7 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
   const ready = executorReady(runtime, executor);
   const locked = busy === 'run' || !!approval;
   const canRun = !busy && !approval && runtime?.available && !issue &&
-    (!external || (ready && validSelection(routes, chosen)));
+    (!external || (ready && validCheck && validSelection(routes, chosen)));
   const routeFailure = zh ? '执行方式、路由或单价已变更或不可用。未发送文本，请重新选择并确认。'
     : 'The executor, route or rate changed or is unavailable. Nothing was sent. Choose again and confirm.';
   const messages: Record<Failure, string> = {
@@ -220,15 +244,14 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
           {kinds.map((value) => {
             const Icon = icons[value];
             return <button key={value} data-dispatch-kind={value} aria-pressed={value === kind}
-              disabled={locked} onClick={() => { dismiss(); setKind(value); }}>
+              disabled={locked} onClick={() => {
+                if (value !== kind) { dismiss(); setReference(manualReview); setKind(value); }
+              }}>
               <Icon size={15} />{taskName(value, lang)}
             </button>;
           })}
         </div>
         <div className="dispatch-runtime">
-          {showQueue && <button type="button" className="text-button" data-dispatch="queue" onClick={() => showQueue()}>
-            <ListChecks size={15} /> {zh ? '执行中心' : 'Execution center'}
-          </button>}
           {showStats && <button type="button" className="text-button" data-dispatch="stats" disabled={!!busy} onClick={showStats}>
             <ChartNoAxesCombined size={15} /> {zh ? '用量与统计' : 'Usage & stats'}
           </button>}
@@ -253,11 +276,35 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
         <div className="dispatch-work">
           <section className="dispatch-card dispatch-compose" aria-labelledby="dispatch-input-label">
             <div className="dispatch-heading">
-              <h2 id="dispatch-input-label">{zh ? '任务输入' : 'Task input'}</h2>
+              <h2 id="dispatch-input-label">{kind === 'prompt' ? zh ? '任务需求' : 'Task brief' : zh ? '任务输入' : 'Task input'}</h2>
               <span className="dispatch-method" data-external={external}>
                 {external ? <Cloud size={14} /> : <Monitor size={14} />}
                 {external ? (zh ? '通过 Mirage 调用模型' : 'Model via Mirage') : (zh ? '仅本机运行' : 'Local only')}
               </span>
+            </div>
+            {kind === 'summarize' && <p>{zh ? '按原文语言提炼要点。只填写原文，执行器会附上固定的摘要指令。'
+              : 'Paste the source only. A fixed instruction requests a concise summary in the original language.'}</p>}
+            {kind === 'review' && <p>{zh ? '按原文语言检查事实矛盾、歧义和缺漏。只填写原文，执行器会附上固定的审阅指令。'
+              : 'Paste the source only. A fixed instruction requests a review of inconsistencies, ambiguity and missing information.'}</p>}
+            <div className="dispatch-editor">
+              <textarea aria-labelledby="dispatch-input-label" aria-describedby="dispatch-storage dispatch-input-status"
+                key={kind} data-dispatch="input" placeholder={placeholders[kind]} value={text}
+                spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
+                readOnly={locked} onChange={e => edit(e.target.value)} />
+              <div id="dispatch-input-status" className="dispatch-editor-tools">
+                <span className={issue && bytes > 0 ? 'dispatch-warning' : ''}>
+                  {bytes.toLocaleString(lang)} / {textLimit.toLocaleString(lang)} B
+                  {issue === 'size' && (zh ? ' · 超出上限' : ' · Over limit')}
+                  {issue === 'invalid' && (zh ? ' · 含无效字符' : ' · Invalid character')}
+                  {issue === 'empty' && bytes > 0 && (zh ? ' · 仅含空白' : ' · Whitespace only')}
+                </span>
+                <div className="dispatch-brief-tools">
+                  <BriefTools key={kind} kind={kind} text={text} change={edit} disabled={locked}/>
+                  <button className="text-button" disabled={!text || locked} onClick={() => edit('')}>
+                    {zh ? '清空输入' : 'Clear input'}
+                  </button>
+                </div>
+              </div>
             </div>
             {external && <>
               <ExecutorPicker value={executor} runtime={runtime} disabled={locked}
@@ -273,25 +320,8 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
                 {zh ? '没有可用的固定路由。请检查本机网关和模型路由，或使用本地工具。'
                   : 'No pinned route available. Check the gateway and model routes, or use a local tool.'}
               </p>}
+              <CheckEditor reference={reference} valid={validCheck} disabled={locked} change={setReference}/>
             </>}
-            <div className="dispatch-editor">
-              <textarea aria-labelledby="dispatch-input-label" aria-describedby="dispatch-storage dispatch-input-status"
-                key={kind} data-dispatch="input" placeholder={placeholders[kind]} value={text}
-                spellCheck={false} autoCorrect="off" autoCapitalize="off" autoComplete="off"
-                readOnly={locked} onChange={e => edit(e.target.value)} />
-              <div id="dispatch-input-status" className="dispatch-editor-tools">
-                <span className={issue && bytes > 0 ? 'dispatch-warning' : ''}>
-                  {bytes.toLocaleString(lang)} / {textLimit.toLocaleString(lang)} B
-                  {issue === 'size' && (zh ? ' · 超出上限' : ' · Over limit')}
-                  {issue === 'invalid' && (zh ? ' · 含无效字符' : ' · Invalid character')}
-                  {issue === 'empty' && bytes > 0 && (zh ? ' · 仅含空白' : ' · Whitespace only')}
-                </span>
-                <button className="text-button" disabled={!text || locked}
-                  onClick={() => edit('')}>
-                  {zh ? '清空输入' : 'Clear input'}
-                </button>
-              </div>
-            </div>
             <div className="dispatch-actions">
               <p id="dispatch-storage">
                 {zh ? '运行后，完整输入和结果保存在本机独立任务库。'
@@ -308,17 +338,34 @@ function DispatchWorkspace({ api, showStats, showQueue, draftMemory, initialKind
           </section>
           {failure && <p role="alert" className="dispatch-offline"><CircleAlert size={15} />{messages[failure]}</p>}
           {!!batch.length && <BatchResults rows={batch} current={detail} history={history ?? []}
-            busy={!!busy} select={select} showQueue={showQueue} />}
+            busy={!!busy} select={select} showQueue={showQueue} api={api} check={batchCheck ? checks.get(batchCheck) : undefined}/>}
           <DispatchResult key={detail?.id} task={detail} busy={busy} available={!!runtime?.available} showQueue={showQueue}
-            review={(task, accept) => accept ? void execute({ task, accept }) : setReject(task)} />
+            check={detailCheck} review={(task, accept) => {
+              if (!accept) setReject(task);
+              else if (detailCheck && checkResult(task, detailCheck) !== 'match') setOverride(task);
+              else void execute({ task, accept });
+            }}/>
         </div>
         <DispatchHistory history={history} current={detail?.id} busy={!!busy} failed={failure === 'read'} select={select} />
       </div>
-      {approval && <SummaryApproval input={approval} cancel={backToEditor}
+      {approval && <SummaryApproval input={approval} cancel={backToEditor} checkMode={check?.mode}
         invalid={!ready || !validSelection(routes, approval.routes) ? routeFailure : undefined} confirm={() => {
-        dismiss();
-        void execute(approval);
-      }} />}
+          dismiss();
+          void execute(approval, check).then(result => {
+            if (result !== 'not-sent') setReference(manualReview);
+          });
+        }} />}
+      {override && <Prompt title={zh ? '参考未匹配，仍要通过？' : 'Approve despite a failed check?'} close={() => setOverride(undefined)}>
+        <p>{zh ? '这份结果未通过本机对照。确认后将按人工验收通过记录。'
+          : 'This output did not pass the local check. Confirmation records a manual acceptance.'}</p>
+        <div className="dispatch-dialog-actions">
+          <button className="secondary-button" onClick={() => setOverride(undefined)}>{zh ? '返回核对' : 'Go back'}</button>
+          <button data-dispatch="confirm-override" className="secondary-button dispatch-reject" onClick={() => {
+            setOverride(undefined);
+            void execute({ task: override, accept: true });
+          }}>{zh ? '仍然通过' : 'Approve anyway'}</button>
+        </div>
+      </Prompt>}
       {reject && <Prompt title={zh ? '驳回这份结果？' : 'Reject this result?'} close={() => setReject(undefined)}>
         <p>{zh ? '驳回后将移除这份结果，保留任务记录。此操作无法撤销。'
           : 'Rejecting removes the result and keeps the task record. This cannot be undone.'}</p>
@@ -418,17 +465,23 @@ export function RoutePicker({ routes, chosen, choose, busy }: {
   );
 }
 
-export function BatchResults({ rows, current, history, busy, select, showQueue }: {
+export function BatchResults({ rows, current, history, busy, select, showQueue, api, check }: {
   rows: Receipt[]; current?: DispatchTask; history: DispatchTask[]; busy: boolean;
+  api?: DispatchAPI; check?: LocalCheck;
   select: (task: DispatchTask) => void; showQueue?: EditorProps['showQueue'];
 }) {
   const lang = useLang();
   const zh = lang === 'zh';
+  const [compare, setCompare] = useState(false);
   return (
     <section className="dispatch-card dispatch-batch" data-dispatch="batch">
       <div className="dispatch-heading">
         <h2>{zh ? '并行派工' : 'Parallel tasks'}</h2>
-        {showQueue && <button className="text-button" onClick={() => showQueue()}>{zh ? '查看执行中心' : 'Open execution center'}</button>}
+        {api && <button className="text-button" data-dispatch="compare" disabled={busy}
+          aria-haspopup="dialog" onClick={() => setCompare(true)}>
+          <Columns3 size={14}/>{zh ? '比选结果' : 'Compare results'}
+        </button>}
+        {showQueue && <button className="text-button" onClick={() => showQueue()}>{zh ? '查看全部任务' : 'View all tasks'}</button>}
       </div>
       {rows.map(({ route, id, executor }) => {
         const task = current && id === current.id ? current : history.find(t => t.id === id);
@@ -444,12 +497,14 @@ export function BatchResults({ rows, current, history, busy, select, showQueue }
         {zh ? '未收到部分任务的回执，可能已计费。未自动重发，请核对任务记录。'
           : 'Some receipts are missing. Charges may apply. Nothing was resent. Check task history.'}
       </p>}
+      {compare && api && <CompareResults api={api} rows={rows} check={check} close={() => setCompare(false)} inspect={select}/>}
     </section>
   );
 }
 
-export function SummaryApproval({ input, confirm, cancel, invalid }: {
+export function SummaryApproval({ input, confirm, cancel, invalid, checkMode }: {
   input: ModelSubmission;
+  checkMode?: LocalCheck['mode'];
   invalid?: string;
   confirm: () => void;
   cancel: () => void;
@@ -457,36 +512,59 @@ export function SummaryApproval({ input, confirm, cancel, invalid }: {
   const lang = useLang();
   const zh = lang === 'zh';
   const count = input.routes.length;
+  const { bytes } = checkInput(input.text);
+  const costs = input.routes.map(route => referenceCost(route, bytes));
+  const grouped = Array.from(new Set(input.routes.flatMap(r => r.poolId ? [r.poolId] : [])));
   return (
     <Prompt title={(zh ? '确认派工 · ' : 'Confirm dispatch · ') + taskName(input.kind, lang)} close={cancel}>
       <div className="dispatch-approval">
-        <div className="dispatch-confirm-executor" data-dispatch="approved-executor">
-          <strong>{zh ? '执行方式' : 'Executor'} · {executorName(input.executor, lang)}</strong>
-          {input.executor === 'claude' && <p>{sessionNote(zh)}</p>}
+        <div className="dispatch-approval-body">
+          <div className="dispatch-confirm-executor" data-dispatch="approved-executor">
+            <strong>{zh ? '执行方式' : 'Executor'} · {executorName(input.executor, lang)}</strong>
+            {input.executor === 'claude' && <p>{sessionNote(zh)}</p>}
+          </div>
+          <p className="dispatch-offline">
+            <CircleAlert size={16} />
+            {zh ? 'Mirage 将向以下外部供应商发送全文，共 ' + count + ' 次，每次都可能产生费用。请先移除敏感信息。'
+              : 'Mirage will send the full text to the external provider for each route. ' + count +
+                (count === 1 ? ' request. ' : ' requests in parallel. ') + 'Charges may apply to each request. Remove sensitive information first.'}
+          </p>
+          <p data-dispatch="attempt-bounds">{zh ? '预计耗时未知。单次执行限时 90 秒，输出上限 1,024 Token。'
+            : 'Duration unknown. Limit per attempt is 90 seconds and 1,024 output tokens.'}</p>
+          <div className="dispatch-targets">
+            {input.routes.map((route, i) => <dl key={route.id} data-dispatch="target">
+              <div><dt>{i + 1} · {zh ? '固定槽位' : 'Pinned slot'}</dt><dd>{route.slot}</dd></div>
+              <div><dt>{zh ? '供应商' : 'Provider'}</dt><dd>{route.provider}</dd></div>
+              {count > 1 && route.poolId && <div>
+                <dt>{zh ? '供应商分组' : 'Provider group'}</dt><dd>{grouped.indexOf(route.poolId) + 1}</dd>
+              </div>}
+              <div><dt>{zh ? '模型' : 'Model'}</dt><dd>{route.model}</dd></div>
+              <div><dt>{zh ? '输入 / 输出单价' : 'Input / output rates'}</dt>
+                <dd>{route.inputPrice != null && route.outputPrice != null
+                  ? route.inputPrice + ' / ' + route.outputPrice + (zh ? ' 美元 / 百万 token' : ' USD / 1M tokens')
+                  : (zh ? '未知' : 'Unknown')}</dd>
+              </div>
+              <div><dt>{zh ? '参考成本' : 'Cost estimate'}</dt><dd>{costs[i] === undefined ? zh ? '未知' : 'Unknown'
+                : '≈ $' + Number(costs[i]!.toPrecision(4))}</dd></div>
+            </dl>)}
+          </div>
+          {costs.some(c => c !== undefined) && <small>{zh
+            ? '按正文每 4 字节约 1 Token、输出 1,024 Token 估算，未计模板和缓存，以实际计费为准。'
+            : 'Assumes one token per four input bytes and 1,024 output tokens. Excludes templates and caching. Actual charges may vary.'}</small>}
+          {count > 1 && !!grouped.length && <small>{zh ? '同组表示共用一份供应商配置，无法据此判断实际余额。'
+            : 'Routes in the same group use one provider configuration. This does not indicate an available balance.'}</small>}
+          <strong>{zh ? '发送正文' : 'Text to send'} · {bytes.toLocaleString(lang)} B</strong>
+          {input.kind !== 'prompt' && <small>{input.kind === 'review'
+            ? zh ? '另附固定审阅指令，要求检查事实矛盾、歧义和缺漏。' : 'Also includes a fixed instruction to review inconsistencies, ambiguity and omissions.'
+            : zh ? '另附固定摘要指令，要求使用原文语言简要总结。' : 'Also includes a fixed instruction to summarize in the original language.'}</small>}
+          <pre tabIndex={0} data-dispatch="request-text">{input.text}</pre>
+          {checkMode && <p data-dispatch="approved-check">{checkMode === 'json' ? 'JSON' : 'SHA-256'} · {zh
+            ? '仅在本页核对，参考值不随正文发送。' : 'Checked on this page only. The reference is not sent.'}</p>}
+          <p>{zh ? '每条路由仅尝试一次，不自动重试或切换路由。完整输入和结果保存在本机独立任务库，需逐项验收。'
+            : 'One attempt per route. No automatic retry or failover. The separate local task library saves the full input and results. Review each result separately.'}</p>
         </div>
-        <p className="dispatch-offline">
-          <CircleAlert size={16} />
-          {zh ? 'Mirage 将向以下外部供应商发送全文，共 ' + count + ' 次，每次都可能产生费用。请先移除敏感信息。'
-            : 'Mirage will send the full text to the external provider for each route. ' + count +
-              (count === 1 ? ' request. ' : ' requests in parallel. ') + 'Charges may apply to each request. Remove sensitive information first.'}
-        </p>
-        <div className="dispatch-targets">
-          {input.routes.map((route, i) => <dl key={route.id} data-dispatch="target">
-            <div><dt>{i + 1} · {zh ? '固定槽位' : 'Pinned slot'}</dt><dd>{route.slot}</dd></div>
-            <div><dt>{zh ? '供应商' : 'Provider'}</dt><dd>{route.provider}</dd></div>
-            <div><dt>{zh ? '模型' : 'Model'}</dt><dd>{route.model}</dd></div>
-            <div><dt>{zh ? '输入 / 输出单价' : 'Input / output rates'}</dt>
-              <dd>{route.inputPrice != null && route.outputPrice != null
-                ? route.inputPrice + ' / ' + route.outputPrice + (zh ? ' 美元 / 百万 token' : ' USD / 1M tokens')
-                : (zh ? '未知' : 'Unknown')}</dd>
-            </div>
-          </dl>)}
-        </div>
-        <pre tabIndex={0} data-dispatch="request-text">{input.text}</pre>
-        <p>{zh ? '每条路由仅尝试一次，不自动重试或切换路由。完整输入和结果保存在本机独立任务库，需逐项验收。'
-          : 'One attempt per route. No automatic retry or failover. The separate local task library saves the full input and results. Review each result separately.'}</p>
-        {invalid && <p role="alert" className="dispatch-offline">{invalid}</p>}
         <div className="dispatch-dialog-actions">
+          {invalid && <p role="alert" className="dispatch-offline">{invalid}</p>}
           <button className="secondary-button" onClick={cancel}>{zh ? '返回编辑' : 'Back to editing'}</button>
           <button className="primary-button" data-dispatch="confirm" disabled={!!invalid} onClick={confirm}>
             <Cloud size={15} />{zh ? '确认发送 ' + count + ' 次' : count === 1 ? 'Send once' : 'Send ' + count + ' requests'}
@@ -544,8 +622,9 @@ export function DispatchHistory({ history, current, busy, failed, select }: {
   );
 }
 
-export function DispatchResult({ task, busy, available, review, showQueue }: {
+export function DispatchResult({ task, busy, available, review, showQueue, check }: {
   task?: DispatchTask;
+  check?: LocalCheck;
   busy?: Busy;
   available: boolean;
   showQueue?: EditorProps['showQueue'];
@@ -612,6 +691,7 @@ export function DispatchResult({ task, busy, available, review, showQueue }: {
           </ol>
         </details>}
         {artifact !== undefined && <pre tabIndex={0} data-dispatch="artifact">{artifact}</pre>}
+        {artifact !== undefined && check && <CheckBadge task={task} check={check}/>}
         {reason && <p className={task.reason === 'model_mismatch' ? 'dispatch-warning' : ''}>{reason}</p>}
         {['pending', 'running'].includes(task.state) && (
           <p>{zh ? '点击右上角刷新，查看最新状态。' : 'Use Refresh at the top right to check the latest status.'}</p>

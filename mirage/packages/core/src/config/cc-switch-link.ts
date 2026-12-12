@@ -1,12 +1,13 @@
 import { discoverableModels } from "../sanitizer/effort.js";
+import type { AgentId } from "./agent-api.js";
 import type { ModelSlot } from "../types.js";
 
 export interface DeepLinkTarget {
-  app: string;
+  app: Exclude<AgentId,"antigravity"|"codebuddy"|"qoder"|"qoder-cn"|"copilot-vscode"|"workbuddy-global"> | "agy";
   labelZh: string;
   labelEn: string;
   endpointType: 'openai' | 'anthropic' | 'google';
-  apiFormat?: string;
+  apiFormat?: 'openai_chat' | 'anthropic' | 'gemini_native';
   requiresModel?: boolean;
 }
 
@@ -36,6 +37,17 @@ export const CC_SWITCH_TARGETS: DeepLinkTarget[] = [
   },
   { app: 'grokbuild', labelZh: 'Grok Build', labelEn: 'Grok Build', endpointType: 'openai' },
   { app: 'hermes', labelZh: 'Hermes', labelEn: 'Hermes', endpointType: 'openai' },
+  // Mirror the CC Switch v1 parser's accepted IDs. CodeBuddy and Qoder have
+  // separate native setup flows even though they are in the app registry.
+  { app: 'openclaw', labelZh: 'OpenClaw', labelEn: 'OpenClaw', endpointType: 'openai', apiFormat: 'openai_chat', requiresModel: true },
+  { app: 'mcode', labelZh: 'MiniMax Code', labelEn: 'MiniMax Code', endpointType: 'openai', apiFormat: 'openai_chat', requiresModel: true },
+  { app: 'kimi', labelZh: 'Kimi Code', labelEn: 'Kimi Code', endpointType: 'openai', apiFormat: 'openai_chat', requiresModel: true },
+  { app: 'dsh', labelZh: 'DeepSeek Harness', labelEn: 'DeepSeek Harness', endpointType: 'openai', apiFormat: 'openai_chat', requiresModel: true },
+  { app: 'omp', labelZh: 'Oh My Pi', labelEn: 'Oh My Pi', endpointType: 'openai', apiFormat: 'openai_chat', requiresModel: true },
+  { app: 'copilot', labelZh: 'GitHub Copilot CLI', labelEn: 'GitHub Copilot CLI', endpointType: 'openai', apiFormat: 'openai_chat', requiresModel: true },
+  { app: 'workbuddy', labelZh: 'WorkBuddy', labelEn: 'WorkBuddy', endpointType: 'openai', apiFormat: 'openai_chat', requiresModel: true },
+  { app: 'zcode', labelZh: 'ZCode', labelEn: 'ZCode', endpointType: 'openai', apiFormat: 'openai_chat', requiresModel: true },
+  { app: 'agy', labelZh: 'Antigravity', labelEn: 'Antigravity', endpointType: 'google', apiFormat: 'gemini_native', requiresModel: true },
 ];
 
 export function ccSwitchLink(target: DeepLinkTarget, rootUrl: string, model?: string) {
@@ -57,7 +69,7 @@ export function ccSwitchLink(target: DeepLinkTarget, rootUrl: string, model?: st
 }
 
 // Build the URI in the trusted main process. The renderer never supplies an
-// arbitrary URL, endpoint, key, or unvalidated Pi model to shell.openExternal.
+// arbitrary URL, endpoint, key, or unvalidated model to shell.openExternal.
 export function ccSwitchImportUrl(app: unknown, model: unknown, port: number, slots: ModelSlot[]) {
   const target = CC_SWITCH_TARGETS.find(item => item.app === app);
   if (!target || !Number.isInteger(port) || port < 1 || port > 65535) throw Error("Invalid import");

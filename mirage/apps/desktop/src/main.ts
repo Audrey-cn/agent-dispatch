@@ -757,6 +757,7 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     if (installing || isQuitting || quitPromptOpen || !dispatch) throw Error("Dispatch unavailable");
     switch (op) {
       case "overview": return dispatch.overview();
+      case "demo": return dispatch.demo(args[0]);
       case "status": return dispatch.status();
       case "quality": return dispatch.quality(args[0] as Parameters<DesktopDispatch["quality"]>[0]);
       case "stats": return dispatch.stats(args[0] as Parameters<DesktopDispatch["stats"]>[0]);
@@ -991,7 +992,10 @@ if (!hasSingleInstanceLock) {
       stateDir: join(app.getPath("userData"), "agent-snapshots", localClients ? "local" : "sandbox-" + scope),
       installed: ({ command, id }) => {
         if (!localClients) return false;
-        const appName = id === "codex" ? "Codex" : id === "claude-desktop" ? "Claude" : undefined;
+        const apps: Partial<Record<typeof id, string>> = {
+          codex: "Codex", "claude-desktop": "Claude", hermes: "Hermes", dsh: "DeepSeek Harness", zcode: "ZCode",
+        };
+        const appName = apps[id];
         if (appName && process.platform === "darwin" && existsSync("/Applications/" + appName + ".app")) return true;
         if (!command) return false;
         const dirs = process.platform === "win32"

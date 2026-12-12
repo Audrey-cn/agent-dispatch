@@ -18,6 +18,8 @@ export interface AgentAdapter {
   files: string[];
   /** Optional extra home-relative installation detection markers (only checked for existence). */
   markers?: string[];
+  /** When a client is already writing these files, leave its transaction alone. */
+  locks?: string[];
   /** Simple executable basename for detection. */
   command?: string;
   hint?: AgentInfo["hint"];

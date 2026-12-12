@@ -117,6 +117,31 @@ def gateway():
             thread.join()
 
 
+def test_desktop_command_directory_matches_cli():
+    from agent_dispatch.cli import _parser
+
+    directory = Path(__file__).parents[1] / "mirage/packages/ui/src/dispatch-commands.json"
+    groups = json.loads(directory.read_text(encoding="utf-8"))
+    commands = [key for group in groups for key in group["entries"]]
+    parser = _parser()._subparsers._group_actions[0]
+    assert sorted(commands) == sorted(parser.choices)
+    assert {k: v for group in groups for k, v in group["entries"].items()} == {
+        action.dest: action.help for action in parser._choices_actions
+    }
+
+
+def test_demo_never_creates_a_job(db):
+    for scenario, outcome, attempts in [
+        ("ok", "accepted", ["verified"]),
+        ("recover", "accepted", ["missing_artifact", "verified"]),
+        ("exhausted", "failed", ["missing_artifact", "missing_artifact"]),
+    ]:
+        assert success(db, op="demo", scenario=scenario) == {"outcome": outcome, "attempts": attempts}
+    assert not invoke(db, {"op": "demo", "scenario": "run"})["ok"]
+    assert not invoke(db, {"op": "demo", "scenario": "ok", "input": "text"})["ok"]
+    assert not db.exists()
+
+
 def test_local_history_and_conflicts(db):
     assert success(db, op="status") == {"version": "0.10.0rc1", "protocol": 2}
     assert not db.exists()

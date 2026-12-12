@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.5.1",
+    "zh": [
+      "工作台侧栏精简为五个常用入口。任务调度下可写需求、对比结果、验收和离线演练。供应商和扩展能力移至模型路由顶部。",
+      "客户端支持按名称查找，区分接管、仅添加和手动向导。恢复 Hermes 和 Pi 的原生标识。"
+    ],
+    "en": [
+      "Five main sections. Compose a brief, compare results, review tasks and rehearse offline in Dispatch. Providers and capabilities now live in Model routing.",
+      "Find clients by name and see which ones support switching, adding a model or guided setup. Restored Hermes and Pi artwork."
+    ]
+  },
+  {
     "version": "0.5.0",
     "zh": [
       "在「客户端接入」选择槽位，预览将修改的文件，再单独或批量接管兼容客户端。手动配置与 CC Switch 导入仍可使用。",

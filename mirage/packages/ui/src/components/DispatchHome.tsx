@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Braces, ChevronRight, Cpu, FileCheck2, Inbox, Plus, RefreshCw, Route, Sparkles } from 'lucide-react';
 import type { DispatchAPI, DispatchFilter, DispatchKind, DispatchStats, DispatchTask, MirageAdminClient, UsageStats } from '../api/client';
+import dispatchArt from '../../../../../docs/assets/dispatch.jpg';
 import { useLang } from '../i18n';
 import type { Page } from './Workspace';
 import { TaskRow, useDispatchRevision } from './TaskRows';
@@ -41,14 +42,14 @@ export function HomeView({ snapshot, loading, reload, compose, showQueue, naviga
   return (
     <div className="dispatch-home" data-home={loading ? 'loading' : 'ready'}>
       <section className="desk-hero">
-        <div className="desk-hero-art" aria-hidden="true" />
+        <div className="desk-hero-art" aria-hidden="true" style={{backgroundImage:'url(' + dispatchArt + ')'}} />
         <div className="desk-hero-content">
           <span className="dispatch-wordmark" lang="en"><i aria-hidden="true"/>AGENT DISPATCH</span>
           <h2>{heading}</h2>
           <div className="hero-actions">
             <button type="button" data-home-action="create" onClick={() => compose()}><Plus size={16}/>{t('新建任务','New task')}</button>
             <button type="button" data-home-action="queue" onClick={() => showQueue(undefined,hasWaiting ? 'review' : 'all')}>
-              {hasWaiting ? t('前往验收','Review now') : t('执行中心','Task center')}<ArrowRight size={14}/>
+              {hasWaiting ? t('前往验收','Review now') : t('执行与验收','Tasks & review')}<ArrowRight size={14}/>
             </button>
           </div>
         </div>
@@ -86,7 +87,7 @@ export function HomeView({ snapshot, loading, reload, compose, showQueue, naviga
         </section>
         <section className="job-panel home-tools">
           <header><h3>{t('执行方式','Execution options')}</h3>
-            <button type="button" onClick={() => navigate('routing')}><Route size={14}/>{t('模型路由','Routing')}</button></header>
+            <button type="button" data-home-action="tools" onClick={() => navigate('dispatch-tools')}><Route size={14}/>{t('调度工具','Dispatch tools')}</button></header>
           {actions.map(({icon: Icon, label, subtitle, open}) => <button type="button" className="job-row" key={label} onClick={open}>
             <span className="job-symbol"><Icon size={17}/></span>
             <span className="job-description"><strong>{label}</strong><small>{subtitle}</small></span>

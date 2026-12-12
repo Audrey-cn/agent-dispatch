@@ -20,14 +20,18 @@ const detail = (overrides: Partial<DispatchTask> = {}) =>
   render(h(JobDetail,{task:{...task,...overrides},disabled:false,decide:vi.fn(),compose:vi.fn()}));
 
 it('does not expose desktop commands in the browser', () => {
-  const view = (desktop: boolean) => render(h(Workspace, {
-    page:'routing', desktop, setPage:vi.fn(), lang:'zh', issue:false, diagnose:vi.fn(), children:null,
+  const view = (desktop: boolean, page: 'routing'|'queue'='routing') => render(h(Workspace, {
+    page, desktop, setPage:vi.fn(), lang:'zh', issue:false, diagnose:vi.fn(), children:null,
     mac:false, notice:null,
   }));
-  for (const page of ['home','dispatch','queue']) {
+  for (const page of ['home','dispatch']) {
     expect(view(true)).toContain('data-page="'+page+'"');
     expect(view(false)).not.toContain('data-page="'+page+'"');
   }
+  expect(view(true).match(/<nav .*?<\/nav>/)?.[0].match(/data-page=/g)).toHaveLength(6);
+  expect(view(true)).not.toContain('data-page="queue"');
+  expect(view(true,'queue')).toContain('data-page="dispatch-tools"');
+  expect(view(true,'queue')).toContain('data-page="dispatch" aria-current="page"');
   expect(view(false)).toContain('data-page="routing"');
 });
 

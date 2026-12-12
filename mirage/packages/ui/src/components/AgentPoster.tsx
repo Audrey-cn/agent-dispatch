@@ -1,9 +1,5 @@
-import { useEffect, useId, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Bot, Boxes, Orbit } from 'lucide-react';
-import type { AgentId, AgentInfo } from '../api/client';
-import { useLang } from '../i18n';
-import { MirageLogo } from './MirageLogo';
+import { memo, useId } from 'react';
+import type { AgentId } from '../api/client';
 
 const palettes = {
   antigravity: ['#1ebdb8', '#2358e3', '#8e76ff'],
@@ -14,108 +10,61 @@ const palettes = {
   pi: ['#b176ea', '#682c94', '#f5baf2'],
   hermes: ['#14b4a5', '#14525c', '#b9ece7'],
   grokbuild: ['#809db9', '#252949', '#dae9ff'],
-  'claude-desktop': ['#d96058', '#9c393b', '#ffbb79'],
-} satisfies Record<AgentId, [string, string, string]>;
-const order = Object.keys(palettes) as AgentId[];
-const brand = (id: AgentId) => id === 'claude-desktop' ? 'claude' : id;
+  openclaw: ['#e74251', '#76272d', '#fcb25d'],
+  mcode: ['#4d62ed', '#483788', '#e592bc'],
+  kimi: ['#5479e7', '#1e3b77', '#89d7fd'],
+  dsh: ['#4d8aff', '#303d94', '#59d0e6'],
+  omp: ['#25b8ad', '#2c6582', '#6cafff'],
+  copilot: ['#8a93db', '#403466', '#86b2ff'],
+  workbuddy: ['#16ab91', '#14678f', '#a1efd8'],
+  codebuddy: ['#4875da', '#2b3487', '#9accfe'],
+  zcode: ['#9467d1', '#4d348b', '#e1b9fc'],
+  qoder: ['#18a67f', '#1c504b', '#6dde95'],
+} satisfies Record<string, [string, string, string]>;
+type Brand = keyof typeof palettes;
+export function brand(id: AgentId): Brand {
+  switch (id) {
+    case 'claude-desktop': return 'claude';
+    case 'copilot-vscode': return 'copilot';
+    case 'workbuddy-global': return 'workbuddy';
+    case 'qoder-cn': return 'qoder';
+    default: return id;
+  }
+}
 
 export function AgentLogo({ id }: { id: AgentId }) {
-  const Icon = id === 'hermes' ? Bot : id === 'pi' ? Orbit : id === 'grokbuild' ? Boxes : undefined;
-  return <span aria-hidden="true" className="agent-logo" data-brand={brand(id)}>{Icon && <Icon />}</span>;
+  return <span aria-hidden="true" className="agent-logo" data-brand={brand(id)}/>;
 }
 
-// The artwork is entirely local. Each band uses its own client palette and scales with the number of brands.
-function Waves({ ids, selected }: { ids: AgentId[]; selected?: AgentId }) {
+
+// Keep the brand artwork on the client row. No multi-client flag or network request.
+export const AgentPoster = memo(function AgentPoster({id}: {id: AgentId}) {
   const prefix = useId();
-  const url = (key: string) => 'url(#' + prefix + key + ')';
-  const [a, b, c] = palettes[selected ?? 'codex'];
-  const width = 512 / Math.max(1, ids.length);
-  const stripes = ids.map((id, i) => ({ id, left: 144 + width * i, palette: palettes[id] }));
-  const light = (x: number, y: number, w: number, h: number, key: string, opacity: number) =>
-    <ellipse cx={x} cy={y} rx={w} ry={h} opacity={opacity} fill={url(key)}/>;
-  const glow = (key: string, color: string) => <radialGradient id={prefix + key}>
-    <stop stopColor={color}/><stop offset="1" stopColor={color} stopOpacity="0"/>
-  </radialGradient>;
-  return <svg aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 800 100">
+  const client = brand(id);
+  const [first, shade, edge] = palettes[client];
+  const fill = (key: string) => 'url(#' + prefix + key + ')';
+  const phase = Object.keys(palettes).indexOf(client);
+  return <svg className="agent-row-art" data-agent-art={id} aria-hidden="true" viewBox="0 0 540 90" preserveAspectRatio="none">
     <defs>
-      {glow('a', a)}{glow('b', b)}{glow('c', c)}
-      <linearGradient id={prefix + 'arc'}>
-        <stop stopColor="#fff" stopOpacity="0"/><stop offset=".28" stopColor="#cdfdff" stopOpacity=".25"/>
-        <stop offset=".47" stopColor="#fff" stopOpacity=".05"/><stop offset=".91" stopColor="#fff" stopOpacity=".31"/>
-        <stop offset="1" stopColor="#fff" stopOpacity="0"/>
+      <linearGradient id={prefix+'b'} x2="0.8" y2="1">
+        <stop stopColor={shade}/><stop offset=".51" stopColor={first}/><stop offset="1" stopColor={shade}/>
       </linearGradient>
-      <linearGradient id={prefix + 'shade'} x2=".1" y2="1">
-        <stop stopColor="#0d1127" stopOpacity="0"/><stop offset=".56" stopColor="#0b1328" stopOpacity=".72"/>
-        <stop offset=".94" stopColor="#141b39" stopOpacity=".04"/>
+      <linearGradient id={prefix+'a'}>
+        <stop stopColor={shade}/><stop offset=".37" stopColor={edge}/><stop offset=".67" stopColor={first}/>
+        <stop offset=".93" stopColor={edge}/>
       </linearGradient>
-      <linearGradient id={prefix + 'band'}>
-        {stripes.length ? stripes.map(({ id, left, palette }) =>
-          <stop key={id} offset={(left + width / 2) / 800} stopColor={palette[0]}/>)
-          : <><stop stopColor={a}/><stop offset=".51" stopColor={c}/><stop offset="1" stopColor={a}/></>}
-      </linearGradient>
-      {stripes.map(({ id, palette: [base, shadow, edge] }) => <g key={id}>
-        {glow(id + 'top', shadow)}{glow(id + 'base', base)}{glow(id + 'glow', edge)}
-        <linearGradient id={prefix + id} y1=".13" y2=".53">
-          <stop stopColor={edge} stopOpacity=".56"/><stop offset=".16" stopColor={base} stopOpacity=".26"/>
-          <stop offset=".36" stopColor="#171930" stopOpacity=".34"/><stop offset=".64" stopColor="#14172b" stopOpacity=".33"/>
-          <stop offset=".91" stopColor={base} stopOpacity=".28"/><stop offset="1" stopColor={edge} stopOpacity=".6"/>
-        </linearGradient>
-      </g>)}
     </defs>
-    <rect width="800" height="100" fill="#111728"/>
-    {stripes.length ? <>
-      <rect width="800" height="100" fill={url('band')} opacity=".44"/>
-      {stripes.map(({ id, left }) => <g key={id}>
-        {light(left + width * .62, 15, width, 126, id + 'top', .95)}
-        {light(left + width * .32, 100, width, 107, id + 'base', .84)}
-      </g>)}
-    </> : <>
-      {light(414, 110, 354, 166, 'b', .95)}{light(375, -5, 282, 130, 'a', .76)}
-      {light(240, 109, 161, 73, 'c', .82)}{light(581, -34, 177, 102, 'c', .79)}
-    </>}
-    <g stroke={url('arc')} fill={url('shade')}>
-      <path d="M-10 86 C140 15 245 141 428 58 S701 -38 810 34 V111 H-10 Z" opacity=".77"/>
-      <path d="M-10 92 C160 118 202 -26 408 27 S669 128 810 62 V-12 H-10 Z" opacity=".65"/>
-      <path d="M-10 42 C201 110 232 138 389 91 S640 -22 810 50 V110 H-10 Z" fill={url('band')} opacity=".3"/>
-      {Array.from({ length: 24 }, (_, i) => {
-        const t = i / 23;
-        const d = ['M0', 34 + 62*t, 'C174', 10 + 63*t, 171, 171 - 33*t, 384, 72 + 49*t, 'S603', -68 + 93*t, 807, 44 - 34*t];
-        return <path key={i} d={d.join(' ')} fill="none" opacity=".4" strokeWidth=".7"/>;
-      })}
+    <g transform={phase % 2 ? 'translate(0 90) scale(1 -1)' : undefined}>
+      <path d="M-4 72 C138 3 207 128 320 51 S493 -20 560 24 V104 H-4Z" fill={fill('b')} opacity=".48"/>
+      <path d="M0 78 C108 107 136 1 271 30 S456 112 552 36 V-2 H0Z" fill={fill('b')} opacity=".3"/>
+      <g stroke={fill('a')} strokeWidth=".85" fill="none">
+        {Array.from({length:14},(_,i) => {
+          const t = i/13;
+          const lift = (phase % 5) * 11;
+          return <path key={i} d={['M0',31+50*t,'C110',4+lift+53*t,130,116-30*t,257,52+42*t,
+            'S420',-53+lift+78*t,540,42-30*t].join(' ')} opacity=".85"/>;
+        })}
+      </g>
     </g>
-    {stripes.map(({ id, left, palette }) => <g key={id} transform={'translate(' + left + ' 0) scale(' + width / 100 + ' 1)'}>
-      <path d="M25 -2 L125 -2 Q114 36 75 102 L-25 102 Q14 36 25 -2Z" fill={url(id)} opacity=".92"/>
-      <path d="M25 -2 Q14 36 -25 102" stroke={palette[2]} strokeOpacity=".46" fill="none"/>
-      {light(36, 112, 68, 57, id + 'glow', .53)}{light(88, -14, 62, 65, id + 'glow', .45)}
-    </g>)}
-    {!stripes.length && <g fill={url('arc')} opacity=".22">
-      {[0, 73, 146, 219].map(x => <path key={x} transform={'translate(' + x + ' 0)'}
-        d="M-67 111 C84 67 110 46 165 -16 L269 -15 C200 2 169 90 -3 118 Z M416 114 C490 107 556 28 672 -5 H586 C509 55 478 45 416 114Z"/>)}
-    </g>}
   </svg>;
-}
-
-export function AgentPoster({ selected, managed, label }: {
-  selected?: AgentInfo; managed: AgentInfo[]; label: (agent: AgentInfo) => string;
-}) {
-  const zh = useLang() === 'zh';
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  useEffect(() => setHost(document.getElementById('agent-banner-host')), []);
-  if (!host) return null;
-  const solo = selected ?? (managed.length === 1 ? managed[0] : undefined);
-  const ids = solo ? [] : order.filter(id => managed.some(agent => brand(agent.id) === id));
-  const key = solo?.id ?? (ids.length ? 'joint' : 'idle');
-  return createPortal(
-    <div className="agent-poster" aria-hidden="true" data-agent-banner={key} key={solo?.id ?? ids.join('-')}
-      data-muted={!!solo && !managed.some(agent => agent.id === solo.id)}>
-      <Waves ids={ids} selected={solo?.id}/>
-      {ids.length ? <div className="agent-brands">{ids.map(id => <AgentLogo key={id} id={id}/>)}</div>
-        : <div className="agent-solo">
-          {solo ? <AgentLogo id={solo.id}/> : <MirageLogo size={37}/>}
-          <div><b>{solo?.name ?? 'Mirage'}</b>
-            <small>{solo ? label(solo) : zh ? '尚未接管客户端' : 'No managed clients'}</small>
-          </div>
-        </div>}
-    </div>, host,
-  );
-}
+});

@@ -4,6 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [客户端与任务入口](docs/decisions/0026-client-portal.md) | `AgentPoster.tsx` 绘制行内海报，`Workspace.tsx` 承载 Dispatch 顶栏与分组导航。`DispatchBrief`、`DispatchChecks`、`DispatchCompare` 与 `DispatchTools` 负责需求、核对、比选与工具。 |
 | [原生客户端接管](docs/decisions/0025-client-takeover.md) | 配置模板、快照与预览在 `mirage/packages/core/src/config/agent-*.ts`。窗口入口为 `AgentAccess.tsx` 和 `AgentPoster.tsx`。 |
 | [受管执行和推荐](docs/decisions/0024-dispatch-execution.md) | 选路规则在 `mirage/packages/ui/src/dispatch-advice.ts`，原生授权在 `mirage/apps/desktop/src/dispatch.ts`，网关在 `mirage/packages/core/src/router/dispatch-gateway.ts`。 |
 | [桌面派工决策](docs/decisions/0023-mirage-mvp.md) | 工作台、任务编辑和执行中心在 `mirage/packages/ui/src/components/`。原生回归入口为 `mirage/scripts/smoke-desktop.cjs`。 |

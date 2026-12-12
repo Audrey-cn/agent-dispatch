@@ -169,6 +169,15 @@ export class DesktopDispatch implements DispatchAPI {
     throw Error("Dispatch operation failed");
   }
 
+  async demo(scenario: unknown) {
+    if (scenario !== "ok" && scenario !== "recover" && scenario !== "exhausted") throw new Error("Invalid scenario");
+    const result = await this.call<{outcome:"accepted"|"failed"; attempts:string[]}>("demo", {scenario});
+    if (!["accepted","failed"].includes(result.outcome) || !Array.isArray(result.attempts)
+      || result.attempts.length < 1 || result.attempts.length > 2
+      || result.attempts.some(v => !["missing_artifact","verified"].includes(v))) throw new Error("Invalid demo receipt");
+    return result;
+  }
+
   async status() {
     try {
       const {version, protocol} = await this.call<{version: string; protocol: number}>("status");

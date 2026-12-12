@@ -29,6 +29,7 @@ const LiveInspector = lazy(() => import('./components/LiveInspector'));
 const EcosystemDeck = lazy(() => import('./components/EcosystemDeck'));
 const DispatchHome = lazy(() => import('./components/DispatchHome'));
 const TaskCenter = lazy(() => import('./components/TaskCenter'));
+const DispatchTools = lazy(() => import('./components/DispatchTools'));
 const DispatchDeck = lazy(() => import('./components/DispatchDeck'));
 const ConfigLibrary=lazy(()=>import('./components/ConfigLibrary').then(module=>({default:module.ConfigLibrary})));
 const SettingsDeck = lazy(() => import('./components/SettingsDeck'));
@@ -324,6 +325,7 @@ export default function App() {
           'dispatch',
           'home',
           'queue',
+          'dispatch-tools',
           'ecosystem',
           'settings',
         ].includes(p)
@@ -1058,12 +1060,14 @@ export default function App() {
           </>
         }
       >
-        {!showGuide && (onboardMode !== 'modal' || !!status || offline) && (page === 'dispatch' || page === 'home' || page === 'queue') && (
+        {!showGuide && (onboardMode !== 'modal' || !!status || offline) && (page === 'dispatch' || page === 'home' || page === 'queue' || page === 'dispatch-tools') && (
           <Suspense key={page} fallback={<p role="status">{L('正在载入…', 'Loading…')}</p>}>
             <div className="main-view-stage">
               {desk && page === 'home' ? (
                 <DispatchHome api={desk} client={client} online={!!status && !offline} lastRequest={records[0]?.id}
                   compose={compose} navigate={setPage} showQueue={showQueue} />
+              ) : desk && page === 'dispatch-tools' ? (
+                <DispatchTools api={desk} navigate={setPage} />
               ) : desk && page === 'queue' ? (
                 <TaskCenter api={desk} filter={queueTarget?.filter ?? 'all'} taskId={queueTarget?.id}
                   compose={compose} showStats={() => setPage('inspector')} />
@@ -1074,7 +1078,7 @@ export default function App() {
             </div>
           </Suspense>
         )}
-        {!showGuide && page !== 'dispatch' && page !== 'home' && page !== 'queue' && (
+        {!showGuide && page !== 'dispatch' && page !== 'home' && page !== 'queue' && page !== 'dispatch-tools' && (
           <>
             {(!client || (!status && offline)) && connectionBar(t.shell.connectTitle, t.shell.connectHint)}
             {client && status && (

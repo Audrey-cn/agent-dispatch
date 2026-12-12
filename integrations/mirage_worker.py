@@ -14,6 +14,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
+from agent_dispatch.demo import run_demo
 from agent_dispatch.queue import TRANSIENT_GATES, Job, Queue, _event, digest
 from agent_dispatch.receipt import receipt
 from agent_dispatch.token_usage import validated_executor_usage
@@ -54,6 +55,7 @@ _ROUTE = {
 }
 _FIELDS = {
     "status": set(),
+    "demo": {"scenario"},
     "list": set(),
     "stats": {"fromMs", "toMs"},
     "overview": {"fromMs", "toMs"},
@@ -407,6 +409,11 @@ def _dispatch(data: Any) -> object:
     if op == "review" and not re.fullmatch(r"[0-9a-f]{64}", data["artifactSha256"]):
         raise ValueError
     path = _database(data["db"])
+    if op == "demo":
+        if data["scenario"] not in ("ok", "recover", "exhausted"):
+            raise ValueError
+        example = run_demo(data["scenario"])
+        return {"outcome": example.outcome, "attempts": [a.reason for a in example.attempts]}
     if op == "status":
         return {"version": version("agent-dispatch"), "protocol": 2}
     if "id" in data and not re.fullmatch(r"[0-9a-f]{32}", data["id"]):
