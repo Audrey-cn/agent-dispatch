@@ -1,10 +1,13 @@
-"""Read one bounded task brief under an operator-selected workspace."""
+"""Read bounded task briefs and host-provided context under an operator-selected workspace."""
 
 import os
 import stat
 from pathlib import Path, PureWindowsPath
+from typing import Literal
 
 MAX_BRIEF_BYTES = 64 * 1024
+MAX_CONTEXT_BYTES = 1024 * 1024
+_Input = Literal["brief", "context"]
 _HAS_SAFE_OPEN = (
     os.open in os.supports_dir_fd
     and os.stat in os.supports_dir_fd
@@ -15,7 +18,8 @@ _HAS_SAFE_OPEN = (
 )
 
 
-def _snapshot(workspace: Path, parts: tuple[str, ...]) -> bytes:
+def _snapshot(workspace: Path, parts: tuple[str, ...], kind: _Input) -> bytes:
+    limit = MAX_BRIEF_BYTES if kind == "brief" else MAX_CONTEXT_BYTES
     # Anchor each lookup to the open parent. Re-resolving the string path would
     # let a changed directory entry redirect the read after validation.
     directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -29,7 +33,7 @@ def _snapshot(workspace: Path, parts: tuple[str, ...]) -> bytes:
         name = parts[-1]
         before = os.stat(name, dir_fd=parent, follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-            raise ValueError("brief_unavailable")
+            raise ValueError(f"{kind}_unavailable")
         # O_NONBLOCK also covers a FIFO substituted between stat and open.
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0)
         fd = os.open(name, flags, dir_fd=parent)
@@ -43,27 +47,27 @@ def _snapshot(workspace: Path, parts: tuple[str, ...]) -> bytes:
             or opened.st_nlink != 1
             or not os.path.samestat(before, opened)
         ):
-            raise ValueError("brief_changed")
-        if opened.st_size > MAX_BRIEF_BYTES:
-            raise ValueError("brief_too_large")
+            raise ValueError(f"{kind}_changed")
+        if opened.st_size > limit:
+            raise ValueError(f"{kind}_too_large")
         with os.fdopen(fd, "rb", closefd=False) as stream:
-            data = stream.read(MAX_BRIEF_BYTES + 1)
+            data = stream.read(limit + 1)
         after = os.fstat(fd)
-        if len(data) > MAX_BRIEF_BYTES:
-            raise ValueError("brief_too_large")
+        if len(data) > limit:
+            raise ValueError(f"{kind}_too_large")
         if (
             len(data) != opened.st_size
             or opened.st_mtime_ns != after.st_mtime_ns
             or opened.st_ctime_ns != after.st_ctime_ns
             or after.st_nlink != 1
         ):
-            raise ValueError("brief_changed")
+            raise ValueError(f"{kind}_changed")
         return data
     finally:
         os.close(fd)
 
 
-def read_brief(workspace: Path, relative_path: str) -> str:
+def _read_text(workspace: Path, relative_path: str, kind: _Input) -> str:
     """Snapshot a non-empty UTF-8 regular file, never following child links."""
     if not _HAS_SAFE_OPEN:
         raise ValueError("unsupported_platform")
@@ -76,18 +80,28 @@ def read_brief(workspace: Path, relative_path: str) -> str:
         or PureWindowsPath(relative_path).anchor
         or relative_path.rpartition("/")[2] in ("", ".")
     ):
-        raise ValueError("invalid_brief_path")
+        raise ValueError(f"invalid_{kind}_path")
     parts = Path(relative_path).parts
     if ".." in parts:
-        raise ValueError("invalid_brief_path")
+        raise ValueError(f"invalid_{kind}_path")
     try:
-        raw = _snapshot(workspace, parts)
+        raw = _snapshot(workspace, parts, kind)
     except (OSError, UnicodeError):
-        raise ValueError("brief_unavailable") from None
+        raise ValueError(f"{kind}_unavailable") from None
+    invalid_text = "invalid_brief_text" if kind == "brief" else "invalid_context"
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        raise ValueError("invalid_brief_text") from None
+        raise ValueError(invalid_text) from None
     if not text.strip() or "\x00" in text:
-        raise ValueError("invalid_brief_text")
+        raise ValueError(invalid_text)
     return text
+
+
+def read_brief(workspace: Path, relative_path: str) -> str:
+    return _read_text(workspace, relative_path, "brief")
+
+
+def read_context(workspace: Path, relative_path: str) -> str:
+    """Read only the complete context file selected by the operator."""
+    return _read_text(workspace, relative_path, "context")

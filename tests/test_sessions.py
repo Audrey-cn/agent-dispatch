@@ -205,7 +205,7 @@ def test_directory_env_cannot_be_substituted_for_api_credential():
 def test_existing_bindings_keep_fingerprint(name):
     binding = read_binding(EXAMPLES / name)
     old = asdict(binding)
-    del old["preferences"], old["session"]
+    del old["preferences"], old["session"], old["context_profile"]
     assert binding.fingerprint == digest(json.dumps(old, sort_keys=True))
     if binding.kind == "cli":
         assert binding.session_info()["native_history"] == "unknown"

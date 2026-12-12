@@ -10,8 +10,10 @@ from pathlib import Path
 
 from .demo import demo_ledger, run_demo
 from .discovery import discover_models
+from .inheritance import MODES
 from .queue import Queue
 from .routing import plan
+from .setup import choices, configure
 from .worker import LOCAL_PROFILE, prepare_job, read_binding, read_config, run_job
 
 
@@ -27,7 +29,19 @@ def _parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="检查 PATH 和可选绑定，不运行 Agent，不连接服务")
-    doctor.add_argument("--binding", type=Path, help="可信绑定，仅检查配置和环境就绪情况")
+    checks = doctor.add_mutually_exclusive_group()
+    checks.add_argument(
+        "--scan", action="store_true", help="仅扫描 Agent 配置元数据，显示继承与空状态选项"
+    )
+    checks.add_argument("--binding", type=Path, help="可信绑定，仅检查配置和环境就绪情况")
+    setup = commands.add_parser("setup", help="为 CLI 预设选择空状态或继承用户指令、Skill 和会话")
+    setup.add_argument("--binding", type=Path, required=True, help="已审查的 CLI 会话预设")
+    setup.add_argument("--output", type=Path, help="另存为新绑定。省略时仅预览")
+    setup.add_argument(
+        "--mode",
+        choices=tuple(MODES),
+        help="非交互保存。inherit 会增加上下文占用，向上游发送个人内容并明文保存会话",
+    )
     discover = commands.add_parser("discover", help="显式读取一个 API 的模型目录，保留手填 ID")
     discover.add_argument("--binding", type=Path, required=True)
     preview = commands.add_parser("plan", help="预览静态排序，不调用执行器")
@@ -40,6 +54,9 @@ def _parser() -> argparse.ArgumentParser:
     submit = commands.add_parser("submit", help="预检、保存任务书快照并幂等建单，默认仅限本地")
     submit.add_argument("--workspace", required=True, type=Path, help="可信工作区根目录")
     submit.add_argument("--brief", required=True, help="工作区内的相对文件路径")
+    submit.add_argument(
+        "--context", help="仅继承模式必填，工作区内完整会话文本相对路径，原文进入任务库"
+    )
     submit.add_argument("--key", required=True, help="同一意图重试时复用，重复委托时更换")
     submit.add_argument("--profile", type=Path)
     submit.add_argument("--capability", default="count")
@@ -92,10 +109,13 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     cmd = args.command
     if cmd == "doctor":
         known = ("claude", "codex", "hermes", "agy", "gemini", "opencode", "pi")
+        matches = [name for name in known if shutil.which(name)]
         info: dict[str, object] = {
-            "path_matches": [name for name in known if shutil.which(name)],
+            "path_matches": matches,
             "live_probe": False,
         }
+        if args.scan:
+            info["agents"] = {name: choices(name) for name in matches}
         if args.binding:
             binding = read_binding(args.binding)
             info.update(route=binding.route, pool=binding.pool, model=binding.model)
@@ -106,6 +126,9 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
                 return {**info, "preflight": str(error)}, False
             info["preflight"] = "ready"
         return info, True
+    if cmd == "setup":
+        configured = configure(args.binding, args.output, args.mode)
+        return configured, args.output is None or bool(configured["saved"])
     if cmd == "discover":
         result = discover_models(read_binding(args.binding))
         return result, result["error"] is None
@@ -127,9 +150,11 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         )
         return body, receipt.outcome == "accepted"
     if cmd == "submit":
+        selected = read_binding(args.binding) if args.binding else None
         job = prepare_job(
             workspace=args.workspace,
             brief=args.brief,
+            context=args.context,
             key=args.key,
             profile=read_config(args.profile) if args.profile else LOCAL_PROFILE,
             capability=args.capability,
@@ -137,10 +162,13 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
             pool=args.pool,
             expected_sha256=args.expect_sha256,
             retry_on_reject=args.retry_on_reject,
-            binding=read_binding(args.binding) if args.binding else None,
+            binding=selected,
         )
         queue = Queue(args.db)
-        return queue.inspect(queue.submit(job)), True
+        snapshot = queue.inspect(queue.submit(job))
+        if selected and selected.inherits:
+            snapshot.update(selected.session_info())
+        return snapshot, True
 
     queue = Queue(args.db)
     if cmd == "list":

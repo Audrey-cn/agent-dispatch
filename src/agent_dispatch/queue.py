@@ -7,12 +7,13 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from .execution import Execution
+from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
 from .routing import identifier
 
 _SCHEMA = """
@@ -61,6 +62,7 @@ class Job:
     requested_model: str | None = None
     retry_on_reject: bool = False
     origin: str = "cli"
+    context: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.origin not in ("cli", "mcp"):
@@ -71,8 +73,26 @@ class Job:
             raise ValueError("invalid_retry_permission")
         if not all(identifier(x) for x in (self.key, self.capability, self.route)):
             raise ValueError("invalid_job_identifier")
-        if not self.brief.strip() or "\0" in self.brief or len(self.brief.encode()) > 65536:
+        if (
+            not self.brief.strip()
+            or "\0" in self.brief
+            or len(self.brief.encode()) > MAX_BRIEF_BYTES
+        ):
             raise ValueError("invalid_brief")
+        if self.context is not None:
+            if (
+                self.kind != "cli"
+                or not isinstance(self.context, str)
+                or len(self.context) > MAX_CONTEXT_BYTES
+                or not self.context.strip()
+                or "\0" in self.context
+            ):
+                raise ValueError("invalid_context")
+            try:
+                if len(self.context.encode()) > MAX_CONTEXT_BYTES:
+                    raise ValueError("invalid_context")
+            except UnicodeEncodeError:
+                raise ValueError("invalid_context") from None
         if self.kind == "local":
             if self.capability != "count" or self.pool is not None or self.binding_hash is not None:
                 raise ValueError("invalid_local_job")
@@ -210,7 +230,11 @@ class Queue:
             db.close()  # Automatically roll back on exceptions.
 
     def submit(self, job: Job) -> str:
-        spec = json.dumps(asdict(job), sort_keys=True)
+        fields = asdict(job)
+        if job.context is None:
+            # Older queues compare the serialized job byte for byte on resubmission.
+            del fields["context"]
+        spec = json.dumps(fields, sort_keys=True, ensure_ascii=job.context is None)
         with self._connect(write=True) as db:
             row = db.execute(
                 "SELECT task_id,spec FROM jobs WHERE submit_key=?", (job.key,)
@@ -260,7 +284,11 @@ class Queue:
 
     def cancelled(self, claim: Claim) -> bool:
         with self._connect() as db:
-            return bool(_row(db, claim.task_id)["state"] != "running")
+            # The supervisor polls frequently. Avoid loading the entire context each time.
+            row = db.execute("SELECT state FROM jobs WHERE task_id=?", (claim.task_id,)).fetchone()
+            if row is None:
+                raise ValueError("unknown_task")
+            return bool(row["state"] != "running")
 
     def finish(self, claim: Claim, observed: Execution, elapsed_ns: int) -> bool:
         """Record this attempt. Return True only for an explicitly replayable rejection."""
@@ -404,6 +432,9 @@ class Queue:
                     )
                 ],
             }
+            if job.context is not None:
+                result["context_bytes"] = len(job.context.encode())
+                result["context_sha256"] = digest(job.context)
             if show_artifact:
                 result["artifact"] = row["artifact"]
             return result

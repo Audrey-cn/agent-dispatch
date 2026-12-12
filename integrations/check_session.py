@@ -14,18 +14,22 @@ from loopback import TEXT, mock_provider
 from agent_dispatch.environment import private_env
 from agent_dispatch.queue import Queue
 from agent_dispatch.sessions import ClientSession
+from agent_dispatch.setup import configure
 from agent_dispatch.worker import prepare_text, read_binding, read_config, run_job
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 BRIEF = "DISPATCH_BRIEF_6789. Reply with a short answer."
 PRIVATE = "DAILY_PROFILE_1234"
 PREFERENCE = "STYLE_PREVIEW_4567"
+RULE = "USER_INSTRUCTIONS_7123"
+SKILL = "INHERITED_SKILL_5167"
+CONVERSATION = "CONTEXT_BEGIN_4111\nEarlier user and assistant turns.\nCONTEXT_END_4222"
 MODEL = "dispatch-fixture"
 TOKEN = "synthetic-loopback-token"
 TIMEOUT = 25
 
 
-def probe(root, service, executable, client, control):
+def probe(root, service, executable, client, control, mode):
     config = read_config(EXAMPLES / "session.binding.json")
     config.update(argv=[str(executable)], model=MODEL, timeout=TIMEOUT)
     config["session"].update(
@@ -36,10 +40,35 @@ def probe(root, service, executable, client, control):
     )
     path = root / "binding.json"
     path.write_text(json.dumps(config))
-    binding = read_binding(path)
+    daily = root / "daily"
+    daily.mkdir()
+    parent_env = private_env(daily)
+    parent_env[config["session"]["key_env"]] = TOKEN
+    for key, name in (("CODEX_HOME", "AGENTS.md"), ("CLAUDE_CONFIG_DIR", "CLAUDE.md")):
+        folder = Path(parent_env[key])
+        (folder / name).write_text(RULE)
+        (folder / "sessions").mkdir()
+        (folder / "sessions" / "ignored.jsonl").write_text(PRIVATE)
+        skill = folder / "skills" / "example-skill"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(SKILL)
+        (skill / "ignored.py").write_text(PRIVATE)
+
+    def inventory():
+        return sorted((p.relative_to(daily), p.stat().st_mtime_ns) for p in daily.rglob("*"))
+
+    before = inventory()
+    with patch.dict(os.environ, parent_env, clear=True):
+        if mode:
+            configure(path, root / "selected.json", mode)
+            path = root / "selected.json"
+        binding = read_binding(path)
+    context = CONVERSATION if mode == "inherit" else None
+    prompt = binding.context_profile.prompt(BRIEF, context) if mode else BRIEF + binding.preferences
     queue = Queue(root / "queue.db")
     job = prepare_text(
         text=BRIEF,
+        context=context,
         key="fixture",
         profile=read_config(EXAMPLES / "profile.json"),
         capability="summarize",
@@ -71,17 +100,6 @@ def probe(root, service, executable, client, control):
                 if "sessions" in item.parts or "projects" in item.parts:
                     traces.append(item)
 
-    daily = root / "daily"
-    daily.mkdir()
-    parent_env = private_env(daily)
-    parent_env[config["session"]["key_env"]] = TOKEN
-    for key, name in (("CODEX_HOME", "AGENTS.md"), ("CLAUDE_CONFIG_DIR", "CLAUDE.md")):
-        (Path(parent_env[key]) / name).write_text(PRIVATE)
-
-    def inventory():
-        return sorted((p.relative_to(daily), p.stat().st_mtime_ns) for p in daily.rglob("*"))
-
-    before = inventory()
     start = time.monotonic()
     with (
         patch.dict(os.environ, parent_env, clear=True),
@@ -98,13 +116,14 @@ def probe(root, service, executable, client, control):
         queue.review(task, record["artifact_sha256"], accept=True)
     result = {
         "client": client,
+        "mode": mode or "curated",
         "control": control,
         "elapsed_s": round(elapsed, 3),
         "artifact_status": queue.inspect(task)["state"],
         "reason": attempt["reason"],
         "exit_code": attempt["observation"]["exit_code"],
         "calls": len(service.calls),
-        "stdin_bytes": len((BRIEF + binding.preferences).encode()),
+        "stdin_bytes": len(prompt.encode()),
         "body_bytes": service.body_bytes,
         "endpoint_ok": len(service.calls) == 1
         and service.calls[0][0].partition("?")[0]
@@ -114,7 +133,13 @@ def probe(root, service, executable, client, control):
         "transcripts": len(traces),
         "parent_intact": before == inventory() and PRIVATE not in payload,
         "cleaned": len(roots) == 1 and not roots[0].exists(),
-        "input_ok": PREFERENCE in payload and BRIEF in payload and TOKEN not in payload,
+        "input_ok": BRIEF in payload
+        and TOKEN not in payload
+        and (PREFERENCE in payload) == (mode is None)
+        and all(
+            (marker in payload) == (mode == "inherit")
+            for marker in (RULE, SKILL, "CONTEXT_BEGIN_4111", "CONTEXT_END_4222")
+        ),
     }
     result["passed"] = (
         result["artifact_status"] == "accepted"
@@ -134,10 +159,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client", choices=["codex", "claude"])
     parser.add_argument("executable", type=Path)
+    parser.add_argument("--mode", choices=("empty", "inherit"))
     parser.add_argument("--control", action="store_true", help="allow history in a synthetic home")
     args = parser.parse_args()
     if not args.executable.is_absolute() or os.name != "posix":
         parser.error("requires a trusted absolute POSIX executable path")
     with tempfile.TemporaryDirectory() as directory, mock_provider(TOKEN) as provider:
-        success = probe(Path(directory), provider, args.executable, args.client, args.control)
+        success = probe(
+            Path(directory).resolve(),
+            provider,
+            args.executable,
+            args.client,
+            args.control,
+            args.mode,
+        )
     raise SystemExit(0 if success else 1)

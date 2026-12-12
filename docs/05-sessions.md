@@ -5,7 +5,7 @@
 | 需要 | 使用方式 | 会话与能力 |
 | --- | --- | --- |
 | 已有上下文的纯文本摘要或转换 | [直连 API](03-operations.md) | 不启动 CLI。适合先建立成本和质量基线 |
-| 复用已安装的 Codex 或 Claude Code，按需带上精选偏好 | [会话预设](../examples/session.binding.json) | 每次新环境，请求关闭历史。当前限定为纯文本 |
+| 复用已安装的 Codex 或 Claude Code，选择空状态或继承 | [会话预设](../examples/session.binding.json) | 每次新环境，请求关闭历史。当前限定为纯文本 |
 | 其他可信程序 | [通用 CLI](../examples/cli.binding.json) | 同样分配临时目录，原生历史策略未知。自行验证其权限和存储位置 |
 | 需要沿用登录态、可执行技能或操作项目文件 | 暂不自动派发 | 独立身份、工作区沙箱与桌面接管尚未实现 |
 
@@ -28,9 +28,47 @@ cp -n examples/session.binding.json examples/preferences.json profiles/
 
 基址不带末尾斜杠。仅使用 HTTPS 或指向 127.0.0.1、[::1] 的回环 HTTP。预设内网络请求、重定向、重试等仍取决于第三方程序。一个派工尝试不一定只产生一笔上游费用。检查 `doctor` 或 MCP `dispatch_info` 返回的 `client`、`state_directory`、`native_history` 和 `preferences_sha256`。`disable_requested` 表示会带上关闭历史的参数。实际执行步骤见[操作手册](03-operations.md)。
 
-### 迁移偏好
+### 扫描和选择
 
-`preferences` 是可选的绑定目录内相对文件路径。移除该字段即不附带参考文本。只复制人工审阅过的[偏好快照](../examples/preferences.json)即可在其他设备复用同一套表达偏好和技能摘要。不要填入凭据、私人对话、代码和机器路径。该文件不包含授权、学习记录或余额。每台设备单独配置执行器与凭据。
+`doctor --scan` 对 PATH 中识别到的命令做元数据检查，不运行客户端。当前可选模式覆盖 macOS 与 Linux 上的 Codex 和 Claude Code，也适用于 WSL。未适配客户端返回 `unsupported_client`。使用自己的已审查预设作为模板，先核对可执行文件、模型、服务地址、额度池和密钥变量。向导不猜测账号或改动系统配置。
+
+```bash
+D=.venv/bin/agent-dispatch
+"$D" doctor --scan
+"$D" setup --binding profiles/session.binding.json
+"$D" setup --binding profiles/session.binding.json --output profiles/worker.local.json
+```
+
+第二行命令扫描，第三行预览。最后一行在终端中展示目标、Skill 数量、用户资料字节数和大上下文警告，保存为新的私有文件，拒绝覆盖原文件。无交互时传入 `--mode empty` 或 `--mode inherit` 明确选择。省略选择不会读取管道输入或写文件。
+
+| 模式 | 发给执行器的内容 | 使用条件 |
+| --- | --- | --- |
+| 空状态 `empty`，回车默认 | 客户端基础 Harness 和本次任务书 | 拒绝额外的会话参数。不会启用旧的精选偏好 |
+| 继承 `inherit` | 任务书、用户全局指令、Skill 的 SKILL.md 全文、宿主提供的本次完整会话 | 可能大幅占用上下文，增加费用和等待。需要明确提供会话 |
+
+两种模式都复用指定的程序，在独立目录中执行并要求关闭原生历史。CLI 的基础系统提示和协议字段仍会占用上下文。派工不会直接恢复桌面端的线程。
+
+**资料范围**
+
+- Codex 使用 `CODEX_HOME` 或 `~/.codex` 下的全局指令，非空 `AGENTS.override.md` 优先，再考虑 `AGENTS.md`。检查该目录及 `~/.agents` 下的 `skills/*/SKILL.md`。参考 [Codex 指令](https://developers.openai.com/codex/guides/agents-md/) 和 [Skills](https://developers.openai.com/codex/skills/)。
+- Claude Code 使用 `CLAUDE_CONFIG_DIR` 或 `~/.claude` 下的 `CLAUDE.md` 与 `skills/*/SKILL.md`。参考 [Claude Code 用户指令](https://code.claude.com/docs/en/memory) 和 [Skills](https://code.claude.com/docs/en/skills)。
+- 发现配置只检查文件元数据。扫描每个 skills 目录最多检查 512 个一级条目，跳过隐藏项。全局指令允许单次链接到 HOME 内名为 `AGENTS.md`、`AGENTS.override.md` 或 `CLAUDE.md` 的普通文件，向导会提示。拒绝链接链、链接的 Skill、硬链接及越界文件。无法完整获取时，保留空状态选择。
+- **继承会将正文交给指定上游。** 不导入配置文件内容、插件、凭据、历史数据库或脚本，不跟随 Markdown 引用。请检查指令、Skill 和会话中是否写入敏感信息。绑定只保存选择和校验摘要。资料或执行目标变化会触发 `inheritance_changed`，请审查差异并重新配置。已启动的 MCP 服务沿用启动时的快照。
+- 个人资料合计、单次会话各限 1 MiB，任务书限 64 KiB。超过上限直接拒绝。显示的是 UTF-8 字节数，不能据此保证模型窗口够用。调用方负责提供完整的会话文本，Dispatch 不猜测最近一次会话。
+
+**继承模式建单**
+
+```bash
+"$D" submit --workspace examples --brief brief.txt --context conversation.txt \
+  --key context-trial --profile examples/profile.json --capability summarize \
+  --pool demo-pool --route mock-cli --binding profiles/worker.local.json
+```
+
+示例使用[虚构会话](../examples/conversation.txt)。请使用工作区内已审查的相对路径。空状态省略 `--context`。建单不调用模型。继承模式把会话快照明文存入本机 SQLite，便于重启或授权返工，状态查询只显示摘要与字节数。执行和验收见[操作手册](03-operations.md)。原生权限、可执行 Skill 和会话同步的范围见[设计决策](decisions/0004-context-choice.md)。
+
+### 已有精选偏好绑定的兼容方式
+
+`preferences` 是可选的绑定目录内相对文件路径。在未指定 context 的原有模板里，移除该字段即不附带参考文本。向导会保留原文件，在新绑定中移除 preferences，禁止同时设置两者。只复制人工审阅过的[偏好快照](../examples/preferences.json)即可在其他设备复用同一套表达偏好和技能摘要。不要填入凭据、私人对话、代码和机器路径。该文件不包含授权、学习记录或余额。每台设备单独配置执行器与凭据。
 
 - v1 包含 `preferences` 和 `skills` 两个文本数组，每个至多 16 条，合计至少一条。每条单行可打印 UTF-8 文本最多 512 字节。完整附加块最多 8192 字节。
 - 快照按受限文件方式读取，拒绝路径穿越与链接。渲染成有边界的单行 JSON，附加到 CLI 标准输入。**偏好正文会发给执行器和其上游**。队列只记录绑定摘要，但模型仍可能在候选产物中复述内容。
@@ -62,3 +100,14 @@ bin=$(command -v "$client")
 早期 Codex 版本配置仍声明五个工具，包含 `view_image`。收紧时曾因 `tools.experimental_request_user_input` 的配置类型错误退出 1，服务未收到请求。改用 `tools.experimental_request_user_input.enabled=false` 等设置后复验通过。
 
 范围仅覆盖本地文件与合成请求。桌面侧栏、服务端历史、其他类型数据库、原生订阅和实际计费均未验证。进程强制中断可能留有临时数据。隔离目录不能替代 OS 强制访问控制。
+
+### 2026-12-12 双模式验证
+
+在上面的集成命令后分别添加 `--mode empty` 与 `--mode inherit`，无需加 `--control`。测试在合成目录中创建全局指令、Skill、无关脚本与旧历史，先走向导再建单。仅继承模式的请求应带上指令、Skill 与会话首尾标记。无关脚本、历史标记和密钥不能进入请求体。
+
+| 真实客户端与回环模拟模型 | 空状态耗时 | 继承耗时 | 请求体字节数，空状态 → 继承 |
+| --- | --- | --- | --- |
+| Linux x86_64 / WSL · Codex | 0.836 秒 | 0.290 秒 | 22,342 → 22,756 |
+| macOS x86_64 · Claude Code | 0.643 秒 | 0.647 秒 | 984 → 1,398 |
+
+四次均通过。每次一个合成模型请求，工具声明和对话文件各零份。测试资料很短，不能据此推断实际费用或性能。另以临时夹具验证大段中文会话完整传递、重启回收和输入变化拦截。

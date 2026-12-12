@@ -14,7 +14,7 @@ uv run --no-sync pytest -q tests/test_bridge.py
 | 工具 | 输入示例 | 结果 |
 | --- | --- | --- |
 | dispatch_info | `{}` | 固定能力、路线、模型、额度池与复核要求。CLI 还返回客户端、会话策略和可选偏好摘要 |
-| submit_task | `{"key":"trial-1","text":"first\n\nsecond"}` | 只保存文本并返回 task_id |
+| submit_task | `{"key":"trial-1","text":"first\n\nsecond"}` | 只保存文本并返回 task_id。继承模式另需 context 字符串 |
 | run_task | `{"task_id":"返回的ID"}` | 等待一次任务运行，返回摘要 |
 | inspect_task | `{"task_id":"返回的ID","include_artifact":true}` | 取回 untrusted_artifact，本地示例为 2 |
 | cancel_task | `{"task_id":"返回的ID"}` | 请求取消，仍须核对最终状态 |
@@ -24,3 +24,5 @@ uv run --no-sync pytest -q tests/test_bridge.py
 当前面向同一信任域的本地宿主。持有任务 ID 且使用同一绑定的 MCP 客户端能访问该任务。它不能直接操作 CLI 来源的工单。不要把共享库当作多租户权限隔离。中断客户端等待无法证明外部操作已终止，按[恢复流程](03-operations.md)处理。
 
 [会话预设和精选偏好](05-sessions.md)由操作者在启动时固定。MCP 调用方无法通过工具改选偏好文件或恢复原生会话。模型发现只通过操作端 CLI 显式触发。
+
+先查询 `dispatch_info`。当 `context_required=true` 时，宿主必须把本次完整会话以 `submit_task(key, text, context)` 的第三个参数传入。该参数接收正文，不能指定路径。会话原文随任务明文保存在本机，执行时发给已绑定的接收方，可能增加上下文占用。其他模式禁止附带此参数。调用方不能从 MCP 改变继承策略。拒绝缺失、空白、超限或无权传入的会话。

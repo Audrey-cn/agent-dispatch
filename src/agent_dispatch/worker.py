@@ -4,14 +4,15 @@ import json
 import os
 import re
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from .execution import Execution
 from .http_api import run_api, validate_api
+from .inheritance import ContextProfile
 from .preferences import render_preferences
-from .preflight import read_brief
+from .preflight import read_brief, read_context
 from .process import run_cli, validate_cli
 from .queue import Job, Pool, Queue, digest
 from .routing import identifier, plan
@@ -65,11 +66,23 @@ class Binding:
     max_tokens: int = 0
     session: ClientSession | None = None
     preferences: str = field(default="", repr=False)
+    context_profile: ContextProfile | None = None
+
+    @property
+    def inherits(self) -> bool:
+        return self.context_profile is not None and self.context_profile.mode == "inherit"
 
     def session_info(self) -> dict[str, object]:
         if self.kind != "cli":
             return {}
+        mode = "curated" if self.preferences else "empty" if self.session else "custom"
+        context = (
+            self.context_profile.info()
+            if self.context_profile
+            else {"context_mode": mode, "context_required": False}
+        )
         return {
+            **context,
             "client": self.session.client if self.session else "generic",
             "state_directory": "per_attempt",
             "native_history": "disable_requested" if self.session else "unknown",
@@ -80,6 +93,8 @@ class Binding:
     def fingerprint(self) -> str:
         spec = asdict(self)
         # Preserve the identity of existing v1 bindings without new options.
+        if self.context_profile is None:
+            del spec["context_profile"]
         if self.session is None:
             del spec["session"]
         if not self.preferences:
@@ -102,7 +117,10 @@ class Binding:
 
 
 def read_binding(path: Path) -> Binding:
-    data = read_config(path)
+    return parse_binding(read_config(path), path.parent)
+
+
+def parse_binding(data: object, directory: Path) -> Binding:
     fields = {
         "version",
         "route",
@@ -122,6 +140,8 @@ def read_binding(path: Path) -> Binding:
         fields.update(("argv", "session" if "session" in data else "env_names"))
         if "preferences" in data:
             fields.add("preferences")
+        elif "session" in data and "context" in data:
+            fields.add("context")
     if (
         data.keys() != fields
         or type(data["version"]) is not int
@@ -170,17 +190,32 @@ def read_binding(path: Path) -> Binding:
     preferences = ""
     if "preferences" in data:
         try:
-            snapshot = read_brief(path.parent, data["preferences"])
+            snapshot = read_brief(directory, data["preferences"])
             preferences = render_preferences(json.loads(snapshot, object_pairs_hook=_unique_fields))
         except (ValueError, RecursionError):
             raise ValueError("invalid_preferences") from None
-    return Binding(**common, argv=argv, env_names=names, session=session, preferences=preferences)
+    binding = Binding(
+        **common, argv=argv, env_names=names, session=session, preferences=preferences
+    )
+    if session is not None and "context" in data:
+        profile = ContextProfile.load(session.client, data["context"], binding.fingerprint)
+        return replace(binding, context_profile=profile)
+    return binding
+
+
+def check_context(binding: Binding | None, context: str | None) -> None:
+    if binding is not None and binding.inherits:
+        if context is None:
+            raise ValueError("context_required")
+    elif context is not None:
+        raise ValueError("context_not_allowed")
 
 
 def prepare_job(
     *,
     workspace: Path,
     brief: str,
+    context: str | None = None,
     key: str,
     profile: object,
     capability: str,
@@ -191,8 +226,10 @@ def prepare_job(
     retry_on_reject: bool = False,
 ) -> Job:
     """Preflight and snapshot at submission. Credentials are never queued."""
+    check_context(binding, context)
     return prepare_text(
         text=read_brief(workspace, brief),
+        context=read_context(workspace, context) if context is not None else None,
         key=key,
         profile=profile,
         capability=capability,
@@ -207,6 +244,7 @@ def prepare_job(
 def prepare_text(
     *,
     text: str,
+    context: str | None = None,
     key: str,
     profile: object,
     capability: str,
@@ -231,8 +269,10 @@ def prepare_text(
         chosen["pool"],
     ):
         raise ValueError("binding_mismatch")
+    check_context(binding, context)
     return Job(
         key=key,
+        context=context,
         brief=text,
         origin=origin,
         capability=capability,
@@ -265,6 +305,7 @@ def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:
             or (binding.route, binding.kind, binding.pool) != (job.route, job.kind, job.pool)
         ):
             raise ValueError("binding_mismatch")
+        check_context(binding, job.context)
         binding.preflight()
         claim = queue.claim(task, binding.limits, timeout=binding.timeout)
 
@@ -277,9 +318,14 @@ def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:
             count = sum(bool(line.strip()) for line in claim.job.brief.splitlines())
             result = Execution(str(count), reported_success=True)
         elif binding.kind == "cli":
+            prompt = (
+                binding.context_profile.prompt(job.brief, job.context)
+                if binding.context_profile
+                else job.brief + binding.preferences
+            )
             result = run_cli(
                 binding.argv,
-                claim.job.brief + binding.preferences,
+                prompt,
                 timeout=binding.timeout,
                 cancelled=cancelled,
                 env_names=binding.env_names,

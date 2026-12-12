@@ -7,3 +7,5 @@
 2026-12-12 | examples/, docs/ | 提供无凭据绑定样例、手册与阶段交接
 2026-12-12 | src/agent_dispatch/, examples/, tests/ | 显式发现模型目录，增加分次隔离、CLI 会话预设和可携带偏好快照
 2026-12-12 | integrations/, docs/ | 合成上游验证真实 CLI 的本地会话写入、请求工具和提示传递
+2026-12-12 | src/agent_dispatch/, tests/, integrations/ | 发现配置元数据，选择空状态或继承，固定用户指令与 Skill，CLI 和 MCP 按任务传入完整会话
+2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 记录上下文占用提示、隐私边界与双模式实测

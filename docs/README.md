@@ -11,3 +11,4 @@
 | [ADR 0002](decisions/0002-durable-dispatch.md) | 持久化、授权、额度池及失败恢复 |
 | [会话配置与验证](05-sessions.md) | CLI 预设、偏好迁移和真实客户端对照 |
 | [ADR 0003](decisions/0003-session-isolation.md) | 会话存储、用户偏好、权限与进程边界 |
+| [ADR 0004](decisions/0004-context-choice.md) | 按绑定选择空状态或继承，按任务传递会话 |

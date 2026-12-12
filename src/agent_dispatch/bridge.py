@@ -5,9 +5,10 @@ from dataclasses import replace
 from importlib import import_module
 from typing import Any
 
+from .preflight import MAX_BRIEF_BYTES
 from .queue import Queue, digest
 from .routing import identifier
-from .worker import Binding, prepare_text, run_job
+from .worker import Binding, check_context, prepare_text, run_job
 
 
 class DispatchTools:
@@ -16,6 +17,7 @@ class DispatchTools:
         self.binding = binding
         self.template = prepare_text(
             text="template",
+            context="template" if binding and binding.inherits else None,
             key="template",
             profile=profile,
             capability=capability,
@@ -34,22 +36,25 @@ class DispatchTools:
             "kind": job.kind,
             "pool": job.pool,
             "requested_model": job.requested_model,
-            "max_brief_bytes": 65536,
+            "max_brief_bytes": MAX_BRIEF_BYTES,
             "requires_review": job.kind != "local",
             **(self.binding.session_info() if self.binding else {}),
         }
 
     def _check_scope(self, task_id: str) -> None:
         job = self.queue.get_job(task_id)
-        expected = replace(self.template, key=job.key, brief=job.brief)
+        expected = replace(self.template, key=job.key, brief=job.brief, context=job.context)
         if job != expected:
             raise ValueError("unknown_task")
 
-    def submit_task(self, key: str, text: str) -> dict[str, Any]:
-        """Queue inline text only. Reuse the key for the same submission. This does not run it."""
+    def submit_task(self, key: str, text: str, context: str | None = None) -> dict[str, Any]:
+        """Queue only. Supply full conversation text only if dispatch_info requires it.
+        Context is stored locally in plaintext and sent to the bound CLI on execution.
+        """
         if not identifier(key):
             raise ValueError("invalid_job_identifier")
-        task = replace(self.template, key=digest("mcp/" + key), brief=text)
+        check_context(self.binding, context)
+        task = replace(self.template, key=digest("mcp/" + key), brief=text, context=context)
         return self._summary(self.queue.submit(task))
 
     def _summary(self, task_id: str) -> dict[str, Any]:
@@ -61,6 +66,7 @@ class DispatchTools:
             "attempts": len(record["attempts"]),
             "reason": record["events"][-1]["reason"],
             "artifact_sha256": record["artifact_sha256"],
+            **({"context_bytes": record["context_bytes"]} if "context_bytes" in record else {}),
         }
 
     async def run_task(self, task_id: str) -> dict[str, Any]:
