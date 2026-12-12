@@ -1,0 +1,51 @@
+import { useEffect, useState } from 'react';
+import { AlignLeft, Braces, FileCheck2, MessageSquareText, Sparkles } from 'lucide-react';
+import type { DispatchAPI, DispatchTask } from '../api/client';
+import { stateName, taskName, taskState } from '../dispatch';
+import { useLang, type Lang } from '../i18n';
+import './dispatch-workspace.css';
+
+const icons = { count: AlignLeft, json: Braces, prompt: MessageSquareText, review: FileCheck2, summarize: Sparkles };
+
+export const dateLabel = (at: number, lang: Lang) => new Date(at).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-GB', {
+  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+});
+
+// Batch completion notifications can arrive together. Avoid starting several sets of
+// Python readers while the previous snapshot is still loading.
+export function useDispatchRevision(api: DispatchAPI) {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let timer: number | undefined;
+    const changed = () => {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => { timer = undefined; setRevision(value => value + 1); }, 240);
+    };
+    const close = api.onChange(changed);
+    window.addEventListener('focus', changed);
+    return () => { close(); window.clearTimeout(timer); window.removeEventListener('focus', changed); };
+  }, [api]);
+  return [revision, () => setRevision(value => value + 1)] as const;
+}
+
+export function StateLabel({task}: {task: DispatchTask}) {
+  const lang = useLang();
+  return <span className="job-state" data-job-state={taskState(task)}>{stateName(task,lang)}</span>;
+}
+
+export function TaskRow({task, open, selected}: {
+  task: DispatchTask; open: () => void; selected?: boolean;
+}) {
+  const lang = useLang();
+  const Icon = icons[task.kind];
+  const dest = task.model || (lang === 'zh' ? '本机工具' : 'On device');
+  return <button type="button" className="job-row" data-job={task.id} onClick={open}
+    aria-current={selected ? 'true' : undefined}>
+    <span className="job-symbol" data-kind={task.kind}><Icon size={16}/></span>
+    <span className="job-description">
+      <strong>{taskName(task.kind, lang)}</strong>
+      <small title={[task.provider,task.slot,dest].filter(Boolean).join(' · ')}>{dest} · {dateLabel(task.createdAt, lang)}</small>
+    </span>
+    <StateLabel task={task}/>
+  </button>;
+}

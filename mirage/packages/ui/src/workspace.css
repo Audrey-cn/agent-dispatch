@@ -1249,3 +1249,18 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 .workspace-dialog footer.vl-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px}
 .workspace-dialog .vl-diff{font-size:13px;line-height:1.7;overflow-wrap:anywhere;max-height:42vh;overflow:auto}
 .workspace-dialog .vl-diff>div{border-top:1px solid var(--line);padding:10px 0}
+
+/* Fit the expanded desktop navigation at the minimum supported window height. */
+@media(max-height:740px){
+  .rail-brand {padding-bottom:18px}
+  .rail nav small:not(:first-child) {margin-top:13px}
+  .rail nav button {height:35px}
+  .rail-status {margin-top:5px; padding-block:10px}
+}
+@media(max-height:635px){
+  .rail nav button {height:31px}
+  .rail nav small:not(:first-child) {margin-top:8px}
+  .rail nav small {padding-bottom:3px}
+  .rail-brand {padding-bottom:12px}
+  .mac .rail-brand {padding-top:42px}
+}

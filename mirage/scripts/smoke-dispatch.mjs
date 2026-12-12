@@ -8,11 +8,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createMirageServer, DEFAULT_SANITIZER_FLAGS } from "@agy-mirage/core";
-import { DesktopDispatch, dispatchWorker } from "../apps/desktop/dist/dispatch.js";
+
+// node --import tsx scripts/smoke-dispatch.mjs --dev exercises source without replacing packaged output.
+const dev = process.argv[2] === "--dev";
+const { DesktopDispatch, dispatchWorker } = dev
+  ? await import("../apps/desktop/src/dispatch.ts") : await import("../apps/desktop/dist/dispatch.js");
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const resources = resolve(process.argv[2] ?? join(root, "mirage/output/dispatch-build/dist"));
-const worker = dispatchWorker(true, resources, root);
+const worker = dispatchWorker(!dev, resources, root);
 if (!process.argv[2]) worker.program = join(resources, "mirage-dispatch", worker.program.split(/[\\/]/).pop());
 const dir = await mkdtemp(join(tmpdir(), "mirage-dispatch-test-"));
 const mock = "mock-" + randomUUID();
@@ -40,48 +44,88 @@ try {
     id:"p",name:"Fixture",protocol:"openai",networkMode:"direct",enabled:true,
     sanitizer:DEFAULT_SANITIZER_FLAGS, apiKey:mock, baseUrl:"http://127.0.0.1:" + upstream.address().port,
   }]});
-  gateway.store.setRoutes({version:1,defaultSlotId:"worker",slots:[{
-    slotId:"worker",displayName:"Worker",maxTokens:8192,maxOutputTokens:512,supportsImages:false,
-    targets:[{upstreamId:"p",model:"example-chat"}],
-  }]});
+  const routes = ["worker", "direct", "critic"];
+  gateway.store.setRoutes({version:1,defaultSlotId:"worker",slots:routes.map(slotId => ({
+    slotId,displayName:slotId,maxTokens:8192,maxOutputTokens:512,supportsImages:false,
+    targets:[{upstreamId:"p",model:"example-" + slotId}],
+  }))});
   await gateway.start();
   const status = await host.status();
   assert.ok(status.available && status.version, "missing native runtime");
-  assert.equal(status.routes.length,1);
+  assert.equal(status.routes.length,3);
   assert.deepEqual(await host.list(),[]);
+  const changes = [];
+  const unsubscribe = host.onChange((...args) => changes.push(args));
   assert.equal((await host.run({kind:"count",text:"甲\n\n乙",requestId:randomUUID()})).artifact,"2");
   const formatted = await host.run({kind:"json",text:'{"b":2,"a":1}',requestId:randomUUID()});
   assert.deepEqual(JSON.parse(formatted.artifact),{a:1,b:2});
   assert.equal(calls.length,0);
   const input = {kind:"summarize",text:"Synthetic input only",routeId:status.routes[0].id,requestId:randomUUID()};
-  const receipt = await host.run({...input, endpoint:"https://invalid.example/", key:"untrusted"});
+  const jobs = ["summarize", "prompt", "review"].map((kind, index) => ({
+    ...input, kind, requestId:index ? randomUUID() : input.requestId, routeId:status.routes[index].id,
+    endpoint:"https://invalid.example/", key:"untrusted", slot:"spoofed", provider:"spoofed",
+  }));
+  const receipts = await Promise.all(jobs.map(job => host.run(job)));
+  assert.deepEqual(changes,[[],[],[],[],[]]);
+  unsubscribe();
+  const [receipt] = receipts;
+  for (const [index, row] of receipts.entries()) {
+    const detail = await host.get(row.id);
+    assert.equal(detail.slot, routes[index]);
+    assert.equal(detail.provider, "Fixture");
+    assert.equal(detail.model, "example-" + routes[index]);
+    assert.equal(detail.input, input.text);
+    assert.match(detail.artifactSha256,/^[a-f0-9]{64}$/);
+    assert.equal(detail.events.at(-1).state, "review");
+    assert.ok(detail.events.every(e => Number.isSafeInteger(e.at)));
+  }
   assert.equal(receipt.state,"review");
   assert.equal(receipt.artifact,"合成摘要");
   assert.equal(receipt.inputTokens,20);
   assert.equal(receipt.outputTokens,12);
   assert.equal((await host.run(input)).id,receipt.id);
-  assert.equal(calls.length,1);
-  assert.equal(calls[0].key,"Bearer " + mock);
-  assert.equal(calls[0].body.model,"example-chat");
-  assert.ok(calls[0].body.messages[0].content.endsWith(input.text));
-  assert.equal((await host.review(receipt.id,true)).state,"accepted");
+  assert.equal(calls.length,3);
+  assert.deepEqual(calls.map(c=>c.body.model).sort(), routes.map(r=>"example-"+r).sort());
+  assert.ok(calls.every(c => c.key === "Bearer " + mock && c.body.messages[0].content.endsWith(input.text)));
+  assert.equal(calls.find(c => c.body.model === "example-direct").body.messages[0].content, input.text);
+  assert.notEqual(calls.find(c => c.body.model === "example-critic").body.messages[0].content, input.text);
+  const queue = await host.page("review",0);
+  assert.equal(queue.total,3);
+  const overview = await host.overview();
+  assert.equal(overview.routeCount, 3);
+  assert.equal(overview.waiting, 3);
+  assert.equal(overview.today.total, 5);
+  assert.equal(overview.tasks.length, 4);
+  assert.ok(overview.tasks.every(row => !("input" in row) && !("artifact" in row)));
+  assert.ok(queue.items.every(t => !("input" in t) && !("artifact" in t) && !("events" in t)));
+  assert.deepEqual(await host.page("review",20), {items:[],total:3});
+  await assert.rejects(host.cancel(receipt.id));
+  await assert.rejects(host.review(receipt.id,true,"0".repeat(64)));
+  for (const row of receipts) {
+    const {artifactSha256} = await host.get(row.id);
+    assert.equal((await host.review(row.id,true,artifactSha256)).state,"accepted");
+  }
+  assert.equal(changes.length,5);
   const stats = await host.stats("day");
-  assert.equal(stats.total,3);
-  assert.equal(stats.accepted,3);
+  assert.equal(stats.total,5);
+  assert.equal(stats.accepted,5);
   assert.equal(stats.summarize,1);
+  assert.equal(stats.prompt,1);
+  assert.equal(stats.reviewText,1);
+  assert.equal(stats.review,0);
   await assert.rejects(host.stats("all"));
   host.close();
   host = open();
   assert.equal((await host.get(receipt.id)).state,"accepted");
   const list = await host.list();
-  assert.equal(list.length,3);
+  assert.equal(list.length,5);
   assert.ok(list.every(item=>item.artifact === undefined));
   for (const file of await readdir(profile, {recursive:true,withFileTypes:true})) {
     if (!file.isFile()) continue;
     const data = await readFile(join(file.parentPath,file.name),"utf8");
-    assert.ok(!data.includes(mock) && !data.includes("mrd_") && !data.includes(input.routeId));
+    assert.ok(!data.includes(mock) && !data.includes("mrd_") && !jobs.some(j => data.includes(j.routeId)));
   }
-  console.log("Dispatch",status.version,"passed: local count/JSON, single metered summary, review, restart, secret isolation");
+  console.log("Dispatch",status.version,"passed local count/JSON, parallel routes, paging, digest-bound review, restart and secret isolation");
 } finally {
   host.close();
   await gateway.stop();

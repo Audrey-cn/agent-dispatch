@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { DispatchAPI, DispatchTask } from '../src/api/client';
 import { checkInput, pinnedRoute, reasonText, runOnce, taskState, textLimit } from '../src/dispatch';
 import DispatchDeck, {
-  DispatchHistory, DispatchResult, SummaryApproval,
+  BatchResults, DispatchHistory, DispatchResult, RoutePicker, SummaryApproval,
 } from '../src/components/DispatchDeck';
 import { DispatchFigures } from '../src/components/DispatchOverview';
 import { Workspace } from '../src/components/Workspace';
@@ -13,16 +13,20 @@ import { I18nContext, type Lang } from '../src/i18n';
 const screen = (content: ReactNode, lang: Lang) =>
   renderToStaticMarkup(h(I18nContext.Provider, { value: lang }, content));
 const route = { id: 'route-opaque', slot: 'Polaris', provider: 'Provider A', model: 'Summary target' };
-const input = { kind: 'summarize' as const, text: 'Only after approval <script>\nSecond line.', route };
+const input = { kind: 'summarize' as const, text: 'Only after approval <script>\nSecond line.', routes: [route] };
+const other = { id: 'second-id', slot: 'Studio', provider: 'Provider B', model: 'Second model' };
+const third = { id: 'third-id', slot: 'Research', provider: 'Provider C', model: 'Third model' };
 const task: DispatchTask = {
   id: 'task-123456', createdAt: 1797000000000, kind: 'summarize', state: 'review',
   reason: 'independent_review_required', artifact: '<b>Plain text.</b>', inputTokens: 17,
+  artifactSha256: 'a'.repeat(64),
 };
 
 function bridge() {
   return {
     status: vi.fn(async () => ({ available: true, version: '1', routes: [route] })),
-    stats: vi.fn(),
+    stats: vi.fn(), overview: vi.fn(),
+    page: vi.fn(), cancel: vi.fn(), onChange: vi.fn(() => () => {}),
     run: vi.fn(async (_input: Parameters<DispatchAPI['run']>[0]) => task),
     list: vi.fn(async () => []),
     get: vi.fn(async () => task), review: vi.fn(async () => task),
@@ -91,7 +95,12 @@ it.each(['zh', 'en'] as const)('exposes a desktop workspace entry and handles a 
   expect(screen(h(DispatchDeck, {}), lang)).toContain(lang === 'zh' ? '桌面版' : 'desktop');
   const api = bridge();
   const html = screen(h(DispatchDeck, { api }), lang);
-  for (const kind of ['count', 'json', 'summarize']) expect(html).toContain('data-dispatch-kind="' + kind + '"');
+  for (const kind of ['prompt', 'review', 'count', 'json', 'summarize']) expect(html).toContain('data-dispatch-kind="' + kind + '"');
+  expect(html).toContain('data-dispatch-kind="prompt" aria-pressed="true"');
+  const draft = screen(h(DispatchDeck, { api, initialKind: 'review', initialText: 'Check my draft', showQueue: vi.fn() }), lang);
+  expect(draft).toContain('data-dispatch-kind="review" aria-pressed="true"');
+  expect(draft).toContain('Check my draft');
+  expect(draft).toContain('data-dispatch="queue"');
   expect(html).toContain(lang === 'zh' ? '本机独立任务库' : 'separate task library');
   expect(html).toMatch(/data-dispatch="run"[^>]*disabled/);
   expect(api.run).not.toHaveBeenCalled();
@@ -119,6 +128,11 @@ it.each(['zh', 'en'] as const)('only permits reviewing a reviewable task and ren
   expect(html).toContain('17 / — tokens');
   expect(html).toContain('data-dispatch="accept"');
   expect(html).toContain('data-dispatch="reject"');
+  const incomplete = result({ ...task, artifactSha256: undefined });
+  expect(incomplete).not.toContain('data-dispatch="accept"');
+  expect(incomplete).not.toContain('data-dispatch="reject"');
+  expect(result({ ...task, input: 'source text' })).toContain('source text');
+  expect(result({ ...task, events: [{ state: 'running', at: task.createdAt }] })).toContain('data-dispatch="events"');
   for (const state of ['pending', 'running', 'uncertain', 'failed', 'cancelled', 'accepted', 'rejected']) {
     expect(result({ ...task, state })).not.toContain('data-dispatch="accept"');
     expect(result({ ...task, state })).not.toContain('data-dispatch="reject"');
@@ -133,7 +147,7 @@ it.each(['zh', 'en'] as const)('only permits reviewing a reviewable task and ren
 });
 
 it('shows measured dispatch usage as a subset and keeps missing data unknown', () => {
-  const jobs = {total: 2, count: 1, json: 0, summarize: 1, accepted: 1, review: 1,
+  const jobs = {total: 2, count: 1, json: 0, summarize: 1, prompt: 0, reviewText: 0, accepted: 1, review: 1,
     pending: 0, running: 0, uncertain: 0, other: 0};
   const markup = screen(h(DispatchFigures, { jobs, usage: {
     dispatchRequests: 1, dispatchTokens: 32,
@@ -148,4 +162,55 @@ it('shows measured dispatch usage as a subset and keeps missing data unknown', (
   const absent = screen(h(DispatchFigures, { jobs: null }), 'zh');
   expect(absent).toContain('任务统计不可用');
   expect(absent).toContain('累计用量不可用');
+});
+
+it.each(['prompt', 'review', 'summarize'] as const)('submits %s in parallel with a fresh ID per target and no replay', async kind => {
+  const api = bridge();
+  const routes = [route, other, third];
+  api.status.mockResolvedValue({ available: true, version: '1', routes });
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  api.run.mockImplementationOnce(async () => { await wait; return task; })
+    .mockImplementationOnce(() => { throw Error('missing receipt'); })
+    .mockResolvedValueOnce({ ...task, id: 'third' });
+  const pending = runOnce(api, { kind, text: input.text, routes }, () => true);
+  await vi.waitFor(() => expect(api.run).toHaveBeenCalledTimes(3));
+  release();
+  expect(await pending).toEqual([
+    { route, task }, { route: other, task: undefined }, { route: third, task: { ...task, id: 'third' } },
+  ]);
+  const requests = api.run.mock.calls.map(([request]) => request);
+  expect(new Set(requests.map(r => r.requestId)).size).toBe(3);
+  expect(requests.map(r => r.routeId)).toEqual(routes.map(r => r.id));
+  expect(requests.every(r => r.text === input.text && r.kind === kind)).toBe(true);
+  expect(api.status).toHaveBeenCalledTimes(1);
+});
+
+it('submits nothing for empty, duplicate, excessive or partially changed selections', async () => {
+  const api = bridge();
+  const extra = { ...route, id: 'fourth-id' };
+  api.status.mockResolvedValue({ available: true, version: '1', routes: [route, other, third, extra] });
+  for (const routes of [[], [route, route], [route, other, third, extra], [route, { ...other, provider: 'changed' }]]) {
+    expect(await runOnce(api, { ...input, routes }, () => true)).toBeUndefined();
+  }
+  expect(api.run).not.toHaveBeenCalled();
+});
+
+it.each(['zh', 'en'] as const)('identifies every destination, copy, cost and missing receipt in %s', lang => {
+  const routes = [route, other, third];
+  const picker = screen(h(RoutePicker, { routes, chosen: routes, busy: false, choose: vi.fn() }), lang);
+  for (const id of ['route', 'route-2', 'route-3']) expect(picker).toContain('data-dispatch="' + id + '"');
+  expect(picker).toMatch(/data-dispatch="add-route"[^>]*disabled/);
+  const html = screen(h(SummaryApproval, { input: { ...input, routes }, cancel: vi.fn(), confirm: vi.fn() }), lang);
+  expect(html.match(/data-dispatch="target"/g)).toHaveLength(3);
+  for (const r of routes) {
+    for (const field of [r.model, r.provider, r.slot]) expect(html).toContain(field);
+    expect(html).not.toContain(r.id);
+  }
+  expect(html).toContain(lang === 'zh' ? '共 3 次' : '3 requests in parallel');
+  const results = screen(h(BatchResults, {
+    rows: [{ route, id: task.id }, { route: other }], history: [task], busy: false, select: vi.fn(),
+  }), lang);
+  expect(results).toContain(lang === 'zh' ? '未自动重发' : 'Nothing was resent');
+  expect(results).toContain(lang === 'zh' ? '待验收' : 'In review');
 });

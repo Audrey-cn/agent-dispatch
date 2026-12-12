@@ -702,6 +702,15 @@ function setupIpc(research: ResearchStore, link: ResearchLink): void {
       throw Error("Invalid sender");
   };
   const deckIndex = getUiDistIndex();
+  dispatch?.onChange(() => {
+    const win = deckWindow;
+    if (isQuitting || !win || win.isDestroyed()) return;
+    const contents = win.webContents;
+    if (!contents.isDestroyed() && contents.mainFrame.url.startsWith("file:") &&
+        fileURLToPath(contents.mainFrame.url) === deckIndex) {
+      contents.send("mirage:dispatch-changed");
+    }
+  });
   const requireLocalDeck = (event: Electron.IpcMainInvokeEvent) => {
     requireDeck(event);
     if (!deckWindow || fileURLToPath(event.sender.mainFrame.url) !== deckIndex) {
@@ -714,11 +723,14 @@ function setupIpc(research: ResearchStore, link: ResearchLink): void {
     requireLocalDeck(event);
     if (installing || isQuitting || quitPromptOpen || !dispatch) throw Error("Dispatch unavailable");
     switch (op) {
+      case "overview": return dispatch.overview();
       case "status": return dispatch.status();
       case "stats": return dispatch.stats(args[0] as Parameters<DesktopDispatch["stats"]>[0]);
       case "list": return dispatch.list();
+      case "page": return dispatch.page(args[0] as Parameters<DesktopDispatch["page"]>[0], args[1] as number);
       case "get": return dispatch.get(args[0] as string);
-      case "review": return dispatch.review(args[0] as string, args[1] as boolean);
+      case "review": return dispatch.review(args[0] as string, args[1] as boolean, args[2] as string);
+      case "cancel": return dispatch.cancel(args[0] as string);
       case "run": return dispatch.run(args[0] as Parameters<DesktopDispatch["run"]>[0]);
       default: throw Error("Unknown dispatch action");
     }

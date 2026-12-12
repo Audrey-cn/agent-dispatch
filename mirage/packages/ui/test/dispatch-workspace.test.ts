@@ -1,0 +1,65 @@
+import { createElement as h, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it, vi } from 'vitest';
+import type { DispatchTask } from '../src/api/client';
+import { HomeView } from '../src/components/DispatchHome';
+import { JobDetail } from '../src/components/TaskCenter';
+import { TaskRow } from '../src/components/TaskRows';
+import { Workspace } from '../src/components/Workspace';
+import { I18nContext, type Lang } from '../src/i18n';
+
+function render(node: ReactNode, lang: Lang = 'zh') {
+  return renderToStaticMarkup(h(I18nContext.Provider, {value:lang}, node));
+}
+const task: DispatchTask = {
+  id:'0123456789abcdef'.repeat(2), kind:'review', state:'review', createdAt:1797000000000,
+  input:'sensitive brief',artifact:'<script>test</script>',artifactSha256:'1'.repeat(64),
+  provider:'Example',slot:'Review',model:'demo',events:[{state:'verifying',at:1797000000100}],
+};
+const detail = (overrides: Partial<DispatchTask> = {}) =>
+  render(h(JobDetail,{task:{...task,...overrides},disabled:false,decide:vi.fn(),compose:vi.fn()}));
+
+it('does not expose desktop commands in the browser', () => {
+  const view = (desktop: boolean) => render(h(Workspace, {
+    page:'routing', desktop, setPage:vi.fn(), lang:'zh', issue:false, diagnose:vi.fn(), children:null,
+    mac:false, notice:null,
+  }));
+  for (const page of ['home','dispatch','queue']) {
+    expect(view(true)).toContain('data-page="'+page+'"');
+    expect(view(false)).not.toContain('data-page="'+page+'"');
+  }
+  expect(view(false)).toContain('data-page="routing"');
+});
+
+it('shows an example only for an empty queue and never renders task input on the overview', () => {
+  const args = {loading:false, compose:vi.fn(),showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn()};
+  expect(render(h(HomeView,{...args,snapshot:{tasks:[],waiting:0}}))).toContain('data-home-action="example"');
+  expect(render(h(HomeView,{...args,snapshot:{}}))).not.toContain('data-home-action="example"');
+  const page = render(h(HomeView,{...args,snapshot:{waiting:56,tasks:[task]}}));
+  expect(page).toContain('56 项任务待验收');
+  expect(page).not.toContain(task.input);
+  expect(page).not.toContain('script&gt;');
+  expect(render(h(TaskRow,{task,open:vi.fn()}),'en')).toContain('Review text');
+  expect(args.compose).not.toHaveBeenCalled();
+});
+
+it('shows original text only in detail, escapes untrusted output and localizes the timeline', () => {
+  const html = detail();
+  expect(html).toContain(task.input);
+  expect(html).toContain('&lt;script&gt;');
+  expect(html).not.toContain('<script>');
+  expect(html).toContain('校验中');
+  expect(html).toContain('data-queue="accept"');
+  expect(html).toContain('data-queue="reject"');
+  expect(detail({artifactSha256:undefined})).not.toContain('data-queue="accept"');
+});
+
+it('offers cancellation only while waiting and never suggests automatic replay', () => {
+  expect(detail({state:'pending'})).toContain('data-queue="cancel"');
+  for (const state of ['running','verifying','accepted','failed','cancelled','uncertain']) {
+    const html = detail({state});
+    expect(html).not.toContain('data-queue="cancel"');
+    expect(html).not.toContain('data-queue="accept"');
+    if (state === 'uncertain') expect(html).not.toContain('data-queue="draft"');
+  }
+});

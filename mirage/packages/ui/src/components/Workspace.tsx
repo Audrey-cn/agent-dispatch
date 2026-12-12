@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   FileClock,
+  LayoutDashboard,
+  ListChecks,
   Workflow,
   Link2,
   ChevronDown,
@@ -30,10 +32,12 @@ import { useI18n, type Lang } from '../i18n';
 import type { Takeover, Routes } from '../api/client';
 
 const navigation = [
+  ['home', LayoutDashboard, '工作台', 'Overview'],
+  ['dispatch', Workflow, '任务调度', 'Dispatch'],
+  ['queue', ListChecks, '执行中心', 'Task center'],
   ['routing', Route, '模型路由', 'Model routing'],
   ['upstreams', Server, '供应商', 'Providers'],
-  ['inspector', FileClock, '请求记录', 'Requests'],
-  ['dispatch', Workflow, '任务调度', 'Dispatch'],
+  ['inspector', FileClock, '请求与用量', 'Usage & logs'],
   ['capabilities', Puzzle, '扩展能力', 'Capabilities'],
   ['ecosystem', Cable, '客户端接入', 'Clients'],
   ['settings', Settings2, '设置', 'Settings'],
@@ -86,7 +90,7 @@ export function Workspace({
   const zh = lang === 'zh',
     current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' ? 'ecosystem' : page;
   const item = navigation.find((x) => x[0] === current)!;
-  const visible = ([id]: (typeof navigation)[number]) => id !== 'dispatch' || desktop || page === 'dispatch';
+  const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue'].includes(id) || desktop || page === id;
   const [searching, showSearch] = useState(false);
   const [compact, setCompact] = useState(false);
   const toggleRail = () => setCompact((value) => !value);
@@ -114,9 +118,11 @@ export function Workspace({
   const action = zh ? '操作' : 'Action';
   const items = (): JumpItem[] => {
     const terms = {
+      home: 'overview dashboard 总览 首页 工作台',
+      queue: 'execution history queue jobs 审批 验收 运行 取消 队列 任务历史',
       routing: 'route mapping 路由',
       upstreams: 'api 服务商 provider endpoint 渠道 密钥 key',
-      inspector: 'inspector 日志 logs history latency 耗时 错误',
+      inspector: 'inspector 日志 logs history latency 费用 统计 请求记录 tokens 耗时 错误',
       dispatch: 'agent dispatch 调度 计数 JSON 摘要 验收 count lines summarize review',
       capabilities: '思考 搜索 生图 reasoning search image',
       ecosystem: '接入 claude code codex gemini cli api 手动配置 manual',
@@ -130,7 +136,7 @@ export function Workspace({
       keywords: [cn, en, terms[key]].join(' '),
       run: () => setPage(key),
     }));
-    links.splice(1, 0, {
+    links.splice(links.findIndex(item => item.key === 'routing') + 1, 0, {
       key: 'orchestrator',
       icon: Layers,
       label: zh ? '协同编排' : 'Orchestration',
@@ -257,12 +263,16 @@ export function Workspace({
           <span>Mirage</span>
         </div>
         <nav aria-label={zh ? '控制台' : 'Console'}>
-          <small>{zh ? '工作区' : 'Workspace'}</small>
-          {navigation.slice(0, 4).filter(visible).map(button)}
+          {desktop && <>
+            <small>{zh ? '工作区' : 'Workspace'}</small>
+            {navigation.slice(0, 3).map(button)}
+          </>}
+          <small>{zh ? '模型网关' : 'Gateway'}</small>
+          {navigation.slice(3, 6).map(button)}
           <small>{zh ? '集成' : 'Integrations'}</small>
-          {navigation.slice(4, 6).map(button)}
+          {navigation.slice(6, 8).map(button)}
           <div className="rail-space" />
-          {button(navigation[6])}
+          {button(navigation[8])}
         </nav>
         <div className="rail-status">
           <i className={'signal ' + (!port ? 'inactive' : '')} />

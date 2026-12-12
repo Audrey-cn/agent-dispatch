@@ -56,12 +56,21 @@ const api: MirageDesktopBridge = {
   highlights:(legacy,ack)=>ipcRenderer.invoke("mirage:highlights",legacy,ack),
   ...(location.protocol === "file:" && {
     dispatch: {
+      overview: () => ipcRenderer.invoke("mirage:dispatch", "overview"),
       status: () => ipcRenderer.invoke("mirage:dispatch", "status"),
       list: () => ipcRenderer.invoke("mirage:dispatch", "list"),
+      page: (filter: Parameters<DispatchAPI["page"]>[0], offset: number) => ipcRenderer.invoke("mirage:dispatch", "page", filter, offset),
       stats: (period: Parameters<DispatchAPI["stats"]>[0]) => ipcRenderer.invoke("mirage:dispatch", "stats", period),
       get: (id: string) => ipcRenderer.invoke("mirage:dispatch", "get", id),
-      review: (id: string, accept: boolean) => ipcRenderer.invoke("mirage:dispatch", "review", id, accept),
+      review: (id: string, accept: boolean, artifactSha256: string) =>
+        ipcRenderer.invoke("mirage:dispatch", "review", id, accept, artifactSha256),
+      cancel: (id: string) => ipcRenderer.invoke("mirage:dispatch", "cancel", id),
       run: (input: Parameters<DispatchAPI["run"]>[0]) => ipcRenderer.invoke("mirage:dispatch", "run", input),
+      onChange: (listener: () => void) => {
+        const handler = () => listener();
+        ipcRenderer.on("mirage:dispatch-changed", handler);
+        return () => { ipcRenderer.removeListener("mirage:dispatch-changed", handler); };
+      },
     },
     researchDelivery: (action: DeliveryAction) => ipcRenderer.invoke("mirage:research-delivery",action),
     researchStatus: () => ipcRenderer.invoke("mirage:research-status"),

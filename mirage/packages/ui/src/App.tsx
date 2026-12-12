@@ -1,5 +1,5 @@
 import { UpdateDialogs } from './components/UpdateDialogs';
-import type {UpdateState} from './api/client';
+import type { DispatchFilter, DispatchKind, UpdateState } from './api/client';
 import { useSoftwareUpdate } from './useSoftwareUpdate';
 import { NoticeBar } from './components/NoticeBar';
 import { addRestartReason, continuationReason, requestNotice, type RestartReason } from './feedback';
@@ -25,8 +25,10 @@ import RoutingMatrix from './components/RoutingMatrix';
 const CapabilitiesDeck = lazy(() => import('./components/CapabilitiesDeck'));
 const UpstreamsVault = lazy(() => import('./components/UpstreamsVault'));
 import { ConfigImportDialog, type ImportOptions, type PendingImport } from './components/ConfigImportDialog';
-import LiveInspector from './components/LiveInspector';
+const LiveInspector = lazy(() => import('./components/LiveInspector'));
 const EcosystemDeck = lazy(() => import('./components/EcosystemDeck'));
+const DispatchHome = lazy(() => import('./components/DispatchHome'));
+const TaskCenter = lazy(() => import('./components/TaskCenter'));
 const DispatchDeck = lazy(() => import('./components/DispatchDeck'));
 const ConfigLibrary=lazy(()=>import('./components/ConfigLibrary').then(module=>({default:module.ConfigLibrary})));
 const SettingsDeck = lazy(() => import('./components/SettingsDeck'));
@@ -60,7 +62,24 @@ export default function App() {
   const [url, setUrl] = useState(query.get('api') || 'http://127.0.0.1:18765');
   const [token, setToken] = useState(query.get('token') || '');
   const [settingsRequest, requestSettings] = useState<'backups' | 'about'>();
-  const [page, setPage] = useState<Page>('routing');
+  const desk = window.mirageDesktop?.dispatch;
+  const [page, setPage] = useState<Page>(desk ? 'home' : 'routing');
+  const draftMemory = useRef<Partial<Record<DispatchKind, string>>>({});
+  const [editorDraft, setEditorDraft] = useState<{ kind: DispatchKind; text?: string }>();
+  const [queueTarget, setQueueTarget] = useState<{ id?: string; filter: DispatchFilter }>();
+  const compose = (kind: DispatchKind = 'prompt', text?: string) => {
+    setEditorDraft({kind, text:text ?? ''});
+    setPage('dispatch');
+  };
+  const showQueue = (id?: string, filter: DispatchFilter = 'all') => {
+    setQueueTarget({id, filter});
+    setPage('queue');
+  };
+  useEffect(() => {
+    // Never retain a copied task's text outside the editor after leaving it.
+    if (page !== 'dispatch') setEditorDraft(undefined);
+    if (page !== 'queue') setQueueTarget(undefined);
+  }, [page]);
   const [routes, setRoutes] = useState<Routes>(initialRoutes);
   const [upstreams, setUpstreams] = useState<Upstream[]>([]);
   const [records, setRecords] = useState<RecordEntry[]>([]);
@@ -303,6 +322,8 @@ export default function App() {
           'upstreams',
           'inspector',
           'dispatch',
+          'home',
+          'queue',
           'ecosystem',
           'settings',
         ].includes(p)
@@ -753,7 +774,7 @@ export default function App() {
   return (
     <I18nContext.Provider value={lang}>
       <Workspace
-        desktop={!!window.mirageDesktop}
+        desktop={!!desk}
         bridge={routePage && takeover && client && status && !showGuide ? { state: takeover, toggle: requestBridge, busy: switching || saving || offline, routes } : undefined}
         page={page}
         setPage={(p) => {
@@ -1037,14 +1058,23 @@ export default function App() {
           </>
         }
       >
-        {!showGuide && page === 'dispatch' && (
-          <Suspense fallback={<p role="status">{L('正在载入…', 'Loading…')}</p>}>
+        {!showGuide && (onboardMode !== 'modal' || !!status || offline) && (page === 'dispatch' || page === 'home' || page === 'queue') && (
+          <Suspense key={page} fallback={<p role="status">{L('正在载入…', 'Loading…')}</p>}>
             <div className="main-view-stage">
-              <DispatchDeck api={window.mirageDesktop?.dispatch} showStats={() => setPage('inspector')} />
+              {desk && page === 'home' ? (
+                <DispatchHome api={desk} client={client} online={!!status && !offline} lastRequest={records[0]?.id}
+                  compose={compose} navigate={setPage} showQueue={showQueue} />
+              ) : desk && page === 'queue' ? (
+                <TaskCenter api={desk} filter={queueTarget?.filter ?? 'all'} taskId={queueTarget?.id}
+                  compose={compose} showStats={() => setPage('inspector')} />
+              ) : (
+                <DispatchDeck api={desk} showStats={() => setPage('inspector')} showQueue={showQueue}
+                  initialKind={editorDraft?.kind} initialText={editorDraft?.text} draftMemory={draftMemory} />
+              )}
             </div>
           </Suspense>
         )}
-        {!showGuide && page !== 'dispatch' && (
+        {!showGuide && page !== 'dispatch' && page !== 'home' && page !== 'queue' && (
           <>
             {(!client || (!status && offline)) && connectionBar(t.shell.connectTitle, t.shell.connectHint)}
             {client && status && (

@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.4.4",
+    "zh": [
+      "工作台汇总任务、网关请求与用量。自定义任务、文本审阅和摘要可在确认后同时交给最多 3 条模型路由。",
+      "在执行中心按状态查找任务，对照原文逐条验收。未开始的任务可以取消，复制为新任务不会自动发送。"
+    ],
+    "en": [
+      "See tasks, requests and usage on the new overview. Approve up to three routes for a custom task, text review or summary.",
+      "Filter tasks and check results against the original text. Cancel pending tasks or open a new draft without sending it."
+    ]
+  },
+  {
     "version": "0.4.3",
     "zh": [
       "整合预览版新增「任务调度」。计数与 JSON 整理在本机完成，摘要由你选择模型路由并确认发送，结果可在本机验收。请求记录按相同周期显示任务、请求和用量。"

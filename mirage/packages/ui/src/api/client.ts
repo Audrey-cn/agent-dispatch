@@ -82,7 +82,7 @@ export type {DesktopPrefs,UpdateState};
 import type { DeliveryAction as ResearchDeliveryAction, ResearchStatus } from '../../../../apps/desktop/src/research-types';
 export type { ResearchDeliveryAction, ResearchStatus };
 import type { DispatchAPI } from '../../../core/src/config/dispatch-api';
-export type { DispatchAPI, DispatchStats, DispatchKind, DispatchRoute, DispatchTask } from '../../../core/src/config/dispatch-api';
+export type { DispatchAPI, DispatchStats, DispatchFilter, DispatchKind, DispatchRoute, DispatchTask } from '../../../core/src/config/dispatch-api';
 declare global { interface Window { mirageDesktop?: {version?():Promise<string>;getUpdateState?():Promise<UpdateState|null>;checkUpdate?():Promise<UpdateState|{error:string}>;downloadUpdate?(v:string):Promise<UpdateState|undefined>;
   dispatch?: DispatchAPI;
   openCcSwitch?(app:string, model?:string):Promise<boolean>;

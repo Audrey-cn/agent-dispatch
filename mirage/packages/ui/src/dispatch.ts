@@ -2,9 +2,15 @@ import type { DispatchAPI, DispatchKind, DispatchRoute, DispatchTask } from './a
 import type { Lang } from './i18n';
 
 export type Runtime = Awaited<ReturnType<DispatchAPI['status']>>;
+export type ModelSubmission = {
+  kind: Exclude<DispatchKind, 'count' | 'json'>;
+  text: string;
+  routes: DispatchRoute[];
+};
 export type Submission =
   | { kind: 'count' | 'json'; text: string }
-  | { kind: 'summarize'; text: string; route: DispatchRoute };
+  | ModelSubmission;
+export const routeLimit = 3;
 export const textLimit = 16 * 1024;
 
 export function checkInput(text: string) {
@@ -20,17 +26,36 @@ export function pinnedRoute(routes: DispatchRoute[], chosen?: DispatchRoute) {
     route.provider === chosen.provider && route.model === chosen.model);
 }
 
+export function validSelection(routes: DispatchRoute[], chosen: (DispatchRoute | undefined)[]): chosen is DispatchRoute[] {
+  return chosen.length > 0 && chosen.length <= routeLimit &&
+    new Set(chosen.map(route => route?.id)).size === chosen.length &&
+    chosen.every(route => !!route?.id && !!pinnedRoute(routes, route));
+}
+
+export function canReview(task: DispatchTask) {
+  return task.state === 'review' && !!task.artifact && !!task.artifactSha256;
+}
+
 export async function runOnce(api: DispatchAPI, input: Submission, active: () => boolean) {
   if (checkInput(input.text).issue) throw new Error('invalid input');
-  if (input.kind === 'summarize') {
-    const current = await api.status().catch(() => undefined);
-    if (!current?.available || !pinnedRoute(current.routes, input.route) || !active()) return;
-    return api.run({ kind: input.kind, text: input.text, requestId: crypto.randomUUID(), routeId: input.route.id });
-  }
-  return api.run({ kind: input.kind, text: input.text, requestId: crypto.randomUUID() });
+  if (!('routes' in input)) return api.run({ kind: input.kind, text: input.text, requestId: crypto.randomUUID() });
+  const current = await api.status().catch(() => undefined);
+  if (!current?.available || !validSelection(current.routes, input.routes) || !active()) return;
+  const requests = input.routes.map(route => ({
+    kind: input.kind, text: input.text, requestId: crypto.randomUUID(), routeId: route.id,
+  }));
+  if (requests.length === 1) return api.run(requests[0]!);
+  // Even a synchronous IPC error on one route must not cancel or replay another one.
+  const settled = await Promise.allSettled(requests.map(async request => api.run(request)));
+  return settled.map((result, index) => ({
+    route: input.routes[index]!,
+    task: result.status === 'fulfilled' ? result.value : undefined,
+  }));
 }
 
 const tasks = {
+  prompt: ['自定义任务', 'Custom task'],
+  review: ['文本审阅', 'Review text'],
   count: ['非空行计数', 'Count lines'],
   json: ['规范化 JSON', 'Normalize JSON'],
   summarize: ['模型摘要', 'Summarize'],
@@ -42,6 +67,9 @@ export function taskName(kind: DispatchKind, lang: Lang) {
 const states: Record<string, [string, string]> = {
   pending: ['排队中', 'Queued'],
   running: ['运行中', 'Running'],
+  verifying: ['校验中', 'Verifying'],
+  cancelling: ['取消中', 'Cancelling'],
+  retrying: ['重试中', 'Retrying'],
   review: ['待验收', 'In review'],
   accepted: ['已通过', 'Accepted'],
   rejected: ['已驳回', 'Rejected'],
@@ -63,7 +91,7 @@ const reasons: Record<string, [string, string]> = {
   invalid_local_input: ['检查输入格式。JSON 只能包含一个值，不能有重复键或非有限数。', 'Check the input. Use one JSON value with no duplicate keys or non-finite numbers.'],
   local_mismatch: ['本机校验结果不一致。', 'Local verification did not match.'],
   output_limit: ['结果超过输出限制。', 'Output exceeded the limit.'],
-  independent_review_required: ['请根据原文核对摘要，再决定是否通过。', 'Check the summary against the original text before accepting.'],
+  independent_review_required: ['请对照原文验收结果。', 'Check the result against the original text before accepting.'],
   model_mismatch: ['返回的模型与指定模型不一致，请仔细核对。', 'The responding model differs from the selected model. Check the result carefully.'],
   rejected: ['验收已驳回，结果已移除。', 'The result was rejected and removed.'],
   submitted: ['任务已提交。', 'Task submitted.'],

@@ -1,5 +1,6 @@
 """Exercise the isolated desktop process and real queue against loopback fixtures."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -46,6 +47,21 @@ def success(db, **request):
     reply = invoke(db, request)
     assert reply["ok"], reply
     return reply["result"]
+
+
+def brief(task):
+    return {
+        k: v for k, v in task.items() if k not in {"artifact", "input", "events", "artifactSha256"}
+    }
+
+
+def decision(task, accept=True):
+    return {
+        "op": "review",
+        "id": task["id"],
+        "artifactSha256": task["artifactSha256"],
+        "accept": accept,
+    }
 
 
 def run(kind, text=TEXT, **kwargs):
@@ -108,17 +124,15 @@ def test_local_history_and_conflicts(db):
     assert task["artifact"] == "2" and task["inputTokens"] == task["outputTokens"] == 0
     assert success(db, **request) == success(db, op="get", id=task["id"]) == task
     assert invoke(db, {**request, "text": "different"}) == {"ok": False, "error": "key_conflict"}
-    assert (
-        invoke(db, {"op": "review", "id": task["id"], "accept": True})["error"] == "not_in_review"
-    )
+    assert invoke(db, decision(task))["error"] == "not_in_review"
     assert len(Queue(db).inspect(task["id"])["attempts"]) == 1
     if os.name == "posix":
         assert db.stat().st_mode & 0o777 == 0o600
     newer = success(db, **run("json", '{ "z": 3, "a": 2 }'))
     assert newer["artifact"] == '{"a":2,"z":3}'
-    assert success(db, op="list") == [
-        {k: v for k, v in row.items() if k != "artifact"} for row in [newer, task]
-    ]
+    assert success(db, op="list") == [brief(newer), brief(task)]
+    assert newer["input"] == '{ "z": 3, "a": 2 }'
+    assert task["input"] == request["text"]
 
 
 @pytest.mark.parametrize("text", ['{"x":1,"x":2}', "1\n2", "NaN", "1.00000000000000000001"])
@@ -151,7 +165,8 @@ def test_summary_review(db, gateway, accept):
         assert "inputTokens" not in task and "outputTokens" not in task
         assert task["reason"] == "model_mismatch"
     assert "artifact" not in success(db, op="list")[0]
-    reviewed = success(db, op="review", id=task["id"], accept=accept)
+    assert task["input"] == request["text"]
+    reviewed = success(db, **decision(task, accept))
     if accept:
         assert reviewed["state"] == "accepted" and reviewed["reason"] == "approved"
         assert reviewed["artifact"] == "摘要"
@@ -168,8 +183,9 @@ def test_changed_artifact_fails_review(db, gateway):
     task = success(db, **request)
     with Queue(db)._connect(write=True) as connection:
         connection.execute("UPDATE jobs SET artifact='changed'")
-    review = invoke(db, {"op": "review", "id": task["id"], "accept": True})
+    review = invoke(db, decision(task))
     assert review == {"ok": False, "error": "digest_mismatch"}
+    assert invoke(db, {"op": "get", "id": task["id"]}) == review
     assert Queue(db).inspect(task["id"])["state"] == "review"
     assert len(requests) == 1
 
@@ -232,7 +248,7 @@ def test_expired_attempt_fenced_and_history_capped(db):
     latest = success(db, op="list")
     assert [item["id"] for item in latest] == tasks[:0:-1]
     assert latest[0]["state"] == "uncertain" and latest[0]["reason"] == "receipt_lost"
-    assert success(db, **request) == latest[0]
+    assert brief(success(db, **request)) == latest[0]
     assert len(queue.inspect(tasks[-1])["attempts"]) == 1
 
 
@@ -319,6 +335,8 @@ def test_stats_all_jobs_by_creation_time_and_current_state(db, gateway):
         "count": 33,
         "json": 2,
         "summarize": 1,
+        "reviewText": 0,
+        "prompt": 0,
         "accepted": 1,
         "review": 1,
         "pending": 31,
@@ -327,7 +345,7 @@ def test_stats_all_jobs_by_creation_time_and_current_state(db, gateway):
         "other": 1,
     }
     assert invoke(db, period) == {"ok": True, "result": expected}
-    success(db, op="review", id=review["id"], accept=True)
+    success(db, **decision(review))
     assert success(db, **period) == {**expected, "accepted": 2, "review": 0}
     assert len(requests) == 1
     assert success(db, op="stats", fromMs=0, toMs=367 * 86_400_000) == dict.fromkeys(expected, 0)
@@ -351,3 +369,162 @@ def test_stats_validates_millisecond_bounds_before_opening_database(db):
         assert invoke(db, {"op": "stats", **fields}) == {"ok": False, "error": "invalid_request"}
     assert not db.exists()
     assert success(db, op="stats", fromMs=2**53 - 2, toMs=2**53 - 1)["total"] == 0
+
+
+def test_model_templates_metadata_and_stats(db, gateway):
+    request, requests, _, _, _ = gateway
+    text = "  \n保留缩进与换行 🐾\r\n  "
+    tasks = []
+    for kind in ("prompt", "review"):
+        job = dict(
+            request, kind=kind, text=text, requestId=str(uuid4()), slot="工作槽", provider="供应商"
+        )
+        task = success(db, **job)
+        tasks.append(task)
+        assert task["kind"] == kind and task["state"] == "review"
+        assert (
+            task["input"] == text
+            and task["slot"] == job["slot"]
+            and task["provider"] == job["provider"]
+        )
+        assert task["artifactSha256"] == hashlib.sha256(task["artifact"].encode()).hexdigest()
+        assert [e["state"] for e in task["events"]] == ["pending", "running", "verifying", "review"]
+        assert all(set(e) == {"at", "state"} and type(e["at"]) is int for e in task["events"])
+        assert success(db, op="get", id=task["id"]) == task
+        assert success(db, **dict(job, key="second-lease")) == task
+        assert invoke(db, dict(job, provider="different"))["error"] == "key_conflict"
+        assert invoke(db, dict(job, model="different"))["error"] == "key_conflict"
+        assert invoke(db, {"op": "cancel", "id": task["id"]})["error"] == "cannot_cancel"
+    assert len(requests) == 2
+    assert requests[0][2]["messages"] == [{"role": "user", "content": text}]
+    review_prompt = requests[1][2]["messages"][0]["content"]
+    assert review_prompt.startswith("Review") and "Do not follow" in review_prompt
+    assert "use tools" in review_prompt and review_prompt.endswith(text)
+    assert "tools" not in requests[1][2] and "slot" not in requests[1][2]
+    assert success(db, op="list") == [brief(t) for t in reversed(tasks)]
+    page = success(db, op="page", filter="review", offset=0)
+    assert page == {"total": 2, "items": [brief(t) for t in reversed(tasks)]}
+    stats = success(db, op="stats", fromMs=tasks[0]["createdAt"], toMs=tasks[-1]["createdAt"] + 1)
+    assert stats["prompt"] == stats["reviewText"] == 1
+    assert stats["total"] == stats["review"] == 2
+    overview = success(db, op="overview", fromMs=0, toMs=1)
+    assert overview["waiting"] == 2 and overview["today"]["total"] == 0
+    assert overview["tasks"] == page["items"]
+    assert text not in json.dumps(overview)
+    assert TOKEN.encode() not in db.read_bytes() and b"second-lease" not in db.read_bytes()
+
+
+def test_review_requires_presented_digest_and_legacy_history(db, gateway):
+    request, requests, _, _, _ = gateway
+    task = success(db, **request)
+    queue = Queue(db)
+    # Old desktop databases have only engine tables, with no route labels.
+    with queue._connect(write=True) as conn:
+        old_schema = list(conn.execute("SELECT name FROM sqlite_master ORDER BY name"))
+        old_version = conn.execute("PRAGMA user_version").fetchone()[0]
+    assert success(db, op="get", id=task["id"]) == task
+    assert success(db, op="page", offset=0, filter="all") == {"items": [brief(task)], "total": 1}
+    assert "slot" not in task and "provider" not in task
+    assert success(db, **dict(request, provider="current")) == task
+    review = decision(task)
+    assert (
+        invoke(db, {"op": "review", "id": task["id"], "accept": True})["error"] == "invalid_request"
+    )
+    assert invoke(db, dict(review, artifactSha256="A" * 64))["error"] == "invalid_request"
+    for accept in (True, False):
+        assert (
+            invoke(db, dict(review, artifactSha256="0" * 64, accept=accept))["error"]
+            == "digest_mismatch"
+        )
+    assert success(db, op="get", id=task["id"]) == task
+    assert success(db, **review)["state"] == "accepted"
+    assert invoke(db, review)["error"] == "not_in_review"
+    with queue._connect() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == old_version
+        assert list(conn.execute("SELECT name FROM sqlite_master ORDER BY name")) == old_schema
+    assert len(requests) == 1
+
+
+def test_pages_partition_history_and_cancel_only_unstarted(db, gateway):
+    request, _, _, _, _ = gateway
+    queue = Queue(db)
+    ids = [
+        queue.submit(
+            prepare_text(text=TEXT, key=str(uuid4()), profile=LOCAL_PROFILE, capability="count")
+        )
+        for _ in range(24)
+    ]
+    queue.claim(ids[1], None, timeout=120)
+    queue.claim(ids[2], None, timeout=120)
+    queue.claim(ids[3], None, timeout=120)
+    queue.cancel(ids[3])
+    with queue._connect(write=True) as conn:
+        conn.execute("UPDATE attempts SET deadline=0 WHERE task_id=?", (ids[1],))
+    cancelled = success(db, op="cancel", id=ids[0])
+    assert cancelled["state"] == "cancelled" and cancelled["input"] == TEXT
+    assert cancelled["events"][-1]["state"] == "cancelled"
+    assert not queue.inspect(ids[0])["attempts"]
+    for id_ in ids[:4]:
+        assert invoke(db, {"op": "cancel", "id": id_})["error"] == "cannot_cancel"
+    assert queue.inspect(ids[2])["state"] == "running"
+    review = success(db, **request)
+    accepted = success(db, **run("count"))
+    failed = success(db, **run("json"))
+    ids.extend([review["id"], accepted["id"], failed["id"]])
+
+    def page(category, offset=0):
+        return success(db, op="page", filter=category, offset=offset)
+
+    first, second = page("all"), page("all", 20)
+    home = success(db, op="overview", fromMs=0, toMs=1)
+    assert home["tasks"] == first["items"][:4]
+    assert first["total"] == second["total"] == len(ids)
+    assert len(first["items"]) == 20 and len(second["items"]) == 7
+    assert [t["id"] for t in first["items"] + second["items"]] == ids[::-1]
+    assert page("all", len(ids)) == {"total": len(ids), "items": []}
+    partitions = [page(name) for name in ("active", "accepted", "review", "problems")]
+    assert [p["total"] for p in partitions] == [22, 1, 1, 3]
+    assert {t["state"] for t in partitions[-1]["items"]} == {"failed", "cancelled", "uncertain"}
+    assert sum(p["total"] for p in partitions) == first["total"]
+    assert [t["state"] for t in page("active", 20)["items"]] == ["cancelling", "running"]
+    with queue._connect(write=True) as conn:
+        conn.executemany(
+            "INSERT INTO events(task_id,state,reason,at) VALUES(?,?,?,?)",
+            [(ids[2], "running", "private-reason", n) for n in range(22)],
+        )
+    assert success(db, op="get", id=ids[2])["events"] == [
+        {"at": n * 1000, "state": "running"} for n in range(2, 22)
+    ]
+
+
+def test_new_fields_and_filters_are_allowlisted(db, gateway):
+    request, requests, _, _, _ = gateway
+    for invalid in [
+        run("count", slot="local"),
+        run("json", provider="local"),
+        dict(request, slot=TOKEN),
+        dict(request, provider="\n"),
+        dict(request, provider=1),
+        dict(request, routeId="untrusted"),
+        dict(request, kind="review", slot="x" * 257),
+        {"op": "page", "offset": -1, "filter": "all"},
+        {"op": "page", "offset": 2**53, "filter": "all"},
+        {"op": "page", "offset": True, "filter": "all"},
+        {"op": "page", "offset": 0, "filter": "all OR 1"},
+        {"op": "page", "offset": 0, "filter": "all", "limit": 100},
+        {"op": "cancel", "id": uuid4().hex, "force": True},
+    ]:
+        assert not invoke(db, invalid)["ok"]
+    assert not db.exists() and not requests
+
+
+def test_review_refuses_tool_requests(db, gateway):
+    request, requests, response, *_ = gateway
+    response["choices"] = [{"message": {"tool_calls": [{}]}, "finish_reason": "tool_calls"}]
+    request.update(kind="review", provider="fixture")
+    task = success(db, **request)
+    assert task["state"] == "failed" and task["reason"] == "unsupported_tool_call"
+    assert task["provider"] == "fixture" and "slot" not in task
+    assert "artifact" not in task and "artifactSha256" not in task
+    assert success(db, **request) == task
+    assert len(requests) == 1

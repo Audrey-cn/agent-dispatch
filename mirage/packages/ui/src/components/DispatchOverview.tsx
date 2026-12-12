@@ -24,8 +24,9 @@ export function DispatchOverview({ period, stats, limited }: {
       );
     };
     void refresh();
+    const unsubscribe = api.onChange?.(refresh);
     window.addEventListener('focus', refresh);
-    return () => { active = false; window.removeEventListener('focus', refresh); };
+    return () => { active = false; unsubscribe?.(); window.removeEventListener('focus', refresh); };
   }, [api, period]);
   if (!api?.stats) return null;
   return <DispatchFigures jobs={data?.period === period ? data.jobs : undefined}
@@ -59,7 +60,8 @@ export function DispatchFigures({ jobs, usage }: {
           <div><b>{L('本机工具', 'Local tools')}</b>
             <span>{L('非空行计数 ', 'Count lines ')}{n(jobs.count)} · JSON {n(jobs.json)}</span></div>
           <div><b>{L('模型任务', 'Model tasks')}</b>
-            <span>{L('摘要 ', 'Summaries ')}{n(jobs.summarize)}</span></div>
+            <span>{L('自定义 ', 'Custom ')}{n(jobs.prompt)} · {L('摘要 ', 'Summaries ')}{n(jobs.summarize)}
+              {' · '}{L('审阅 ', 'Reviews ')}{n(jobs.reviewText)}</span></div>
           <div><b>{L('其余状态', 'Other states')}</b>
             <span>{L('等待 ', 'Pending ')}{n(jobs.pending)} · {L('运行 ', 'Running ')}{n(jobs.running)}
               {' · '}{L('待核实 ', 'Uncertain ')}{n(jobs.uncertain)} · {L('其他 ', 'Other ')}{n(jobs.other)}</span></div>

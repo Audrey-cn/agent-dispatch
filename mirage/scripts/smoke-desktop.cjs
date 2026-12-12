@@ -73,7 +73,7 @@ async function launch() {
       ] : args,
       {
         stdio: 'inherit',
-        timeout: 60000,
+        timeout: 100000,
         killSignal: 'SIGKILL',
         env: { ...process.env, ...env },
       },
@@ -132,6 +132,7 @@ async function smoke() {
       if (await evaluate('!!document.querySelector(' + JSON.stringify(selector) + ')')) return;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    if (process.env.MIRAGE_SMOKE_CAPTURE) writeFileSync(join(process.env.MIRAGE_SMOKE_CAPTURE, 'failure.png'), (await wc.capturePage()).toPNG());
     throw Error('Missing desktop control: ' + selector);
   };
   async function click(selector) {
@@ -148,6 +149,11 @@ async function smoke() {
   assert.equal((await research()).enabled, false, 'selecting without confirmation is not consent');
   await click('.guide-links button:last-child');
   await wait('.diag-trigger');
+  await wait('[data-home=ready]');
+  await click('[data-home-action=example]');
+  await wait('[data-dispatch-kind=json][aria-pressed=true]');
+  assert.deepEqual(JSON.parse(await evaluate("document.querySelector('[data-dispatch=input]').value")), {status:'ready',items:[3,2,1]});
+  await click('[data-page=home]');
   const opened = join(process.env.MIRAGE_DATA_DIR, 'desktop-version.txt');
   assert.equal(readFileSync(opened, 'utf8'), current);
   assert.equal(await evaluate("!!document.querySelector('.release-welcome')"), false);
@@ -358,13 +364,30 @@ async function smoke() {
   const { baseUrl, adminToken } = await evaluate('window.mirageDesktop.getConnection()');
   assert.equal(baseUrl, 'http://127.0.0.1:' + process.env.MIRAGE_PORT);
   let hits = 0;
-  const fixture = require('node:http').createServer((req, res) => {
+  let peak = 0;
+  let inflight = 0;
+  const fixture = require('node:http').createServer(async (req, res) => {
     hits++;
-    req.resume();
+    inflight++;
+    peak = Math.max(peak,inflight);
+    let payload = '';
+    for await (const chunk of req) payload += chunk;
+    const {model} = JSON.parse(payload);
+    if (hits > 1) {
+      for (let n=0;n<80 && hits<4;n++) await delay(50);
+      await delay(120);
+    }
+    inflight--;
+    if (model === 'demo-backup') {
+      res.writeHead(400,{'content-type':'application/json'});
+      res.end('{"error":{"message":"Synthetic refusal"}}');
+      return;
+    }
     res.setHeader('content-type','application/json');
     res.end(JSON.stringify({
-      model: 'demo-chat',
-      choices: [{message: {role:'assistant',content:'任务已完成，等待验收。'},finish_reason:'stop'}],
+      model,
+      choices: [{message: {role:'assistant',content: hits === 1 ? '任务已完成，等待验收。' :
+        model === 'demo-chat' ? '模拟一次上游超时，检查其余结果是否仍可验收。' : '重新打开工作台，确认已验收的任务和用量记录保持一致。'},finish_reason:'stop'}],
       usage: {prompt_tokens:24,completion_tokens:8,total_tokens:32},
     }));
   });
@@ -383,10 +406,10 @@ async function smoke() {
       id:'fixture',name:'本机模拟服务',protocol:'openai',networkMode:'direct',enabled:true,
       sanitizer:DEFAULT_SANITIZER_FLAGS,apiKey:'synthetic-secret',baseUrl:'http://127.0.0.1:' + fixture.address().port,
     }]});
-    await put('routes', {version:1,defaultSlotId:'demo',slots:[{
-      slotId:'demo',displayName:'Demo',maxTokens:8192,maxOutputTokens:512,supportsImages:false,
-      targets:[{upstreamId:'fixture',model:'demo-chat'}],
-    }]});
+    await put('routes', {version:1,defaultSlotId:'chat',slots:['chat','draft','backup'].map(id => ({
+      slotId:id,displayName:id,maxTokens:8192,maxOutputTokens:512,supportsImages:false,
+      targets:[{upstreamId:'fixture',model:'demo-' + id}],
+    }))});
     await click('[data-page=dispatch]');
     await click('[data-dispatch-kind=summarize]');
     await wait('[data-dispatch=route]:enabled');
@@ -429,6 +452,114 @@ async function smoke() {
     await click('.request-overview .segmented button:nth-child(2)');
     await wait('[data-dispatch-stats=ready]');
     assert.equal(hits,1);
+    // Send to three explicit routes, fail one and retain the two independent review receipts.
+    await click('[data-page=home]');
+    await wait('[data-home=ready]');
+    await click('[data-home-action=create]');
+    await wait('[data-dispatch-kind=prompt][aria-pressed=true]');
+    await wait('[data-dispatch=route]:enabled');
+    for (let i=1;i<=3;i++) {
+      if (i>1) await click('[data-dispatch=add-route]:enabled');
+      const key = i === 1 ? 'route' : 'route-' + i;
+      await wait('[data-dispatch=' + key + ']:enabled');
+      await evaluate(`(() => {
+        const route = document.querySelector('[data-dispatch=${key}]');
+        route.selectedIndex = ${i};
+        route.dispatchEvent(new Event('change',{bubbles:true}));
+      })()`);
+    }
+    const brief = '请为桌面版发布前的回归测试提出一条建议。';
+    await evaluate(`(() => {
+      const field = document.querySelector('[data-dispatch=input]');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,${JSON.stringify(brief)});
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    await click('[data-dispatch=run]:enabled');
+    await wait('[data-dispatch=confirm]');
+    assert.equal(await evaluate("document.querySelectorAll('[data-dispatch=target]').length"),3);
+    assert.equal(hits,1);
+    await capture('confirm');
+    await click('[data-dispatch=confirm]');
+    await wait('[data-dispatch=batch]');
+    assert.equal(hits,4);
+    assert.equal(peak,3);
+    await capture('batch');
+    await click('.request-problem .icon-button');
+    const reviews = () => evaluate('window.mirageDesktop.dispatch.page("review",0)');
+    const waiting = await reviews();
+    assert.equal(waiting.total,2);
+    assert.equal((await evaluate('window.mirageDesktop.dispatch.page("problems",0)')).total,1);
+    assert.equal(new Set(waiting.items.map(item => item.slot)).size,2);
+    await click('[data-page=home]');
+    await wait('[data-home=ready]');
+    await wait('[data-waiting=true]');
+    const dims = window.getSize();
+    const checkWidth = async () => assert.ok(await evaluate(`['.workspace main','.desk-content','.task-center','.dispatch-home','.dispatch-deck']
+      .every(q => !document.querySelector(q) || document.querySelector(q).scrollWidth <= document.querySelector(q).clientWidth + 1)`));
+    await checkWidth();
+    await evaluate("document.documentElement.dataset.theme = 'dark'");
+    await capture('home');
+    await evaluate("document.documentElement.dataset.theme = 'light'");
+    await capture('home-light');
+    window.setSize(888,594);
+    await delay(200);
+    await checkWidth();
+    await capture('compact');
+    window.setSize(...dims);
+    await evaluate("document.documentElement.dataset.theme = 'dark'");
+    await click('[data-home-action=queue]');
+    await wait('[data-filter=review][aria-pressed=true]');
+    await wait('[data-queue=accept]:enabled');
+    assert.equal(await evaluate("document.querySelector('[data-queue=input]').textContent"),brief);
+    await click('.job-events summary');
+    await checkWidth();
+    await capture('queue');
+    await click('[data-queue=accept]:enabled');
+    await wait('[data-queue-detail="' + waiting.items[1].id + '"]');
+    await click('[data-queue=reject]:enabled');
+    await click('[data-queue=confirm]');
+    await wait('.task-center .job-panel.job-empty');
+    assert.equal((await reviews()).total,0);
+    await click('[data-filter=accepted]');
+    await wait('[data-queue=draft]');
+    await click('[data-queue=draft]');
+    await wait('[data-dispatch=input]');
+    assert.equal(await evaluate("document.querySelector('[data-dispatch=input]').value"),brief);
+    await wait('[data-dispatch=route]:enabled');
+    assert.equal(await evaluate("document.querySelector('[data-dispatch=route]').value"),'');
+    await reload();
+    await wait('[data-home=ready]');
+    const after = await evaluate('window.mirageDesktop.dispatch.stats("day")');
+    assert.equal(after.total,5);
+    assert.equal(after.accepted,3);
+    assert.equal(after.prompt,3);
+    assert.equal(after.review,0);
+    assert.equal(hits,4);
+    const updated = await fetch(baseUrl + '/admin/stats?period=day', { headers: {Authorization:'Bearer ' + adminToken} });
+    const totals = await updated.json();
+    assert.equal(totals.requests,4);
+    assert.equal(totals.dispatchRequests,4);
+    assert.equal(totals.dispatchTokens,96);
+    assert.equal(totals.totalTokens,96);
+    await click('[data-page=inspector]');
+    await wait('[data-dispatch-stats=ready]');
+    await click('.dispatch-figures summary');
+    await capture('usage');
+    await click('[data-page=dispatch]');
+    await wait('[data-dispatch=input]');
+    assert.equal(await evaluate("document.querySelector('[data-dispatch=input]').value"),'');
+    await evaluate(`(() => {
+      const input = document.querySelector('[data-dispatch=input]');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input, 'in-memory only');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    await click('[data-page=routing]');
+    await wait('.route-toolbar');
+    await click('[data-page=dispatch]');
+    await wait('[data-dispatch=input]');
+    assert.equal(await evaluate("document.querySelector('[data-dispatch=input]').value"), 'in-memory only');
+    assert.equal(await evaluate("JSON.stringify(localStorage).includes('in-memory only')"), false);
+    assert.equal(hits,4);
   } finally {
     fixture.closeAllConnections();
     fixture.close();
@@ -442,7 +573,7 @@ async function smoke() {
 }
 
 if (process.versions.electron) {
-  setTimeout(() => require('electron').app.exit(1), 45000);
+  setTimeout(() => require('electron').app.exit(1), 85000);
   smoke().catch((error) => {
     console.error(error);
     if (process.env.MIRAGE_DATA_DIR)
