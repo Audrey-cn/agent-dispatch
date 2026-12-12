@@ -18,6 +18,8 @@ from .local_tools import LOCAL_TYPES, verified
 from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
 from .routing import identifier
 
+TRANSIENT_GATES = frozenset({"pool_busy", "pool_cooldown", "route_cooldown", "window_refreshing"})
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     task_id TEXT PRIMARY KEY, submit_key TEXT UNIQUE NOT NULL,
@@ -248,9 +250,7 @@ def _pool_status(
         reason = "pool_limits_changed"
     elif total >= effective:
         reason = "pool_exhausted"
-    elif not reason and held >= limits.max_parallel:
-        reason = "pool_busy"
-    elif not reason and binding_hash:
+    elif reason in (None, "pool_cooldown") and binding_hash:
         pause = db.execute(
             "SELECT until FROM route_health WHERE binding=? AND until>?",
             (binding_hash, time.time()),
@@ -258,7 +258,11 @@ def _pool_status(
         manual = remedies.pause_until(db, name, binding_hash, time.time())
         if pause or manual is not None:
             reason = "route_cooldown"
-            gates["cooldown_until"] = max(pause[0] if pause else 0, manual or 0)
+            gates["cooldown_until"] = max(
+                gates["cooldown_until"] or 0, pause[0] if pause else 0, manual or 0
+            )
+    if not reason and held >= limits.max_parallel:
+        reason = "pool_busy"
     return {
         "pool": name,
         "max_parallel": current["max_parallel"] if current else limits.max_parallel,
@@ -495,7 +499,7 @@ class Queue:
                 status = _pool_status(db, job.pool, limits, _identity(job, row["decision"]))
                 reason = status["reason"]
                 capacity = status["max_parallel"] - status["held"]
-                if reason in ("pool_busy", "pool_limits_changed", "route_cooldown"):
+                if reason in TRANSIENT_GATES or reason == "pool_limits_changed":
                     raise ValueError(reason)
                 if not reason:
                     db.execute(
@@ -619,16 +623,18 @@ class Queue:
                     "> (SELECT count(*) FROM attempts WHERE pool=?) FROM pools WHERE pool=?",
                     (job.pool, job.pool, job.pool),
                 ).fetchone()
+                gate = _gates(db, job.pool)["reason"] if job.pool else None
                 if (
                     count == 1
                     and available
                     and available[0]
                     and job.pool
-                    and _gates(db, job.pool)["reason"] is None
+                    and gate in (None, "pool_cooldown", "window_refreshing")
                 ):
                     _event(db, task, "pending", "retry_scheduled")
                     if (
                         batch_node
+                        or gate
                         or remedies.pause_until(
                             db, job.pool, _identity(job, row["decision"]), time.time()
                         )
@@ -712,80 +718,104 @@ class Queue:
             _event(db, task, "failed", "reconciled_without_acceptance")
 
     def inspect(
-        self, task: str, *, show_artifact: bool = False, with_gate: bool = False
+        self,
+        task: str,
+        *,
+        show_artifact: bool = False,
+        with_gate: bool = False,
+        initial_limits: Pool | None = None,
     ) -> dict[str, Any]:
         # A receipt can latch a stale observation, but never reserves budget.
         with self._connect(write=with_gate) as db:
-            row = _row(db, task)
-            job = Job(**json.loads(row["spec"]))
-            attempts = []
-            for attempt in db.execute(
-                "SELECT * FROM attempts WHERE task_id=? ORDER BY rowid", (task,)
-            ):
-                data = dict(attempt)
-                del data["claim_version"]
-                data["observation"] = (
-                    json.loads(data["observation"]) if data["observation"] else None
-                )
-                attempts.append(data)
-            result: dict[str, Any] = {
-                "task_id": task,
-                "state": row["state"],
-                "capability": job.capability,
-                "route": job.route,
-                "kind": job.kind,
-                "pool": job.pool,
-                "requested_model": job.requested_model,
-                "origin": job.origin,
-                "retry_on_reject": job.retry_on_reject,
-                "expected_sha256": job.expected_sha256,
-                "brief_sha256": digest(job.brief),
-                "artifact_sha256": row["artifact_sha256"],
-                "attempts": attempts,
-                "events": [
-                    dict(e)
-                    for e in db.execute(
-                        "SELECT state,reason,at FROM events WHERE task_id=? ORDER BY seq", (task,)
-                    )
-                ],
-            }
-            if with_gate and row["state"] == "pending" and job.pool:
-                limits = db.execute(
-                    "SELECT max_parallel,max_attempts FROM pools WHERE pool=?", (job.pool,)
-                ).fetchone()
-                budget = (
-                    _pool_status(db, job.pool, Pool(*limits), _identity(job, row["decision"]))
-                    if limits
-                    else _gates(db, job.pool)
-                )
-                if budget["reason"]:
-                    result["blocked_by"] = budget["reason"]
-                    if budget["cooldown_until"]:
-                        result["cooldown_until"] = budget["cooldown_until"]
-            if with_gate and row["state"] == "pending":
-                current = admission.node(db, task)
-                if current:
-                    result["blocked_by"] = (
-                        admission.blocked(db, current)
-                        or result.get("blocked_by")
-                        or "batch_required"
-                    )
-            if row["decision"]:
-                result["decision"] = json.loads(row["decision"])
-            if job.acceptance:
-                result["acceptance"] = acceptance.summary(job.acceptance)
-            if job.vision is not None:
-                from .vision import request_summary
+            return self._inspect(
+                db,
+                task,
+                show_artifact=show_artifact,
+                with_gate=with_gate,
+                initial_limits=initial_limits,
+            )
 
-                result["vision"] = request_summary(
-                    job.vision, job.brief, job.binding_hash, job.requested_model
+    @staticmethod
+    def _inspect(
+        db: sqlite3.Connection,
+        task: str,
+        *,
+        show_artifact: bool = False,
+        with_gate: bool = False,
+        initial_limits: Pool | None = None,
+    ) -> dict[str, Any]:
+        row = _row(db, task)
+        job = Job(**json.loads(row["spec"]))
+        attempts = []
+        for attempt in db.execute("SELECT * FROM attempts WHERE task_id=? ORDER BY rowid", (task,)):
+            data = dict(attempt)
+            del data["claim_version"]
+            data["observation"] = json.loads(data["observation"]) if data["observation"] else None
+            attempts.append(data)
+        result: dict[str, Any] = {
+            "task_id": task,
+            "state": row["state"],
+            "capability": job.capability,
+            "route": job.route,
+            "kind": job.kind,
+            "pool": job.pool,
+            "requested_model": job.requested_model,
+            "origin": job.origin,
+            "retry_on_reject": job.retry_on_reject,
+            "expected_sha256": job.expected_sha256,
+            "brief_sha256": digest(job.brief),
+            "artifact_sha256": row["artifact_sha256"],
+            "attempts": attempts,
+            "events": [
+                dict(e)
+                for e in db.execute(
+                    "SELECT state,reason,at FROM events WHERE task_id=? ORDER BY seq", (task,)
                 )
-            if job.context is not None:
-                result["context_bytes"] = len(job.context.encode())
-                result["context_sha256"] = digest(job.context)
-            if show_artifact:
-                result["artifact"] = row["artifact"]
-            return result
+            ],
+        }
+        if with_gate and row["state"] == "pending" and job.pool:
+            limits = db.execute(
+                "SELECT max_parallel,max_attempts FROM pools WHERE pool=?", (job.pool,)
+            ).fetchone()
+            known_limits = Pool(*limits) if limits else initial_limits
+            budget = (
+                _pool_status(db, job.pool, known_limits, _identity(job, row["decision"]))
+                if known_limits
+                else _gates(db, job.pool)
+            )
+            if known_limits and not budget["reason"]:
+                ticket = db.execute(
+                    "SELECT seq FROM batch_tickets WHERE task=? AND expires>?", (task, time.time())
+                ).fetchone()
+                ahead = admission.queued_ahead(db, job.pool, seq=ticket[0] if ticket else None)
+                if ahead >= known_limits.max_parallel - budget["held"]:
+                    budget["reason"] = "pool_busy"
+            if budget["reason"]:
+                result["blocked_by"] = budget["reason"]
+                if budget["cooldown_until"]:
+                    result["cooldown_until"] = budget["cooldown_until"]
+        if with_gate and row["state"] == "pending":
+            current = admission.node(db, task)
+            if current:
+                result["blocked_by"] = (
+                    admission.blocked(db, current) or result.get("blocked_by") or "batch_required"
+                )
+        if row["decision"]:
+            result["decision"] = json.loads(row["decision"])
+        if job.acceptance:
+            result["acceptance"] = acceptance.summary(job.acceptance)
+        if job.vision is not None:
+            from .vision import request_summary
+
+            result["vision"] = request_summary(
+                job.vision, job.brief, job.binding_hash, job.requested_model
+            )
+        if job.context is not None:
+            result["context_bytes"] = len(job.context.encode())
+            result["context_sha256"] = digest(job.context)
+        if show_artifact:
+            result["artifact"] = row["artifact"]
+        return result
 
     def recent(self, limit: int = 25) -> list[dict[str, Any]]:
         if not 1 <= limit <= 200:

@@ -4,6 +4,9 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [批次调度](src/agent_dispatch/batch.py)、[候补](src/agent_dispatch/admission.py)、[多池测试](tests/test_pool_scheduling.py) | [多池轮转与恢复](docs/28-pool-scheduling.md) · [ADR 0014](docs/decisions/0014-mixed-pools.md) |
+| [混合压力脚本](integrations/mixed_pool_stress.py)、[测试](tests/test_mixed_pool_stress.py) | [双宿主双池验证](docs/29-mixed-stress.md) |
+| [结果回收](src/agent_dispatch/batch_results.py)、[固定计划 MCP](src/agent_dispatch/project_bridge.py)、[测试](tests/test_batch_results.py) | [按需回收与分页](docs/30-batch-results.md) |
 | [Feedback Lab](modules/feedback-lab/README.md)、[构建](modules/feedback-lab/pyproject.toml)、[独立测试](modules/feedback-lab/tests/)、[示例](modules/feedback-lab/examples/) | 整个目录可独立构建，见 [ADR 0013](docs/decisions/0013-portable-research.md) |
 | [授权](modules/feedback-lab/src/feedback_lab/consent.py)、[贡献](modules/feedback-lab/src/feedback_lab/contribution.py)、[评审](modules/feedback-lab/src/feedback_lab/review.py)、[跨语言入口](modules/feedback-lab/src/feedback_lab/__main__.py) | [授权和撤回](modules/feedback-lab/CONSENT.md)、[评估契约](modules/feedback-lab/REVIEW.md) |
 | [项目研究](src/agent_dispatch/research.py)、[模板复核](src/agent_dispatch/research_pack.py)、[研究测试](tests/test_research.py)、[模板测试](tests/test_research_pack.py) | [首次选择、派工标记、导出和签发前复核](docs/27-feedback-lab.md) |

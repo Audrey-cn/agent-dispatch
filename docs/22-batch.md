@@ -22,6 +22,13 @@ P=$(mktemp -d)
 
 预期 `accepted=3` 且 `attempts=3`。同一命令断线后可再次执行，已验收任务保留原 ID。退出码 0 表示全部验收或预览成功，1 表示仍有未验收节点，2 表示参数或校验错误。`--workers` 为 1 至 32，`--wait` 为 0 至 300 秒。等待期限从执行开始计算，限制无任务可运行时继续候补的时间，已发出的请求仍按执行器自己的期限回收。失败或取消的前置会阻断依赖分支，其他分支继续。可以使用普通工单取消命令。重连请用原批次命令，不用单任务入口抢占节点。
 
+0.4.0 支持[多池轮转和紧凑进度](28-pool-scheduling.md)。需要产物时可[按节点回收](30-batch-results.md)。例如只读最后一项，命令如下。
+
+```bash
+"$D" --project "$P" batch-status guide-check --compact
+"$D" --project "$P" batch-results examples/batch.json --if-plan SHA --node labels --max-bytes 2048
+```
+
 ## 编写清单
 
 [样例](../examples/batch.json)为 UTF-8 普通文件，最大 2 MiB。顶层固定 `schema=agent-dispatch.batch/v1`、`id`、`tasks`。每批 1 至 64 项，不允许未知字段、重复 ID、环或缺失依赖。
@@ -65,6 +72,6 @@ agent-dispatch confirm-effect JOB --attempt ATTEMPT --effect-key KEY --receipt-s
 "$D" --project "$P" mcp-config --type count --type unique-lines --type json --batch examples/batch.json --if-plan SHA
 ```
 
-宿主只得到 `run_planned_batch`、`inspect_planned_batch` 和 `read_planned_result(node_id)`。仅支持操作者固定的 `local` 和 `brief` 范围且不声明写入。不能临时建单、指定文件、读取其他批次、确认效果或修改预算。已验收产物返回前再核对摘要，内容仍视为不可信。需要评估新的委派时另用普通项目连接或 CLI。
+宿主只得到 `run_planned_batch`、`inspect_planned_batch`、`read_planned_result(node_id)` 和 `read_planned_results(node_ids, max_bytes, after)`。仅支持操作者固定的 `local` 和 `brief` 范围且不声明写入。不能临时建单、指定文件、读取其他批次、确认效果或修改预算。已验收产物返回前再核对摘要，内容仍视为不可信。需要评估新的委派时另用普通项目连接或 CLI。
 
 参见[设计决策](decisions/0012-batch-scheduling.md)与[双宿主测试](26-batch-stress.md)。

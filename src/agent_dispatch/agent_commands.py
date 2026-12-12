@@ -15,7 +15,7 @@ from .background import start_authorized
 from .inheritance import WARNING
 from .local_tools import LOCAL_TYPES
 from .project import Project, initialize_project, load_project
-from .queue import Queue
+from .queue import TRANSIENT_GATES, Pool, Queue
 from .receipt import receipt
 from .research import first_use, project_queue
 from .selection import history_reader
@@ -240,8 +240,10 @@ def status(project: Project, queue: Queue) -> dict[str, Any]:
     )
 
 
-def _response(queue: Queue, task: str, *, deliver: bool = True) -> tuple[dict[str, Any], bool]:
-    record = queue.inspect(task, show_artifact=deliver, with_gate=True)
+def _response(
+    queue: Queue, task: str, *, deliver: bool = True, limits: Pool | None = None
+) -> tuple[dict[str, Any], bool]:
+    record = queue.inspect(task, show_artifact=deliver, with_gate=True, initial_limits=limits)
     result = receipt(record)
     if deliver and record["state"] == "accepted":
         result["artifact"] = record["artifact"]
@@ -251,18 +253,21 @@ def _response(queue: Queue, task: str, *, deliver: bool = True) -> tuple[dict[st
 def _run(
     project: Project, queue: Queue, task: str, background: bool
 ) -> tuple[dict[str, Any], bool]:
-    pending = queue.inspect(task, with_gate=True)
     job = queue.get_job(task)
-    if job.origin != "cli" or pending.get("decision", {}).get("probe"):
+    if job.origin != "cli":
         raise ValueError("outside_project")
     policy = project.policy(job.capability)
+    if policy:
+        policy.authorized(job)
+    limits = policy.registry.entries[job.route].limits if policy else None
+    pending = queue.inspect(task, with_gate=True, initial_limits=limits)
+    if pending.get("decision", {}).get("probe"):
+        raise ValueError("outside_project")
     if (policy is None) != (job.kind == "local") or (policy and "decision" not in pending):
         raise ValueError("outside_project")
     project.require_current()
-    if policy:
-        policy.authorized(job)
     if pending["state"] != "pending" or "blocked_by" in pending:
-        return _response(queue, task)
+        return _response(queue, task, limits=limits)
     binding = policy.registry.resolve(job.route) if policy else None
     if binding:
         notice = {
@@ -277,10 +282,15 @@ def _run(
         if binding.inherits:
             notice["warning"] = WARNING
         print(json.dumps(notice, ensure_ascii=False), file=sys.stderr, flush=True)
-    if background:
-        return start_authorized(queue, task, None, policy), True
-    run_job(queue, task, binding)
-    return _response(queue, task)
+    try:
+        if background:
+            return start_authorized(queue, task, None, policy), True
+        run_job(queue, task, binding)
+    except ValueError as exc:
+        # Another host may claim the last slot or this exact job after preflight.
+        if str(exc) not in TRANSIENT_GATES and str(exc) != "not_pending":
+            raise
+    return _response(queue, task, limits=limits)
 
 
 def agent_command(

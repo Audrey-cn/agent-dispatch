@@ -1,6 +1,7 @@
 """Non-reserving comparison against doing the work in the host model."""
 
 import argparse
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -222,6 +223,7 @@ def decide(
     route: str | None = None,
     retry_on_reject: bool = False,
     continued_route: str | None = None,
+    history: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The caller must verify any previous transcript before passing continued_route."""
     strategy = _validate(policy)
@@ -279,7 +281,7 @@ def decide(
     if continued_route and not persistent:
         return retain("continuation_not_requested")
 
-    history = history_reader(queue)
+    history = history or history_reader(queue)
     if selection:
         preview, first = selection.choose(queue, history=history)
         rows = preview["candidates"]

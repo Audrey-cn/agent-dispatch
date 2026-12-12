@@ -54,6 +54,7 @@ class Selection:
         queue: Queue,
         *,
         history: Callable[[], dict[str, Any]] | None = None,
+        allow_wait: bool = False,
     ) -> tuple[dict[str, Any], Binding | None]:
         result = plan(self.registry.profile, self.capability, pool=self.pool, route_id=self.route)
         candidates, excluded = result["candidates"], result["excluded"]
@@ -67,7 +68,7 @@ class Selection:
             if reason:
                 excluded.append({"id": name, "reason": reason})
                 continue
-            info, binding = self.registry.status(queue, name)
+            info, binding = self.registry.status(queue, name, allow_wait=allow_wait)
             if binding is None:
                 excluded.append({"id": name, "reason": info["reason"]})
                 continue
@@ -96,6 +97,16 @@ class Selection:
             eligible, key=lambda r: (r["suggested_priority"], r["priority"], r["id"])
         )
         ordered = suggested if self.adaptive else eligible
+        if allow_wait:
+            # Preserve the operator's ranking inside each availability class. A busy
+            # pool must not hide a paused binding or a failed credential preflight.
+            ordered = sorted(
+                ordered,
+                key=lambda r: (
+                    r["budget"]["reason"] is not None,
+                    r["budget"]["reason"] == "route_cooldown",
+                ),
+            )
         selected = resolved[ordered[0]["id"]] if ordered else None
         return {
             "preview": True,

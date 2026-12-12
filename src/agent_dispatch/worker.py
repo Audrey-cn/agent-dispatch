@@ -17,7 +17,7 @@ from .local_tools import LOCAL_TYPES, transform
 from .preferences import render_preferences
 from .preflight import read_brief, read_context
 from .process import run_cli, validate_cli
-from .queue import Job, Pool, Queue, digest
+from .queue import TRANSIENT_GATES, Job, Pool, Queue, digest
 from .routing import identifier, plan
 from .sessions import ClientSession
 
@@ -390,7 +390,7 @@ def run_job(queue: Queue, task: str, binding: Binding | None = None) -> None:
     except ValueError as exc:
         # A sibling may have taken the last slot or tripped the route breaker
         # after the first attempt settled. Return the original id and its gate.
-        if str(exc) not in ("route_cooldown", "pool_busy"):
+        if str(exc) not in TRANSIENT_GATES:
             raise
 
 

@@ -16,6 +16,10 @@ printf '{"b":2,"a":1}' | uv run --no-sync agent-dispatch ask --type json --key f
 
 **[安装包与一次配置指南](docs/18-agent.md)** · [后台派工](docs/12-background.md) · [视觉接力](docs/13-vision.md) · [隔离补丁检查](docs/14-patch-check.md) · [三组配对评估](docs/15-trials.md) · [路线探测](docs/16-probe.md) · [免费档](docs/17-free.md)
 
+**0.4.0**　[多池轮转和恢复](docs/28-pool-scheduling.md) · [按需批量回收](docs/30-batch-results.md) · [双宿主混合压测](docs/29-mixed-stress.md)
+
+运行批次后先用 `batch-status ID --compact` 查看各池进度和未完成事项。只取需要的已验收正文时，使用 `batch-results FILE --if-plan SHA --node ID`。固定计划 MCP 支持相同操作。
+
 **0.3.0**　[反馈、研究与模板复核](docs/27-feedback-lab.md) · [可单独提取的 Feedback Lab](modules/feedback-lab/README.md) · [双应用示例](modules/feedback-lab/examples/portable.py)
 
 首次交互式 `init` 或 `status` 会询问是否为当前项目和任务库启用本机研究。直接回车关闭，日后可用 `research consent` 更改，`research disable` 撤回。可选报告仅手动导出，不自动上传，关闭不影响派工或模板更新。

@@ -5,8 +5,11 @@ import json
 import re
 import sqlite3
 import time
+from collections import Counter
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -16,10 +19,11 @@ from .delegation import decide
 from .inheritance import WARNING
 from .private_files import encode_json, read_regular
 from .project import Project, load_project
-from .queue import Job, Queue, _pool_status, digest
+from .queue import TRANSIENT_GATES, Job, Queue, _pool_status, digest
 from .receipt import receipt
 from .research import project_queue
 from .routing import identifier
+from .selection import history_reader
 from .worker import LOCAL_PROFILE, Binding, _attempt, _unique_fields, prepare_text
 
 Json = dict[str, Any]
@@ -186,7 +190,9 @@ def _project_key(project: Project) -> str:
     return _hash([str(project.root.resolve()), project.generation])
 
 
-def _prepare(project: Project, q: Queue, batch: str, row: Json) -> Entry:
+def _prepare(
+    project: Project, q: Queue, batch: str, row: Json, history: Callable[[], Json]
+) -> Entry:
     cap = row["type"]
     ctx, continued = _prior(q, project, row)
     route = continued or row.get("route")
@@ -208,6 +214,7 @@ def _prepare(project: Project, q: Queue, batch: str, row: Json) -> Entry:
             route=route,
             retry_on_reject=retry,
             continued_route=continued,
+            history=history,
         )
         if not decision["delegate"]:
             raise ValueError("retain_main:" + decision["reason"])
@@ -215,14 +222,7 @@ def _prepare(project: Project, q: Queue, batch: str, row: Json) -> Entry:
         policy = project.policy(cap, route)
     binding = None
     if policy:
-        info, binding = policy.choose(q)
-        if binding is None:
-            # Pin a currently busy, otherwise authorized target. Capacity is rechecked on claim.
-            for r in info["excluded"]:
-                if r["reason"] == "pool_busy":
-                    binding = policy.registry.resolve(r["id"])
-                    binding.preflight()
-                    break
+        _, binding = policy.choose(q, history=history, allow_wait=decision is None)
         if binding is None:
             raise ValueError("no_eligible_route")
         route = binding.route
@@ -318,6 +318,31 @@ def _verify_registration(db: sqlite3.Connection, spec: Json, info: Json) -> None
         )
 
 
+def _registered_plan(
+    db: sqlite3.Connection, spec: Json, project_id: str, approved: str | None
+) -> Json | None:
+    batch = spec["id"]
+    manifest = _hash(spec)
+    prev = db.execute("SELECT * FROM batches WHERE id=?", (batch,)).fetchone()
+    if prev:
+        _require(prev["manifest"] == manifest and prev["project"] == project_id, "batch_conflict")
+        info = json.loads(prev["plan"])
+        _require(
+            isinstance(info, dict)
+            and info.get("project") == project_id
+            and info.get("manifest_sha256") == manifest
+            and info.get("id") == batch
+            and _hash({k: v for k, v in info.items() if k != "plan_sha256"})
+            == info.get("plan_sha256"),
+            "stale_batch_plan",
+        )
+        if approved is not None:
+            _require(info["plan_sha256"] == approved, "stale_batch_plan")
+        _verify_registration(db, spec, info)
+        return dict(info, registered=True)
+    return None
+
+
 def plan_batch(project: Project, q: Queue, path: Path, approved: str | None = None) -> Json:
     spec = _load(path)
     project.require_current()
@@ -325,26 +350,11 @@ def plan_batch(project: Project, q: Queue, path: Path, approved: str | None = No
     manifest = _hash(spec)
     project_id = _project_key(project)
     with q._connect() as db:
-        prev = db.execute("SELECT * FROM batches WHERE id=?", (batch,)).fetchone()
-        if prev:
-            _require(
-                prev["manifest"] == manifest and prev["project"] == project_id, "batch_conflict"
-            )
-            info = json.loads(prev["plan"])
-            _require(
-                isinstance(info, dict)
-                and info.get("project") == project_id
-                and info.get("manifest_sha256") == manifest
-                and info.get("id") == batch
-                and _hash({k: v for k, v in info.items() if k != "plan_sha256"})
-                == info.get("plan_sha256"),
-                "stale_batch_plan",
-            )
-            if approved is not None:
-                _require(info["plan_sha256"] == approved, "stale_batch_plan")
-            _verify_registration(db, spec, info)
-            return dict(info, registered=True)
-    entries = [_prepare(project, q, batch, r) for r in spec["tasks"]]
+        previous = _registered_plan(db, spec, project_id, approved)
+        if previous is not None:
+            return previous
+    history = history_reader(q)
+    entries = [_prepare(project, q, batch, r, history) for r in spec["tasks"]]
     info = dict(
         schema=SCHEMA,
         id=batch,
@@ -402,39 +412,85 @@ def plan_batch(project: Project, q: Queue, path: Path, approved: str | None = No
     return dict(info, registered=True)
 
 
-def _summary(q: Queue, batch: str) -> Json:
-    with q._connect() as db:
+def _summary(q: Queue, batch: str, unavailable: dict[str, str] | None = None) -> Json:
+    # Read all receipts and proofs under the same snapshot. Gate reads may latch expiry.
+    with q._connect(write=True) as db:
         rows = db.execute(
-            "SELECT n.task,n.name,n.effect_key,n.baseline,p.applied FROM batch_nodes n LEFT JOIN batch_proofs p ON n.task=p.task WHERE n.batch=? ORDER BY n.rowid",
+            "SELECT n.task,n.name,n.effect_key,n.baseline,p.applied FROM batch_nodes n "
+            "LEFT JOIN batch_proofs p ON n.task=p.task WHERE n.batch=? ORDER BY n.rowid",
             (batch,),
         ).fetchall()
-    _require(rows, "unknown_batch")
-    items = []
-    for row in rows:
-        record = q.inspect(row["task"], with_gate=True)
-        item = receipt(record)
-        item["id"] = row["name"]
-        if row["effect_key"]:
-            item.update(
-                effect_key=row["effect_key"],
-                baseline=row["baseline"],
-                effect_confirmed=row["applied"] is not None,
-                applied=bool(row["applied"]) if row["applied"] is not None else None,
+        _require(rows, "unknown_batch")
+        items = []
+        for row in rows:
+            record = q._inspect(db, row["task"], with_gate=True)
+            item = receipt(record)
+            item["id"] = row["name"]
+            if (
+                unavailable
+                and row["task"] in unavailable
+                and item["state"] == "pending"
+                and item.get("blocked_by") == "batch_required"
+            ):
+                item.update(blocked_by=unavailable[row["task"]], next_action="check_executor")
+            if row["effect_key"]:
+                item.update(
+                    effect_key=row["effect_key"],
+                    baseline=row["baseline"],
+                    effect_confirmed=row["applied"] is not None,
+                    applied=bool(row["applied"]) if row["applied"] is not None else None,
+                )
+                if record["attempts"]:
+                    item["attempt_id"] = record["attempts"][-1]["attempt_id"]
+                    if row["applied"] is None and item["state"] in ("review", "uncertain"):
+                        item["next_action"] = "check_effect"
+            items.append(item)
+        return dict(
+            id=batch,
+            tasks=items,
+            accepted=sum(x["state"] == "accepted" for x in items),
+            attempts=sum(x["attempts"] for x in items),
+        )
+
+
+def compact(result: Json) -> Json:
+    """Keep polling small. Never include prompts or outputs, including on error."""
+    tasks = result["tasks"]
+    pools: dict[str | None, list[Json]] = {}
+    for row in tasks:
+        pools.setdefault(row["pool"], []).append(row)
+    return {
+        **{key: value for key, value in result.items() if key != "tasks"},
+        "total": len(tasks),
+        "pools": [
+            dict(
+                pool=pool,
+                tasks=len(rows),
+                attempts=sum(r["attempts"] for r in rows),
+                states=dict(Counter(r["state"] for r in rows)),
+                blocked_by=dict(Counter(r["blocked_by"] for r in rows if r.get("blocked_by"))),
             )
-            if record["attempts"]:
-                item["attempt_id"] = record["attempts"][-1]["attempt_id"]
-                if row["applied"] is None and item["state"] in ("review", "uncertain"):
-                    item["next_action"] = "check_effect"
-        items.append(item)
-    return dict(
-        id=batch,
-        tasks=items,
-        accepted=sum(x["state"] == "accepted" for x in items),
-        attempts=sum(x["attempts"] for x in items),
-    )
+            for pool, rows in pools.items()
+        ],
+        "next": [
+            {
+                k: row[k]
+                for k in ("id", "state", "next_action", "blocked_by", "cooldown_until")
+                if k in row
+            }
+            for row in tasks
+            if row["state"] != "accepted"
+        ],
+    }
 
 
-def _ticket(q: Queue, task: str, b: Binding | None, owner: str) -> str:
+def _ticket(
+    q: Queue,
+    task: str,
+    b: Binding | None,
+    owner: str,
+    pauses: dict[tuple[str, str | None], float] | None = None,
+) -> str:
     # A ticket is a short-lived place in line, never a reservation or authorization.
     with q._connect(write=True) as db:
         now = time.time()
@@ -455,6 +511,10 @@ def _ticket(q: Queue, task: str, b: Binding | None, owner: str) -> str:
             limits = _pool_status(db, b.pool, b.limits, b.fingerprint)
             if limits["reason"] not in (None, "pool_busy"):
                 db.execute("DELETE FROM batch_tickets WHERE owner=? AND task=?", (owner, task))
+                if pauses is not None and limits["reason"] in ("pool_cooldown", "route_cooldown"):
+                    route = b.route if limits["reason"] == "route_cooldown" else None
+                    # A cached pause can only delay a recheck. Never infer fresh capacity.
+                    pauses[(b.pool, route)] = min(now + 1, limits["cooldown_until"])
                 return str(limits["reason"])
             slots = limits["max_parallel"] - limits["held"]
         pool = b.pool if b else None
@@ -469,12 +529,8 @@ def _ticket(q: Queue, task: str, b: Binding | None, owner: str) -> str:
         if admission.blocked(db, n):
             db.execute("DELETE FROM batch_tickets WHERE task=?", (task,))
             return "resource_busy"
-        if pool:
-            older = db.execute(
-                "SELECT count(*) FROM batch_tickets WHERE pool=? AND seq<?", (pool, current["seq"])
-            ).fetchone()[0]
-            if older >= slots:
-                return "pool_busy"
+        if pool and admission.queued_ahead(db, pool, seq=current["seq"]) >= slots:
+            return "pool_busy"
         return "ready"
 
 
@@ -486,12 +542,17 @@ def _binding(project: Project, job: Job) -> Binding | None:
     return None
 
 
-def _execute(q: Queue, project: Project, task: str, owner: str) -> None:
+_EXECUTOR_GATES = frozenset({"missing_credential", "missing_environment", "cli_unavailable"})
+
+
+def _execute(q: Queue, project: Project, task: str, owner: str) -> str | None:
     try:
         project.require_current()
         binding = _binding(project, q.get_job(task))
         _attempt(q, task, binding, permit=owner)
     except ValueError as exc:
+        if str(exc) in _EXECUTOR_GATES:
+            return str(exc)
         if str(exc) not in {
             "pool_busy",
             "resource_busy",
@@ -519,6 +580,27 @@ def _execute(q: Queue, project: Project, task: str, owner: str) -> None:
         with q._connect(write=True) as db:
             db.execute("DELETE FROM batch_tickets WHERE owner=? AND task=?", (owner, task))
 
+    return None
+
+
+def _turns(
+    lanes: list[str | None],
+    cursor: int,
+    pending: dict[str | None, list[str]],
+    tickets: dict[str, int],
+) -> Iterator[tuple[int, str]]:
+    # Within a pool the oldest live ticket comes before a retry that just
+    # re-entered pending. Otherwise the retry can block its own earlier sibling.
+    indices = [(cursor + i) % len(lanes) for i in range(len(lanes))]
+    groups = [
+        sorted(pending.get(lanes[i], []), key=lambda task: tickets.get(task, 2**63))
+        for i in indices
+    ]
+    for turn in zip_longest(*groups):
+        for index, task in zip(indices, turn, strict=True):
+            if task is not None:
+                yield index, task
+
 
 def run_batch(
     project: Project,
@@ -535,7 +617,7 @@ def run_batch(
     owner = uuid4().hex
     started = time.monotonic()
     deadline = started + wait_seconds
-    active: dict[Future[None], str] = {}
+    active: dict[Future[str | None], str] = {}
     with q._connect() as db:
         ids = [
             r[0]
@@ -545,14 +627,22 @@ def run_batch(
         ]
     jobs = {t: q.get_job(t) for t in ids}
     bindings = {t: _binding(project, j) for t, j in jobs.items()}
+    lanes = list(dict.fromkeys(j.pool for j in jobs.values()))
+    cursor = 0
+    by_name = {node["id"]: task for node, task in zip(plan["tasks"], ids, strict=True)}
+    parents = {by_name[node["id"]]: [by_name[k] for k in node["after"]] for node in plan["tasks"]}
+    unavailable: dict[str, str] = {}
+    pauses: dict[tuple[str, str | None], float] = {}
     delay = 0.015
     try:
         with ThreadPoolExecutor(max_workers=workers) as executor:
             while True:
                 for future in tuple(active):
                     if future.done():
-                        active.pop(future)
-                        future.result()
+                        finished = active.pop(future)
+                        failure = future.result()
+                        if failure:
+                            unavailable[finished] = failure
                         delay = 0.015
                 with q._connect() as db:
                     states = {
@@ -562,33 +652,52 @@ def run_batch(
                             (batch,),
                         )
                     }
+                    tickets = dict(
+                        db.execute(
+                            "SELECT task,seq FROM batch_tickets WHERE owner=? AND expires>?",
+                            (owner, time.time()),
+                        )
+                    )
                 busy: set[str] = set()
                 waiting = any(s in ("running", "cancelling") for s in states.values())
                 scheduled = False
+                pending: dict[str | None, list[str]] = {}
                 for task in ids:
+                    if task in active.values() or task in unavailable or states[task] != "pending":
+                        continue
+                    if any(states[x] != "accepted" for x in parents[task]):
+                        continue
+                    pending.setdefault(jobs[task].pool, []).append(task)
+                for index, task in _turns(lanes, cursor, pending, tickets):
                     if len(active) >= workers:
                         break
-                    if task in active.values() or states[task] != "pending":
-                        continue
                     b = bindings[task]
                     if b and b.pool in busy:
                         continue
-                    status = _ticket(q, task, b, owner)
+                    if (
+                        b
+                        and max(pauses.get((b.pool, None), 0), pauses.get((b.pool, b.route), 0))
+                        > time.time()
+                    ):
+                        waiting = True
+                        continue
+                    status = _ticket(q, task, b, owner, pauses)
                     if status == "ready":
                         active[executor.submit(_execute, q, project, task, owner)] = task
+                        cursor = (index + 1) % len(lanes)
                         scheduled = True
-                    elif status in {
-                        "pool_busy",
-                        "route_cooldown",
-                        "pool_cooldown",
-                        "window_refreshing",
+                    elif status in TRANSIENT_GATES or status in {
                         "other_host",
                         "resource_busy",
                         "changed",
                     }:
                         waiting = True
-                        if b and status == "pool_busy":
+                        if b and status in {"pool_busy", "pool_cooldown", "window_refreshing"}:
                             busy.add(b.pool)
+                    elif b and (
+                        status.startswith(("window_", "quota_")) or status == "pool_exhausted"
+                    ):
+                        busy.add(b.pool)
                 if active:
                     wait(active, timeout=0.15, return_when=FIRST_COMPLETED)
                 elif not waiting or time.monotonic() >= deadline:
@@ -601,7 +710,7 @@ def run_batch(
     finally:
         with q._connect(write=True) as db:
             db.execute("DELETE FROM batch_tickets WHERE owner=?", (owner,))
-    result = _summary(q, batch)
+    result = _summary(q, batch, unavailable)
     return dict(result, elapsed_ms=round(1000 * (time.monotonic() - started)), plan_sha256=approved)
 
 
@@ -612,7 +721,12 @@ def add_batch_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
     batch.add_argument("--if-plan")
     batch.add_argument("--workers", type=int, default=4)
     batch.add_argument("--wait", type=float, default=5)
-    commands.add_parser("batch-status", help="按批次回收紧凑回执，不执行任务").add_argument("batch")
+    status = commands.add_parser("batch-status", help="按批次回收紧凑回执，不执行任务")
+    status.add_argument("batch")
+    for parser in (batch, status):
+        parser.add_argument(
+            "--compact", action="store_true", help="只列各池进展和未验收节点的下一步"
+        )
     effect = commands.add_parser(
         "confirm-effect", help="登记已核对的目标系统回执，仅限声明写入的工单"
     )
@@ -638,7 +752,8 @@ def batch_command(args: argparse.Namespace) -> tuple[object, bool] | None:
                 args.outcome == "applied",
             ), True
     if args.command == "batch-status":
-        return _summary(q, args.batch), True
+        data = _summary(q, args.batch)
+        return compact(data) if args.compact else data, True
     project = load_project(args.project)
     _require(args.execute == (args.if_plan is not None), "batch_plan_required")
     if not args.execute:
@@ -646,4 +761,4 @@ def batch_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     result = run_batch(
         project, q, args.manifest, args.if_plan, workers=args.workers, wait_seconds=args.wait
     )
-    return result, result["accepted"] == len(result["tasks"])
+    return compact(result) if args.compact else result, result["accepted"] == len(result["tasks"])

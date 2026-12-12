@@ -2,6 +2,9 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [多池调度与恢复](28-pool-scheduling.md) · [ADR 0014](decisions/0014-mixed-pools.md) | 轮转、候补、临时受阻和原工单恢复 |
+| [混合负载](29-mixed-stress.md) | 两进程、两个额度池、交替饱和与预算复核 |
+| [按需批量回收](30-batch-results.md) | 固定计划、已验收正文、整项分页与字节限制 |
 | [研究与反哺](27-feedback-lab.md) | 可选授权、本机报告、独立评估与签名前核对 |
 | [Feedback Lab](../modules/feedback-lab/README.md) · [ADR 0013](decisions/0013-portable-research.md) | 模块提取、跨应用隔离与标准输入评审 |
 | [批次派工](22-batch.md) | 计划核对、并发、依赖、逻辑读写资源、原单恢复和固定批次 MCP |

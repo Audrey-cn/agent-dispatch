@@ -432,6 +432,7 @@ def test_mcp_host_pin_and_stdio_recovery(call):
                         "run_planned_batch",
                         "inspect_planned_batch",
                         "read_planned_result",
+                        "read_planned_results",
                     }
                     denied = await host.call_tool(
                         "submit_task", {"capability": "count", "key": "other", "text": "extra"}
@@ -444,7 +445,17 @@ def test_mcp_host_pin_and_stdio_recovery(call):
                         assert status["attempts"] == 1
                     result = await host.call_tool("run_planned_batch", {})
                     assert result.structuredContent["attempts"] == 1
+                    for name in ("inspect_planned_batch", "run_planned_batch"):
+                        brief = (await host.call_tool(name, {"compact": True})).structuredContent
+                        assert brief["accepted"] == brief["total"] == 1 and not brief["next"]
+                        assert "tasks" not in brief and brief["attempts"] == 1
                     plain = await host.call_tool("read_planned_result", {"node_id": "a"})
                     assert plain.structuredContent["untrusted_artifact"] == "2"
+                    page = await host.call_tool("read_planned_results", {"node_ids": ["a"]})
+                    assert page.structuredContent["results"] == [
+                        dict(plain.structuredContent, state="accepted")
+                    ]
+                    refused = await host.call_tool("read_planned_results", {"node_ids": ["other"]})
+                    assert refused.isError
 
     asyncio.run(scenario())

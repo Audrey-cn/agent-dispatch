@@ -12,6 +12,7 @@ from pathlib import Path
 from .acceptance import read_contract
 from .agent_commands import add_agent_commands, agent_command
 from .batch import add_batch_commands, batch_command
+from .batch_results import add_batch_results, batch_results_command
 from .delegation import add_delegation_commands, delegation_command
 from .demo import demo_ledger, run_demo
 from .free_models import add_free_commands, free_command
@@ -20,6 +21,7 @@ from .operations import add_operations, operation, selection_for, selection_opti
 from .pack_commands import add_pack_commands, pack_command
 from .patch_commands import add_patch_commands, patch_command
 from .preflight import MAX_BRIEF_BYTES, decode_brief, read_brief, read_context
+from .private_files import encode_json
 from .probe import add_probe_commands, probe_command
 from .provider_commands import add_provider_commands, provider_command
 from .queue import Queue
@@ -49,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.3.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.4.0")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
     extend = commands.add_parser("extend-pool", help="预览原池累计次数追加，确认原上限后才可写入")
@@ -62,6 +64,7 @@ def _parser() -> argparse.ArgumentParser:
     add_study_commands(commands)
     add_delegation_commands(commands)
     add_batch_commands(commands)
+    add_batch_results(commands)
     add_operations(commands)
     add_patch_commands(commands)
     add_trial_commands(commands)
@@ -200,6 +203,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         or study_command(args)
         or delegation_command(args)
         or batch_command(args)
+        or batch_results_command(args)
         or free_command(args)
         or probe_command(args)
         or trial_command(args)
@@ -384,5 +388,8 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, sqlite3.Error):
         print('{"error": "storage_unavailable"}', file=sys.stderr)
         return 2
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.command == "batch-results":
+        sys.stdout.buffer.write(encode_json(result) + b"\n")
+    else:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if success else 1

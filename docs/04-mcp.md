@@ -13,7 +13,7 @@ uv run --no-sync pytest -q tests/test_bridge.py tests/test_registry.py
 
 普通项目服务还提供 `check_delegation(capability, policy)`，只为已暴露的任务类型做[委派估算](23-delegation.md)，不授予执行权限。
 
-要把宿主限定在一份事先核对的只读批次，使用 [固定批次模式](22-batch.md#限定-mcp-权限)。通过 `mcp-config --batch FILE --if-plan SHA` 生成独立配置。此模式只开放运行、检查和回收该批次的三个工具，不能另行提交普通工单。不要同时向同一宿主提供权限更宽的连接。
+要把宿主限定在一份事先核对的只读批次，使用 [固定批次模式](22-batch.md#限定-mcp-权限)。通过 `mcp-config --batch FILE --if-plan SHA` 生成独立配置。此模式仅开放 `run_planned_batch`、`inspect_planned_batch`、`read_planned_result` 和 `read_planned_results`，不能另行提交普通工单。运行和进度检查可传 `{"compact":true}` 查看[按池汇总](28-pool-scheduling.md)。[批量回收](30-batch-results.md)可以指定节点、字节预算和游标。不要同时向同一宿主提供权限更宽的连接。
 
 ## 固定能力或受限资源库
 
@@ -25,7 +25,7 @@ uv run --no-sync pytest -q tests/test_bridge.py tests/test_registry.py
 | --- | --- | --- |
 | dispatch_info | `{}` | 固定能力、额度池与复核要求，当前预计的路线和模型。CLI 还返回客户端、会话策略和可选偏好摘要 |
 | submit_task | `{"key":"trial-1","text":"first\n\nsecond"}` | 只保存文本并返回 task_id。继承模式另需 context 字符串 |
-| start_task | `{"task_id":"返回的ID"}` | 独立进程认领后返回回执，按 revision 继续等待。[后台说明](12-background.md) |
+| start_task | `{"task_id":"返回的ID"}` | 返回认领回执或原单等待状态，`pending` 时尚未启动，按 revision 继续等待。[后台说明](12-background.md) |
 | run_task | `{"task_id":"返回的ID"}` | 等待一次任务运行，返回摘要 |
 | inspect_task | `{"task_id":"返回的ID","include_artifact":true}` | 取回 untrusted_artifact，本地示例为 2 |
 | wait_tasks | `{"after":{"返回的ID":1},"timeout_seconds":15}` | 按各自的 revision 合并等待最多 32 单，超时不执行、不重放 |

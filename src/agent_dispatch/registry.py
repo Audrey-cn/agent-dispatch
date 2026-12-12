@@ -79,7 +79,9 @@ class Registry:
             raise ValueError("registration_changed")
         return binding
 
-    def status(self, queue: Queue, route: str) -> tuple[dict[str, Any], Binding | None]:
+    def status(
+        self, queue: Queue, route: str, *, allow_wait: bool = False
+    ) -> tuple[dict[str, Any], Binding | None]:
         row = self.routes[route]
         ref = self.entries.get(route)
         info: dict[str, Any] = {**row, "registered": bool(ref), "reason": None}
@@ -97,7 +99,9 @@ class Registry:
         else:
             pool = queue.pool_status(row["pool"], ref.limits, binding_hash=ref.fingerprint)
             info["budget"] = pool
-            if pool["reason"]:
+            if pool["reason"] and not (
+                allow_wait and pool["reason"] in ("pool_busy", "pool_cooldown", "route_cooldown")
+            ):
                 info["reason"] = pool["reason"]
             else:
                 try:

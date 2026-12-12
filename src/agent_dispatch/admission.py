@@ -87,6 +87,16 @@ def blocked(db: sqlite3.Connection, row: sqlite3.Row, *, tickets: bool = True) -
     return None
 
 
+def queued_ahead(db: sqlite3.Connection, pool: str, *, seq: int | None = None) -> int:
+    return int(
+        db.execute(
+            "SELECT count(*) FROM batch_tickets q JOIN jobs j ON j.task_id=q.task "
+            "WHERE q.pool=? AND q.expires>? AND j.state='pending' AND (? IS NULL OR q.seq<?)",
+            (pool, time.time(), seq, seq),
+        ).fetchone()[0]
+    )
+
+
 def check_claim(
     db: sqlite3.Connection, task: str, pool: str | None, permit: str | None, capacity: int
 ) -> None:
@@ -104,15 +114,7 @@ def check_claim(
         gate = blocked(db, item)
         if gate:
             raise ValueError(gate)
-    if (
-        pool
-        and db.execute(
-            "SELECT count(*) FROM batch_tickets q JOIN jobs j ON j.task_id=q.task "
-            "WHERE q.pool=? AND q.expires>? AND j.state='pending' AND (? IS NULL OR q.seq<?)",
-            (pool, now, seq, seq),
-        ).fetchone()[0]
-        >= capacity
-    ):
+    if pool and queued_ahead(db, pool, seq=seq) >= capacity:
         raise ValueError("pool_busy")
     if item:
         db.execute("DELETE FROM batch_tickets WHERE task=?", (task,))
