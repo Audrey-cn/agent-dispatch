@@ -1,6 +1,8 @@
+import { AgnesTrial } from './AgnesTrial';
+import { AGNES_MODEL, isTrialEndpoint, newProviderDraft, trialMode } from '../agnes-trial';
 import { Prompt } from './Workspace';
 import { ModalBackdrop } from './ModalBackdrop';
-import {Fragment, useEffect, useState} from 'react';
+import {Fragment, useEffect, useRef, useState} from 'react';
 import {Copy, CircleAlert, ChevronDown, ChevronRight, ClipboardPaste, Download, Pencil, Plus, Search, Sparkles, Trash2, X, Activity} from 'lucide-react';
 import type {DiscoveredModel, FetchModelsResult, LocalAppsPreview, NetworkAdvice, NetworkMode, OpenCircuit, ParsedPasteCandidate, Protocol, Routes, Sanitizer, StickyKeyAlert, Upstream} from '../api/client';
 import {PROVIDER_PRESETS} from '../presets';
@@ -30,6 +32,9 @@ export default function UpstreamsVault({
  const {t,lang}=useI18n();
  const [committing,setCommitting]=useState(false);
  const [draft,setDraft]=useState<Upstream|null>(null);
+ const [initialDraft,setInitialDraft]=useState<Upstream|null>(null);
+ const [trialKeyEntered,setTrialKeyEntered]=useState(false);
+ const keyInput = useRef<HTMLInputElement>(null);
  const [tab,setTab]=useState<'config'|'models'|'compat'>('config');
  const [preset,setPreset]=useState('');
  const [models,setModels]=useState<DiscoveredModel[]>([]);
@@ -142,14 +147,46 @@ export default function UpstreamsVault({
   const failed=await checkBatch(list, item=>checkProvider(item,live));
   setBatch({busy:false,live,total:list.length,failed});
  };
- const open=(u?:Upstream)=>{
-  // Pre-check models already enrolled under this provider.
+ const open=(u?:Upstream,trial=false)=>{
+  const next = u ? {...u} : newProviderDraft(upstreams, defaults, trial);
   const initial:Record<string,string>={};
-  if(u)for(const mid of enrolledModels(u))initial[mid]='';
-  setDraft(u?{...u}:{id:`upstream-${Date.now()}`,name:'',protocol:'openai',baseUrl:'',apiKey:'',apiKeyMasked:'',hasApiKey:false,enabled:true,sanitizer:{...defaults}});
+  for(const mid of enrolledModels(next))initial[mid]='';
+  setInitialDraft(u ? null : next);
+  setTrialKeyEntered(false);
+  setDraft(next);
   setPicked(initial);setModels([]);setManual(Object.keys(initial));setPreset('');setQuery('');setShowAll(false);setManualId('');setLatency(null);setError('');setUnsupported(false);setAdvice(null);setMultiKey((u?.apiKeyCount??0)>1);setPoolText('');setTab('config');
  };
- const applyPreset=(id:string)=>{const p=PROVIDER_PRESETS.find(x=>x.id===id);setPreset(id);if(p&&draft){setDraft({...draft,name:lang==='zh'?p.nameZh:p.nameEn,protocol:p.protocol,baseUrl:p.baseUrl});if(p.suggestedModels.length)setManual(prev=>[...new Set([...prev,...p.suggestedModels])])}};
+ const trial = trialMode(draft, initialDraft, picked,
+  !!(busy || committing || preset || manual.length || manualId || models.length || multiKey || error || unsupported));
+ const fillTrial = () => {
+  if (!draft || trial === 'ready') open(undefined, true);
+ };
+ const trialDraft = !!initialDraft?.enabledModels?.includes(AGNES_MODEL);
+ const trialEndpoint = trialDraft && draft && isTrialEndpoint(draft);
+ const locked = trialDraft && trialKeyEntered;
+ const changeEndpoint = (next: Upstream) => {
+  if (locked) return;
+  if (trialEndpoint && !isTrialEndpoint(next)) {
+   // Don't carry the suggested model to another provider. Leave manual choices alone.
+   removeManual(AGNES_MODEL);
+   setDraft({...next, enabledModels:undefined});
+  } else setDraft(next);
+ };
+ useEffect(()=>{
+  if (initialDraft?.enabledModels?.includes(AGNES_MODEL)) {
+   keyInput.current?.focus({preventScroll:true});
+   keyInput.current?.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+ },[initialDraft]);
+ const applyPreset=(id:string)=>{
+  if(locked)return;
+  const p=PROVIDER_PRESETS.find(x=>x.id===id);
+  setPreset(id);
+  if(p&&draft){
+   changeEndpoint({...draft,name:lang==='zh'?p.nameZh:p.nameEn,protocol:p.protocol,baseUrl:p.baseUrl});
+   if(p.suggestedModels.length)setManual(prev=>[...new Set([...prev,...p.suggestedModels])]);
+  }
+ };
  const run=async(overrideMode?:NetworkMode)=>{if(!draft)return;setBusy(true);setError('');setUnsupported(false);try{
   const mode=overrideMode??draft.networkMode;
   const isStored=upstreams.some(u=>u.id===draft.id);
@@ -190,7 +227,7 @@ export default function UpstreamsVault({
  const noise=all.filter(m=>m.isNoise).length;
  const visible=all.filter(m=>(showAll||!m.isNoise)&&(!query.trim()||m.id.toLowerCase().includes(query.trim().toLowerCase())));
 
- useEffect(()=>{if(startAdding){open();onAddingStarted()}},[startAdding,onAddingStarted]);
+ useEffect(()=>{if(startAdding){if(!draft)open();onAddingStarted()}},[startAdding,onAddingStarted]);
  return <div className="providers-page">
   <div className="view-heading"><span className="muted">{L(`已配置 ${upstreams.length} 个供应商`,`${upstreams.length} configured providers`)}</span><div className="actions">{(previewLocalApps||parseImportText)&&<button className="secondary-button" data-tooltip={L('支持剪贴板/文本智能识别，或从 CC Switch、Claude Code、Codex 等应用导入','Smart-paste text/clipboard, or import from CC Switch, Claude Code, Codex, etc.')} onClick={()=>void openImport()}><Download size={14}/> {L('导入','Import')}</button>}<button className="primary-button" onClick={()=>open()}><Plus size={14}/> {t.upstreams.addProvider}</button></div></div>
   {upstreams.length>0&&<label className="provider-search">
@@ -246,7 +283,8 @@ export default function UpstreamsVault({
      {u.repair&&<small>{u.repair.length?repairLabel(u.repair,lang==='zh'):L('不支持列出模型时请选好模型后用真实推理验证。','If listing is unsupported, choose a model and verify via live inference.')}</small>}
     </div>
     <button className="text-button danger provider-delete" onClick={()=>setConfirmDelete(u)}><Trash2 size={14}/>{t.upstreams.deleteUpstream}</button>{enrolledModels(u).length?enrolledModels(u).map(mid=><div className="provider-expanded-item" key={mid}><code style={{fontSize:12,fontWeight:600}}>{mid}</code>{isInSlot(u.id,mid)&&<span className="mini-tag green">{L('已上槽位','In slot')}</span>}</div>):<div className="provider-expanded-item"><small className="muted">{L('暂未入库模型，点击编辑勾选入库','No models enrolled yet — click Edit to select')}</small></div>}</div>}
-  </Fragment>)}{!upstreams.length&&<div className="empty panel">{t.upstreams.empty}</div>}</div>
+  </Fragment>)}</div>
+  {!upstreams.length&&!draft&&<AgnesTrial mode="ready" fill={fillTrial} standalone/>}
   {draft&&<ModalBackdrop close={()=>setDraft(null)}><div className="modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>
    <div className="modal-header"><h3>{draft.name||t.upstreams.addProvider}</h3><button className="icon-button" title={t.modal.close} aria-label={t.modal.close} onClick={()=>setDraft(null)}><X size={16}/></button></div>
    <div className="modal-tabs" role="tablist">
@@ -257,18 +295,37 @@ export default function UpstreamsVault({
     </button>
     <button role="tab" aria-selected={tab==='compat'} className={tab==='compat'?'on':''} onClick={()=>setTab('compat')}>{t.upstreams.tabs.compat}</button>
    </div>
-   <div className="modal-body">{tab==='config'?<>
+   <div className={'modal-body'+(trial&&tab==='config'?' agnes-editor':'')}>{tab==='config'?<>
+    {trial&&<AgnesTrial mode={trial} fill={fillTrial}/>}
     <div className="form-grid">
-     <label className="full">{t.upstreams.presetLabel}<select value={preset} onChange={e=>applyPreset(e.target.value)}><option value="">{t.upstreams.presetDesc}</option>
+     <label className="full">{t.upstreams.presetLabel}<select disabled={locked} value={preset} onChange={e=>applyPreset(e.target.value)}><option value="">{trial==='filled'?L('Agnes AI · 试用配置','Agnes AI · Trial'):t.upstreams.presetDesc}</option>
       <optgroup label={L('订阅 · Token Plan / Coding Plan','Subscription · Token / Coding Plan')}>{PROVIDER_PRESETS.filter(p=>p.planType==='plan').map(p=><option key={p.id} value={p.id}>{lang==='zh'?p.nameZh:p.nameEn} · {lang==='zh'?p.tagZh:p.tagEn}</option>)}</optgroup>
       <optgroup label={L('官方按量 API','Official Pay-as-you-go API')}>{PROVIDER_PRESETS.filter(p=>p.planType==='api').map(p=><option key={p.id} value={p.id}>{lang==='zh'?p.nameZh:p.nameEn} · {lang==='zh'?p.tagZh:p.tagEn}</option>)}</optgroup>
       <optgroup label={L('聚合中转 / 自建网关','Aggregators & Gateways')}>{PROVIDER_PRESETS.filter(p=>p.planType==='aggregator').map(p=><option key={p.id} value={p.id}>{lang==='zh'?p.nameZh:p.nameEn} · {lang==='zh'?p.tagZh:p.tagEn}</option>)}</optgroup>
       <optgroup label={L('本地服务与自定义','Local & Custom')}>{PROVIDER_PRESETS.filter(p=>p.planType==='local'||p.planType==='custom').map(p=><option key={p.id} value={p.id}>{lang==='zh'?p.nameZh:p.nameEn} · {lang==='zh'?p.tagZh:p.tagEn}</option>)}</optgroup>
      </select></label>
      <label>{t.upstreams.name}<input value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
-     <label>{t.upstreams.protocol}<select value={draft.protocol} onChange={e=>setDraft({...draft,protocol:e.target.value as Protocol})}>{protocols.map(p=><option key={p} value={p}>{protocolLabel(t,p)}</option>)}</select></label>
-     <label className="full">{t.upstreams.baseUrl}<input value={draft.baseUrl} onChange={e=>setDraft({...draft,baseUrl:e.target.value})}/></label>
-     <label className="full"><div style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}><span>{t.upstreams.apiKey}{(draft.apiKeyCount??0)>1?` (${draft.apiKeyCount} Keys)`:''}</span><button type="button" className="text-button" onClick={()=>setMultiKey(m=>!m)}>{multiKey?L('切回单 Key 输入','Single key mode'):L('+ 多 Key 池（429 自动轮转）','+ Multi-Key Pool (429 rotation)')}</button></div>{multiKey?<textarea rows={3} placeholder={L('每行粘贴一把同供应商 API Key（留空保留现有密钥池）','One API key per line (leave blank to keep existing pool)')} value={poolText} onChange={e=>{const val=e.target.value;setPoolText(val);const list=val.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);setDraft({...draft,apiKeys:list.length?list:undefined,apiKey:list[0]})}} style={{color:'var(--text)',background:'var(--input)',border:'1px solid transparent',borderRadius:7,padding:'8px 10px',fontFamily:'ui-monospace,monospace',fontSize:11,resize:'vertical'}}/>:<input type="password" autoComplete="new-password" value={draft.apiKey||''} placeholder={draft.hasApiKey?draft.apiKeyMasked:t.upstreams.apiKeyPlaceholder} onChange={e=>setDraft({...draft,apiKey:e.target.value||undefined,apiKeys:undefined})}/>}<small>{t.upstreams.apiKeyHint}</small></label>
+     <label>{t.upstreams.protocol}<select disabled={locked} value={draft.protocol} onChange={e=>changeEndpoint({...draft,protocol:e.target.value as Protocol})}>{protocols.map(p=><option key={p} value={p}>{trialEndpoint&&p==='openai'?'OpenAI Chat Completions':protocolLabel(t,p)}</option>)}</select></label>
+     <label className="full">{t.upstreams.baseUrl}<input disabled={locked} value={draft.baseUrl} onChange={e=>changeEndpoint({...draft,baseUrl:e.target.value})}/></label>
+     <label className="full">
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}>
+       <span>{t.upstreams.apiKey}{(draft.apiKeyCount??0)>1?` (${draft.apiKeyCount} Keys)`:''}</span>
+       <button type="button" className="text-button" disabled={locked} onClick={()=>setMultiKey(m=>!m)}>{multiKey?L('切回单 Key 输入','Single key mode'):L('+ 多 Key 池（429 自动轮转）','+ Multi-Key Pool (429 rotation)')}</button>
+      </div>
+      {multiKey?<textarea rows={3} placeholder={L('每行粘贴一把同供应商 API Key（留空保留现有密钥池）','One API key per line (leave blank to keep existing pool)')} value={poolText} onChange={e=>{
+       const val=e.target.value;
+       setPoolText(val);
+       const list=val.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+       if(trialDraft)setTrialKeyEntered(!!list.length);
+       setDraft({...draft,apiKeys:list.length?list:undefined,apiKey:list[0]});
+      }} style={{color:'var(--text)',background:'var(--input)',border:'1px solid transparent',borderRadius:7,padding:'8px 10px',fontFamily:'ui-monospace,monospace',fontSize:11,resize:'vertical'}}/>:
+      <input ref={keyInput} type="password" autoComplete="new-password" value={draft.apiKey||''} placeholder={draft.hasApiKey?draft.apiKeyMasked:t.upstreams.apiKeyPlaceholder} onChange={e=>{
+       const key=e.target.value;
+       if(trialDraft)setTrialKeyEntered(!!key);
+       setDraft({...draft,apiKey:key||undefined,apiKeys:undefined});
+      }}/>}
+      <small>{locked?L('清空密钥后可更换供应商、协议、地址或密钥模式。','Clear the key field to change providers, protocols, URLs or key mode.'):trial==='filled'?L('请使用 Agnes AI 控制台中适用的密钥。','Use an eligible key from the Agnes AI console.'):t.upstreams.apiKeyHint}</small>
+     </label>
     </div>
     <div className="provider-repair">
      {draft.repair&&<span role="status">{repairLabel(draft.repair,lang==='zh')} · {L('补齐后请保存，再从列表验证并启用。','Save changes, then verify and enable from the list.')}</span>}
