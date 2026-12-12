@@ -16,6 +16,10 @@ printf '{"b":2,"a":1}' | uv run --no-sync agent-dispatch ask --type json --key f
 
 **[安装包与一次配置指南](docs/18-agent.md)** · [后台派工](docs/12-background.md) · [视觉接力](docs/13-vision.md) · [隔离补丁检查](docs/14-patch-check.md) · [三组配对评估](docs/15-trials.md) · [路线探测](docs/16-probe.md) · [免费档](docs/17-free.md)
 
+**0.3.0**　[反馈、研究与模板复核](docs/27-feedback-lab.md) · [可单独提取的 Feedback Lab](modules/feedback-lab/README.md) · [双应用示例](modules/feedback-lab/examples/portable.py)
+
+首次交互式 `init` 或 `status` 会询问是否为当前项目和任务库启用本机研究。直接回车关闭，日后可用 `research consent` 更改，`research disable` 撤回。可选报告仅手动导出，不自动上传，关闭不影响派工或模板更新。
+
 **0.2.0**　[批量派工和恢复](docs/22-batch.md) · [委派判断](docs/23-delegation.md) · [故障补救](docs/24-remedies.md) · [连续评估](docs/25-study.md) · [双宿主压力测试](docs/26-batch-stress.md)
 
 用 `agent-dispatch batch examples/batch.json` 先预览 3 项本地工作。核对计划后执行 `agent-dispatch batch examples/batch.json --if-plan SHA --execute`，将 SHA 替换为预览返回的 `plan_sha256`。重新执行同一命令可回收原批次。单任务用法保持不变。

@@ -29,10 +29,29 @@ jobs:
         run: |
           uv run --no-sync ruff check .
           uv run --no-sync ruff format --check .
-          uv run --no-sync mypy src
+          uv run --no-sync mypy src modules/feedback-lab/src
+      - name: Verify standalone lab and host without the lab
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/lab-wheel" modules/feedback-lab
+          uv venv "$RUNNER_TEMP/lab-only"
+          PY="$RUNNER_TEMP/lab-only/bin/python"
+          uv pip install --python "$PY" --no-index "$RUNNER_TEMP"/lab-wheel/*.whl
+          "$PY" -I -c 'import importlib.util; assert not importlib.util.find_spec("agent_dispatch")'
+          "$PY" -I modules/feedback-lab/examples/portable.py
+          node modules/feedback-lab/examples/review.mjs "$PY"
+          mkdir "$RUNNER_TEMP/core"
+          cp -R src README.md pyproject.toml "$RUNNER_TEMP/core/"
+          uv build --wheel --out-dir "$RUNNER_TEMP/core-wheel" "$RUNNER_TEMP/core"
+          uv venv "$RUNNER_TEMP/core-only"
+          uv pip install --python "$RUNNER_TEMP/core-only/bin/python" --no-index "$RUNNER_TEMP"/core-wheel/*.whl
+          D="$RUNNER_TEMP/core-only/bin/agent-dispatch"
+          cd "$RUNNER_TEMP/core"
+          "$D" init
+          "$D" research status | "$PY" -I -c 'import json,sys; assert json.load(sys.stdin)["state"] == "unavailable"'
+          printf '{"b":2,"a":1}' | "$D" ask --type json --key no-lab | "$PY" -I -c 'import json,sys; assert json.load(sys.stdin)["state"] == "accepted"'
       - name: Test offline behavior
         run: |
-          uv run --no-sync pytest -q --cov=agent_dispatch --cov-report=term-missing
+          uv run --no-sync pytest -q --cov=agent_dispatch --cov=feedback_lab --cov-report=term-missing
           uv run --no-sync agent-dispatch plan examples/profile.json --capability summarize
           uv run --no-sync agent-dispatch demo --scenario recover
           uv run --no-sync agent-dispatch init

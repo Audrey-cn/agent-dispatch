@@ -4,6 +4,9 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [Feedback Lab](modules/feedback-lab/README.md)、[构建](modules/feedback-lab/pyproject.toml)、[独立测试](modules/feedback-lab/tests/)、[示例](modules/feedback-lab/examples/) | 整个目录可独立构建，见 [ADR 0013](docs/decisions/0013-portable-research.md) |
+| [授权](modules/feedback-lab/src/feedback_lab/consent.py)、[贡献](modules/feedback-lab/src/feedback_lab/contribution.py)、[评审](modules/feedback-lab/src/feedback_lab/review.py)、[跨语言入口](modules/feedback-lab/src/feedback_lab/__main__.py) | [授权和撤回](modules/feedback-lab/CONSENT.md)、[评估契约](modules/feedback-lab/REVIEW.md) |
+| [项目研究](src/agent_dispatch/research.py)、[模板复核](src/agent_dispatch/research_pack.py)、[研究测试](tests/test_research.py)、[模板测试](tests/test_research_pack.py) | [首次选择、派工标记、导出和签发前复核](docs/27-feedback-lab.md) |
 | [批次](src/agent_dispatch/batch.py)、[认领及效果](src/agent_dispatch/admission.py)、[测试](tests/test_batch.py)、[示例](examples/batch.json) | [批次与 MCP](docs/22-batch.md)、[队列 v5](docs/decisions/0012-batch-scheduling.md) |
 | [委派判断](src/agent_dispatch/delegation.py)、[单元测试](tests/test_delegation.py)、[联测](tests/test_batch_policy.py)、[示例](examples/delegation.json) | [保留主模型与分层选路](docs/23-delegation.md) |
 | [故障补救](src/agent_dispatch/remedies.py)、[测试](tests/test_remedies.py) | [版本化暂停与离线复核](docs/24-remedies.md) |

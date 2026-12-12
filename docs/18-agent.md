@@ -1,4 +1,4 @@
-# Agent Dispatch 0.2.0 使用指南
+# Agent Dispatch 0.3.0 使用指南
 
 你在主模型里说清目标、能外发的材料和验收条件。派工 Agent 在本机维护队列和额度，按已经授权的任务类型选择执行方。外部返回值默认只作为候选，独立检查通过后才交付。
 
@@ -20,12 +20,14 @@ printf '{"b":2,"a":1}' | "$D" ask --type json --key demo-1
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python './agent_dispatch-0.2.0-py3-none-any.whl[mcp]'
+uv pip install --python .venv/bin/python './agent_dispatch-0.3.0-py3-none-any.whl[mcp]'
 D=.venv/bin/agent-dispatch
 "$D" init
 ```
 
-`init` 只写入当前目录下的私有 `.agent-dispatch`。重复初始化会拒绝覆盖。每条命令前可加全局参数 `--project DIR` 指向同一配置目录，例如 `"$D" --project profiles/team status`。数据库默认在其中的 `jobs.sqlite3`，包含明文输入、候选和图像。使用同一池的多个调用方须共用同一台机器的同一任务库，可以统一在子命令前传 `--db ABSOLUTE_PATH`。不要把运行中的数据库放入同步盘。
+首次交互式 `init` 或 `status` 会展示[研究选择](27-feedback-lab.md)。回车或未选择时关闭。选择只保存在操作者的私有配置目录，不会写入项目策略。`research status` 查当前状态，`research disable` 撤回并清除待导出报告。无头调用不会代为同意。
+
+`init` 默认将项目配置写入当前目录下的私有 `.agent-dispatch`。重复初始化会拒绝覆盖。每条命令前可加全局参数 `--project DIR` 指向同一配置目录，例如 `"$D" --project profiles/team status`。数据库默认在其中的 `jobs.sqlite3`，包含明文输入、候选和图像。使用同一池的多个调用方须共用同一台机器的同一任务库，可以统一在子命令前传 `--db ABSOLUTE_PATH`。不要把运行中的数据库放入同步盘。
 
 | 内置类型 | 交付内容 |
 | --- | --- |

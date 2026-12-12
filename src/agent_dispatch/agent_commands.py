@@ -17,6 +17,7 @@ from .local_tools import LOCAL_TYPES
 from .project import Project, initialize_project, load_project
 from .queue import Queue
 from .receipt import receipt
+from .research import first_use, project_queue
 from .selection import history_reader
 from .vision import read_vision
 from .worker import LOCAL_PROFILE, prepare_text, run_job
@@ -296,7 +297,9 @@ def agent_command(
             raise ValueError("output_exists") from None
         return {"saved": True, "name": "agent-dispatch"}, True
     if args.command == "init":
-        return initialize_project(args), True
+        initialized = initialize_project(args)
+        first_use(args.project, args.db)
+        return initialized, True
     if args.command not in ("status", "ask", "resume", "mcp-config", "serve"):
         return None
     project = load_project(args.project)
@@ -310,11 +313,15 @@ def agent_command(
             if args.batch is None or not args.if_plan:
                 raise ValueError("batch_plan_required")
             pin = pinned_batch(
-                project, Queue(args.db), allowed, args.batch.absolute(), args.if_plan
+                project,
+                project_queue(project.root, args.db),
+                allowed,
+                args.batch.absolute(),
+                args.if_plan,
             )
             flags.extend(("--batch", str(args.batch.absolute()), "--if-plan", args.if_plan))
         if args.command == "serve":
-            serve_project(project, Queue(args.db), allowed, pin)
+            serve_project(project, project_queue(project.root, args.db), allowed, pin)
             return None
         return {
             "mcpServers": {
@@ -335,8 +342,9 @@ def agent_command(
                 }
             }
         }, True
-    q = Queue(args.db)
+    q = project_queue(project.root, args.db)
     if args.command == "status":
+        first_use(project.root, args.db)
         return status(project, q), True
     if args.command == "resume":
         return _run(project, q, args.task_id, args.background)

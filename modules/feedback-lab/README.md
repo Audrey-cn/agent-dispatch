@@ -1,0 +1,73 @@
+# Feedback Lab 0.1.0
+
+可独立复制的 Python 3.11+ 组件。只使用标准库，运行时无需原宿主、服务器、模型、网络或签名密钥。把这个目录整体移到另一个仓库就能构建、安装、试跑和测试。没有后台进程或自动上传入口。
+
+## 试用
+
+在本目录内创建隔离环境。下面使用 POSIX 路径，Windows 可改用环境中的 `Scripts/python.exe`。
+
+```bash
+uv venv --python 3.11 .venv
+uv pip install --python .venv/bin/python .
+.venv/bin/python -I examples/portable.py
+.venv/bin/python -I -m feedback_lab evaluate < examples/review.json
+```
+
+示例只使用临时目录和虚构观察。第一条演示 20 份周报去重、两款产品分别授权和证据不足时停止发布。第二条返回 `insufficient_evidence`，退出码 1 符合预期。附带 wheel 的使用者也可以直接安装 `feedback_lab-0.1.0-py3-none-any.whl`，无需在本地构建。
+
+## 可拔插接口
+
+| 目的 | 接口 | 接入方负责 |
+| --- | --- | --- |
+| 用户选择 | `Question`、`Lab.status()`、`Lab.choose(enabled=...)` | 固定公开用途、应用与项目范围，展示实际声明。缺省关闭，用户明确同意才开启 |
+| 提供本机观测 | `Source(window) → Iterable[Observation]` | 创建事件时固定授权代次，按项目与周期只读，定义一个可复核的布尔指标 |
+| 预览与交接 | `Lab.preview`、`stage`、`pending`、`take` | 仅接受获准的输出目的。交接前复核摘要。保管交出后的副本 |
+| 研究选题 | `summarize(question, reports)` | 审核报告来源和适用范围，不能把报告数量当作用户数量 |
+| 独立评估 | `evaluate(evidence)`、`verify_review(...)` | 预先批准计划、审查原始证据、核验独立留出和版本，评估结束后决定是否发布 |
+| 非 Python 宿主 | `python -I -m feedback_lab evaluate` 或 `verify` | 通过标准输入传入一个评估对象，验证返回协议和退出码 |
+
+[双应用完整示例](EXAMPLE.md) · [隐私授权与暂存](CONSENT.md) · [成对评审协议](REVIEW.md)
+
+### 换一个产品要写什么
+
+1. 选择固定的产品与研究问题，使用简短的公开标识。不得来自用户名、模型输出、路由名称或用户配置。声明只包含统一的公开文字，声明摘要将随报告交付。用途、指标含义、接收方式变化时必须提升修订号并重新获得许可。
+2. 为一个安装选择一个私有授权文件。调用方将本地项目范围转换为 64 位小写十六进制摘要。这个范围、原始事件键、授权代次都不出现在报告中。不要同步授权库。
+3. 实现一个只读函数或可调用类，按传入范围和授权代次返回本地观察。示例见 [portable.py](examples/portable.py)。每条记录的 `hit` 必须明确为布尔值。无法确定的记录按预先公开的口径处理，禁止将缺测伪造为已测的零成本。
+4. 选择如何处理合格候选。可交给本地人工审批、内部签名工具或另一个受控发布系统。模块不会修改宿主的模板、账户、权限和预算。
+
+```python
+from pathlib import Path
+
+from feedback_lab.contribution import Lab, Question
+
+question = Question("sample-editor", "first-save-ok", 1, "汇总首次保存成功的比例，仅供本机导出。")
+lab = Lab(Path("private/choices.sqlite3"), question, "a" * 64)
+assert not lab.status()["enabled"]  # 新目录中，查看状态不创建授权文件
+```
+
+### 统计和解释
+
+`preview` 返回最近已结束的完整授权周期。周期锚定 Unix 纪元，每七天一段。按本地事件键去重，同一键出现冲突会拒收。最多检查 100,000 条输入，按本次授权的随机密钥稳定抽取至多 50 条。少于 20 条不出报告。命中或未命中少于 5 条时比例为 `suppressed`，其余按 20 个百分点分档。
+
+`stage` 生成一次性随机编号并返回固定报告及其摘要。`pending` 用于进程重启后查看原报告。`take(expected_sha256=...)` 只允许取件一次，返回规范 JSON 字节。取件后的保存、删除、传输和访问控制由宿主负责。接收端用原字节验证，勿重新排版或加入末尾换行。
+
+`summarize` 每次只接受一个问题、同一公开声明摘要和周期，最多 4,096 份。相同随机编号的相同内容去重，同号异文、未知字段和不规范编码拒绝。少于 20 个不同报告不展示分布，其他情况下只给分档的报告占比，可能全部被隐藏。`investigate_only` 只表示可以调查。分档不保证匿名性，随机编号不能证明来源真实，重复导入另一批文件也不会跨批自动去重。
+
+### 非 Python 宿主
+
+```bash
+node examples/review.mjs .venv/bin/python
+.venv/bin/python -I -m feedback_lab verify --candidate-sha256 CANDIDATE --plan-sha256 PLAN < evidence.json
+```
+
+替换两个占位符为通过可信渠道获得的摘要。标准输入最多 1 MiB。`evaluate` 返回 0 表示可交由人工审查，1 表示存在阻断项或证据不足。非法输入、`verify` 核对失败均为 2。不要将子进程退出码单独作为发布依据。Node 示例只依赖系统 Node、Python 与本包，演示评审接口。用户选择和采集接入由各应用单独实现。
+
+## 独立开发
+
+```bash
+uv build --wheel
+uv pip install --python .venv/bin/python pytest
+.venv/bin/python -I -m pytest -q tests
+```
+
+请勿在同一解释器里重复安装已经内嵌该包的宿主和单独的 wheel。已部署的宿主应使用各自隔离的环境。

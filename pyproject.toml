@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-dispatch"
-version = "0.2.0"
+version = "0.3.0"
 description = "Dispatch, supervise and verify local, model API and CLI jobs from one agent"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,7 +29,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/agent_dispatch"]
+packages = ["src/agent_dispatch", "modules/feedback-lab/src/feedback_lab"]
 
 [tool.ruff]
 line-length = 100
@@ -41,9 +41,10 @@ select = ["E4", "E7", "E9", "F", "I"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
+mypy_path = "modules/feedback-lab/src"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "modules/feedback-lab/tests"]
 addopts = "-ra --strict-markers"
 
 [[tool.uv.index]]

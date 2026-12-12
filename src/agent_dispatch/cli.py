@@ -25,6 +25,7 @@ from .provider_commands import add_provider_commands, provider_command
 from .queue import Queue
 from .registry import load_registry
 from .remedies import add_remedy_commands, remedy_command
+from .research import add_research_commands, research_command
 from .routing import plan
 from .selection import Selection
 from .setup import choices, configure
@@ -48,7 +49,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.2.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.3.0")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
     extend = commands.add_parser("extend-pool", help="预览原池累计次数追加，确认原上限后才可写入")
@@ -56,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     extend.add_argument("--by", type=int, required=True)
     extend.add_argument("--if-max", type=int)
     extend.add_argument("--execute", action="store_true")
+    add_research_commands(commands)
     add_remedy_commands(commands)
     add_study_commands(commands)
     add_delegation_commands(commands)
@@ -193,6 +195,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         ), True
     managed = (
         agent_command(args, _submission_input)
+        or research_command(args)
         or remedy_command(args)
         or study_command(args)
         or delegation_command(args)

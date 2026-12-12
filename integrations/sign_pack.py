@@ -62,6 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--key-file", required=True, type=Path, help="32 字节 Ed25519 原始私钥，权限 0400 或 0600"
     )
+    parser.add_argument("--review-evidence", type=Path, help="配对评估原文，与两个核对摘要一起提供")
+    parser.add_argument("--if-plan", help="预先批准的评估计划摘要")
+    parser.add_argument("--if-evidence", help="已复核的评估证据摘要")
     parser.add_argument("--issued", type=int, help="签发时间，Unix 秒，默认当前时间")
     parser.add_argument(
         "--expires", type=int, required=True, help="失效时间，Unix 秒，有效期最多 31 天"
@@ -71,6 +74,19 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
         issued = args.issued if args.issued is not None else int(time.time())
         payload = read_pack(args.pack)
+        review = None
+        fields = (args.review_evidence, args.if_plan, args.if_evidence)
+        if any(x is not None for x in fields):
+            if not all(fields):
+                raise ValueError("incomplete_release_review")
+            from agent_dispatch.research import read_evaluation
+            from agent_dispatch.research_pack import review_pack_bytes
+
+            review = review_pack_bytes(
+                read_evaluation(args.review_evidence), payload, plan_sha256=args.if_plan
+            )
+            if review["evidence_sha256"] != args.if_evidence:
+                raise ValueError("review_evidence_mismatch")
         secret = _read_secret(args.key_file)
         raw = sign_release(payload, secret, issued=issued, expires=args.expires)
         public = public_key(secret)
@@ -83,6 +99,14 @@ def main(argv: list[str] | None = None) -> int:
     print(
         json.dumps(
             {
+                **(
+                    {
+                        "reviewed_evidence_sha256": review["evidence_sha256"],
+                        "plan_sha256": review["plan_sha256"],
+                    }
+                    if review
+                    else {}
+                ),
                 "public_key": public,
                 "public_key_sha256": hashlib.sha256(bytes.fromhex(public)).hexdigest(),
                 "pack_sha256": release.pack.sha256,

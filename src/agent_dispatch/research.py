@@ -1,0 +1,277 @@
+"""Optional operator-side adapter. Routine dispatch never calls a collector or reads a pack."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sqlite3
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .feedback import FeedbackQueue
+from .http_api import _decode_json
+from .private_files import encode_json, read_regular
+from .project import load_project
+from .queue import Job, Queue, digest
+from .update_cache import _path as operator_path
+from .update_cache import _private
+
+if TYPE_CHECKING:
+    from feedback_lab.contribution import Lab, Observation, Question, Window
+
+NOTICE = (
+    "帮助改进 Agent Dispatch（可选，默认关闭）。仅为本项目和此任务库的新工单记录本地研究标记。"
+    "按完整七天统计本地工具和有预设验收条件的直连 API 首次自动通过比例。"
+    "只可手动导出分档、公开问题版本、公开声明摘要、周期和随机报告编号。"
+    "不含任务正文、文件、模型名、账户或密钥。没有在线接收方，不联网，不额外调用模型。"
+    "本地标记随工单保留，报告仅在下一周期内可导出。"
+    "research disable 可撤回并清空待导出内容，已导出的文件需自行管理。关闭不影响模板更新。"
+)
+
+
+def _off() -> bool:
+    return os.environ.get("AGENT_DISPATCH_RESEARCH", "on") != "on"
+
+
+def question() -> Question:
+    from feedback_lab.contribution import Question
+
+    return Question("agent-dispatch", "first-auto-verified", 1, NOTICE)
+
+
+def _lab(root: Path, db: Path, *, create: bool = False) -> Lab:
+    from feedback_lab.contribution import Lab
+
+    directory = operator_path().parent / "research"
+    if create:
+        directory.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.path.lexists(directory.parent):
+        _private(directory.parent, directory=True)
+    if create:
+        directory.mkdir(exist_ok=True, mode=0o700)
+    if os.path.lexists(directory):
+        _private(directory, directory=True)
+    key = digest(encode_json([str(root.resolve()), str(db.resolve())]).decode())
+    return Lab(directory / "consent.sqlite3", question(), key)
+
+
+class _ProjectQueue(Queue):
+    """Attach a local provenance tag only to newly inserted, in-scope jobs."""
+
+    def __init__(self, root: Path, path: Path):
+        self._root = root.absolute()
+        super().__init__(path)
+
+    def _submit(
+        self, db: sqlite3.Connection, job: Job, *, decision: dict[str, object] | None = None
+    ) -> str:
+        changes = db.total_changes
+        task = super()._submit(db, job, decision=decision)
+        if (
+            db.total_changes == changes
+            or _off()
+            or (decision or {}).get("probe")
+            or job.context
+            or job.vision
+            or (
+                job.kind != "local"
+                and not (
+                    job.kind == "api"
+                    and (job.expected_sha256 or job.acceptance)
+                    and (decision or {}).get("scope") == "brief"
+                )
+            )
+        ):
+            return task
+        try:
+            if not (operator_path().parent / "research" / "consent.sqlite3").exists():
+                return task
+            # Never wait on the optional store while holding the queue's writer lock.
+            grant = _lab(self._root, self.path).status(wait=False)
+            if grant["enabled"]:
+                # Epoch is random per grant, never part of a public report or job spec.
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS research_enrollment("
+                    "task TEXT PRIMARY KEY REFERENCES jobs(task_id), epoch TEXT NOT NULL)"
+                )
+                db.execute("INSERT INTO research_enrollment VALUES (?,?)", (task, grant["epoch"]))
+        except (ImportError, ValueError, sqlite3.Error, OSError, RuntimeError):
+            # Research has no authority to block dispatch or to infer an opt-in.
+            pass
+        return task
+
+
+def project_queue(root: Path, db: Path) -> Queue:
+    return Queue(db) if _off() else _ProjectQueue(root, db)
+
+
+def _source(path: Path, window: Window) -> Iterator[Observation]:
+    from feedback_lab.contribution import Observation
+
+    if not path.exists():
+        return
+    with FeedbackQueue(path)._connect() as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_enrollment'"
+        ).fetchone():
+            return
+        # No task text, outputs, model names, route identities or usage fields are selected.
+        for task, epoch, started, passed in db.execute(
+            """SELECT e.task, e.epoch, a.started_at,
+                      CASE WHEN a.reason='verified' AND a.state='accepted'
+                           AND a.settled_at<? THEN 1 ELSE 0 END
+               FROM research_enrollment e JOIN attempts a ON a.task_id=e.task
+               WHERE e.epoch=? AND a.started_at>=? AND a.started_at<?
+               AND a.rowid=(SELECT min(b.rowid) FROM attempts b WHERE b.task_id=e.task)""",
+            (window.end, window.epoch, window.start, window.end),
+        ):
+            yield Observation(window.scope, epoch, task, int(started), bool(passed))
+
+
+def _interactive() -> bool:
+    return sys.stdin.isatty() and sys.stderr.isatty() and sys.stdout.isatty()
+
+
+def _choose(root: Path, path: Path) -> dict[str, Any]:
+    if not _interactive():
+        raise ValueError("interactive_consent_required")
+    print(NOTICE, file=sys.stderr)
+    print(
+        "为这个项目启用本机研究统计？输入 y 同意，回车关闭 [y/N] ",
+        end="",
+        file=sys.stderr,
+        flush=True,
+    )
+    enabled = sys.stdin.readline().strip().lower() in ("y", "yes")
+    lab = _lab(root, path, create=True)
+    previous = lab.status()
+    if enabled and previous["enabled"]:
+        return previous
+    return lab.choose(enabled=enabled)
+
+
+def first_use(root: Path, path: Path) -> None:
+    # Called only on the interactive operator path, never while reading a task.
+    if _off() or not _interactive():
+        return
+    try:
+        state = _lab(root, path).status()["state"]
+        if state in ("unasked", "renewal_required"):
+            _choose(root, path)
+        else:
+            label = "已开启本机统计" if state == "enabled" else "已关闭"
+            print(f"研究贡献{label}。可用 research consent 更改选择。", file=sys.stderr)
+    except ImportError:
+        return
+    except (OSError, ValueError, RuntimeError):
+        print("无法记录研究选择，跳过本次研究设置。", file=sys.stderr)
+
+
+def read_evaluation(path: Path) -> object:
+    try:
+        return _decode_json(read_regular(path, 1024 * 1024, "invalid_evaluation"))
+    except (ValueError, OverflowError, RecursionError):
+        raise ValueError("invalid_evaluation") from None
+
+
+def add_research_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    cli = commands.add_parser("research", help="仅本机研究与发布评审，不会自动上传")
+    actions = cli.add_subparsers(dest="action", required=True)
+    for name, desc in (
+        ("status", "查看本项目选择和声明"),
+        ("consent", "在终端明确选择是否参加"),
+        ("disable", "停止标记并清除待导出数据"),
+        ("preview", "上一完整周期的分档预览"),
+        ("stage", "封存一份本地报告并返回摘要"),
+        ("pending", "查看已封存的报告"),
+    ):
+        actions.add_parser(name, help=desc)
+    export = actions.add_parser("export", help="按已复核摘要一次性导出至新文件")
+    export.add_argument("--if-sha256", required=True)
+    export.add_argument("--output", type=Path, required=True)
+    summary = actions.add_parser("summarize", help="汇总同一周期的独立报告，仅用于研究选题")
+    summary.add_argument("reports", type=Path, nargs="+")
+    actions.add_parser("evaluate", help="从成对证据复算研究结论").add_argument("file", type=Path)
+    review = actions.add_parser("review-pack", help="复算证据并核对原始 starter 包，不签发")
+    review.add_argument("file", type=Path)
+    review.add_argument("--pack", type=Path, required=True)
+    review.add_argument("--if-plan", required=True)
+
+
+def _export(lab: Lab, path: Path, sha: str) -> dict[str, Any]:
+    # Reserve a fresh, private destination before consuming the approved bytes.
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
+    except FileExistsError:
+        raise ValueError("output_exists") from None
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(lab.take(expected_sha256=sha))
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return dict(exported=True, sha256=sha, uploaded=False)
+
+
+def _action(args: argparse.Namespace) -> tuple[object, bool]:
+    action = args.action
+    if action == "evaluate":
+        from feedback_lab.review import evaluate
+
+        result = evaluate(read_evaluation(args.file))
+        return result, result["decision"] == "eligible_for_review"
+    if action == "review-pack":
+        from .research_pack import review_pack
+
+        return review_pack(read_evaluation(args.file), args.pack, plan_sha256=args.if_plan), True
+    if action == "summarize":
+        from feedback_lab.contribution import summarize
+
+        return summarize(
+            question(), (read_regular(p, 1024, "invalid_contribution") for p in args.reports)
+        ), True
+    if action not in ("disable", "status"):
+        load_project(args.project)
+    lab = _lab(args.project, args.db, create=action == "disable")
+
+    def source(window: Window) -> Iterator[Observation]:
+        return _source(args.db, window)
+
+    if action == "preview":
+        return lab.preview(source), True
+    if action == "stage":
+        return lab.stage(source), True
+    if action == "pending":
+        return dict(pending=lab.pending()), True
+    if action == "export":
+        return _export(lab, args.output, args.if_sha256), True
+    if action == "consent":
+        state = _choose(args.project, args.db)
+    elif action == "disable":
+        state = lab.choose(enabled=False)
+    else:
+        state = lab.status()
+    return dict(
+        state=state["state"],
+        enabled=state["enabled"] and not _off(),
+        notice=NOTICE,
+        policy_sha256=lab.question.policy,
+        local_only=True,
+    ), True
+
+
+def research_command(args: argparse.Namespace) -> tuple[object, bool] | None:
+    if args.command != "research":
+        return None
+    if _off() and args.action != "disable":
+        if args.action == "status":
+            return dict(state="disabled", enabled=False, local_only=True), True
+        raise ValueError("research_disabled")
+    try:
+        return _action(args)
+    except ImportError:
+        if args.action == "status":
+            return dict(state="unavailable", enabled=False, local_only=True), True
+        raise ValueError("feedback_lab_required") from None

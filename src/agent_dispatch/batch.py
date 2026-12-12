@@ -18,6 +18,7 @@ from .private_files import encode_json, read_regular
 from .project import Project, load_project
 from .queue import Job, Queue, _pool_status, digest
 from .receipt import receipt
+from .research import project_queue
 from .routing import identifier
 from .worker import LOCAL_PROFILE, Binding, _attempt, _unique_fields, prepare_text
 
@@ -625,7 +626,7 @@ def add_batch_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
 def batch_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     if args.command not in ("batch", "batch-status", "confirm-effect"):
         return None
-    q = Queue(args.db)
+    q = project_queue(args.project, args.db)
     if args.command == "confirm-effect":
         with q._connect(write=True) as db:
             return admission.confirm(

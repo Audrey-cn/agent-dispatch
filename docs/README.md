@@ -2,6 +2,8 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [研究与反哺](27-feedback-lab.md) | 可选授权、本机报告、独立评估与签名前核对 |
+| [Feedback Lab](../modules/feedback-lab/README.md) · [ADR 0013](decisions/0013-portable-research.md) | 模块提取、跨应用隔离与标准输入评审 |
 | [批次派工](22-batch.md) | 计划核对、并发、依赖、逻辑读写资源、原单恢复和固定批次 MCP |
 | [委派判断](23-delegation.md) | 估算协调、独立验收、失败接管和外部预算 |
 | [故障补救](24-remedies.md) | 按证据暂停、撤销、离线复核 |

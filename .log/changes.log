@@ -38,3 +38,6 @@
 2026-12-12 | src/agent_dispatch/, examples/, tests/ | 增加委派估值与上下文续接、四项可撤销暂停、原合同复验、连续三组登记与回退暂停
 2026-12-12 | integrations/batch_stress.py, tests/ | 增加分段计时、同池双宿主、丢回执后的实际效果计数和恢复边界测试
 2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 升级说明、验收范围、试点口径和 ADR 0012
+2026-12-12 | modules/feedback-lab/, pyproject.toml, uv.lock | 0.3.0 内置可独立提取的 Feedback Lab 0.1.0，包含本机授权、单次报告、汇总、配对评审和跨语言示例
+2026-12-12 | src/agent_dispatch/, integrations/sign_pack.py, tests/ | 项目选择、只标记新工单、争用跳过、手动交接、候选与评估复算和可选签名前核对
+2026-12-12 | .github/workflows/ci.yml, README.md, INDEX.md, PROJECT_PANORAMA.md, docs/ | 独立安装与移除验证、接入说明和 ADR 0013

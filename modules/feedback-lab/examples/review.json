@@ -1,0 +1,23 @@
+{
+  "schema": "feedback-lab.evaluation/v1",
+  "candidate_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "plan": {
+    "baseline_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "checks_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "min_pairs": 20,
+    "usage_unit": "requests",
+    "independent": false
+  },
+  "cohort": "synthetic",
+  "pairs": [
+    {
+      "baseline": {"passed": true, "usage": 2, "elapsed_ms": 385},
+      "candidate": {"passed": true, "usage": 1, "elapsed_ms": 240}
+    },
+    {
+      "baseline": {"passed": false, "usage": 2, "elapsed_ms": 556},
+      "candidate": {"passed": true, "usage": 1, "elapsed_ms": 302}
+    }
+  ],
+  "safety": {"privacy": true, "permissions": true, "effects": true}
+}
