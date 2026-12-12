@@ -4,7 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
-| [首页](README.md)、[命令速查](docs/quick-reference.md)、[头图](docs/assets/dispatch.jpg)、[恢复轨迹](docs/assets/recover.svg)、[计量图](docs/assets/tokens.svg)、[小屏恢复轨迹](docs/assets/recover-small.svg)、[小屏计量图](docs/assets/tokens-small.svg) | 入口、离线演示与[试点读数](docs/52-engineering-pilot.md) |
+| [首页](README.md)、[命令速查](docs/quick-reference.md)、[头图](docs/assets/dispatch.jpg)、[恢复轨迹](docs/assets/recover.svg)、[计量图](docs/assets/tokens.svg)、[小屏恢复轨迹](docs/assets/recover-small.svg)、[小屏计量图](docs/assets/tokens-small.svg) | API 与 Agent Harness 组合、离线演示及[分模型用量](docs/52-engineering-pilot.md) |
 | [交互向导](src/agent_dispatch/project_wizard.py)、[引导回归](tests/test_project_wizard.py) | [本地初始化和授权](docs/18-agent.md) |
 | [研究进度](modules/feedback-lab/src/feedback_lab/contribution.py)、[收件](modules/feedback-lab/src/feedback_lab/inbox.py)、[收件测试](modules/feedback-lab/tests/test_inbox.py)、[首单入组](tests/test_research_routes.py) | [收件约定](modules/feedback-lab/INBOX.md) · [ADR 0020](docs/decisions/0020-daily-feedback.md) |
 | [受管 CLI](src/agent_dispatch/managed_cli.py)、[测试](tests/test_managed_cli.py)、[回环演练](integrations/managed_cli_rehearsal.py) | [单轮计量](docs/49-managed-optimization.md) · [ADR 0019](docs/decisions/0019-engineering-workflows.md) |

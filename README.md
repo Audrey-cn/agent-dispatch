@@ -5,13 +5,53 @@
 <h3 align="center">给你的 Agent 配一位超级调度员</h3>
 
 <p align="center">
-  主模型定目标和验收标准。Agent Dispatch 在预算内派工，核对结果，记录 Token 用量。<br>
-  本地工具 · 模型 API · Agent CLI
+  主模型拆解把关，调度器派工验收。<br>
+  <strong>直连 API · API + Harness · 本地工具</strong>
 </p>
 
 <p align="center">
-  <a href="#三步上手"><strong>三步上手</strong></a> · <a href="#自动派工">自动派工</a> · <a href="#实测账单">实测账单</a> · <a href="docs/04-mcp.md">MCP</a> · <a href="docs/README.md">文档</a>
+  <a href="#怎么组合"><strong>怎么组合</strong></a> · <a href="#实测账单">实测账单</a> · <a href="#三步上手">三步上手</a> · <a href="docs/README.md">文档</a>
 </p>
+
+## 怎么组合
+
+**谁发任务、谁来执行，可以分开选。** 你可以在常用的 Agent 里提需求，让它通过 [MCP](docs/04-mcp.md) 派工，也可以从终端或脚本直接调用 Agent Dispatch。
+
+**01　独立调用模型 API**\
+从变更记录里提取版本号和修复项，直接把任务书发给[指定模型](docs/07-providers.md)就够了，省去启动 Agent 客户端和加载个人指令的开销。主模型看不了图？也可以让[视觉 API](docs/13-vision.md) 读一张获准外发的截图，交回可核对的证据。
+
+**02　API + Agent Harness**\
+让本机 Codex 或 Claude Code 充当 Harness，负责组织上下文、调用兼容的模型 API。每次新开纯文本会话，默认只带基础指令和本次任务。若评审规范写在 Skill 里，可选[继承](docs/05-sessions.md)，个人指令、Skill 正文和你提供的会话也会发给上游，输入 Token 会随之增加。
+
+**03　多模型 + 本地工具**\
+给发布流程补验收规则时，主模型定下哪些情况该放行、哪些必须拒绝，执行模型按规格生成测试，本地程序整理 JSON、跑正反例。主模型只需复核有疑问的部分。本地检查消耗 **0 个模型 Token**。[分模块派工](docs/36-cascade.md)还能只让失败的那一项返工。
+
+**有多组额度？** 按任务分配额度池。一个池满了，[其他池的独立任务](docs/28-pool-scheduling.md)和本地工作可以先跑，排队的任务留在原池。
+
+## 实测账单
+
+**主模型少用了多少？所有模型加起来呢？** 我们用三种方式生成同一套发布验收规则。每组的三项任务都一次通过，产物一致。
+
+<picture>
+  <source media="(max-width: 540px)" srcset="docs/assets/tokens-small.svg">
+  <img src="docs/assets/tokens.svg" alt="主模型独做 1440 Token。宿主指定时主模型 717、执行模型 662，共 1379。自动派工时主模型 708、执行模型 620，共 1328。" width="100%">
+</picture>
+
+- **主模型用量少了 50.83%**。从独做的 1,440 Token 降到自动派工的 708，其中协调 295、复核 413。
+- **总用量少了 7.78%**。加上执行模型的 620 Token，共用 1,328，净少 112。累计模型执行时间从 8.95 秒增至 15.10 秒。
+
+这次测的是**直连 API 与本地工具分工**。图中只统计同一工程的三项任务，不含前期校准的 3,486 Token 和日常研发对话。不能据此推算长期节省或实际扣费。[完整试点](docs/52-engineering-pilot.md) · [三组交付复算](docs/51-delivery.md)
+
+<details>
+<summary><strong>什么时候留给主模型更划算？加上 Harness 会更省吗？</strong></summary>
+
+第三题独做只用 **401 Token**，派工后光协调和复核就要 **708**，算上生成共 **980**。把实测的协调与复核开销填入 `host_estimate` 再离线预览，调度器会派出前两题，把第三题留给主模型。这次复盘没有重新调用模型。
+
+[另一项四模块试点](docs/41-cascade-pilot.md)中，调度器只重做了一个截断的模块，最后交付的七个文件与独做逐字节相同。计入失败和返工，模型报告的用量从 2,382 增至 3,317 Token。
+
+[同题三路测试](docs/05-sessions.md)用同一模型分别走直连 API、Codex + API 和 Claude Code + API，三路都一次交付。尚无可比的三路 Token 数据。只需要模型回答时，建议先用直连建立基线，再评估复用指令和上下文是否值得。
+
+</details>
 
 ## 三步上手
 
@@ -48,7 +88,7 @@ uv run --no-sync agent-dispatch tokens --today
 
 ## 自动派工
 
-给主模型一份工程任务时，可以把 JSON 整理留在本机，把允许外发的文本交给符合条件的模型，把难以独立验收的判断留给主模型。
+你可以按任务类型固定执行器，也可以让调度器在授权池内选。启用[自动委派策略](docs/47-optimize.md)后，它还会先算这项工作值不值得派出去。
 
 | 你想做什么 | 从这里开始 |
 | --- | --- |
@@ -57,19 +97,22 @@ uv run --no-sync agent-dispatch tokens --today
 | 让宿主跨会话取回结果 | [MCP 接入](docs/04-mcp.md) · [后台任务](docs/12-background.md) · [按需回收](docs/30-batch-results.md) |
 | 分步骤验收，只返工失败部分 | [工作流](docs/50-workflow.md) · [批次](docs/22-batch.md) · [主模型接管](docs/36-cascade.md) |
 
-**先查权限、资料范围、能力和预算，再比较成本。** 自动模式会把协调、复核和可能的返工算进预估。可比记录不足、验收条件不完整或预计无法减少 Token 时，返回 `retain_main`，交给主模型处理。没有合格路线时，不会擅自借用其他额度池。
+调度器先核对权限、资料范围、能力和预算，再估算执行、协调、复核和可能的返工成本。可比记录不足、验收条件不完整或预计无法减少 Token 时，自动委派策略返回 `retain_main`，交给主模型处理。
 
 <details>
-<summary><strong>接入第一个外部执行器</strong></summary>
+<summary><strong>接入 API 或 Agent Harness，预览第一次派工</strong></summary>
+
+在向导里选直连 API 或受管客户端。要试开头的提取任务，授权任务类型 `extract`。受管客户端先选空状态。
 
 ```bash
 uv run --no-sync agent-dispatch init --add --wizard
 uv run --no-sync agent-dispatch status
+printf '提取版本号和修复项。v1.2 修复了重复计数。' | uv run --no-sync agent-dispatch ask --type extract --preview
 ```
 
-API 可从目录选型号，也可以手填模型 ID。查不到的余额保留未知。配置中只放凭据引用。
+`--preview` 只看路由，不把任务发给模型。核对执行器、型号和额度池，确认允许外发后再去掉它。API 可从目录选型号，也可以手填模型 ID。查不到的余额保留未知。配置中只放凭据引用。
 
-受管客户端默认使用空状态。选择继承时，全局指令、Skill 正文和宿主交付的会话可能发往上游，增加上下文占用。[受管 Claude Code 自动委派](docs/49-managed-optimization.md)需单独开启，仅支持空状态、无工具、单轮可验收文本。原生 Windows 可使用本地工具、管道、直连 API 和后台回收，受管客户端与文件工作区请用 WSL。
+受管客户端使用单独配置的 API 凭据，不沿用日常登录。Codex 和继承模式需显式指定。[受管 Claude Code 自动委派](docs/49-managed-optimization.md)需单独开启，仅支持空状态、无工具、单轮可验收文本。原生 Windows 可使用本地工具、管道、直连 API 和后台回收，受管客户端与文件工作区请用 WSL。
 
 </details>
 
@@ -92,34 +135,21 @@ uv run --no-sync agent-dispatch workflow examples/workflow.json --if-plan PLAN_S
 
 </details>
 
-## 实测账单
+## 日常使用和研究反馈
 
-同一套发行规则，三种分工，三项留出任务都一次通过，最终产物一致。**把主模型的复核算进去，还省多少？**
-
-<picture>
-  <source media="(max-width: 540px)" srcset="docs/assets/tokens-small.svg">
-  <img src="docs/assets/tokens.svg" alt="同一工程的三种方案。独做 1440 Token，宿主指定 1379，自动派工 1328。橙色为协调与复核，青色为执行。" width="100%">
-</picture>
-
-自动组用了 **620** 个执行 Token，协调和复核又用了 **708** 个。对比主模型独做，合计少了 **112 Token（7.78%）**，累计模型执行时间却从 **8.95 秒** 增至 **15.10 秒**。
-
-第三项尤其值得看。主模型独做只花了 **401 Token**，派出去反而花了 **980**。现在可以用 `host_estimate` 提高这一步的宿主开销预估。原单离线复盘时，调度器把它留给了主模型。
-
-这只是一项小工程。前期校准另用 3,486 Token，未摊入图中。复盘没有再次调用模型，长期节省、现金费用和人工时间仍未知。[完整试点](docs/52-engineering-pilot.md) · [三组交付复算](docs/51-delivery.md)
+**不参加研究也能查看用量。** 在项目里查看今天的消耗，或按模型比较近七天的用量。
 
 ```bash
+uv run --no-sync agent-dispatch tokens --today
 uv run --no-sync agent-dispatch tokens --days 7 --by-model
 uv run --no-sync agent-dispatch forecast
 ```
 
 [用量账本](docs/42-tokens.md)包含有读数的失败、返工和接管。缺测保留未知。[预估复盘](docs/45-forecast.md)可以帮你找出哪些任务低估了成本。
 
-## 日常使用和研究反馈
-
-在自己的项目里完成初始化后，先看今天花了多少 Token，再看有没有符合研究条件的工单。两项统计分开，**不参加研究也能查看用量**。
+查看本机研究进度。
 
 ```bash
-uv run --no-sync agent-dispatch tokens --today
 uv run --no-sync agent-dispatch research progress
 ```
 
@@ -127,7 +157,6 @@ uv run --no-sync agent-dispatch research progress
 
 <details>
 <summary><strong>数据留在哪里，如何撤回？</strong></summary>
-
 
 - **任务库**　默认保存在 `.agent-dispatch/jobs.sqlite3`，含明文输入和候选产物。请放在私有目录。旧版升级先停止所有共库进程并[备份数据库](docs/06-routing.md)。v1 至 v4 首次打开会升级到 v5。
 - **研究反馈**　[Feedback Lab](docs/27-feedback-lab.md) 默认关闭。明确同意后才为该项目和任务库的新工单打标，报告由你预览和手动导出，不自动上传。用 `research disable` 撤回，已导出的副本需自行管理。
