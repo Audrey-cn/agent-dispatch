@@ -11,6 +11,7 @@ from .pack_store import load_pack
 from .queue import Queue
 from .registry import SCOPES, load_registry, register
 from .selection import Selection
+from .updates import automatic_update
 
 
 def _remaining(raw: str) -> int | None:
@@ -116,6 +117,10 @@ def operation(args: argparse.Namespace) -> tuple[object, bool] | None:
     if cmd == "report":
         pack = load_pack(args.pack) if args.pack else None
         summary = report(Queue(args.db), limit=args.limit)
+        if pack is None:
+            pack, notice = automatic_update()
+            if notice:
+                summary["notice"] = notice
         if pack is not None:
             summary["pack"] = pack.reference()
             for group in summary["groups"]:

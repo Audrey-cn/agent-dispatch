@@ -12,11 +12,12 @@ from .pack_store import load_pack
 from .packs import LIMITS
 from .plan_usage import plan_usage
 from .providers import describe, provider
+from .updates import automatic_update, selected_pack
 from .worker import read_binding
 
 
 def add_provider_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
-    providers = commands.add_parser("providers", help="离线查看内置供应商、地区、协议和资料来源")
+    providers = commands.add_parser("providers", help="查看供应商和模板，已订阅时按日检查更新")
     providers.add_argument("provider", nargs="?")
 
     init = commands.add_parser(
@@ -24,7 +25,7 @@ def add_provider_commands(commands: "argparse._SubParsersAction[argparse.Argumen
     )
     init.add_argument("provider")
     init.add_argument("--pack", type=Path, help="显式使用已审查的分发包")
-    init.add_argument("--template", help="包内模板 ID，默认与供应商 ID 相同")
+    init.add_argument("--template", help="模板 ID，优先使用 --pack，否则使用已订阅的当前模板")
     init.add_argument(
         "--model", required=True, action="append", help="精确模型 ID，按优先顺序重复传入"
     )
@@ -65,13 +66,25 @@ def add_provider_commands(commands: "argparse._SubParsersAction[argparse.Argumen
 
 def provider_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     if args.command == "providers":
-        return describe(args.provider), True
+        details = describe(args.provider)
+        stable, notice = automatic_update()
+        if stable:
+            details["stable"] = {
+                **stable.reference(),
+                "templates": sorted(
+                    name
+                    for name, template in stable.entries["template"].items()
+                    if args.provider is None or template["provider"] == args.provider
+                ),
+            }
+        if notice:
+            details["notice"] = notice
+        return details, True
     if args.command == "init-provider":
         limits = {field: getattr(args, field) for field in LIMITS}
-        if args.template is not None and args.pack is None:
-            raise ValueError("pack_required")
-        if args.pack is not None:
-            pack = load_pack(args.pack)
+        use_template = args.pack is not None or args.template is not None
+        if use_template:
+            pack = load_pack(args.pack) if args.pack else selected_pack()
             template = args.provider if args.template is None else args.template
             limits = pack.apply(template, args.provider, args.capability, args.model, limits)
         result = initialize(
@@ -89,7 +102,7 @@ def provider_command(args: argparse.Namespace) -> tuple[object, bool] | None:
             max_attempts=limits["max_attempts"],
             limit_field=args.limit_field,
         )
-        if args.pack is not None:
+        if use_template:
             result["pack"] = {**pack.reference(), "template": template}
         return result, True
     if args.command == "model-info":

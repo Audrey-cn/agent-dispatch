@@ -7,6 +7,9 @@
 | [cli.py](src/agent_dispatch/cli.py) 与 [bridge.py](src/agent_dispatch/bridge.py) | 命令行和可选 MCP |
 | [分发格式](schemas/pack-v1.schema.json) 与 [packs.py](src/agent_dispatch/packs.py) | 版本兼容、条目依赖、模板约束与初始包 |
 | [pack_store.py](src/agent_dispatch/pack_store.py) 与 [pack_commands.py](src/agent_dispatch/pack_commands.py) | 差异、指定摘要拉取、只追加归档与 CLI |
+| [updates.py](src/agent_dispatch/updates.py) 与 [update_cache.py](src/agent_dispatch/update_cache.py) | 单一稳定订阅、检查间隔、影响判断、提醒、独立事务缓存 |
+| [pack_release.py](src/agent_dispatch/pack_release.py) 与 [维护者签名工具](integrations/sign_pack.py) | 签名文件验证与离线签发 |
+| [Mirage 契约验证](integrations/mirage_feedback.py) 与 [Node 夹具](integrations/mirage_feedback.mjs) | 显式执行指定的受信统计源码，验证两代 v1 汇总 |
 | [feedback.py](src/agent_dispatch/feedback.py) | 已有任务库或指定 Mirage 文件的本机统计预览 |
 | [provider_commands.py](src/agent_dispatch/provider_commands.py) | 供应商管理和显式只读查询入口 |
 | [providers.py](src/agent_dispatch/providers.py) 与 [onboarding.py](src/agent_dispatch/onboarding.py) | 地区及服务预设、模型 ID 校验与多模型绑定生成 |
@@ -33,6 +36,7 @@
 | [ledger.py](src/agent_dispatch/ledger.py) | UAEK 终态账本及未知用量处理 |
 | [demo.py](src/agent_dispatch/demo.py) 与 [runtime.py](src/agent_dispatch/runtime.py) | 独立内存演示 |
 | [examples](examples/) | 本地任务书、无凭据清单和不可直用的外部绑定模板 |
+| [订阅测试](tests/test_updates.py)、[签名测试](tests/test_pack_release.py) 与 [测试隔离](tests/conftest.py) | 模拟稳定源，隔离用户配置与密钥 |
 | [tests](tests/) | 单元、进程竞争、回环 HTTP 与真实 stdio MCP 验证 |
 | [pyproject.toml](pyproject.toml) 与 [uv.lock](uv.lock) | 打包、开发工具和可选依赖 |
 | [CI](.github/workflows/ci.yml) 与 [变更日志](.log/changes.log) | 质量门禁和项目里程碑 |

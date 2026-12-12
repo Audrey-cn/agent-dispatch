@@ -53,7 +53,7 @@ def pull(url: str, sha: str) -> bytes:
     return raw
 
 
-def _changes(old: Pack, new: Pack) -> dict[str, Any]:
+def changes(old: Pack, new: Pack) -> dict[str, Any]:
     if old.id != new.id:
         raise ValueError("different_pack_id")
 
@@ -81,7 +81,7 @@ def inspect_pack(path: Path, against: Path | None = None) -> dict[str, object]:
     pack = load_pack(path)
     result = pack.summary()
     if against is not None:
-        result["changes"] = _changes(load_pack(against), pack)
+        result["changes"] = changes(load_pack(against), pack)
     return result
 
 
@@ -130,7 +130,7 @@ def install(raw: bytes, store: Path, sha: str | None = None) -> dict[str, object
                     raise ValueError("pack_revision_conflict")
                 return result
             try:
-                result["changes"] = _changes(parse_pack(old_raw), pack)
+                result["changes"] = changes(parse_pack(old_raw), pack)
             except ValueError as error:
                 if str(error) not in (
                     "unsupported_pack_requirements",

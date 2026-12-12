@@ -1,13 +1,13 @@
 """Explicit package installation and local-only research previews for operators."""
 
 import argparse
-import json
 from pathlib import Path
 
 from .feedback import FeedbackQueue, feedback_preview
 from .pack_store import inspect_pack, install, pull, read_pack
-from .packs import parse_pack, starter_pack
+from .packs import parse_pack, starter_bytes
 from .private_files import write_bytes
+from .updates import manage_updates
 
 
 def add_pack_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
@@ -15,6 +15,14 @@ def add_pack_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPar
     preview.add_argument("--mirage-stats", type=Path, help="只读指定的 Mirage usage-stats.json")
     pack = commands.add_parser("pack", help="检查、导出和导入可分发模板，不自动启用")
     actions = pack.add_subparsers(dest="action", required=True)
+    subscribe = actions.add_parser("subscribe", help="一次绑定受信稳定源，查看模板或报告时自动检查")
+    subscribe.add_argument("source", help="签名文件的 HTTPS 地址或本机文件")
+    subscribe.add_argument("--public-key", required=True, help="独立核对过的 Ed25519 公钥")
+    actions.add_parser("status", help="离线查看当前模板、更新状态及待确认的差异")
+    actions.add_parser("update", help="立即检查已订阅的稳定源")
+    approve = actions.add_parser("approve", help="按已查看的摘要接受待确认变更")
+    approve.add_argument("--sha256", required=True)
+    actions.add_parser("unsubscribe", help="停用订阅并恢复内置模板，保留本地版本记录")
     export = actions.add_parser("export", help="导出内置包或原样转存已核对的包")
     export.add_argument("--source", type=Path)
     export.add_argument("--output", type=Path, required=True)
@@ -38,13 +46,13 @@ def pack_command(args: argparse.Namespace) -> tuple[object, bool] | None:
         return feedback_preview(queue=FeedbackQueue(args.db)), True
     if args.command != "pack":
         return None
+    if args.action in ("subscribe", "status", "update", "approve", "unsubscribe"):
+        return manage_updates(args)
     if args.action == "export":
         if args.source:
             raw = read_pack(args.source)
         else:
-            raw = (
-                json.dumps(starter_pack(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-            ).encode()
+            raw = starter_bytes()
         pack = parse_pack(raw)
         write_bytes(args.output, raw)
         return {**pack.summary(), "saved": True}, True

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -261,6 +262,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if argv is None and args.command in ("pack", "providers", "report", "init-provider"):
+        # Limit the process setting to operator CLI invocations. Ed25519 does
+        # not use the optional legacy OpenSSL provider.
+        os.environ.setdefault("CRYPTOGRAPHY_OPENSSL_NO_LEGACY", "1")
     try:
         if args.command == "mcp":
             from .bridge import serve

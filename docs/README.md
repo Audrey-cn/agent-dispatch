@@ -19,3 +19,5 @@
 | [ADR 0006](decisions/0006-provider-evidence.md) | 供应商声明、公开信息、账户观测和派工预算的边界 |
 | [分发包与本地反馈](09-packs.md) | 格式、版本兼容、差异及导入、模板限制与研究选择 |
 | [ADR 0007](decisions/0007-distribution-packs.md) | 公开分发、个人策略与研究预览的边界 |
+| [稳定通道与 Mirage 接入](10-stable.md) | 一次订阅、兼容内容自动更新、影响确认与统计版本区别 |
+| [ADR 0008](decisions/0008-stable-channel.md) | 单一签名来源、按更新影响确认及独立事务缓存 |

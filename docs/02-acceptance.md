@@ -56,6 +56,20 @@ uv run --no-sync pytest -q tests/test_packs.py tests/test_feedback.py
 - 模拟 HTTPS 请求检查无凭据、固定摘要、拒绝重定向和失败不落库。另测重名、改名、并存旧包、摘要损坏、低版本和不可用的旧差异。没有部署外部分发站。
 - 合成 SQLite 日志和 Mirage 日统计分别验证字段过滤、分母、隐藏低频、缺失值和只读打开。测试不读取个人资料。适用边界见[分发包指南](09-packs.md)。
 
+## 稳定通道与 Mirage 合成契约
+
+```bash
+uv sync --locked --extra mcp --extra updates
+uv run --no-sync pytest -q tests/test_pack_release.py tests/test_updates.py
+uv run --no-sync python integrations/mirage_feedback.py --mirage-root "$MIRAGE_CHECKOUT"
+```
+
+- 前两条使用项目隔离环境，签名和订阅专项共 46 项。临时密钥仅用于合成测试。HTTPS 请求使用模拟传输检查目标、无凭据、大小上限、超时与不中断原流程。文件分发实测从签名、订阅、模拟经过 24 小时，到自动更新诊断、待确认上限、按摘要接受、退出订阅。4096 改成 1900 的示例只影响之后的新配置。
+- 最后一条是单独授权运行的集成测试，需要可信本地 Mirage 源码与 Node.js 22.13 或更新版本，本次使用 Node.js 26.12.1。复制该项目 `packages/core/src` 下的 `config/atomic.ts` 和 `inspector/usage-stats.ts` 到临时目录执行，以合成请求落盘，随后调用 Dispatch 的 `feedback-preview` 检查输出。没有读取真实统计、启动网关或写入另一个仓库。临时目录不提供系统级沙箱。
+- 对含 `outcomes` 的本地工作树（统计文件源码 SHA-256 前缀 `e54b20b75a0b`）验证 4 项。旧版可在单独的临时目录按原相对路径分别保存 `git -C "$MIRAGE_CHECKOUT" show 4e7bbab:packages/core/src/config/atomic.ts` 和同提交 `inspector/usage-stats.ts` 两份输出，再用该目录作为 `--mirage-root` 并加 `--legacy`。旧版 3 项通过。旧版只能观察请求总数和错误比例区间，不支持结果或补救指标。
+- SV9 首轮 784 项通过，签名器虽成功退出，但 [OpenSSL 旧算法组件的加载警告](https://cryptography.io/en/46.0.0/openssl/) 进入标准错误，导致一项严格输出断言失败。签名工具和相关独立 CLI 进程现在默认设置 `CRYPTOGRAPHY_OPENSSL_NO_LEGACY=1`，保留原始验签和错误流断言。复测 785 项通过，直接导入库的测试进程仍报告一条警告。仅为该测试进程使用相同设置后再跑一次，785 项通过且没有警告（43.14 秒）。未更改系统设置。
+- 整个测试过程没有配置真实订阅或触发付费模型。上线还需要实际发布源、独立信任根和密钥维护。详见[稳定通道](10-stable.md)。
+
 ## 持续验收目标（含未实现项）
 
 | 情况 | 独立验收条件 |

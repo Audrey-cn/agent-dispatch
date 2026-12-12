@@ -2,7 +2,7 @@
 
 让宿主 Agent 把一项文本工作交给本地程序、受信 CLI 或兼容的模型 API，跨进程取回结果，再独立决定能否交付。默认只运行本地计数。外部任务可指定单条路线，或在一个已授权的池内自动选择。
 
-**当前可用**　SQLite 任务队列、幂等提交、预检、资源登记、同池自动选路、共享额度预留、时效预算、验收报告和配对统计、策略备份、版本化分发包、本地统计预览、供应商预设、模型目录与资料、账户余额与订阅窗口查询、隔离 CLI 会话、空状态与继承向导、精选偏好快照、独立复核、有限返工、UAEK 账本和可选 MCP 标准输入输出服务。CLI 核心只使用 Python 3.11+ 标准库。文件预检和进程管理面向 macOS、Linux。原生 Windows 宿主可用 `submit --stdin` 通过管道发送 UTF-8 任务书，执行本地计数或直连 API。
+**当前可用**　SQLite 任务队列、幂等提交、预检、资源登记、同池自动选路、共享额度预留、时效预算、验收报告和配对统计、策略备份、版本化分发包、可选的签名稳定通道、本地统计预览、供应商预设、模型目录与资料、账户余额与订阅窗口查询、隔离 CLI 会话、空状态与继承向导、精选偏好快照、独立复核、有限返工、UAEK 账本和可选 MCP 标准输入输出服务。CLI 核心只使用 Python 3.11+ 标准库。文件预检和进程管理面向 macOS、Linux。原生 Windows 宿主可用 `submit --stdin` 通过管道发送 UTF-8 任务书，执行本地计数或直连 API。
 
 **验证边界**　使用真实 Codex 和 Claude Code 配合回环模拟服务做过会话对照。已读取无凭据公开目录，未验证桌面侧栏、真实账户推理或订阅扣费。当前处理文本任务，不提供代码工作区沙箱。
 
@@ -45,6 +45,7 @@ JOB=$("$D" submit --workspace examples --brief brief.txt --key first-count \
 | 演练首次空交付和一次返工 | `uv run --no-sync agent-dispatch demo --scenario recover` |
 | 预览同一额度池的两个候选 | `uv run --no-sync agent-dispatch plan examples/profile.json --capability summarize` |
 | 从 22 个预设生成多模型配置、查目录和额度 | [供应商与模板](docs/07-providers.md) · [上游调查](docs/08-upstream.md) |
+| 一次订阅，自动获取兼容模板和诊断建议 | [稳定通道与 Mirage 兼容性](docs/10-stable.md) |
 | 一次导入规则、模板和错误库，了解兼容性与资料回流 | [分发包与反馈](docs/09-packs.md) · [JSON Schema](schemas/pack-v1.schema.json) |
 | 登记多个执行器、配置预算、调序、配对比较和备份 | [同池派工指南](docs/06-routing.md) |
 | 连接外部文本执行器、核对产物、取消和恢复 | [操作手册](docs/03-operations.md) |
@@ -57,7 +58,7 @@ JOB=$("$D" submit --workspace examples --brief brief.txt --key first-count \
 
 ## 接入自己的供应商
 
-`providers` 和 `init-provider` 可以离线预览。示例仅展示配置结构，使用虚构模型和变量名，不会调用供应商或保存文件。
+未订阅时 `providers` 离线查看预设。`init-provider` 始终离线生成或预览。示例仅展示配置结构，使用虚构模型和变量名，不会调用供应商或保存文件。
 
 ```bash
 "$D" providers
@@ -77,3 +78,7 @@ mkdir -p profiles
 ```
 
 导入只归档，已有配置不受影响。生成配置时给 `init-provider` 加上 `--pack profiles/starter.json`。新包的未知可选条目会原样保留，依赖不可用的模板被停用，缺少必需能力则拒绝整包。`feedback-preview` 仅在本机展示统计区间。详见[兼容矩阵和分发流程](docs/09-packs.md)。
+
+## 让模板保持更新
+
+默认使用内置内容。团队有可信来源时，安装 `updates` 可选依赖，按[稳定通道指南](docs/10-stable.md)一次订阅。`providers` 与未指定包的 `report` 每隔至少 24 小时按需检查一次。纯新增与诊断提示会自动更新，已有模板、规则或必需能力变化时只提示，`pack status` 可离线查看具体差异。`init-provider --template ID` 使用已接受的模板，已有绑定和任务保持原样。未部署公共源，订阅不启用反馈上传。

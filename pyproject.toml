@@ -14,12 +14,14 @@ dependencies = []
 agent-dispatch = "agent_dispatch.cli:main"
 
 [project.optional-dependencies]
+updates = ["cryptography>=43,<53"]
 mcp = [
     "mcp>=1.16,<2",
 ]
 
 [dependency-groups]
 dev = [
+    "cryptography>=43,<53",
     "mypy>=1.13,<2",
     "pytest>=8,<10",
     "pytest-cov>=6,<8",

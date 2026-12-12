@@ -237,6 +237,12 @@ def parse_pack(raw: bytes) -> Pack:
     )
 
 
+def starter_bytes() -> bytes:
+    return (
+        json.dumps(starter_pack(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    ).encode()
+
+
 def starter_pack() -> dict[str, object]:
     """Only stable built-in identifiers. No machine state, provider keys or live routes."""
     items: list[dict[str, object]] = []

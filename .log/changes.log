@@ -19,3 +19,6 @@
 2026-12-12 | schemas/, src/agent_dispatch/, tests/ | 版本化分发包、可选项保真、必需依赖检查、按摘要拉取、仅追加归档与显式应用
 2026-12-12 | src/agent_dispatch/, tests/ | 支持 Dispatch 与 Mirage 分开进行只读本机统计预览，省略小样本、稀有事件和精确标识
 2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 记录兼容矩阵、上游分发、反馈边界及跨平台验证
+2026-12-12 | src/agent_dispatch/, pyproject.toml, uv.lock, integrations/sign_pack.py | 增加签名稳定通道、兼容更新、待确认差异和单独缓存，保留手工与离线入口
+2026-12-12 | integrations/, tests/, docs/ | 双版本 Mirage 合成统计契约验证、签名与订阅故障测试，记录复现方法
+2026-12-12 | README.md, INDEX.md, PROJECT_PANORAMA.md | 更新订阅操作、跨设备验证范围和发布前限制
