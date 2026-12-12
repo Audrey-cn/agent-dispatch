@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .cli_events import MAX_OUTPUT_BYTES, CliEvents
-from .environment import RESERVED, private_env
+from .environment import RESERVED, credential_value, private_env
 from .execution import Execution
 from .sessions import ClientSession
 
@@ -193,7 +193,7 @@ def run_cli(
             env.update(extra)
             secrets.append(token)
         for name in env_names:
-            value = os.environ.get(name)
+            value = credential_value(name)
             if not value:
                 return Execution(error="missing_environment")
             env[name] = value

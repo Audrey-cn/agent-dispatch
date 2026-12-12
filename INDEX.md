@@ -4,6 +4,12 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [共池压力脚本](integrations/guarded_pool_stress.py) | 双进程争用、换绑前的旧凭据和累计上限，见[本地复验](docs/32-shared-pools.md#本地复验) |
+| [画像](src/agent_dispatch/model_profiles.py)、[命令](src/agent_dispatch/profile_commands.py)、[测试](tests/test_model_profiles.py) | [选路与首过率](docs/31-model-profiles.md) · [ADR 0015](docs/decisions/0015-verifiable-dispatch.md) |
+| [共池声明](src/agent_dispatch/shared_pools.py)、[凭据核对](src/agent_dispatch/pool_identity.py)、[执行快照](src/agent_dispatch/environment.py)、[测试](tests/test_shared_pools.py) | [绑定、换绑和额度复核](docs/32-shared-pools.md) |
+| [工程复验](src/agent_dispatch/patch_verify.py)、[命令](src/agent_dispatch/patch_commands.py)、[测试](tests/test_patch_verify.py) | [受信参考与独立复验](docs/33-engineering-checks.md) |
+| [规则复验](src/agent_dispatch/contract_tests.py)、[参考用例](examples/contract-cases.json)、[测试](tests/test_contract_tests.py) | [正例和反例](docs/34-contract-tests.md) |
+| [评估](src/agent_dispatch/trials.py)、[连续试点](src/agent_dispatch/study.py)、[测试](tests/test_study.py) | [分组诊断与三组数据](docs/35-pilot-diagnostics.md) |
 | [批次调度](src/agent_dispatch/batch.py)、[候补](src/agent_dispatch/admission.py)、[多池测试](tests/test_pool_scheduling.py) | [多池轮转与恢复](docs/28-pool-scheduling.md) · [ADR 0014](docs/decisions/0014-mixed-pools.md) |
 | [混合压力脚本](integrations/mixed_pool_stress.py)、[测试](tests/test_mixed_pool_stress.py) | [双宿主双池验证](docs/29-mixed-stress.md) |
 | [结果回收](src/agent_dispatch/batch_results.py)、[固定计划 MCP](src/agent_dispatch/project_bridge.py)、[测试](tests/test_batch_results.py) | [按需回收与分页](docs/30-batch-results.md) |

@@ -16,6 +16,9 @@ description: 使用已配置的 Agent Dispatch 将可独立验收的子任务派
 
 ## 多任务
 
+- 需要解释选路时用 CLI `profiles --type TYPE` 核对同类任务的自动首过、失败和消耗。`pool-guard audit` 只作本地核对。发现凭据变化或共池归属不明时交操作人确认，不自行换绑。
+- 规则先用 `check-acceptance` 复核正反例。已指定受信参考时，在派工前用 `patch-plan` 固定比较方式，收件后用 `patch-verify` 复验。复盘用 `study diagnose` 分开列出失败和缺失的计量。
+
 - 用 `check_delegation` 或 `decide --type TYPE --policy FILE` 评估有无委派收益。证据不足时保留主模型处理。建议不授予执行权限。
 - 先预览 `batch FILE` 并核对计划摘要、依赖、资源和每个节点的验收条件。仅按获准的摘要执行或恢复。依赖只控制先后，不传递上游正文。
 - 多池运行时用 `batch-status ID --compact` 或固定批次的 `inspect_planned_batch(compact=true)` 看各池和待处理项。`wait` 先等空位或冷却，`check_executor` 核对原凭据和客户端。原命令带原摘要恢复，不能借机换池。

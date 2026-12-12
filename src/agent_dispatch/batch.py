@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import acceptance, admission
+from . import acceptance, admission, pool_identity
 from .delegation import decide
 from .inheritance import WARNING
 from .private_files import encode_json, read_regular
@@ -508,7 +508,9 @@ def _ticket(
             return reason
         slots = 1
         if b:
-            limits = _pool_status(db, b.pool, b.limits, b.fingerprint)
+            limits = _pool_status(
+                db, b.pool, b.limits, b.fingerprint, credential_refs=b.credential_refs
+            )
             if limits["reason"] not in (None, "pool_busy"):
                 db.execute("DELETE FROM batch_tickets WHERE owner=? AND task=?", (owner, task))
                 if pauses is not None and limits["reason"] in ("pool_cooldown", "route_cooldown"):
@@ -542,7 +544,10 @@ def _binding(project: Project, job: Job) -> Binding | None:
     return None
 
 
-_EXECUTOR_GATES = frozenset({"missing_credential", "missing_environment", "cli_unavailable"})
+_EXECUTOR_GATES = (
+    frozenset({"missing_credential", "missing_environment", "cli_unavailable"})
+    | pool_identity.ERRORS
+)
 
 
 def _execute(q: Queue, project: Project, task: str, owner: str) -> str | None:
@@ -686,6 +691,8 @@ def run_batch(
                         active[executor.submit(_execute, q, project, task, owner)] = task
                         cursor = (index + 1) % len(lanes)
                         scheduled = True
+                    elif status in _EXECUTOR_GATES:
+                        unavailable[task] = status
                     elif status in TRANSIENT_GATES or status in {
                         "other_host",
                         "resource_busy",

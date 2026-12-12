@@ -8,9 +8,22 @@ from itertools import groupby
 from operator import itemgetter
 from typing import Any, TypedDict
 
-from .queue import Queue
+from .queue import Queue, digest
 
-_MIN_SAMPLES = 5
+MIN_QUALITY_SAMPLES = 5
+# Only these explicit first-attempt verifier failures are negative profile samples.
+# Keep the legacy report's human-inclusive advice separate from automatic selection.
+_CHECK_FAILURES = frozenset(
+    {
+        "digest_mismatch",
+        "check_failed",
+        "missing_artifact",
+        "invalid_vision_evidence",
+        "count_mismatch",
+        "local_mismatch",
+        "truncated",
+    }
+)
 # Account, permission and transport failures still consume time and reservations.
 # Only the first attempt determines whether we observed a model quality sample.
 _INFRA_FAILURES = frozenset(
@@ -86,6 +99,8 @@ _FIELDS = """
 j.task_id, j.state, json_extract(j.spec, '$.capability') AS capability,
        json_extract(j.spec, '$.route') AS route, json_extract(j.spec, '$.kind') AS kind,
        json_extract(j.spec, '$.binding_hash') AS binding_hash, a.pool,
+       CASE WHEN json_type(j.spec,'$.requested_model')='text'
+            THEN json_extract(j.spec,'$.requested_model') END AS requested_model,
        a.state AS attempt_state, a.reason, a.elapsed_ns,
        CASE WHEN json_type(a.observation, '$.progress') = 'object'
             THEN json_extract(a.observation, '$.progress') END AS progress,
@@ -124,7 +139,7 @@ def _suggest(samples: int, first_pass: int, *, unresolved: bool, mismatch: bool)
         reason = "model_mismatch"
     elif unresolved:
         reason = "unresolved"
-    elif samples < _MIN_SAMPLES:
+    elif samples < MIN_QUALITY_SAMPLES:
         reason = "insufficient_samples"
     elif first_pass == samples:
         reason, delta = "consistent_first_pass", -1
@@ -170,6 +185,9 @@ class _Group:
     excluded: int = 0
     attempts: int = 0
     model_reports: int = 0
+    request_models: set[str | None] = field(default_factory=set)
+    outcomes: Counter[str] = field(default_factory=Counter)
+    execution_times: list[int] = field(default_factory=list)
     progress_totals: Counter[str] = field(default_factory=Counter)
     progress_samples: Counter[str] = field(default_factory=Counter)
 
@@ -206,6 +224,25 @@ class _Group:
         self.excluded += int(state == "failed" and rows[0]["reason"] in _INFRA_FAILURES)
         self.first_pass += int(state == "accepted" and len(rows) == 1)
         self.attempts += len(rows)
+        model = rows[0]["requested_model"]
+        self.request_models.add(digest(model) if model else None)
+        if state in ("accepted", "failed", "cancelled"):
+            last = rows[-1]["reason"]
+            first = rows[0]["reason"]
+            verified = state == "accepted" and last == "verified"
+            self.outcomes["verified"] += int(verified)
+            self.outcomes["first_verified"] += int(verified and len(rows) == 1)
+            self.outcomes["manual_approved"] += int(state == "accepted" and last == "approved")
+            self.outcomes["manual_rejected"] += int(state == "failed" and last == "rejected")
+            self.outcomes["quality_samples"] += int(
+                state != "cancelled" and (verified or first in _CHECK_FAILURES)
+            )
+            self.outcomes["technical_failures"] += int(
+                state == "failed" and last not in _CHECK_FAILURES and last != "rejected"
+            )
+            times = [r["elapsed_ns"] for r in rows]
+            if all(type(t) is int and 0 <= t < 2**63 for t in times):
+                self.execution_times.append(sum(times))
         for row in rows:
             self._measure("elapsed_ns", row["elapsed_ns"])
             if row["progress"]:
@@ -255,6 +292,16 @@ class _Group:
             "measured_cost": None,
             "model_mismatches": self.diagnostics["model_mismatch"],
             "model_reports": self.model_reports,
+            "verification": {
+                **dict(self.outcomes),
+                "mixed_models": len(self.request_models) > 1,
+                "model_sha256": next(iter(self.request_models))
+                if len(self.request_models) == 1
+                else None,
+                "task_execution_p95_ns": sorted(self.execution_times)[(95 * tasks - 1) // 100]
+                if tasks and len(self.execution_times) == tasks
+                else None,
+            },
             "progress": {
                 k: {"samples": n, "mean": self.progress_totals[k] / n}
                 for k, n in self.progress_samples.items()

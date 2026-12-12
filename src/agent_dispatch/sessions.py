@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from .environment import credential_value
 from .http_api import validate_api
 
 
@@ -33,7 +34,7 @@ class ClientSession:
             raise ValueError("invalid_session")
 
     def credential(self) -> str:
-        token = os.environ.get(self.key_env, "")
+        token = credential_value(self.key_env)
         if not re.fullmatch(r"[!-~]{1,8192}", token):
             raise ValueError("missing_credential")
         return token

@@ -345,7 +345,53 @@ def _decision(result: Json, summaries: dict[str, Json], reduction: Fraction | No
     return "review_pilot"
 
 
-def evaluate(data: object, *, db: Path | None, plan: bool) -> Json:
+def _diagnose(
+    schedule: list[Json], groups: list[Json], evidence: list[Json], fields: list[str]
+) -> list[Json]:
+    """Stratify already validated arms. Ordinals follow admission, including failed cases."""
+    by_case = {r["case"]: r for r in evidence}
+    strata: dict[str, list[int]] = {}
+    for i, item in enumerate(schedule):
+        strata.setdefault(item["capability"], []).append(i)
+    result = []
+    for capability, indices in strata.items():
+        rows = [groups[i] for i in indices]
+        proof = [by_case.get(schedule[i]["id"]) for i in indices]
+        patterns = Counter(
+            "".join(a for a in "ABC" if row[a]["accepted"]) or "none" for row in rows
+        )
+        arms = {}
+        for arm in "ABC":
+            samples = [row[arm] for row in rows]
+            failed = [s for s in samples if not s["accepted"]]
+            arms[arm] = {
+                **_summary(samples, fields),
+                "failed_attempts": sum(s["attempts"] for s in failed),
+                "failed_costs": {
+                    k: _sum([r["metrics"][k] for r in failed]) if failed else 0 for k in fields
+                },
+            }
+        result.append(
+            {
+                "capability": capability,
+                "completed": len(rows),
+                "pass_patterns": dict(patterns),
+                "regression_ordinals": [
+                    i + 1
+                    for i in indices
+                    if not groups[i]["C"]["accepted"]
+                    and any(groups[i][a]["accepted"] for a in "AB")
+                ],
+                "linked_c": sum(p is not None for p in proof),
+                "pinned_c": sum(bool(p and p["criterion_matched"]) for p in proof),
+                "arms": arms,
+                "pairs": {"C-" + a: _pair(rows, a, fields) for a in "AB"},
+            }
+        )
+    return result
+
+
+def evaluate(data: object, *, db: Path | None, plan: bool, diagnose: bool = False) -> Json:
     if not isinstance(data, dict) or data.keys() != {
         "schema",
         "cohort",
@@ -433,4 +479,6 @@ def evaluate(data: object, *, db: Path | None, plan: bool) -> Json:
         ),
     )
     result["decision"] = _decision(result, summaries, reduction)
+    if diagnose:
+        result["by_capability"] = _diagnose(schedule, groups, trial.evidence, fields)
     return result

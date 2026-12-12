@@ -4,14 +4,15 @@ import argparse
 import os
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from . import windows
+from . import pool_identity, windows
 from .balance import _SOURCES, read_balance
+from .environment import CredentialSnapshot
 from .http_api import validate_api
 from .plan_usage import _SOURCE, plan_usage
 from .queue import Queue, digest
@@ -97,7 +98,7 @@ def _reader(args: argparse.Namespace, source: str) -> tuple[str | None, Binding 
     return binding.fingerprint, binding
 
 
-def _policy(args: argparse.Namespace) -> dict[str, Any]:
+def _policy(args: argparse.Namespace) -> tuple[dict[str, Any], Binding | None]:
     source = args.source
     if (
         not 1 <= args.ttl <= 31 * 86400
@@ -113,7 +114,7 @@ def _policy(args: argparse.Namespace) -> dict[str, Any]:
         units = {"5h": "percent", "weekly": "percent"}
     else:
         units = {"balance": _CURRENCIES.get(source, args.currency)}
-    sha, _ = _reader(args, source)
+    sha, reader = _reader(args, source)
     return {
         "pool": args.pool,
         "account": args.account,
@@ -124,7 +125,7 @@ def _policy(args: argparse.Namespace) -> dict[str, Any]:
         "ttl": args.ttl,
         "units": units,
         "reader_sha256": sha,
-    }
+    }, reader
 
 
 def _manual(args: argparse.Namespace, units: dict[str, str], observed: float) -> dict[str, Any]:
@@ -197,16 +198,22 @@ def _normalize(
 
 
 def _finish(
-    queue: Queue, view: dict[str, Any], generation: int, binding: Binding | None, key_env: str
+    queue: Queue,
+    view: dict[str, Any],
+    generation: int,
+    binding: Binding | None,
+    key_env: str,
+    credentials: CredentialSnapshot,
 ) -> tuple[object, bool]:
     # Deliberately outside the SQLite transaction. A later refresh supersedes this one.
     readings: dict[str, Any] = {}
     observed: float | None = None
     error: str | None = "invalid_response"
     try:
-        response: dict[str, Any] = (
-            read_balance(binding) if binding else plan_usage(view["source"], key_env)
-        )
+        with credentials.use():
+            response: dict[str, Any] = (
+                read_balance(binding) if binding else plan_usage(view["source"], key_env)
+            )
         if response["error"] is None:
             readings = _normalize(view, response, binding)
             observed, error = response["observed_at"], None
@@ -215,13 +222,24 @@ def _finish(
     except (ValueError, TypeError, KeyError, OSError):
         pass
     with _edit(queue, view["pool"]) as (db, now):
+        try:
+            pool_identity.check_reader(
+                db,
+                view,
+                binding_sha=binding.fingerprint if binding else None,
+                key_env=binding.key_env if binding else key_env,
+            )
+        except ValueError:
+            error = "pool_reader_unconfirmed"
         result = windows.record(
             db, view["pool"], readings, observed, now, generation=generation, error=error
         )
         return result, result["error"] is None
 
 
-def _preview(db: sqlite3.Connection, path: Path, pool: str) -> None:
+def _preview(
+    db: sqlite3.Connection, path: Path, pool: str, verify: Callable[[sqlite3.Connection], None]
+) -> None:
     """Copy only this pool into memory. Never create or migrate the real queue."""
     windows.upgrade_v2(db)
     if path.is_symlink():
@@ -241,6 +259,7 @@ def _preview(db: sqlite3.Connection, path: Path, pool: str) -> None:
             return
         if version not in (3, 4, 5):
             raise ValueError("unsupported_db_version")
+        verify(source)
         row = source.execute("SELECT * FROM pool_windows WHERE pool=?", (pool,)).fetchone()
         if row:
             db.execute("INSERT INTO pool_windows VALUES(?,?,?,?,?,?,?,?)", row)
@@ -262,9 +281,11 @@ def _edit(queue: Queue, pool: str) -> Iterator[tuple[sqlite3.Connection, float]]
 
 
 @contextmanager
-def _simulation(path: Path, pool: str) -> Iterator[tuple[sqlite3.Connection, float]]:
+def _simulation(
+    path: Path, pool: str, verify: Callable[[sqlite3.Connection], None]
+) -> Iterator[tuple[sqlite3.Connection, float]]:
     with closing(sqlite3.connect(":memory:")) as db:
-        _preview(db, path, pool)
+        _preview(db, path, pool, verify)
         yield db, time.time()
 
 
@@ -284,12 +305,24 @@ def window_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     action = args.window_action
     if not identifier(args.pool) or (action != "show" and not identifier(args.account)):
         raise ValueError("invalid_window")
-    policy = _policy(args) if action == "bind" else None
+    policy, reader = _policy(args) if action == "bind" else (None, None)
+
+    def verify(db: sqlite3.Connection) -> None:
+        if policy:
+            pool_identity.check_reader(
+                db,
+                policy,
+                binding_sha=reader.fingerprint if reader else None,
+                key_env=reader.key_env if reader else args.key_env,
+            )
+
     preview = getattr(args, "preview", False)
     queue = None if preview else Queue(args.db)
-    transaction = _edit(queue, args.pool) if queue else _simulation(args.db, args.pool)
+    transaction = _edit(queue, args.pool) if queue else _simulation(args.db, args.pool, verify)
     with transaction as (db, now):
         if policy:
+            if not preview:
+                verify(db)
             result = windows.bind(db, policy, now)
         else:
             view = windows.status(db, args.pool, now)
@@ -305,12 +338,35 @@ def window_command(args: argparse.Namespace) -> tuple[object, bool] | None:
                 sha, binding = _reader(args, view["source"])
                 if sha != view["reader_sha256"]:
                     raise ValueError("window_binding_conflict")
+                variable = binding.key_env if binding else args.key_env
+                credentials = CredentialSnapshot((variable,))
+                try:
+                    with credentials.use():
+                        pool_identity.check_reader(
+                            db,
+                            view,
+                            binding_sha=binding.fingerprint if binding else None,
+                            key_env=variable,
+                        )
+                except ValueError:
+                    # A lost reader must invalidate earlier positive readings as well.
+                    generation = windows.start_refresh(db, view, now)
+                    result = windows.record(
+                        db,
+                        args.pool,
+                        {},
+                        None,
+                        now,
+                        generation=generation,
+                        error="pool_reader_unconfirmed",
+                    )
+                    return result, False
                 generation = windows.start_refresh(db, view, now)
             else:
                 raise ValueError("invalid_window")
     if action == "refresh":
         assert queue is not None
-        return _finish(queue, view, generation, binding, args.key_env)
+        return _finish(queue, view, generation, binding, args.key_env, credentials)
     if preview:
         result["preview"] = True
     return result, True

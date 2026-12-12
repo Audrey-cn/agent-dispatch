@@ -151,7 +151,9 @@ def test_session_secret_missing_and_echo_rejected(fixture, monkeypatch):
     path, exe, config = fixture
     binding = read_binding(path)
     exe.write_text(f"#!{sys.executable}\nimport os\nprint(os.environ['ANTHROPIC_API_KEY'])\n")
-    kwargs = dict(timeout=1, cancelled=lambda: False, session=binding.session)
+    # Match the startup allowance for the other Python CLI fixtures. This test
+    # needs to observe the echoed value, even on a cold interpreter launch.
+    kwargs = dict(timeout=5, cancelled=lambda: False, session=binding.session)
     result = run_cli(binding.argv, "hello", **kwargs)
     assert result.error == "invalid_output" and not result.artifact
     assert run_cli((*binding.argv, "--resume"), "", **kwargs).error == "invalid_command"

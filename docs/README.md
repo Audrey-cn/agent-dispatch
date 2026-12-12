@@ -2,6 +2,11 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [模型画像与自动调序](31-model-profiles.md) · [ADR 0015](decisions/0015-verifiable-dispatch.md) | 自动首过、有限调序和委派质量下限 |
+| [共池与换绑](32-shared-pools.md) | 本地重复映射检查、账户确认、凭据漂移和额度重查 |
+| [工程补丁复验](33-engineering-checks.md) | 固定基线与参考，按字节或 Python 语法树独立核对 |
+| [验收规则测试集](34-contract-tests.md) | 离线正反例与跨语言一致性样本 |
+| [试点诊断与实测](35-pilot-diagnostics.md) | 按任务类型复算三组表现、回退和已知消耗 |
 | [多池调度与恢复](28-pool-scheduling.md) · [ADR 0014](decisions/0014-mixed-pools.md) | 轮转、候补、临时受阻和原工单恢复 |
 | [混合负载](29-mixed-stress.md) | 两进程、两个额度池、交替饱和与预算复核 |
 | [按需批量回收](30-batch-results.md) | 固定计划、已验收正文、整项分页与字节限制 |

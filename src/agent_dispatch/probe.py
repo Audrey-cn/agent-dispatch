@@ -80,7 +80,12 @@ def _narrow(binding: Binding) -> Binding:
 
 
 def _room(queue: Queue, binding: Binding, count: int, fingerprint: str) -> str | None:
-    budget = queue.pool_status(binding.pool, binding.limits, binding_hash=fingerprint)
+    budget = queue.pool_status(
+        binding.pool,
+        binding.limits,
+        binding_hash=fingerprint,
+        credential_refs=binding.credential_refs,
+    )
     if budget["reason"]:
         return str(budget["reason"])
     if budget["max_parallel"] - budget["held"] < count:

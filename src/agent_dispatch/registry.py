@@ -108,6 +108,12 @@ class Registry:
                     binding = self.resolve(route)
                     info.update(binding.session_info())
                     binding.preflight()
+                    identity = queue.check_pool_identity(
+                        binding.pool, binding.fingerprint, binding.credential_refs
+                    )
+                    if identity:
+                        info["reason"] = identity
+                        return info, None
                     return info, binding
                 except ValueError as exc:
                     info["reason"] = str(exc)

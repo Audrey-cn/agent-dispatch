@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .environment import CredentialSnapshot, credential_value
 from .execution import Execution
 from .http_api import LIMIT_FIELDS, run_api, validate_api
 from .inheritance import ContextProfile
@@ -122,6 +123,12 @@ class Binding:
     supervision: Supervision | None = None
 
     @property
+    def credential_refs(self) -> tuple[str, ...]:
+        if self.session:
+            return (self.session.key_env,)
+        return (self.key_env,) if self.kind == "api" else self.env_names
+
+    @property
     def inherits(self) -> bool:
         return self.context_profile is not None and self.context_profile.mode == "inherit"
 
@@ -166,7 +173,7 @@ class Binding:
         if self.session or self.kind == "api":
             check_tier(self.session.base_url if self.session else self.endpoint)
         if self.kind == "api":
-            if not re.fullmatch(r"[!-~]{1,8192}", os.environ.get(self.key_env, "")):
+            if not re.fullmatch(r"[!-~]{1,8192}", credential_value(self.key_env)):
                 raise ValueError("missing_credential")
         else:
             if os.name != "posix":
@@ -175,7 +182,7 @@ class Binding:
                 self.session.credential()
             if not os.path.isfile(self.argv[0]) or not os.access(self.argv[0], os.X_OK):
                 raise ValueError("cli_unavailable")
-            if any(not os.environ.get(name) for name in self.env_names):
+            if any(not credential_value(name) for name in self.env_names):
                 raise ValueError("missing_environment")
 
 
@@ -401,7 +408,6 @@ def _attempt(
     if job.kind == "local":
         if binding is not None:
             raise ValueError("unexpected_binding")
-        claim = queue.claim(task, None, timeout=5, permit=permit)
     else:
         if (
             binding is None
@@ -410,8 +416,25 @@ def _attempt(
         ):
             raise ValueError("binding_mismatch")
         check_context(binding, job.context)
+        with CredentialSnapshot(binding.credential_refs).use():
+            return _execute_attempt(queue, task, job, binding, permit)
+    return _execute_attempt(queue, task, job, None, permit)
+
+
+def _execute_attempt(
+    queue: Queue, task: str, job: Job, binding: Binding | None, permit: str | None
+) -> bool:
+    if binding is None:
+        claim = queue.claim(task, None, timeout=5, permit=permit)
+    else:
         binding.preflight()
-        claim = queue.claim(task, binding.limits, timeout=binding.timeout, permit=permit)
+        claim = queue.claim(
+            task,
+            binding.limits,
+            timeout=binding.timeout,
+            permit=permit,
+            credential_refs=binding.credential_refs,
+        )
 
     def cancelled() -> bool:
         return queue.cancelled(claim)

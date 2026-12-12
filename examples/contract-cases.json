@@ -1,0 +1,531 @@
+{
+  "cases": [
+    {
+      "checks": [
+        {
+          "equals": true,
+          "path": []
+        }
+      ],
+      "id": "type-boolean",
+      "negative": [
+        1
+      ],
+      "positive": [
+        true
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": 0,
+          "path": []
+        }
+      ],
+      "id": "type-count",
+      "negative": [
+        false
+      ],
+      "positive": [
+        0
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": null,
+          "path": [
+            "balance"
+          ]
+        }
+      ],
+      "id": "null-missing",
+      "negative": [
+        {
+          "currency": "CNY"
+        }
+      ],
+      "positive": [
+        {
+          "balance": null,
+          "currency": "CNY"
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": 17,
+          "path": [
+            "usage.total"
+          ]
+        }
+      ],
+      "id": "literal-dot",
+      "negative": [
+        {
+          "usage": {
+            "total": 17
+          }
+        }
+      ],
+      "positive": [
+        {
+          "usage.total": 17
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": "ok",
+          "path": [
+            "0"
+          ]
+        }
+      ],
+      "id": "index-string",
+      "negative": [
+        [
+          "ok"
+        ]
+      ],
+      "positive": [
+        {
+          "0": "ok"
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": "ready",
+          "path": [
+            1
+          ]
+        }
+      ],
+      "id": "array-index",
+      "negative": [
+        {
+          "1": "ready"
+        }
+      ],
+      "positive": [
+        [
+          "wait",
+          "ready"
+        ]
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": [
+            "plan",
+            "check",
+            "ship"
+          ],
+          "path": []
+        }
+      ],
+      "id": "ordered-steps",
+      "negative": [
+        [
+          "ship",
+          "check",
+          "plan"
+        ]
+      ],
+      "positive": [
+        [
+          "plan",
+          "check",
+          "ship"
+        ]
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": {
+            "attempts": 1,
+            "ok": true
+          },
+          "path": []
+        }
+      ],
+      "id": "exact-object",
+      "negative": [
+        {
+          "attempts": 1,
+          "extra": 0,
+          "ok": true
+        }
+      ],
+      "positive": [
+        {
+          "attempts": 1,
+          "ok": true
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": "已通过",
+          "path": [
+            "结果",
+            "状态"
+          ]
+        }
+      ],
+      "id": "non-ascii",
+      "negative": [
+        {
+          "结果": {
+            "状态": "待审"
+          }
+        }
+      ],
+      "positive": [
+        {
+          "结果": {
+            "状态": "已通过"
+          }
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": "x",
+          "path": [
+            "",
+            "id"
+          ]
+        }
+      ],
+      "id": "empty-key",
+      "negative": [
+        {
+          "id": "x"
+        }
+      ],
+      "positive": [
+        {
+          "": {
+            "id": "x"
+          }
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": 7,
+          "path": [
+            "matrix",
+            1,
+            0
+          ]
+        }
+      ],
+      "id": "nested-arrays",
+      "negative": [
+        {
+          "matrix": [
+            [
+              0,
+              7
+            ],
+            [
+              0,
+              7
+            ]
+          ]
+        }
+      ],
+      "positive": [
+        {
+          "matrix": [
+            [
+              0,
+              7
+            ],
+            [
+              7,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": 0,
+          "path": [
+            "pool",
+            "held"
+          ]
+        },
+        {
+          "equals": true,
+          "path": [
+            "pool",
+            "allowed"
+          ]
+        }
+      ],
+      "id": "queue-limits",
+      "negative": [
+        {
+          "pool": {
+            "allowed": true,
+            "held": 1
+          }
+        }
+      ],
+      "positive": [
+        {
+          "pool": {
+            "allowed": true,
+            "held": 0
+          }
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": {
+            "state": "ok"
+          },
+          "path": [
+            "items",
+            0
+          ]
+        }
+      ],
+      "id": "strict-subtree",
+      "negative": [
+        {
+          "items": [
+            {
+              "comment": "extra",
+              "state": "ok"
+            }
+          ]
+        }
+      ],
+      "positive": [
+        {
+          "items": [
+            {
+              "state": "ok"
+            },
+            {}
+          ]
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": [],
+          "path": [
+            "errors"
+          ]
+        }
+      ],
+      "id": "empty-collection",
+      "negative": [
+        {
+          "errors": {}
+        }
+      ],
+      "positive": [
+        {
+          "errors": []
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": "\"OK\"",
+          "path": [
+            "msg"
+          ]
+        }
+      ],
+      "id": "quote",
+      "negative": [
+        {
+          "msg": "OK"
+        }
+      ],
+      "positive": [
+        {
+          "msg": "\"OK\""
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": "red\nblue",
+          "path": [
+            "text"
+          ]
+        }
+      ],
+      "id": "line-break",
+      "negative": [
+        {
+          "text": "red\\nblue"
+        }
+      ],
+      "positive": [
+        {
+          "text": "red\nblue"
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": true,
+          "path": [
+            "jobs",
+            1,
+            "stages",
+            0,
+            "passed"
+          ]
+        }
+      ],
+      "id": "array-field",
+      "negative": [
+        {
+          "jobs": [
+            {},
+            {
+              "stages": []
+            }
+          ]
+        }
+      ],
+      "positive": [
+        {
+          "jobs": [
+            {},
+            {
+              "stages": [
+                {
+                  "passed": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": {
+            "n": 2
+          },
+          "path": [
+            "summary"
+          ]
+        },
+        {
+          "equals": 2,
+          "path": [
+            "summary",
+            "n"
+          ]
+        }
+      ],
+      "id": "overlap",
+      "negative": [
+        {
+          "summary": {
+            "n": 2,
+            "z": 0
+          }
+        }
+      ],
+      "positive": [
+        {
+          "summary": {
+            "n": 2
+          }
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": "",
+          "path": [
+            "note"
+          ]
+        }
+      ],
+      "id": "empty-string",
+      "negative": [
+        {
+          "note": null
+        }
+      ],
+      "positive": [
+        {
+          "note": ""
+        }
+      ]
+    },
+    {
+      "checks": [
+        {
+          "equals": {
+            "ids": [
+              1,
+              2
+            ]
+          },
+          "path": []
+        },
+        {
+          "equals": 2,
+          "path": [
+            "ids",
+            1
+          ]
+        }
+      ],
+      "id": "envelope",
+      "negative": [
+        {
+          "ids": [
+            1,
+            2
+          ],
+          "other": true
+        }
+      ],
+      "positive": [
+        {
+          "ids": [
+            1,
+            2
+          ]
+        }
+      ]
+    }
+  ],
+  "schema": "agent-dispatch.contract-suite/v1"
+}

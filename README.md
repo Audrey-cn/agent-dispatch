@@ -16,6 +16,10 @@ printf '{"b":2,"a":1}' | uv run --no-sync agent-dispatch ask --type json --key f
 
 **[安装包与一次配置指南](docs/18-agent.md)** · [后台派工](docs/12-background.md) · [视觉接力](docs/13-vision.md) · [隔离补丁检查](docs/14-patch-check.md) · [三组配对评估](docs/15-trials.md) · [路线探测](docs/16-probe.md) · [免费档](docs/17-free.md)
 
+**0.5.0**　[模型画像和调序](docs/31-model-profiles.md) · [本机共池和换绑](docs/32-shared-pools.md) · [工程补丁复验](docs/33-engineering-checks.md) · [规则正反例](docs/34-contract-tests.md) · [三组实测](docs/35-pilot-diagnostics.md)
+
+在仓库根目录用 `uv run --no-sync agent-dispatch check-acceptance --suite examples/contract-cases.json` 复核 20 组规则，无需模型账户。已配置项目可用 `profiles --type TYPE --adaptive` 预览排序、`pool-guard audit` 检查重复映射。默认不改变顺序或合并账户。若要启用共池保护，先升级同库所有宿主。试点有 3 组质量回退，实际节省未知。
+
 **0.4.0**　[多池轮转和恢复](docs/28-pool-scheduling.md) · [按需批量回收](docs/30-batch-results.md) · [双宿主混合压测](docs/29-mixed-stress.md)
 
 运行批次后先用 `batch-status ID --compact` 查看各池进度和未完成事项。只取需要的已验收正文时，使用 `batch-results FILE --if-plan SHA --node ID`。固定计划 MCP 支持相同操作。

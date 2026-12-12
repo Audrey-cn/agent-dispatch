@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import acceptance, admission, quota, remedies, windows
+from . import acceptance, admission, pool_identity, quota, remedies, windows
 from .execution import Execution
 from .local_tools import LOCAL_TYPES, verified
 from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
@@ -229,7 +229,13 @@ def _extended_limit(db: sqlite3.Connection, name: str, initial: int) -> int:
 
 
 def _pool_status(
-    db: sqlite3.Connection, name: str, limits: Pool, binding_hash: str | None = None
+    db: sqlite3.Connection,
+    name: str,
+    limits: Pool,
+    binding_hash: str | None = None,
+    *,
+    credential_refs: tuple[str, ...] | None = None,
+    claiming: bool = False,
 ) -> dict[str, Any]:
     if not identifier(name):
         raise ValueError("invalid_pool")
@@ -245,8 +251,11 @@ def _pool_status(
     effective = _extended_limit(
         db, name, current["max_attempts"] if current else limits.max_attempts
     )
+    guard = pool_identity.reason(db, name, binding_hash, credential_refs, claiming=claiming)
     reason = gates["reason"]
-    if current and tuple(current) != (limits.max_parallel, limits.max_attempts):
+    if guard:
+        reason = guard
+    elif current and tuple(current) != (limits.max_parallel, limits.max_attempts):
         reason = "pool_limits_changed"
     elif total >= effective:
         reason = "pool_exhausted"
@@ -452,6 +461,7 @@ class Queue:
         reset_at: float | None = None,
     ) -> dict[str, Any]:
         with self._connect(write=True) as db:
+            pool_identity.check_observation(db, pool, observed_at)
             return quota.record(
                 db,
                 pool,
@@ -469,18 +479,35 @@ class Queue:
             return quota.status(db, pool, time.time())
 
     def pool_status(
-        self, pool: str, limits: Pool, *, binding_hash: str | None = None
+        self,
+        pool: str,
+        limits: Pool,
+        *,
+        binding_hash: str | None = None,
+        credential_refs: tuple[str, ...] | None = None,
     ) -> dict[str, Any]:
         """Non-reserving preview. claim() rechecks under the writer lock."""
         with self._connect(write=True) as db:
-            return _pool_status(db, pool, limits, binding_hash)
+            return _pool_status(db, pool, limits, binding_hash, credential_refs=credential_refs)
+
+    def check_pool_identity(
+        self, pool: str, binding_hash: str, credential_refs: tuple[str, ...]
+    ) -> str | None:
+        with self._connect() as db:
+            return pool_identity.reason(db, pool, binding_hash, credential_refs)
 
     def get_job(self, task: str) -> Job:
         with self._connect() as db:
             return Job(**json.loads(_row(db, task)["spec"]))
 
     def claim(
-        self, task: str, limits: Pool | None, *, timeout: float, permit: str | None = None
+        self,
+        task: str,
+        limits: Pool | None,
+        *,
+        timeout: float,
+        permit: str | None = None,
+        credential_refs: tuple[str, ...] | None = None,
     ) -> Claim:
         if not 0 < timeout <= 3600:
             raise ValueError("invalid_timeout")
@@ -496,10 +523,21 @@ class Queue:
             if job.pool:
                 if limits is None:
                     raise ValueError("missing_pool_limits")
-                status = _pool_status(db, job.pool, limits, _identity(job, row["decision"]))
+                status = _pool_status(
+                    db,
+                    job.pool,
+                    limits,
+                    _identity(job, row["decision"]),
+                    credential_refs=credential_refs,
+                    claiming=True,
+                )
                 reason = status["reason"]
                 capacity = status["max_parallel"] - status["held"]
-                if reason in TRANSIENT_GATES or reason == "pool_limits_changed":
+                if (
+                    reason in pool_identity.ERRORS
+                    or reason in TRANSIENT_GATES
+                    or reason == "pool_limits_changed"
+                ):
                     raise ValueError(reason)
                 if not reason:
                     db.execute(
@@ -526,6 +564,8 @@ class Queue:
                         feedback = acceptance.correction(previous["observation"])
                 claim = Claim(task, uuid4().hex, job, feedback)
                 now = time.time()
+                if job.pool:
+                    pool_identity.permit(db, claim.attempt_id)
                 db.execute(
                     "INSERT INTO attempts(attempt_id,task_id,pool,state,started_at,deadline,claim_version) "
                     "VALUES (?,?,?,'running',?,?,5)",

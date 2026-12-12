@@ -4,10 +4,10 @@ Protocol: https://platform.minimax.cn/docs/m-plan/usage-rules
 """
 
 import json
-import os
 import re
 import time
 
+from .environment import credential_value
 from .execution import Execution
 from .http_api import _decode_json, _request, validate_api
 
@@ -92,7 +92,7 @@ def plan_usage(provider: str, key_env: str) -> dict[str, object]:
         validate_api(_SOURCE, "general", key_env, 1)
     except ValueError:
         return {**result, "error": "invalid_key_env"}
-    secret = os.environ.get(key_env, "")
+    secret = credential_value(key_env)
     if not re.fullmatch(r"[!-~]{1,8192}", secret):
         return {**result, "error": "missing_credential"}
     received = _request(_SOURCE, secret, timeout=10.0, cancelled=lambda: False)

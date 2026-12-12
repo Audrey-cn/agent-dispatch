@@ -6,7 +6,9 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from .evidence import MIN_QUALITY_SAMPLES, Advice
 from .inheritance import WARNING
+from .model_profiles import group_for
 from .project import Project, load_project
 from .queue import Queue
 from .registry import SCOPES
@@ -21,7 +23,6 @@ _LIMITS = {"solo_tokens", "input_tokens", "output_tokens", "max_wait_ms"}
 _HOST = {"coordination_tokens", "acceptance_tokens", "wait_ms"}
 _EXTERNAL = {"context_tokens", "failure_bps", "rework_bps", "rework_tokens", "external"}
 _BPS = 10_000
-_MIN_SAMPLES = 5
 
 
 def _number(value: object, low: int = 0, high: int = 10**15) -> bool:
@@ -39,12 +40,14 @@ def _amounts(data: object) -> bool:
 def _validate(data: object) -> dict[str, Any]:
     if (
         not isinstance(data, dict)
-        or data.keys() != _FLAGS | _LIMITS | {"schema", "scope", "effect", "budget", "routes"}
+        or data.keys() - {"min_first_pass_bps"}
+        != _FLAGS | _LIMITS | {"schema", "scope", "effect", "budget", "routes"}
         or data["schema"] != SCHEMA
         or data["scope"] not in ("local", *SCOPES)
         or data["effect"] not in ("read_only", "unknown", "write")
         or any(type(data[k]) is not bool for k in _FLAGS)
         or any(not _number(data[k], 1) for k in _LIMITS)
+        or not _number(data.get("min_first_pass_bps", 0), 0, _BPS)
         or not _amounts(data["budget"])
         or not isinstance(data["routes"], dict)
         or len(data["routes"]) > 132
@@ -81,8 +84,11 @@ def _costs(
     failure = estimate.get("failure_bps", 0)
     rework = estimate.get("rework_bps", 0) if retry else 0
     observed_ms = None
+    checks = group.get("verification", {})
     if samples:
-        successes = group["accepted"] if retry else group["first_pass"]
+        # A host review can itself be a takeover. Only automated verification
+        # demonstrates that this route delivered without that extra host work.
+        successes = checks["verified"] if retry else checks["first_verified"]
         failure = max(failure, _ceil((samples - successes) * _BPS, samples))
         if retry:
             rework = max(rework, _ceil(group["retries"] * _BPS, samples))
@@ -97,6 +103,8 @@ def _costs(
         "samples": samples,
         "first_pass": group.get("first_pass", 0),
         "accepted": group.get("accepted", 0),
+        "first_verified": checks.get("first_verified", 0),
+        "verified": checks.get("verified", 0),
         "retries": group.get("retries", 0),
         "failure_bps": failure,
         "rework_bps": rework,
@@ -178,6 +186,7 @@ def _evaluate(
     gates: dict[str, Any],
     group: dict[str, Any],
     retry: bool,
+    advice: Advice | None,
 ) -> str | None:
     if policy["requires_tools"] and (
         not binding or not isinstance(binding.supervision, ToolSupervision)
@@ -191,14 +200,28 @@ def _evaluate(
     if group.get("uncertain") or group.get("review") or group.get("in_progress"):
         return "unresolved_history"
     if binding:
+        assert advice is not None
         candidate["samples"] = group.get("tasks", 0)
-        candidate["quality_samples"] = group.get("advice", {}).get("samples", 0)
+        candidate["quality_samples"] = advice["samples"]
+        if advice["reason"] in ("binding_model_changed", "model_unreported"):
+            return advice["reason"]
         if (
-            candidate["quality_samples"] < _MIN_SAMPLES
-            or not group["accepted"]
+            candidate["quality_samples"] < MIN_QUALITY_SAMPLES
+            or not group["verification"]["verified"]
             or group["elapsed_ns"] is None
         ):
             return "insufficient_history"
+        if "min_first_pass_bps" in policy:
+            # The host needs an autonomous first-pass delivery per job. Technical
+            # failures, cancellations, retries and manual approvals remain in the denominator.
+            first = group["verification"]["first_verified"]
+            candidate.update(
+                first_verified=first,
+                observed_first_pass_bps=first * _BPS // group["tasks"],
+                min_first_pass_bps=policy["min_first_pass_bps"],
+            )
+            if candidate["observed_first_pass_bps"] < policy["min_first_pass_bps"]:
+                return "first_pass_below_minimum"
         if binding.kind == "cli":
             candidate["client"] = binding.session.client if binding.session else "generic"
         candidate["model"] = binding.model
@@ -303,21 +326,23 @@ def decide(
             result["excluded"].append({"id": name, "reason": "continuation_mismatch"})
             continue
         fingerprint = binding.fingerprint if binding else None
-        group: dict[str, Any] = next(
-            (
-                g
-                for g in history()["groups"]
-                if g["capability"] == kind
-                and g["route"] == name
-                and g["kind"] == row["kind"]
-                and g["pool"] == result["pool"]
-                and g["binding_hash"] == fingerprint
-            ),
-            {},
+        group = group_for(
+            history(),
+            capability=kind,
+            route=name,
+            kind=row["kind"],
+            pool=result["pool"],
+            binding_hash=fingerprint,
         )
         candidate = {"id": name, "mode": "persistent" if persistent else row["kind"]}
         reason = _evaluate(
-            candidate, strategy, binding, row.get("budget", {}), group, retry_on_reject
+            candidate,
+            strategy,
+            binding,
+            row.get("budget", {}),
+            group,
+            retry_on_reject,
+            row.get("advice"),
         )
         if reason:
             result["excluded"].append({**candidate, "reason": reason})

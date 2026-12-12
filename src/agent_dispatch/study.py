@@ -31,6 +31,7 @@ def add_study_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
         ("status", "显示登记进度、暂停原因和下一臂"),
         ("review", "按当前暂停摘要确认已复核，恢复后续登记"),
         ("report", "从原队列核对证据并复算完整案例"),
+        ("diagnose", "按任务类型核对三组通过组合、失败开销和回退序号"),
         ("export", "另存 trial/v1 私有快照，包含已登记的部分结果"),
     ):
         parser = actions.add_parser(kind, help=description)
@@ -271,11 +272,39 @@ class _Study:
             return {"kind": "add", "case": case}
         return self.record(args)
 
-    def report(self) -> Json:
+    def report(self, *, diagnose: bool = False) -> Json:
         complete = [c for c in self.cases if "excluded" in c or len(c["arms"]) == 3]
         report = None
         if self.plan["completed"]:
-            report = evaluate({**self.trial, "cases": complete}, db=self.db, plan=False)
+            report = evaluate(
+                {**self.trial, "cases": complete}, db=self.db, plan=False, diagnose=diagnose
+            )
+        if diagnose:
+            status = self.status()
+            return {
+                "schema": "agent-dispatch.study-diagnosis/v1",
+                **{
+                    key: status[key]
+                    for key in (
+                        "cohort",
+                        "b_mode",
+                        "main_unit",
+                        "currencies",
+                        "pools",
+                        "completed",
+                        "target",
+                        "excluded",
+                        "admitted",
+                        "journal_sha256",
+                        "savings_verified",
+                    )
+                },
+                "pending": status["admitted"] - status["completed"],
+                "paused": self.paused is not None,
+                "reviews": len(self.reviews),
+                "decision": report["decision"] if report else None,
+                "by_capability": report["by_capability"] if report else [],
+            }
         return {
             **self.status(),
             "schema": "agent-dispatch.study-report/v1",
@@ -314,8 +343,8 @@ def study_command(args: argparse.Namespace) -> tuple[object, bool] | None:
         if action == "status" or create:
             return study.status(), True
         study.verify()
-        if action == "report":
-            return study.report(), True
+        if action in ("report", "diagnose"):
+            return study.report(diagnose=action == "diagnose"), True
         if action == "export":
             if not study.plan["plan"]:
                 raise ValueError("trial_empty")

@@ -1,5 +1,7 @@
 # 连续工程试点
 
+[分组诊断](35-pilot-diagnostics.md)可按能力复核失败花费、通过组合、回退序号和计量缺口。
+
 `study` 在本机登记新任务，固定输入和验收标准，再逐臂留存结果。它不启动执行器，不发送数据，不修改额度池或全局授权。复算沿用 [trial/v1](15-trials.md)。报告始终为 `savings_verified=false`。20 组是试点复盘门槛，无法凭此证明质量等价、订阅节省或通用收益。
 
 | 组别 | 固定做法 | 证据 |
@@ -18,6 +20,7 @@ agent-dispatch --db jobs.sqlite3 study add pilot.sqlite3 case.json
 agent-dispatch --db jobs.sqlite3 study status pilot.sqlite3
 agent-dispatch --db jobs.sqlite3 study record pilot.sqlite3 demo arm.json
 agent-dispatch --db jobs.sqlite3 study report pilot.sqlite3
+agent-dispatch --db jobs.sqlite3 study diagnose pilot.sqlite3
 ```
 
 1. `init` 独占创建私有试点库，不预建任务库。所有命令沿用同一个 `--db` 路径。输入 JSON 不能指定数据库。

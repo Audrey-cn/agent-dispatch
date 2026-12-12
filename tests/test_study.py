@@ -363,3 +363,47 @@ def test_no_substitution_for_verified_artifact(pilot, ready):
     with pytest.raises(ValueError, match="study_evidence_changed"):
         pilot("record", "demo", arm(ready, task))
     assert pilot("status") == ready
+
+
+def test_diagnose_keeps_failed_costs_unknown_and_never_exposes_task_ids(pilot):
+    pilot("add", {"id": "private", "excluded": "privacy"})
+    first = pilot("add", case("do-not-echo"))
+    initial = pilot("diagnose")
+    assert initial["by_capability"] == [] and initial["pending"] == 1
+    assert initial["decision"] is None
+    after = pilot.record(first, elapsed_ms=7, accepted=False, attempts=2, repaired=True)
+    after = pilot.record(after, elapsed_ms=9)
+    failed = pilot.record(after, ok=False, elapsed_ms=23)
+    output = pilot("diagnose")
+    assert output["cohort"] == "synthetic" and not output["savings_verified"]
+    assert output["paused"] and output["excluded"] == {"privacy": 1}
+    assert output["journal_sha256"] == failed["journal_sha256"]
+    assert "do-not-echo" not in json.dumps(output)
+    (cap,) = output["by_capability"]
+    assert cap["linked_c"] == cap["pinned_c"] == 1
+    assert cap["pass_patterns"] == {"B": 1} and cap["regression_ordinals"] == [1]
+    assert cap["arms"]["A"]["failed_attempts"] == 2
+    assert cap["arms"]["C"]["failed_costs"]["elapsed_ms"] == 23
+    assert cap["arms"]["C"]["failed_costs"]["main"] is None
+    assert cap["pairs"]["C-B"]["joint_pass"] == 0
+    assert pilot("status") == failed
+    pilot.resume(failed)
+    s = pilot("add", case("two"))
+    s = pilot.record(s, elapsed_ms=10)
+    s = pilot.record(s, elapsed_ms=14)
+    pilot.record(s, elapsed_ms=12)
+    report = pilot("diagnose")
+    (row,) = report["by_capability"]
+    assert row["pass_patterns"] == {"B": 1, "ABC": 1}
+    assert row["pairs"]["C-B"]["totals_delta"]["elapsed_ms"] == 4
+    assert row["arms"]["C"]["metrics"]["elapsed_ms"]["total"] == 37
+    assert report["reviews"] == 1 and not report["paused"]
+
+
+def test_diagnose_rechecks_pinned_receipt_even_when_incomplete(pilot, ready):
+    task = pilot.job(ready)
+    pilot("record", "demo", arm(ready, task))
+    with sqlite3.connect(pilot.queue) as conn:
+        conn.execute("UPDATE jobs SET artifact='corrupt' WHERE task_id=?", (task,))
+    with pytest.raises(ValueError, match="study_evidence_changed"):
+        pilot("diagnose")

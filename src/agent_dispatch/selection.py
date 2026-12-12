@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
-from .evidence import advice, report
+from .evidence import report
+from .model_profiles import profile_for
 from .queue import Job, Queue
 from .registry import SCOPES, Registry
 from .routing import identifier, plan
@@ -74,13 +75,15 @@ class Selection:
                 continue
             if stats is None:
                 stats = history() if history is not None else report(queue)
-            adjustment = advice(
+            adjustment = profile_for(
                 stats,
                 capability=self.capability,
                 route=name,
                 pool=self.pool,
                 binding_hash=binding.fingerprint,
-            )
+                kind=binding.kind,
+                model=binding.model,
+            )["advice"]
             resolved[name] = binding
             eligible.append(
                 {

@@ -12,9 +12,11 @@ import pytest
 
 from agent_dispatch import evidence, windows
 from agent_dispatch.agent_commands import add_agent_commands
+from agent_dispatch.batch import plan_batch
 from agent_dispatch.delegation import add_delegation_commands, decide, delegation_command
 from agent_dispatch.execution import Execution
 from agent_dispatch.project import initialize_project, load_project
+from agent_dispatch.project_bridge import ProjectTools
 from agent_dispatch.queue import Queue, digest
 from agent_dispatch.registry import register
 from agent_dispatch.worker import read_config
@@ -143,6 +145,11 @@ def test_permissions_before_preflight(case, changes, reason):
         {"allow_external": 1},
         {"solo_tokens": True},
         {"max_wait_ms": 0},
+        {"min_first_pass_bps": False},
+        {"min_first_pass_bps": -1},
+        {"min_first_pass_bps": 10001},
+        {"min_first_pass_bps": 9000.0},
+        {"min_first_pass_bps": None},
         {"input_tokens": -1},
         {"output_tokens": 1.0},
         {"budget": {"requests": False}},
@@ -193,6 +200,53 @@ def test_evidence_stops_unsafe_optimism(case, outcomes, reason):
     project, queue, policy = case
     _history(project, queue, outcomes)
     assert decide(project, queue, "extract", policy)["reason"] == reason
+
+
+def test_optional_first_pass_floor_is_shared_with_mcp_and_batch(case, tmp_path):
+    project, queue, policy = case
+    _history(project, queue, "y" * 17 + "nrn")
+    assert decide(project, queue, "extract", policy)["delegate"]
+    for floor in [0, 8500]:
+        result = decide(project, queue, "extract", policy | {"min_first_pass_bps": floor})
+        assert result["delegate"] and result["candidates"][0]["observed_first_pass_bps"] == 8500
+    policy["min_first_pass_bps"] = 9000
+    denied = decide(project, queue, "extract", policy, retry_on_reject=True)
+    assert not denied["delegate"] and denied["reason"] == "first_pass_below_minimum"
+    row = denied["excluded"][0]
+    assert (row["first_verified"], row["samples"]) == (17, 20)
+    assert (row["observed_first_pass_bps"], row["min_first_pass_bps"]) == (8500, 9000)
+    assert ProjectTools(project, queue, ("extract",)).check_delegation("extract", policy) == denied
+    manifest = tmp_path / "batch.json"
+    task = dict(
+        id="quality", type="extract", policy=policy, text="test", expected_sha256=digest("ok")
+    )
+    manifest.write_text(
+        json.dumps(dict(schema="agent-dispatch.batch/v1", id="floor", tasks=[task]))
+    )
+    with pytest.raises(ValueError, match="retain_main:first_pass_below_minimum"):
+        plan_batch(project, queue, manifest)
+    assert evidence.report(queue)["attempts"] == 21
+
+
+def test_floor_counts_technical_failures_and_cancellation_as_missed_deliveries(case):
+    project, queue, policy = case
+    _history(project, queue)
+    policy["min_first_pass_bps"] = 10000
+    assert decide(project, queue, "extract", policy)["delegate"]
+    selection = project.policy("extract")
+    for key in ("error", "cancel"):
+        task = selection.submit(queue, key=key, text="test", expected_sha256=digest("ok"))
+        binding = selection.binding_for(queue.get_job(task))
+        claim = queue.claim(task, binding.limits, timeout=1)
+        if key == "cancel":
+            queue.cancel(task)
+        receipt = Execution(model=binding.model, error="http_error" if key == "error" else None)
+        queue.finish(claim, receipt, 10)
+    denied = decide(project, queue, "extract", policy)
+    row = denied["excluded"][0]
+    assert row["quality_samples"] == 5 and row["samples"] == 7
+    assert row["observed_first_pass_bps"] == 7142 and row["reason"] == "first_pass_below_minimum"
+    assert decide(project, queue, "count", policy)["mode"] == "local"
 
 
 def test_feedback_includes_retries_and_failures_without_leaking_text(case):
@@ -363,6 +417,15 @@ def test_cli_and_explicit_local_continuation(tmp_path, monkeypatch, mode):
     result = decide(project, queue, "extract", policy, continued_route="sample-01")
     if mode == "inherit":
         assert result["mode"] == "persistent" and result["persistence"] == "local_transcript"
+        _history(project, queue, "n")
+        limited = decide(
+            project,
+            queue,
+            "extract",
+            policy | {"min_first_pass_bps": 9000},
+            continued_route="sample-01",
+        )
+        assert limited["reason"] == "first_pass_below_minimum"
         mismatch = decide(
             project, queue, "extract", policy, route="sample-01", continued_route="other"
         )

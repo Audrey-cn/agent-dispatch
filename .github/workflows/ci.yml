@@ -54,9 +54,13 @@ jobs:
           uv run --no-sync pytest -q --cov=agent_dispatch --cov=feedback_lab --cov-report=term-missing
           uv run --no-sync agent-dispatch plan examples/profile.json --capability summarize
           uv run --no-sync agent-dispatch demo --scenario recover
+          uv run --no-sync agent-dispatch check-acceptance --suite examples/contract-cases.json
           uv run --no-sync agent-dispatch init
+          uv run --no-sync agent-dispatch profiles --type count
+          uv run --no-sync agent-dispatch pool-guard audit
           printf '{"z":1,"a":2}' | uv run --no-sync agent-dispatch ask --type json --key ci-json
           uv run --no-sync agent-dispatch trial report examples/trial.json
           uv run --no-sync agent-dispatch skill --output .agent-dispatch/skills/agent-dispatch
           uv run --no-sync python integrations/supervised_dispatch.py
+          uv run --no-sync python integrations/guarded_pool_stress.py
           uv run --no-sync agent-dispatch submit --workspace examples --brief brief.txt --key ci

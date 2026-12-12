@@ -2,7 +2,6 @@
 
 import http.client as http
 import json
-import os
 import re
 import socket
 import threading
@@ -13,7 +12,7 @@ from time import monotonic
 from typing import Protocol
 from urllib.parse import urlsplit
 
-from .environment import RESERVED
+from .environment import RESERVED, credential_value
 from .execution import Execution
 from .vision import messages as vision_messages
 
@@ -216,7 +215,7 @@ def _prepare_api(
         return Execution(error="invalid_config")
     if cancelled():
         return Execution(error="cancelled")
-    secret = os.environ.get(key_env, "")
+    secret = credential_value(key_env)
     if not re.fullmatch(r"[!-~]{1,8192}", secret):
         return Execution(error="missing_credential")
 

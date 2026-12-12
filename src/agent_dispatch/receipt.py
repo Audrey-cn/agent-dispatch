@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from . import pool_identity
 from .evidence import _DIAGNOSTICS, PROGRESS_FIELDS
 
 _NEXT = {
@@ -122,7 +123,9 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
             in ("pool_busy", "pool_cooldown", "route_cooldown", "window_refreshing")
             else "check_budget"
         )
-    if record.get("blocked_by") in ("dependency_pending", "resource_busy"):
+    if record.get("blocked_by") in pool_identity.ERRORS:
+        action = "check_executor"
+    elif record.get("blocked_by") in ("dependency_pending", "resource_busy"):
         action = "wait"
     elif record.get("blocked_by") in ("dependency_failed", "stale_baseline"):
         action = "investigate"

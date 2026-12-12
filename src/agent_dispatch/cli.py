@@ -13,6 +13,7 @@ from .acceptance import read_contract
 from .agent_commands import add_agent_commands, agent_command
 from .batch import add_batch_commands, batch_command
 from .batch_results import add_batch_results, batch_results_command
+from .contract_tests import add_contract_tests, contract_test_command
 from .delegation import add_delegation_commands, delegation_command
 from .demo import demo_ledger, run_demo
 from .free_models import add_free_commands, free_command
@@ -23,6 +24,7 @@ from .patch_commands import add_patch_commands, patch_command
 from .preflight import MAX_BRIEF_BYTES, decode_brief, read_brief, read_context
 from .private_files import encode_json
 from .probe import add_probe_commands, probe_command
+from .profile_commands import add_profile_commands, profile_command
 from .provider_commands import add_provider_commands, provider_command
 from .queue import Queue
 from .registry import load_registry
@@ -31,6 +33,7 @@ from .research import add_research_commands, research_command
 from .routing import plan
 from .selection import Selection
 from .setup import choices, configure
+from .shared_pools import add_shared_pool_commands, shared_pool_command
 from .study import add_study_commands, study_command
 from .trials import add_trial_commands, trial_command
 from .vision import read_vision
@@ -51,9 +54,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.4.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.5.0")
     commands = parser.add_subparsers(dest="command", required=True)
     add_agent_commands(commands)
+    add_contract_tests(commands)
+    add_profile_commands(commands)
+    add_shared_pool_commands(commands)
     extend = commands.add_parser("extend-pool", help="预览原池累计次数追加，确认原上限后才可写入")
     extend.add_argument("pool")
     extend.add_argument("--by", type=int, required=True)
@@ -198,6 +204,9 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         ), True
     managed = (
         agent_command(args, _submission_input)
+        or contract_test_command(args)
+        or profile_command(args)
+        or shared_pool_command(args)
         or research_command(args)
         or remedy_command(args)
         or study_command(args)

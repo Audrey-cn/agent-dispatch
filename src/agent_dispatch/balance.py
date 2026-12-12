@@ -1,11 +1,11 @@
 """Explicit account or key observations. Never write these amounts to an attempt pool."""
 
 import json
-import os
 import re
 import time
 from decimal import Decimal, InvalidOperation
 
+from .environment import credential_value
 from .execution import Execution
 from .http_api import _request, _unique_fields, validate_api
 from .worker import Binding
@@ -129,7 +129,7 @@ def read_balance(binding: Binding) -> dict[str, object]:
     validate_api(binding.endpoint, binding.model, binding.key_env, binding.max_tokens)
     if type(binding.timeout) not in (float, int) or not 0 < binding.timeout <= 3600:
         raise ValueError("invalid_binding")
-    secret = os.environ.get(binding.key_env, "")
+    secret = credential_value(binding.key_env)
     if secret and any(secret in field for field in (binding.route, binding.pool)):
         raise ValueError("invalid_binding")
     result: dict[str, object] = {

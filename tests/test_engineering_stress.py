@@ -189,16 +189,19 @@ def test_resume_only_verified_pending_retry_after_another_job_takes_slot(
     original = q.claim
     claims = []
 
-    def compete(task_id, limits, *, timeout, permit=None):
+    def compete(task_id, limits, *, timeout, permit=None, credential_refs=None):
         assert permit is None
+        assert credential_refs == binding.credential_refs
         assert task_id == task
         if len(claims) == 1:
-            claims.append(original(sibling, limits, timeout=timeout))
+            claims.append(
+                original(sibling, limits, timeout=timeout, credential_refs=credential_refs)
+            )
         elif len(claims) == 2:
             check = q.inspect(task, with_gate=True)
             assert check["blocked_by"] == "pool_busy" and check["state"] == "pending"
             q.finish(claims[-1], Execution("other"), 100)
-        item = original(task_id, limits, timeout=timeout)
+        item = original(task_id, limits, timeout=timeout, credential_refs=credential_refs)
         claims.append(item)
         return item
 

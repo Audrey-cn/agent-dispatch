@@ -44,3 +44,7 @@
 2026-12-12 | src/agent_dispatch/, tests/, pyproject.toml, uv.lock | 0.4.0 按池轮转、候补顺序、冷却中保留原单和已授权返工、单次计划共用历史、恢复时隔离执行环境故障
 2026-12-12 | src/agent_dispatch/batch_results.py, src/agent_dispatch/project_bridge.py, tests/ | CLI 和固定 MCP 支持紧凑进度、按节点回收、单快照验收核对及整项分页
 2026-12-12 | integrations/mixed_pool_stress.py, tests/, docs/, INDEX.md, README.md, PROJECT_PANORAMA.md | 32 轮双宿主双池回环实测、跨平台验证、使用指南和 ADR 0014
+2026-12-12 | src/agent_dispatch/, tests/, pyproject.toml, uv.lock | 0.5.0 按能力生成本机画像、有限自动调序、委派可选首轮自动通过率门槛
+2026-12-12 | src/agent_dispatch/, integrations/guarded_pool_stress.py, tests/ | 多凭据本地共池审计、确认与换绑、旧进程隔离、调用期凭据快照和双进程争用验证
+2026-12-12 | src/agent_dispatch/, examples/contract-cases.json, tests/ | 独立参考补丁复算、正反例检查、连续试点分组诊断与失败计量
+2026-12-12 | .github/workflows/ci.yml, docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 新命令、三组实测与质量回退、账户关系未知、ADR 0015

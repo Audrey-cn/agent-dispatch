@@ -34,7 +34,13 @@ _PROTECTED = {
 }
 
 
-def _policy(paths: list[str], expected: dict[str, str], contracts: dict[str, Path]) -> None:
+def _policy(
+    paths: list[str],
+    expected: dict[str, str],
+    contracts: dict[str, Path],
+    *,
+    pinned_files: bool = False,
+) -> None:
     if (
         not 1 <= len(paths) <= 16
         or len({name.lower() for name in paths}) != len(paths)
@@ -44,7 +50,9 @@ def _policy(paths: list[str], expected: dict[str, str], contracts: dict[str, Pat
     ):
         raise ValueError("invalid_patch_policy")
     for name in paths:
-        if len(name) > 240 or (not name.endswith((".py", ".json")) and name not in expected):
+        if len(name) > 240 or (
+            not pinned_files and not name.endswith((".py", ".json")) and name not in expected
+        ):
             raise ValueError("invalid_patch_policy")
         for part in name.lower().split("/"):
             if (
@@ -86,7 +94,14 @@ def _git(repo: Path, env: dict[str, str], *args: str, patch: bytes | None = None
     return proc.stdout
 
 
-def _baseline(repo: Path, base: str, paths: list[str], env: dict[str, str]) -> dict[str, str]:
+def _baseline(
+    repo: Path,
+    base: str,
+    paths: list[str],
+    env: dict[str, str],
+    *,
+    modes: dict[str, str] | None = None,
+) -> dict[str, str]:
     # Use raw blobs. Checkout filters, local edits, hooks and links are not part of the snapshot.
     if not (repo / ".git").exists() or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base):
         raise ValueError("invalid_patch_base")
@@ -100,6 +115,8 @@ def _baseline(repo: Path, base: str, paths: list[str], env: dict[str, str]) -> d
         if len(tokens) != 4 or tokens[0] not in (b"100644", b"100755") or tokens[1] != b"blob":
             raise ValueError("invalid_patch_base")
         name = os.fsdecode(raw_name)
+        if modes is not None:
+            modes[name] = tokens[0].decode("ascii")
         if name not in paths or name in files or not tokens[3].isdigit() or int(tokens[3]) > _LIMIT:
             raise ValueError("invalid_patch_base")
         body = _git(repo, env, "cat-file", "blob", tokens[2].decode("ascii"))
@@ -176,18 +193,27 @@ def _edit(lines: deque[str], source: str) -> _Change:
     return _Change(value, added, removed, hunks)
 
 
-def _apply(patch: str, originals: dict[str, str]) -> dict[str, _Change]:
+def _apply(
+    patch: str,
+    originals: dict[str, str],
+    *,
+    modes: dict[str, str] | None = None,
+) -> dict[str, _Change]:
     if len(patch.encode()) > 65536 or "\x00" in patch or "\r" in patch or not patch.endswith("\n"):
         raise ValueError("invalid_patch")
     lines = deque(patch[:-1].split("\n"))
     changes = {}
     while lines:
         prelude = None
+        mode = None
         if lines[0].startswith("diff --git "):
             prelude = _take(lines)
-            if lines and re.fullmatch(
-                r"index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: 100(?:644|755))?", lines[0]
-            ):
+            index = re.fullmatch(
+                r"index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: (100(?:644|755)))?",
+                lines[0] if lines else "",
+            )
+            if index:
+                mode = index[1]
                 lines.popleft()
         old, new = _take(lines), _take(lines)
         path = old.removeprefix("--- a/")
@@ -197,6 +223,7 @@ def _apply(patch: str, originals: dict[str, str]) -> dict[str, _Change]:
             or path in changes
             or new != "+++ b/" + path
             or (prelude is not None and prelude != f"diff --git a/{path} b/{path}")
+            or (mode and modes is not None and mode != modes[path])
         ):
             raise ValueError("patch_scope")
         if not lines or not lines[0].startswith("@@"):
@@ -256,6 +283,34 @@ def _checks(
     return checks
 
 
+def _check_env(root: Path) -> dict[str, str]:
+    env = private_env(root)
+    env.update(
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_NO_REPLACE_OBJECTS="1",
+        GIT_NO_LAZY_FETCH="1",
+        GIT_OPTIONAL_LOCKS="0",
+        GIT_TERMINAL_PROMPT="0",
+        GIT_CEILING_DIRECTORIES=str(root),
+    )
+    if os.name == "nt":
+        env["SystemRoot"] = os.environ["SystemRoot"]
+        env["TEMP"] = env["TMP"] = env["TMPDIR"]
+    return env
+
+
+def _copy(root: Path, originals: dict[str, str]) -> Path:
+    copy = root / "copy"
+    copy.mkdir(mode=0o700)
+    for path, text in originals.items():
+        item = copy / path
+        item.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with item.open("xb") as stream:
+            stream.write(text.encode())
+    return copy
+
+
 def check_patch(
     queue: Queue,
     task_id: str,
@@ -296,27 +351,9 @@ def check_patch(
         report["candidate_executed"] = False
     with TemporaryDirectory(prefix="dispatch-check-") as directory:
         root = Path(directory).resolve()
-        env = private_env(root)
-        env.update(
-            GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_NO_REPLACE_OBJECTS="1",
-            GIT_NO_LAZY_FETCH="1",
-            GIT_OPTIONAL_LOCKS="0",
-            GIT_TERMINAL_PROMPT="0",
-            GIT_CEILING_DIRECTORIES=str(root),
-        )
-        if os.name == "nt":
-            env["SystemRoot"] = os.environ["SystemRoot"]
-            env["TEMP"] = env["TMP"] = env["TMPDIR"]
+        env = _check_env(root)
         originals = _baseline(repo, base, allowed, env)
-        copy = root / "copy"
-        copy.mkdir(mode=0o700)
-        for path, text in originals.items():
-            item = copy / path
-            item.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with item.open("xb") as stream:
-                stream.write(text.encode())
+        copy = _copy(root, originals)
         try:
             changed = _apply(patch, originals)
             _git(copy, env, "apply", "--check", "--whitespace=nowarn", "-", patch=patch.encode())

@@ -26,14 +26,7 @@ _MAX_PACKET = 12 * 1024 * 1024
 
 
 def _credentials(binding: Binding) -> dict[str, str]:
-    names: tuple[str, ...]
-    if binding.session:
-        names = (binding.session.key_env,)
-    elif binding.kind == "api":
-        names = (binding.key_env,)
-    else:
-        names = binding.env_names
-    return {name: os.environ[name] for name in names}
+    return {name: os.environ[name] for name in binding.credential_refs}
 
 
 def _restore(data: dict[str, Any]) -> Binding:
@@ -68,9 +61,17 @@ def _ack(message: str) -> None:
 
 class _NotifyingQueue(Queue):
     def claim(
-        self, task: str, limits: Pool | None, *, timeout: float, permit: str | None = None
+        self,
+        task: str,
+        limits: Pool | None,
+        *,
+        timeout: float,
+        permit: str | None = None,
+        credential_refs: tuple[str, ...] | None = None,
     ) -> Claim:
-        claim = super().claim(task, limits, timeout=timeout, permit=permit)
+        claim = super().claim(
+            task, limits, timeout=timeout, permit=permit, credential_refs=credential_refs
+        )
         _ack("claimed")
         return claim
 

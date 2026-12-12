@@ -1,8 +1,10 @@
-# Agent Dispatch 0.4.0 使用指南
+# Agent Dispatch 0.5.0 使用指南
 
 你在主模型里说清目标、能外发的材料和验收条件。派工 Agent 在本机维护队列和额度，按已经授权的任务类型选择执行方。外部返回值默认只作为候选，独立检查通过后才交付。
 
 多个任务先看[批次指南](22-batch.md)。[多池轮转](28-pool-scheduling.md)允许其他池在某个池临时忙碌时继续工作，产物可[按节点和字节上限回收](30-batch-results.md)。用[委派判断](23-delegation.md)估计独做和派工开销。[故障处理](24-remedies.md)与[连续试点](25-study.md)均由操作者显式启动。旧项目先停用旧进程、核实执行并备份私有数据库，首次打开升级至 v5。
+
+已有项目可以先[查看同类任务表现](31-model-profiles.md)和[核对重复凭据](32-shared-pools.md)。验收前用[正反例](34-contract-tests.md)测试规则，已知目标的补丁可[固定 Git 参考](33-engineering-checks.md)。评估收益时用[三组诊断](35-pilot-diagnostics.md)核对失败成本和缺测项。
 
 ## 一次安装，一次配置
 
@@ -20,7 +22,7 @@ printf '{"b":2,"a":1}' | "$D" ask --type json --key demo-1
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python './agent_dispatch-0.4.0-py3-none-any.whl[mcp]'
+uv pip install --python .venv/bin/python './agent_dispatch-0.5.0-py3-none-any.whl[mcp]'
 D=.venv/bin/agent-dispatch
 "$D" init
 ```
@@ -96,4 +98,4 @@ printf '提取数字，返回只含 n 字段的 JSON。蓝笔 57 支。' |
 
 第一条输出当前 Python 和项目的绝对路径。将所需的片段接入受信宿主，先用纯本地类型验证。`serve` 默认提供四个本地类型和已授权的普通任务书类型，图像除外。使用重复的 `--type` 限定暴露范围。修改配置后重启该 MCP 服务。每个类型的 `dispatch_info` 都会返回 `background_supported`。受限 Windows 宿主应保持连接使用 `run_task`，或参照[独立终端启动方法](12-background.md)处理同一笔待执行工单。只想开放固定图片、特定验收条件或单条路线时使用[低层 MCP](04-mcp.md)。
 
-第二条导出精简 Skill，目标必须为新目录。Skill 只解释派工与验收，任何入口均不修改全局宿主设置。用 [trial](15-trials.md) 分开登记新任务、历史回放与合成样本，按主模型独做、人工派工、程序派工分别计量。
+第二条导出精简 Skill，目标必须为新目录。Skill 只解释派工与验收，任何入口均不修改全局宿主设置。用 [trial](15-trials.md) 分开登记新任务、历史回放与合成样本，按主模型独做、宿主逐项指定执行器、程序派工分别计量，未测的人工时间保持未知。
