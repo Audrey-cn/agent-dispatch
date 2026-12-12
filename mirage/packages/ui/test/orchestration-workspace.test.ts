@@ -110,7 +110,7 @@ it.each([true, false])('keeps group and route probes available in either view (g
   expect(html).not.toContain('lucide-chevron-right');
   expect(html).not.toContain('work-note');
 });
-it('keeps the settings landing page independent of update, guard and snapshot details', () => {
+it('keeps desktop-only controls out of web settings and preserves the privacy notice', () => {
   const html = renderToStaticMarkup(
     h(SettingsDeck, {
       status: null,
@@ -137,8 +137,8 @@ it('keeps the settings landing page independent of update, guard and snapshot de
       },
     }),
   );
-  for (const id of ['backups', 'about', 'connection']) expect(html).toContain('data-section="' + id + '"');
+  for (const id of ['home', 'backups', 'privacy', 'connection']) expect(html).toContain('data-section="' + id + '"');
   expect(html.match(/role="switch"/g)).toHaveLength(3);
-  expect(html).not.toMatch(/check-update|engine-grid|role="tablist"|class="diff"/);
+  expect(html).not.toMatch(/data-section="about"|release-history|check-update|engine-grid|role="tablist"|class="diff"/);
   expect(html).toContain('settings-links');
 });

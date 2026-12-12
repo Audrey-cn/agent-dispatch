@@ -292,7 +292,6 @@
 .desk-notice:empty { display: none; }
 .deskbar .desk-notice .pending { padding: 0 3px; height: 23px; font-size: 12px; }
 .desk-utilities { justify-content: flex-end; }
-.deskbar .diag-trigger { justify-content: center; }
 .dispatch-masthead {
   height: 100%;
   position: relative;
@@ -315,14 +314,10 @@
   .deskbar button.jump-trigger { min-width: 0; width: min(180px, 100%); }
   .jump-trigger kbd { display: none; }
 }
-@container masthead (width < 810px) {
+@container masthead (width < 650px) {
   .deskbar button.jump-trigger { width: 34px; height: 34px; padding: 0; justify-content: center; }
   .jump-trigger span { display: none; }
   .desk-identity { gap: 5px; }
-}
-@container masthead (width < 535px) {
-  .deskbar .diag-trigger span { display: none; }
-  .deskbar button.diag-trigger { padding-inline: 4px; gap: 3px; }
 }
 .desk-context {
   grid-area: sections;
@@ -366,3 +361,36 @@
   .desk-context ~ main .desk-content{padding-top:2px}
   .route-toolbar{margin-bottom:13px}
 }
+
+.rail nav .diag-trigger .signal { margin-left:auto; flex:none }
+.rail-folded .rail .diag-trigger .signal { position:absolute; top:6px; right:8px }
+.workspace .desk-context :is(.bridge-review,.dispatch-manual-link) {
+  flex:none; display:inline-flex; align-items:center; gap:7px; color:var(--muted);
+  border:1px solid var(--line); border-radius:9px; height:33px; padding:0 11px; font-size:12px;
+}
+.workspace .desk-context :is(.bridge-review,.dispatch-manual-link):hover,
+.workspace .desk-context .dispatch-manual-link[aria-current] { background:var(--surface); color:var(--accent) }
+.workspace .desk-context .bridge-review {color:var(--text)}
+.workspace .desk-context .bridge-review span {color:var(--muted)}
+@media (max-width: 960px) {
+  .desk-context .bridge-review span { display:none }
+}
+@media (max-width: 760px) {
+  .rail .diag-trigger { position:relative }
+  .rail .diag-trigger .signal { position:absolute; top:6px; right:8px }
+}
+
+.workspace-dialog:has(.guide) { width:min(600px,94vw); max-height:92dvh; overflow:auto }
+.workspace-dialog .guide:not(.compact) {
+  margin:0; max-width:100%; padding:0; border:0; background:none; box-shadow:none;
+}
+.workspace-dialog .guide .work-label { display:flex;align-items:center;justify-content:space-between }
+.workspace-dialog .guide .work-label > div {display:flex;align-items:center;gap:6px}
+.workspace-dialog .guide .steps { margin:14px 0; border:1px solid var(--line); border-radius:12px; box-shadow:none }
+.workspace-dialog .guide .guide-step {padding:12px;gap:12px}
+.workspace-dialog .guide .guide-links {margin-top:10px;gap:4px}
+.workspace-dialog .guide .guide-links button:last-child {margin-left:auto}
+.workspace-dialog .guide .work-label + p {line-height:1.6; margin:10px 0 0}
+.bridge-comparison > div {display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0;border-bottom:1px solid var(--line)}
+.bridge-comparison code {font-size:12px; overflow-wrap:anywhere}
+.bridge-comparison > div span {font-size:13px;color:var(--muted);flex:none}

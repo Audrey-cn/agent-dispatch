@@ -36,8 +36,7 @@ const noop = () => {};
 it.each(['en', 'zh'] as const)('keeps routing, health and recovery visible in %s', (lang) => {
   const header = h(RouteHeader, {
     state: { configInvalid: true } as Takeover,
-    busy: false,
-    toggle: noop,
+    openBackups: noop,
     routes: { version: 1, slots: [], defaultSlotId: '' },
     groups: true,
     change: noop,
@@ -71,7 +70,8 @@ it.each(['en', 'zh'] as const)('keeps routing, health and recovery visible in %s
   expect(main).toContain('new-route');
   expect(main.indexOf('gateway-panel')).toBeLessThan(main.indexOf('route-tabs'));
   expect(main.indexOf('route-tabs')).toBeLessThan(main.indexOf('new-route'));
-  expect(html).toContain('bridge-action" disabled');
+  expect(html).toContain('bridge-action"');
+  expect(html).toContain(lang === 'zh' ? '查看备份' : 'View backups');
   for (const name of lang === 'zh'
     ? ['体检', '配置文件损坏', '全部槽位', '协同编排']
     : ['Health', 'Invalid configuration', 'All slots', 'Orchestration'])
@@ -132,9 +132,12 @@ it.each(['zh', 'en'] as const)('shows a compact bridge only when Antigravity is 
   for (const status of ['missing', 'unmanaged', 'external_drift'] as const) {
     const html = render(status);
     expect(html).not.toContain('connection-chip');
-    expect(html).toContain('bridge-action');
     expect(html).toContain('rail-status');
-    if (status === 'external_drift') expect(html).toContain('role="alert"');
+    if (status === 'external_drift') {
+      expect(html).toContain('data-bridge="review"');
+      expect(html).toContain('signal caution');
+      expect(html).not.toContain('gateway-panel');
+    } else expect(html).toContain('bridge-action');
   }
 });
 
@@ -148,9 +151,10 @@ it.each(['en', 'zh'] as const)('keeps the portrait and global actions separate f
     expect(bar.match(/data-agent-banner="dispatch"/g)).toHaveLength(1);
     expect(bar).toContain('<h1>');
     expect(bar).toContain('class="jump-trigger"');
-    expect(bar).toContain('class="diag-trigger"');
+    expect(bar).not.toContain('class="diag-trigger"');
+    expect(html.slice(0,html.indexOf('</aside>'))).toContain('class="diag-trigger"');
     expect(bar).not.toContain('data-section-page');
-    if (['dispatch', 'queue', 'dispatch-tools', 'routing', 'upstreams', 'capabilities'].includes(page)) {
+    if (['home', 'dispatch', 'queue', 'dispatch-tools', 'routing', 'upstreams', 'capabilities'].includes(page)) {
       expect(html.slice(html.indexOf('</header>'), html.indexOf('<main'))).toContain('data-section-page="' + page + '"');
     }
   }

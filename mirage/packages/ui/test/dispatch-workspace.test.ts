@@ -24,14 +24,14 @@ it('does not expose desktop commands in the browser', () => {
     page, desktop, setPage:vi.fn(), lang:'zh', issue:false, diagnose:vi.fn(), children:null,
     mac:false, notice:null,
   }));
-  for (const page of ['home','dispatch']) {
-    expect(view(true)).toContain('data-page="'+page+'"');
-    expect(view(false)).not.toContain('data-page="'+page+'"');
-  }
-  expect(view(true).match(/<nav .*?<\/nav>/)?.[0].match(/data-page=/g)).toHaveLength(6);
+  const sidebar = view(true).match(/<nav .*?<\/nav>/)?.[0] ?? '';
+  expect([...sidebar.matchAll(/data-page="([^"]+)"/g)].map(match => match[1]))
+    .toEqual(['ecosystem','routing','inspector','home','settings']);
+  expect(view(false)).not.toMatch(/data-page="(?:home|dispatch|queue|dispatch-tools)"/);
   expect(view(true)).not.toContain('data-page="queue"');
   expect(view(true,'queue')).toContain('data-page="dispatch-tools"');
-  expect(view(true,'queue')).toContain('data-page="dispatch" aria-current="page"');
+  expect(view(true,'queue')).toContain('data-page="home" aria-current="page"');
+  expect(view(true,'queue')).toContain('data-page="dispatch"');
   expect(view(false)).toContain('data-page="routing"');
 });
 
@@ -76,4 +76,15 @@ it('offers cancellation only while waiting and never suggests automatic replay',
     expect(html).not.toContain('data-queue="accept"');
     if (state === 'uncertain') expect(html).not.toContain('data-queue="draft"');
   }
+});
+
+it('separates headless CLI help from the desktop controls and never runs a job on mount', () => {
+  const compose = vi.fn();
+  const panel=render(h(HomeView,{loading:false,compose,showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn(),
+    snapshot:{tasks:[],waiting:0,runtime:{available:true,routes:[],dispatchAPI:false,dispatchClaude:true}}}));
+  expect(panel).toContain('agent-dispatch --help');
+  expect(panel).toMatch(/data-access="dispatchAPI"[^>]*aria-checked="false"/);
+  expect(panel).toMatch(/data-access="dispatchClaude"[^>]*aria-checked="true"/);
+  expect(panel).not.toContain('data-dispatch="input"');
+  expect(compose).not.toHaveBeenCalled();
 });

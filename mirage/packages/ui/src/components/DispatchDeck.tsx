@@ -398,8 +398,11 @@ export function ExecutorPicker({ value, runtime, disabled, choose }: {
   const zh = lang === 'zh';
   const group = useId();
   const claude = executorReady(runtime, 'claude');
+  const restricted = value === 'api' ? runtime?.dispatchAPI === false : runtime?.dispatchClaude === false;
   const note = !runtime ? (zh ? '正在检测执行方式…' : 'Checking executors…')
     : !runtime.available ? (zh ? '请在调度服务恢复后刷新。' : 'Refresh when dispatch is available.')
+    : restricted ? (zh ? '此执行方式已关闭。可在「调度概览」中开启。' : 'This executor is off. Enable it in Overview.')
+    : runtime.dispatchClaude === false ? (zh ? 'Claude Code 已在「调度概览」中关闭。' : 'Claude Code is off in Overview.')
     : !claude ? (zh ? '未检测到可受管的 Claude Code。安装后请刷新。'
       : 'No compatible Claude Code installation found. Refresh after installing it.')
     : value === 'claude' ? sessionNote(zh)
@@ -412,7 +415,7 @@ export function ExecutorPicker({ value, runtime, disabled, choose }: {
           {(['api', 'claude'] as const).map(option => (
             <label key={option}>
               <input type="radio" name={group} data-dispatch={'executor-' + option} value={option}
-                checked={value === option} disabled={disabled || (option === 'claude' && !claude)}
+                checked={value === option} disabled={disabled || !executorReady(runtime, option)}
                 onChange={() => choose(option)} />
               {option === 'claude' ? <Terminal size={14} /> : <Cloud size={14} />}
               {executorName(option, lang)}

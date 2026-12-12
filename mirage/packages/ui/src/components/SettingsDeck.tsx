@@ -1,12 +1,11 @@
-import { installLabel, ReleaseHistory, UpdateNotes } from './UpdateDialogs';
-import { Research, researchBridge } from './Research';
+import { UpdateCard } from './UpdateCard';
+import { Research } from './Research';
 import { useEffect, useState, useRef } from 'react';
 import {
   Archive,
   BookOpen,
   Download,
   Eye,
-  Info,
   Network,
   Settings2,
   ShieldCheck,
@@ -36,7 +35,7 @@ export interface SettingsDeckProps {
   connectionBar: React.ReactNode;
 }
 
-type SettingsTab = 'home' | 'backups' | 'about' | 'connection' | 'privacy';
+type SettingsTab = 'home' | 'backups' | 'connection' | 'privacy';
 
 export default function SettingsDeck({
   status,
@@ -60,42 +59,16 @@ export default function SettingsDeck({
   const { t, lang } = useI18n();
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
   const desktop = typeof window === 'undefined' ? undefined : window.mirageDesktop;
-  const privacyTab = researchBridge(desktop) ? 'privacy' : 'about';
   const [version, setVersion] = useState('');
-  const { update, phase, failure, busyUpdate, checkUpdate, getUpdate } = software;
   useEffect(() => {
     void desktop
       ?.version?.()
       .then(setVersion)
       .catch(() => {});
   }, [desktop]);
-  const failureMessages: Record<string, string> = {
-    check: L('无法检查更新，请重试。', 'Unable to check for updates. Try again.'),
-    network: L(
-      '无法连接 GitHub，请检查网络后重试。',
-      'Cannot reach GitHub. Check your connection and retry.',
-    ),
-    timeout: L('连接 GitHub 超时，请稍后重试。', 'GitHub timed out. Try again later.'),
-    service: L('GitHub 服务暂时不可用，请稍后重试。', 'GitHub is temporarily unavailable. Try again later.'),
-    limit: L('GitHub 已限制请求频率，请稍后再检查。', 'GitHub rate limit reached. Check again later.'),
-    http: L('GitHub 未返回正式版信息，请稍后重试。', 'GitHub did not return a release. Try again later.'),
-    metadata: L(
-      '正式版信息或安装文件不完整，请稍后再检查。',
-      'Release details or files are incomplete. Check again later.',
-    ),
-    tls: L(
-      '无法验证 GitHub 的安全连接，请检查系统时间与网络设置。',
-      'Cannot verify the GitHub connection. Check the system clock and network settings.',
-    ),
-    download: L(
-      '下载或校验未完成，请重新检查更新。',
-      'Download or verification failed. Check for updates again.',
-    ),
-  };
-  const [tab, setTab] = useState<SettingsTab>(request ?? (takeover?.configInvalid ? 'backups' : 'home'));
-  useEffect(() => {
-    if (tab === 'about' && update?.available) onUpdateViewed(update.latest);
-  }, [tab, update, onUpdateViewed]);
+  const [tab, setTab] = useState<SettingsTab>(() =>
+    request === 'about' ? 'home' : request ?? (takeover?.configInvalid ? 'backups' : 'home'),
+  );
   const [diff, setDiff] = useState<{ source: string; label: string; before: unknown; after: unknown }>();
   const [compareError, setCompareError] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -103,11 +76,25 @@ export default function SettingsDeck({
   const previous = useRef<SettingsTab>('home');
   const scroll = useRef(0);
   useEffect(() => {
-    if (request) {
-      setTab(request);
-      onHandled();
+    if (!request) return;
+    const destination = request === 'about' ? 'home' : request;
+    if (tab !== destination) {
+      setTab(destination);
+      return;
     }
-  }, [request, onHandled]);
+    if (request === 'backups') {
+      onHandled();
+      return;
+    }
+    // Menu and update notices still target "about". Wait for the workspace to reset page scroll.
+    const frame = requestAnimationFrame(() => {
+      const card = pane.current?.querySelector<HTMLElement>('[data-settings-updates]');
+      card?.scrollIntoView({ block: 'nearest' });
+      card?.focus({ preventScroll: true });
+      onHandled();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [request, tab, onHandled]);
   useEffect(() => {
     const main = pane.current?.closest('main');
     if (!main) return;
@@ -193,21 +180,15 @@ export default function SettingsDeck({
     backups: L('配置与备份', 'Configuration & backups'),
     connection: L('网关连接', 'Gateway connection'),
     privacy: L('隐私', 'Privacy'),
-    about: L('关于与更新', 'About & updates'),
   };
-  const sections = { home: Settings2, backups: Archive, connection: Network, privacy: ShieldCheck, about: Info };
+  const sections = { home: Settings2, backups: Archive, connection: Network, privacy: ShieldCheck };
   const hints = {
-    home: L('外观、启动与通知', 'Appearance, startup and notifications'),
+    home: hasUpdate
+      ? software.phase === 'ready' ? L('待安装', 'Ready to install') : L('有新版本', 'Update available')
+      : L('外观、启动、通知与更新', 'Appearance, startup, notifications and updates'),
     backups: L('快照、恢复与迁移', 'Snapshots, restore and migration'),
     connection: status ? status.host + ':' + status.port : t.shell.gatewayOffline,
     privacy: L('本机模板研究与隐私声明', 'Local template study and privacy notice'),
-    about: hasUpdate
-      ? phase === 'ready'
-        ? L('待安装', 'Ready to install')
-        : L('有新版本', 'Update available')
-      : version
-        ? 'v' + version
-        : 'Mirage',
   };
   const pref = (key: Exclude<keyof DesktopPrefs, 'skippedUpdateVersion'>, label: string, sub: string) => (
     <label className="setting-row">
@@ -233,7 +214,6 @@ export default function SettingsDeck({
     <div ref={pane} className="settings-page">
       <nav className="settings-nav route-tabs" aria-label={L('设置分区', 'Settings sections')}>
         {(Object.keys(sections) as SettingsTab[]).map((id) => {
-          if (id === 'privacy' && privacyTab !== id) return null;
           const Icon = sections[id];
           return (
             <button
@@ -245,7 +225,7 @@ export default function SettingsDeck({
             >
               <Icon size={15} />
               {names[id]}
-              {id === 'about' && hasUpdate && <i className="signal" aria-label={hints.about} />}
+              {id === 'home' && hasUpdate && <i className="signal" aria-label={hints.home} />}
             </button>
           );
         })}
@@ -290,18 +270,28 @@ export default function SettingsDeck({
             )}
           </div>
           <div className="settings-links">
-            <small className="settings-version">Mirage {version && 'v' + version}</small>
+            {!desktop?.checkUpdate && <small className="settings-version">Mirage {version && 'v' + version}</small>}
             {onOpenWelcome && (
               <button className="text-button" onClick={onOpenWelcome}>
                 <BookOpen size={14} />
                 <span>{L('新手导览', 'Quick guide')}</span>
               </button>
             )}
-            <button className="text-button" onClick={() => setTab(privacyTab)}>
+            <button className="text-button" onClick={() => setTab('privacy')}>
               <ShieldCheck size={14} />
               <span>{L('隐私与安全声明', 'Privacy & security')}</span>
             </button>
           </div>
+          {desktop?.checkUpdate && (
+            <UpdateCard
+              software={software}
+              version={version}
+              prefs={desktopPrefs}
+              pref={pref}
+              onSkip={onSkip}
+              onUpdateViewed={onUpdateViewed}
+            />
+          )}
         </>
       )}
       {tab === 'connection' && (
@@ -314,125 +304,6 @@ export default function SettingsDeck({
           {connectionBar}
         </>
       )}
-      {tab === 'about' && desktop?.checkUpdate && (
-        <>
-          <div className="panel update-panel">
-            <div className="routing-heading">
-              <strong>{L('软件更新', 'Software updates')}</strong>
-              <span className="muted">{version && 'Mirage v' + version}</span>
-            </div>
-            {update?.available && (
-              <div className="release-preview">
-                <strong>
-                  {update.skipped ? L('已忽略', 'Skipped') : L('新版本', 'New version')} v{update.latest}
-                </strong>
-                <UpdateNotes update={update} />
-                {update.transfer === 'downloading' && (
-                  <progress
-                    aria-label={L('下载进度', 'Download progress')}
-                    value={update.size ? (update.bytes ?? 0) : undefined}
-                    max={update.size}
-                  />
-                )}
-              </div>
-            )}
-            <div className="update-status" role={failure || update?.installFailed ? 'alert' : 'status'}>
-              {failure
-                ? (failureMessages[failure] ?? failureMessages.check)
-                : phase === 'installFailed'
-                  ? L(
-                      '未能安装。请重试或从发布页手动下载。',
-                      'Installation failed. Retry or download from the release page.',
-                    )
-                  : phase === 'queued'
-                    ? L('已预约在请求结束后安装并重启。', 'Installation queued until requests finish.')
-                    : phase === 'installing'
-                      ? L('正在准备安装…', 'Preparing installation…')
-                      : phase === 'ready'
-                        ? update?.manual
-                          ? L('已校验，请手动完成安装。', 'Verified. Finish installation manually.')
-                          : L(
-                              '已校验。安装时网关将短暂离线。',
-                              'Verified. The gateway will briefly go offline.',
-                            )
-                        : phase === 'downloading'
-                          ? L('下载并校验中', 'Downloading and verifying') +
-                            ' · ' +
-                            ((update?.bytes ?? 0) / 1048576).toFixed(1) +
-                            ' MB' +
-                            (update?.size ? ' / ' + (update.size / 1048576).toFixed(1) + ' MB' : '')
-                          : phase === 'paused'
-                            ? L('已暂停，将在网关空闲后续传。', 'Paused. Will resume when idle.')
-                            : phase === 'waiting'
-                              ? L('等待网关空闲三分钟后下载。', 'Waiting for three idle minutes.')
-                              : update?.available
-                                ? L('可手动下载并校验。', 'Available for manual download.')
-                                : update
-                                  ? L('已是最新版本', 'Up to date')
-                                  : L('从 GitHub 检查正式版本。', 'Check stable releases on GitHub.')}
-            </div>
-            <div className="update-buttons">
-              {update?.available && !update.skipped && !update.queued && (
-                <button className="text-button" disabled={!!update.installing} onClick={onSkip}>
-                  {L('忽略此版本', 'Skip this version')}
-                </button>
-              )}
-              <button
-                className="secondary-button check-update"
-                disabled={busyUpdate || update?.queued}
-                onClick={checkUpdate}
-              >
-                {software.busy ? L('处理中…', 'Working…') : L('检查更新', 'Check for updates')}
-              </button>
-              {update?.available && (
-                <button
-                  className="primary-button download-update"
-                  disabled={busyUpdate}
-                  onClick={update.queued ? software.cancelUpdate : getUpdate}
-                >
-                  {update.queued
-                    ? L('取消等待', 'Cancel queued update')
-                    : update.installing
-                      ? L('准备安装…', 'Preparing…')
-                      : update.ready
-                        ? installLabel(update, lang === 'zh')
-                        : phase === 'downloading'
-                          ? L('下载中…', 'Downloading…')
-                          : L('立即下载', 'Download now')}
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="setting-block update-preferences">
-            {pref(
-              'autoCheckUpdates',
-              L('自动检查更新', 'Check for updates automatically'),
-              L('启动时和运行期间定期检查正式版。', 'Check on launch and periodically while Mirage runs.'),
-            )}
-            {pref(
-              'autoDownload',
-              L('闲时自动下载', 'Download when idle'),
-              L(
-                '连续空闲三分钟后下载。新请求到来时暂停，安装前由你确认。',
-                'Download after three idle minutes. Requests pause transfers. You decide when to install.',
-              ),
-            )}
-            {pref(
-              'updateReminders',
-              L('新版本安装提醒', 'Update reminders'),
-              L(
-                '下载完成后提示安装。关闭自动下载时，在发现新版时提醒。',
-                'Notify when ready to install, or when an update is found if automatic downloads are off.',
-              ),
-            )}
-          </div>
-          {prefsError && (
-            <p role="alert">{L('无法保存更新偏好，请重试。', 'Could not save preferences. Try again.')}</p>
-          )}
-          <ReleaseHistory />
-        </>
-      )}
-
       {tab === 'backups' && (
         <div style={{ display: 'grid', gap: 12 }}>
           {library}
@@ -629,7 +500,7 @@ export default function SettingsDeck({
       )}
 
       {tab === 'privacy' && <Research surface="settings" />}
-      {tab === privacyTab && (
+      {tab === 'privacy' && (
         <div className="panel" style={{ display: 'grid', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <ShieldCheck size={20} style={{ color: 'var(--ok)' }} />

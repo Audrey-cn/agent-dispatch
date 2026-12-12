@@ -23,21 +23,6 @@
   min-width: 0;
   color: inherit;
 }
-.home-intro {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-  padding-block: 5px;
-}
-.home-intro h2 {
-  margin: 5px 0 0;
-  font-size: clamp(21px, 2.55cqi, 28px);
-  font-weight: 640;
-  letter-spacing: -.02em;
-  line-height: 1.3;
-}
 .hero-actions { flex-wrap: wrap; gap: 10px; }
 .dispatch-wordmark {
   display: inline-flex;
@@ -85,7 +70,7 @@
 .home-metrics button strong { font-size: clamp(20px,2.6cqi,27px); letter-spacing: -.03em; font-weight: 590; line-height: 1.3; overflow-wrap: anywhere; max-width: 100%; }
 .home-metrics strong[data-waiting=true] { color: var(--warn); }
 .home-metrics small { font-size: 11px; }
-.home-panes, .jobs-grid { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); gap: 16px; }
+.jobs-grid { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); gap: 16px; }
 .job-panel > header {
   padding: 14px 17px 8px;
   justify-content: space-between;
@@ -179,7 +164,51 @@
   .job-detail-body { padding: 11px; }
 }
 @container dispatch (max-width: 565px) {
-  .home-panes, .jobs-grid { grid-template-columns: minmax(0,1fr); }
+  .jobs-grid { grid-template-columns: minmax(0,1fr); }
   .job-scroll { max-height: 179px; }
   .home-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+/* The CLI has its own project policy. Desktop permissions are scoped separately. */
+.dispatch-headless, .headless-actions > div, .desktop-activity, .executor-grid > div {
+  display:flex; align-items:center; justify-content:space-between; gap:16px; min-width:0;
+}
+.dispatch-headless { padding:6px 1px 4px; gap:22px }
+.dispatch-headless h2 { margin:6px 0; font-size:clamp(20px,2.45cqi,26px); font-weight:630; letter-spacing:-.025em; line-height:1.35 }
+.dispatch-headless p, .dispatch-access > p { margin:0; font-size:13px; color:var(--muted); line-height:1.6 }
+.headless-actions { flex:none; min-width:244px }
+.headless-actions .dispatch-command {
+  width:100%; padding:10px 12px; border-radius:9px; background:var(--surface);
+  border:1px solid var(--line); justify-content:space-between; gap:18px;
+}
+.headless-actions .dispatch-command:hover { border-color:var(--accent) }
+.headless-actions .dispatch-command code { font-size:13px; user-select:text }
+.headless-actions > div { margin-top:7px; color:var(--muted); font-size:12px }
+.desktop-activity button, .headless-actions > div button, .desktop-recent .offline-tools-link {
+  font-size:12px; color:var(--accent); padding:3px 0; gap:5px; background:transparent;
+}
+.dispatch-access > p { padding:0 17px 12px; font-size:12px }
+.dispatch-access > p[role=alert] { color:var(--warn) }
+.executor-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border-top:1px solid var(--line) }
+.executor-grid > div { padding:16px 17px; gap:12px }
+.executor-grid > div + div { border-left:1px solid var(--line) }
+.executor-grid .job-description { flex:1 }
+.executor-grid .job-description small { white-space:normal; line-height:1.5 }
+.dispatch-home .executor-switch {
+  width:36px; height:21px; flex:none; border:0; border-radius:20px; background:var(--muted);
+  padding:2px; justify-content:flex-start; cursor:pointer;
+}
+.executor-switch::after {content:'';width:17px;height:17px;background:white;box-shadow:0 1px 4px #0003;border-radius:50%}
+.dispatch-home .executor-switch[aria-checked=true] {background:var(--brand)}
+.executor-switch[aria-checked=true]::after {transform:translateX(15px)}
+@media(prefers-reduced-motion:no-preference){.executor-switch::after{transition:transform .16s ease}}
+.desktop-activity { margin:6px 1px -5px }
+.desktop-activity h3 {margin:0;font-size:15px;font-weight:600}
+.desktop-recent .offline-tools-link {margin:10px auto 0;color:var(--muted)}
+.desktop-recent .offline-tools-link:hover {color:var(--accent)}
+@container dispatch (max-width:655px) {
+  .dispatch-headless {flex-wrap:wrap;gap:12px}
+  .executor-grid {grid-template-columns:1fr}
+  .executor-grid > div + div {border-left:0;border-top:1px solid var(--line)}
+  .executor-grid > div {padding:12px}
 }

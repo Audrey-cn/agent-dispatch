@@ -1,0 +1,172 @@
+import { useEffect, useRef, type ReactNode } from 'react';
+import type { DesktopPrefs } from '../api/client';
+import { useLang } from '../i18n';
+import type { useSoftwareUpdate } from '../useSoftwareUpdate';
+import { installLabel, UpdateNotes } from './UpdateDialogs';
+import './update-card.css';
+
+type UpdatePreference = 'autoDownload' | 'updateReminders' | 'autoCheckUpdates';
+interface UpdateCardProps {
+  version: string;
+  software: ReturnType<typeof useSoftwareUpdate>;
+  prefs: Pick<DesktopPrefs, UpdatePreference>;
+  pref: (key: UpdatePreference, label: string, sub: string) => ReactNode;
+  onSkip: () => void;
+  onUpdateViewed: (version: string) => void;
+}
+
+export function UpdateCard({ version, software, prefs, pref, onSkip, onUpdateViewed }: UpdateCardProps) {
+  const lang = useLang();
+  const L = (zh: string, en: string) => lang === 'zh' ? zh : en;
+  const { update, phase, failure, busyUpdate, checkUpdate, getUpdate } = software;
+  const header = useRef<HTMLDivElement>(null);
+  const available = update?.available ? update.latest : undefined;
+  useEffect(() => {
+    // Visiting General alone must not dismiss a notice for an update below the fold.
+    if (!available || !header.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting || entry.intersectionRatio < 0.5) return;
+      observer.disconnect();
+      onUpdateViewed(available);
+    }, { threshold: 0.5 });
+    observer.observe(header.current);
+    return () => observer.disconnect();
+  }, [available, onUpdateViewed]);
+
+  const failureMessages: Record<string, string> = {
+    check: L('无法检查更新，请重试。', 'Unable to check for updates. Try again.'),
+    network: L(
+      '无法连接 GitHub，请检查网络后重试。',
+      'Cannot reach GitHub. Check your connection and retry.',
+    ),
+    timeout: L('连接 GitHub 超时，请稍后重试。', 'GitHub timed out. Try again later.'),
+    service: L('GitHub 服务暂时不可用，请稍后重试。', 'GitHub is temporarily unavailable. Try again later.'),
+    limit: L('GitHub 已限制请求频率，请稍后再检查。', 'GitHub rate limit reached. Check again later.'),
+    http: L('GitHub 未返回正式版信息，请稍后重试。', 'GitHub did not return a release. Try again later.'),
+    metadata: L(
+      '正式版信息或安装文件不完整，请稍后再检查。',
+      'Release details or files are incomplete. Check again later.',
+    ),
+    tls: L(
+      '无法验证 GitHub 的安全连接，请检查系统时间与网络设置。',
+      'Cannot verify the GitHub connection. Check the system clock and network settings.',
+    ),
+    download: L(
+      '下载或校验未完成，请重新检查更新。',
+      'Download or verification failed. Check for updates again.',
+    ),
+  };
+  function status() {
+    if (failure) return failureMessages[failure] ?? failureMessages.check;
+    switch (phase) {
+      case 'installFailed':
+        return L('安装未完成，请重试或从发布页手动下载。', 'Installation failed. Retry or download from the release page.');
+      case 'queued':
+        return L('请求结束后将安装并重启。', 'Installation queued until requests finish.');
+      case 'installing':
+        return L('正在准备安装…', 'Preparing installation…');
+      case 'ready':
+        return update?.manual
+          ? L('安装包已校验，请手动安装。', 'Verified. Finish installation manually.')
+          : L('安装包已校验。安装时网关将短暂离线。', 'Verified. The gateway will briefly go offline.');
+      case 'downloading':
+        return L('下载并校验中', 'Downloading and verifying') + ' · ' +
+          ((update?.bytes ?? 0) / 1048576).toFixed(1) + ' MB' +
+          (update?.size ? ' / ' + (update.size / 1048576).toFixed(1) + ' MB' : '');
+      case 'paused':
+        return L('下载已暂停，网关空闲后继续。', 'Paused. Will resume when idle.');
+      case 'waiting':
+        return L('等待网关空闲三分钟后下载。', 'Waiting for three idle minutes.');
+      default:
+        if (update?.available) return L('可手动下载并校验。', 'Available for manual download.');
+        return update ? L('已是最新版本', 'Up to date') : L('从 GitHub 检查正式版本。', 'Check stable releases on GitHub.');
+    }
+  }
+
+  const title = L('软件更新', 'Software updates');
+  return (
+    <section className="setting-block update-panel" data-settings-updates="" aria-label={title} tabIndex={-1}>
+      <div className="update-main" ref={header}>
+        <div>
+          <div className="update-title">
+            <strong>{title}</strong>
+            {version && <span>Mirage v{version}</span>}
+          </div>
+          <div className="update-status" role={failure || update?.installFailed ? 'alert' : 'status'}>
+            {status()}
+          </div>
+        </div>
+        <div className="update-buttons">
+          {update?.available && !update.skipped && !update.queued && (
+            <button className="text-button" disabled={!!update.installing} onClick={onSkip}>
+              {L('忽略此版本', 'Skip this version')}
+            </button>
+          )}
+          <button
+            className="secondary-button check-update"
+            disabled={busyUpdate || update?.queued}
+            onClick={checkUpdate}
+          >
+            {software.busy ? L('处理中…', 'Working…') : L('检查更新', 'Check for updates')}
+          </button>
+          {update?.available && (
+            <button
+              className="primary-button download-update"
+              disabled={busyUpdate}
+              onClick={update.queued ? software.cancelUpdate : getUpdate}
+            >
+              {update.queued
+                ? L('取消等待', 'Cancel queued update')
+                : update.installing
+                  ? L('准备安装…', 'Preparing…')
+                  : update.ready
+                    ? installLabel(update, lang === 'zh')
+                    : phase === 'downloading'
+                      ? L('下载中…', 'Downloading…')
+                      : L('立即下载', 'Download now')}
+            </button>
+          )}
+        </div>
+      </div>
+      {update?.available && (
+        <div className="update-candidate">
+          <details key={update.latest}>
+            <summary>
+              {update.skipped ? L('已忽略', 'Skipped') : L('新版本', 'New version')} v{update.latest}
+              {L(' · 查看说明', ' · Release notes')}
+            </summary>
+            <UpdateNotes update={update} />
+          </details>
+          {phase === 'downloading' && (
+            <progress
+              aria-label={L('下载进度', 'Download progress')}
+              value={update.size ? (update.bytes ?? 0) : undefined}
+              max={update.size}
+            />
+          )}
+        </div>
+      )}
+      {pref(
+        'autoDownload',
+        L('闲时自动下载，手动安装', 'Download when idle, install manually'),
+        L('网关空闲三分钟后下载，收到新请求时暂停。', 'Download after three idle minutes. New requests pause the download.'),
+      )}
+      <div className="update-options">
+        {pref(
+          'updateReminders',
+          L('新版本安装提醒', 'Update reminders'),
+          prefs.autoDownload
+            ? L('安装包校验通过后提醒。', 'Notify after the download is verified.')
+            : L('发现新版本时提醒。', 'Notify when an update is available.'),
+        )}
+        {pref(
+          'autoCheckUpdates',
+          L('自动检查更新', 'Check automatically'),
+          prefs.autoCheckUpdates
+            ? L('启动时及运行期间定期检查。', 'Check on startup and periodically.')
+            : L('已暂停自动下载和提醒。', 'Auto-downloads and reminders paused.'),
+        )}
+      </div>
+    </section>
+  );
+}

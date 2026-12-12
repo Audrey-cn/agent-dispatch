@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, ArrowUpRight, ChevronDown, CircleAlert, Ellipsis, Search, Layers, LayoutGrid, LoaderCircle,
-  RefreshCw, RotateCcw, ShieldCheck, Terminal,
+  RefreshCw, Route, RotateCcw, ShieldCheck, Terminal,
 } from 'lucide-react';
 import { discoverableSlots } from '../../../core/src/sanitizer/effort';
 import type {
@@ -16,7 +16,7 @@ export type AgentBridge = { state: Takeover; toggle: () => void; busy: boolean; 
 type Action = 'add' | 'takeover' | 'restore' | 'forget';
 type Operation = { action: Action; targets: AgentInfo[]; skipped?: AgentInfo[] };
 type Outcome = { results: AgentResult[]; action: Action; conflicts: AgentInfo[] };
-type Props = { configure?: () => void; hasProviders?: boolean; api: AgentAPI; routes: Routes; bridge?: AgentBridge; manual: () => void; ccSwitch: () => void };
+type Props = { onConnected?: (active: boolean) => void; openRoutes?: () => void; configure?: () => void; hasProviders?: boolean; api: AgentAPI; routes: Routes; bridge?: AgentBridge; manual: () => void; ccSwitch: () => void };
 const active = (a: AgentInfo) => a.state === 'managed' || a.state === 'added';
 const writing = (action: Action) => action === 'takeover' || action === 'add';
 const issues: Record<AgentIssue, [string, string]> = {
@@ -127,7 +127,7 @@ export function confirmLabel(action: Action, zh: boolean, count?: number) {
   return (action === 'restore' ? 'Restore ' : 'Connect ') + count + (count === 1 ? ' client' : ' clients');
 }
 
-export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, hasProviders }: Props) {
+export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, onConnected, openRoutes, hasProviders }: Props) {
   const zh = useLang() === 'zh';
   const [items, setItems] = useState<AgentInfo[]>();
   const [loading, setLoading] = useState(false);
@@ -147,12 +147,14 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
     try {
       const rows = await api.list();
       if (rev !== generation.current) return;
-      setItems(rows.filter(a => a.id !== 'antigravity'));
+      const clients = rows.filter(a => a.id !== 'antigravity');
+      setItems(clients);
+      onConnected?.(clients.some(active));
       setFailed(false);
     } catch {
       if (rev === generation.current) setFailed(true);
     } finally { if (rev === generation.current) setLoading(false); }
-  }, [api]);
+  }, [api, onConnected]);
   useEffect(() => {
     void refresh();
     return () => { generation.current++; };
@@ -185,7 +187,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
     if (busy || failed || filter || !targets.length) return;
     focus(undefined);
     setOperation({ action: restore ? 'restore' : 'takeover', targets,
-      skipped: all.filter(a => !targets.includes(a)) });
+      skipped: all.filter(a => a.id !== 'antigravity' && !targets.includes(a)) });
   };
   const apply = async (id: string, action: Action) => {
     if (applying.current || !operation) return;
@@ -212,6 +214,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
   const row = (a: AgentInfo) => {
     const primary = primaryAction(a);
     const antigravity = a.id === 'antigravity';
+    const review = antigravity && bridge?.state.status === 'external_drift' && !bridge.state.configInvalid;
     const disabled = busy || (needsSetup && !active(a)) || (antigravity ? api.sandbox || !!bridge?.state.configInvalid : !primary || failed);
     const warns = a.state === 'conflict' || (!!a.issue && a.issue !== 'missing' && a.issue !== 'unsupported');
     const kind = a.kind === 'shared' ? (zh ? '桌面与 CLI 共用' : 'Desktop & CLI') :
@@ -229,12 +232,16 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
         </span>
       </button>
       <span className="agent-status" data-tone={warns ? 'warn' : active(a) ? a.verified ? 'ok' : 'set' : ''}>
-        {agentStatus(a, zh)}
+        {review ? (zh ? '待核对' : 'Review needed') : agentStatus(a, zh)}
       </span>
       <button className="icon-button" data-agent="details" aria-haspopup="dialog"
         aria-label={a.name + (zh ? ' · 详情和操作' : ' · Details and actions')} disabled={busy}
         onClick={() => { focus(a.id); setDetails(a); }}><Ellipsis size={17}/></button>
-      {!antigravity && (a.state === 'assisted' || a.state === 'added' || !primary || primary === 'add') ?
+      {review ? <button type="button" data-agent="review" className="agent-setup"
+        disabled={busy || bridge.busy || api.sandbox} aria-haspopup="dialog" onClick={bridge.toggle}
+        aria-label={zh ? '核对 Antigravity 配置' : 'Review Antigravity configuration'}>
+        {zh ? '核对' : 'Review'}
+      </button> : !antigravity && (a.state === 'assisted' || a.state === 'added' || !primary || primary === 'add') ?
         <button data-agent="setup" className="agent-setup" disabled={busy || (primary === 'add' && needsSetup)} aria-haspopup="dialog"
           onClick={() => {
             focus(a.id);
@@ -266,6 +273,9 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
         </button>
       </div>
       <div className="agent-tools">
+        {openRoutes && <button type="button" className="text-button agent-routes" data-agent="routes" onClick={openRoutes}>
+          <Route size={15}/>{zh ? '模型路由' : 'Routes'}<ArrowUpRight size={13}/>
+        </button>}
         <button className="icon-button" data-agent="refresh" aria-label={zh ? '刷新接入状态' : 'Refresh client status'}
           disabled={busy} onClick={() => { setApplied(undefined); void refresh(); bridge?.refresh(); }}>
           <RefreshCw size={15} className={loading ? 'agent-spin' : ''}/>

@@ -78,6 +78,8 @@ function readDesktopPrefs(): DesktopPrefs {
       if (typeof parsed.autoCheckUpdates === "boolean") {
         defaults.autoCheckUpdates = parsed.autoCheckUpdates;
       }
+      defaults.dispatchAPI = parsed.dispatchAPI !== false;
+      defaults.dispatchClaude = parsed.dispatchClaude !== false;
       defaults.autoDownload=parsed.autoDownload!==false;
       defaults.updateReminders=parsed.updateReminders!==false;
       if (typeof parsed.skippedUpdateVersion === "string" && parsed.skippedUpdateVersion.trim()) {
@@ -106,6 +108,8 @@ function updateDesktopPrefs(patch: Partial<DesktopPrefs>): DesktopPrefs {
     autoTakeoverOnLaunch: typeof patch.autoTakeoverOnLaunch === "boolean"
       ? patch.autoTakeoverOnLaunch
       : current.autoTakeoverOnLaunch,
+    dispatchAPI: typeof patch.dispatchAPI === 'boolean' ? patch.dispatchAPI : current.dispatchAPI,
+    dispatchClaude: typeof patch.dispatchClaude === 'boolean' ? patch.dispatchClaude : current.dispatchClaude,
     systemNotifications: typeof patch.systemNotifications === "boolean"
       ? patch.systemNotifications
       : current.systemNotifications,
@@ -737,7 +741,9 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     switch (op) {
       case "overview": return dispatch.overview();
       case "demo": return dispatch.demo(args[0]);
-      case "status": return dispatch.status();
+      case "status": return dispatch.status().then(status => ({
+        ...status, dispatchAPI: updatePrefs.dispatchAPI !== false, dispatchClaude: updatePrefs.dispatchClaude !== false,
+      }));
       case "quality": return dispatch.quality(args[0] as Parameters<DesktopDispatch["quality"]>[0]);
       case "stats": return dispatch.stats(args[0] as Parameters<DesktopDispatch["stats"]>[0]);
       case "list": return dispatch.list();
@@ -757,7 +763,15 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
         });
       }
       case "cancel": return dispatch.cancel(args[0] as string);
-      case "run": return dispatch.run(args[0] as Parameters<DesktopDispatch["run"]>[0]);
+      case "run": {
+        // Applies only to new desktop model jobs. CLI projects own their own policies.
+        const input = args[0] as Parameters<DesktopDispatch["run"]>[0];
+        if (input && input.kind !== 'count' && input.kind !== 'json' &&
+            (input.executor === 'claude' ? updatePrefs.dispatchClaude : updatePrefs.dispatchAPI) === false) {
+          throw Error('Desktop dispatch executor disabled');
+        }
+        return dispatch.run(input);
+      }
       default: throw Error("Unknown dispatch action");
     }
   });
@@ -1026,7 +1040,7 @@ if (!hasSingleInstanceLock) {
       app.once('will-quit',()=>{clearInterval(idleTimer);updates.close()});
     }
     if(process.argv.includes('--mirage-install-failed')){
-      void dialog.showMessageBox({type:'warning',message:L('安装未完成，请在「关于与更新」中重试。','Installation failed. Retry under About & updates.')});
+      void dialog.showMessageBox({type:'warning',message:L('安装未完成，请在「设置 → 通用 → 软件更新」中重试。','Installation failed. Retry in Settings → General → Software update.')});
     }
 
     let bgChecking = false;

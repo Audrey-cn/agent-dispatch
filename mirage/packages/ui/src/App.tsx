@@ -64,7 +64,7 @@ export default function App() {
   const [token, setToken] = useState(query.get('token') || '');
   const [settingsRequest, requestSettings] = useState<'backups' | 'about'>();
   const desk = window.mirageDesktop?.dispatch;
-  const [page, setPage] = useState<Page>(desk ? 'home' : 'routing');
+  const [page, setPage] = useState<Page>(window.mirageDesktop?.agents ? 'ecosystem' : 'routing');
   const draftMemory = useRef<Partial<Record<DispatchKind, string>>>({});
   const [editorDraft, setEditorDraft] = useState<{ kind: DispatchKind; text?: string }>();
   const [queueTarget, setQueueTarget] = useState<{ id?: string; filter: DispatchFilter }>();
@@ -144,7 +144,16 @@ export default function App() {
   const [onboardMode, setOnboardMode] = useState<OnboardingMode>(() =>
     localStorage.getItem('mirage-welcome-seen') === '1' ? 'hidden' : 'modal',
   );
+  const [hasClient, setHasClient] = useState(false);
   const [initialHighlight, setInitialHighlight] = useState<string | null>();
+  const resolveStartup = useCallback((version: string | null) => {
+    setInitialHighlight(version);
+    if (version) {
+      // The desktop has an earlier version on disk, even if Web Storage was cleared.
+      localStorage.setItem('mirage-welcome-seen', '1');
+      setOnboardMode(current => current === 'modal' ? 'hidden' : current);
+    }
+  }, []);
   const [theme, setTheme] = useState(
     () =>
       localStorage.getItem('mirage-theme') ||
@@ -751,7 +760,7 @@ export default function App() {
     (window.mirageDesktop?.platform === 'darwin' ||
       (!window.mirageDesktop?.platform && /mac/i.test(navigator.platform)));
   const routePage = page === 'routing' || page === 'orchestrator';
-  const showGuide = onboardMode === 'modal' && status && !takeover?.configInvalid;
+  const showGuide = onboardMode === 'modal' && initialHighlight === null && !!status && !takeover?.configInvalid;
   const manualRestart = window.mirageDesktop?.platform !== 'darwin';
   const configureModels = () => {
     if (!upstreams.length) {
@@ -787,7 +796,7 @@ export default function App() {
     <I18nContext.Provider value={lang}>
       <Workspace
         desktop={!!desk}
-        bridge={routePage && takeover && client && status && !showGuide ? { state: takeover, toggle: requestBridge, busy: switching || saving || offline, routes } : undefined}
+        bridge={routePage && takeover && client && status ? { state: takeover, toggle: requestBridge, busy: switching || saving || offline, routes } : undefined}
         page={page}
         setPage={(p) => {
           setEditor(null);
@@ -1070,7 +1079,7 @@ export default function App() {
           </>
         }
       >
-        {!showGuide && (onboardMode !== 'modal' || !!status || offline) && (page === 'dispatch' || page === 'home' || page === 'queue' || page === 'dispatch-tools') && (
+        {(page === 'dispatch' || page === 'home' || page === 'queue' || page === 'dispatch-tools') && (
           <Suspense key={page} fallback={<p role="status">{L('正在载入…', 'Loading…')}</p>}>
             <div className="main-view-stage">
               {desk && page === 'home' ? (
@@ -1088,7 +1097,7 @@ export default function App() {
             </div>
           </Suspense>
         )}
-        {!showGuide && page !== 'dispatch' && page !== 'home' && page !== 'queue' && page !== 'dispatch-tools' && (
+        {page !== 'dispatch' && page !== 'home' && page !== 'queue' && page !== 'dispatch-tools' && (
           <>
             {(!client || (!status && offline)) && connectionBar(t.shell.connectTitle, t.shell.connectHint)}
             {client && status && (
@@ -1099,9 +1108,8 @@ export default function App() {
                     state={takeover}
                     hasProviders={upstreams.length > 0}
                     routes={routes}
+                    openBackups={() => { requestSettings('backups'); setPage('settings'); }}
                     groups={page === 'orchestrator'}
-                    busy={switching || saving || offline}
-                    toggle={requestBridge}
                     change={(g) => {
                       setEditor(null);
                       setPage(g ? 'orchestrator' : 'routing');
@@ -1282,8 +1290,8 @@ export default function App() {
                   />
                 ) : page === 'ecosystem' || page === 'cc-switch' || page === 'client-manual' ? (
                   <EcosystemDeck
-                    configure={configureModels} hasProviders={upstreams.length > 0}
-                    agents={window.mirageDesktop?.agents}
+                    configure={configureModels} openRoutes={() => setPage('routing')} hasProviders={upstreams.length > 0}
+                    agents={window.mirageDesktop?.agents} onConnected={setHasClient}
                     bridge={takeover ? {
                       state: takeover, toggle: requestBridge, busy: switching || saving || offline, refresh,
                     } : undefined}
@@ -1340,27 +1348,29 @@ export default function App() {
             )}
           </>
         )}
-        {client && status && !takeover?.configInvalid && (
+      </Workspace>
+      {client && status && !takeover?.configInvalid && (onboardMode !== 'modal' || showGuide) && (
           <WelcomeModal
             setLang={setLang}
             mode={onboardMode}
             newSetup={initialHighlight === null}
-            onModeChange={setOnboardMode}
+            onModeChange={mode => {
+              if (mode === 'minimized') localStorage.setItem('mirage-welcome-seen', '1');
+              setOnboardMode(mode);
+            }}
             onDismissForever={dismissGuide}
             onNavigate={setPage}
-            onEnableBridge={() => void requestBridge()}
             progress={{
               hasUpstreams: upstreams.length > 0,
               hasSlots: routes.slots.length > 0,
-              isBridged: bridged,
+              hasClient: hasClient || bridged,
             }}
           />
         )}
-      </Workspace>
       {pendingImport && (
         <ConfigImportDialog preview={pendingImport.preview} close={() => setPendingImport(null)} apply={confirmImport} />
       )}
-      <UpdateDialogs software={software} onInitialHighlight={setInitialHighlight} blocked={!!(showGuide || restartPrompt || decision || diagOpen || editor !== null || addingProvider)}
+      <UpdateDialogs software={software} onInitialHighlight={resolveStartup} blocked={!!(showGuide || restartPrompt || decision || diagOpen || editor !== null || addingProvider)}
         details={()=>{ requestSettings('about');setPage('settings'); }} skip={()=>void skipUpdate()} />
       {restartPrompt && (
         <Prompt
@@ -1393,7 +1403,7 @@ export default function App() {
           title={
             decision === 'restore'
               ? L('恢复哪份配置？', 'Choose a configuration')
-              : L('接管 Antigravity', 'Enable the Antigravity bridge')
+              : drift ? L('核对 Antigravity 配置', 'Review Antigravity changes') : L('接管 Antigravity', 'Enable the Antigravity bridge')
           }
           close={() => setDecision(null)}
         >
@@ -1428,9 +1438,11 @@ export default function App() {
             </>
           ) : (
             <>
-              <p>
-                {gatewayLabel(takeover, lang)} {gatewayHost(takeover)} → {takeover?.bridgeUrl}
-              </p>
+              {drift ? <div className="bridge-comparison" data-bridge="comparison">
+                <p>{L('检测到其他程序或手动修改了配置。保留现状不会写入文件。', 'Configuration was edited outside Mirage. Keeping it leaves the file untouched.')}</p>
+                <div><span>{L('当前网关','Current gateway')}</span><code>{gatewayHost(takeover) || (takeover?.gatewayEnabled ? L('地址未知','Unknown address') : L('官方直连','Direct'))}</code></div>
+                <div><span>{L('接管后','After connecting')}</span><code>{takeover?.bridgeUrl}</code></div>
+              </div> : <p>{gatewayLabel(takeover, lang)} {gatewayHost(takeover)} → {takeover?.bridgeUrl}</p>}
               <p>
                 {L(
                   '先备份当前配置，再写入本机网关和模型列表。重启 Antigravity 后生效。',
@@ -1438,12 +1450,12 @@ export default function App() {
                 )}
               </p>
               {(drift||takeover?.modelsOutOfSync)&&<>
-                <p style={{overflowWrap:'anywhere'}}>{L('当前模型','Current models')} · {((preview?.before as {models?:{modelIds?:string[]}})?.models?.modelIds||[]).join(' · ')||'—'}<br/>{L('将写入','Proposed')} · {routes.slots.map(s=>s.displayName).join(' · ')||'—'}</p>
-                <button className="secondary-button" onClick={()=>setDecision(null)}>{L('保留外部配置','Keep external configuration')}</button>
+                {!!routes.slots.length && <p style={{overflowWrap:'anywhere'}}>{L('当前模型','Current models')} · {((preview?.before as {models?:{modelIds?:string[]}})?.models?.modelIds||[]).join(' · ')||'—'}<br/>{L('将写入','Proposed')} · {routes.slots.map(s=>s.displayName).join(' · ')||'—'}</p>}
+                <button className="secondary-button" data-bridge="keep" onClick={()=>setDecision(null)}>{L('保留外部配置','Keep external configuration')}</button>
               </>}
               {routes.slots.length ? (
                 <button className="primary-button apply-bridge" onClick={() => void confirmMode()}>
-                  {L('备份并写入', 'Back up and apply')}
+                  {drift ? L('备份并重新接管','Back up and reconnect') : L('备份并写入', 'Back up and apply')}
                 </button>
               ) : (
                 <button
@@ -1451,7 +1463,6 @@ export default function App() {
                   onClick={() => {
                     setDecision(null);
                     setPage('routing');
-                    setOnboardMode('minimized');
                   }}
                 >
                   {L('先创建模型槽位', 'Create a model slot first')}

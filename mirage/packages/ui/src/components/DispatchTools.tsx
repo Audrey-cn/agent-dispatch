@@ -65,7 +65,7 @@ export default function DispatchTools({api, navigate}: {api: DispatchAPI; naviga
            receipt.outcome === 'accepted' ? t('已验收','Accepted') : t('停止重试','Stopped')].join(' → ')}</p>}
       </div>
     </section>
-    <details className="tool-guide">
+    <details className="tool-guide" open>
       <summary data-dispatch="cli"><Terminal size={17}/>{t('独立命令行参考','Standalone CLI reference')}
         <small>{groups.reduce((count,g) => count + Object.keys(g.entries).length,0)} {t('条命令','commands')}</small>
       </summary>

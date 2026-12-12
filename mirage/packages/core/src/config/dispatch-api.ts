@@ -50,7 +50,7 @@ export interface DispatchAPI {
   overview(): Promise<{today: DispatchStats; waiting: number; tasks: DispatchTask[]; routeCount: number}>;
   quality(period: StatsPeriod): Promise<DispatchQuality[]>;
   stats(period: StatsPeriod): Promise<DispatchStats>;
-  status(): Promise<{available: boolean; incompatible?: boolean; claudeAvailable?: boolean; version?: string; routes: DispatchRoute[]}>;
+  status(): Promise<{available: boolean; incompatible?: boolean; claudeAvailable?: boolean; dispatchAPI?: boolean; dispatchClaude?: boolean; version?: string; routes: DispatchRoute[]}>;
   list(): Promise<DispatchTask[]>;
   get(id: string): Promise<DispatchTask>;
   run(input: { kind: DispatchKind; text: string; requestId: string; executor?: "claude"; routeId?: string }): Promise<DispatchTask>;

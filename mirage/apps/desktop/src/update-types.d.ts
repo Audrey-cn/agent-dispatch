@@ -18,6 +18,8 @@ export interface DesktopPrefs {
   autoLaunch: boolean;
   autoTakeoverOnLaunch: boolean;
   systemNotifications: boolean;
+  dispatchAPI?: boolean;
+  dispatchClaude?: boolean;
   autoCheckUpdates: boolean;
   autoDownload: boolean;
   updateReminders: boolean;

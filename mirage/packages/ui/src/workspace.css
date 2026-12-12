@@ -303,7 +303,6 @@ body,
   white-space: nowrap;
 }
 .deskbar button,
-.deskbar button.diag-trigger,
 .guide-links button {
   gap: 7px;
   font-size: 13px;
@@ -317,7 +316,7 @@ body,
   border-radius: 8px;
   white-space: nowrap;
 }
-.deskbar button.diag-trigger:hover {
+.deskbar button.jump-trigger:hover {
   background: var(--line);
 }
 .deskbar .pending {
@@ -1034,7 +1033,6 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 
 /* Workspace hierarchy: one page title, then status and view-specific actions. */
 .workspace .deskbar h1 {flex:none;white-space:nowrap;font-size:17px;font-weight:610;letter-spacing:.01em}
-.deskbar .diag-trigger {color:var(--muted)}
 .desk-content {padding-block:20px 25px}
 
 /* Keep status titles on the gateway surface. Only the icon carries the warning hue. */
@@ -1250,10 +1248,6 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 .update-panel .update-status { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .update-panel .update-status[role=alert] { color: var(--warn); }
 .update-panel .update-buttons .text-button { margin-inline-end: auto; min-width: auto; padding-inline: 0; }
-.release-history { margin: 18px 0; }
-.release-history details { padding: 12px 16px; font-size: 13px; }
-.release-history details + details { border-top: 1px solid var(--line); }
-.release-history summary { cursor: pointer; font-weight: 600; }
 
 .workspace-dialog footer.vl-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px}
 .workspace-dialog .vl-diff{font-size:13px;line-height:1.7;overflow-wrap:anywhere;max-height:42vh;overflow:auto}

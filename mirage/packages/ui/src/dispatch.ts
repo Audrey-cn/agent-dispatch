@@ -36,7 +36,9 @@ export function validSelection(routes: DispatchRoute[], chosen: (DispatchRoute |
 }
 
 export function executorReady(runtime: Runtime | undefined, executor: Executor = 'api') {
-  return !!runtime?.available && (executor === 'api' || (executor === 'claude' && runtime.claudeAvailable === true));
+  return !!runtime?.available && (executor === 'api'
+    ? runtime.dispatchAPI !== false
+    : executor === 'claude' && runtime.dispatchClaude !== false && runtime.claudeAvailable === true);
 }
 
 export function executorName(executor: Executor | undefined, lang: Lang) {

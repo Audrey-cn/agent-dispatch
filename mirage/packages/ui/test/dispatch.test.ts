@@ -128,6 +128,8 @@ it.each(['zh', 'en'] as const)('shows execution choices, recipient, blocked rout
   const zh = lang === 'zh';
   const runtime = { available: true, routes: [route] };
   expect(executorReady(runtime, 'api')).toBe(true);
+  expect(executorReady({...runtime, dispatchAPI:false}, 'api')).toBe(false);
+  expect(executorReady({...runtime, claudeAvailable:true, dispatchClaude:false}, 'claude')).toBe(false);
   expect(executorReady(runtime, 'claude')).toBe(false);
   const unavailable = screen(h(ExecutorPicker, { value: 'api', runtime, disabled: false, choose: vi.fn() }), lang);
   expect(unavailable).toMatch(/data-dispatch="executor-api"[^>]*checked/);
@@ -178,9 +180,9 @@ it.each(['zh', 'en'] as const)('exposes a desktop workspace entry and handles a 
     desktop, page: 'routing', lang, setPage: vi.fn(), diagnose: vi.fn(), issue: false, mac: false,
     notice: null, children: 'content',
   }), lang);
-  expect(render(true)).toContain('data-page="dispatch"');
+  expect(render(true)).toContain('data-page="home"');
   expect(render(false)).not.toContain('data-page="dispatch"');
-  expect(render(true)).toContain(lang === 'zh' ? '任务调度' : 'Dispatch');
+  expect(render(true)).toContain(lang === 'zh' ? 'Agent 调度' : 'Agent Dispatch');
   expect(screen(h(DispatchDeck, {}), lang)).toContain(lang === 'zh' ? '桌面版' : 'desktop');
   const api = bridge();
   const html = screen(h(DispatchDeck, { api }), lang);

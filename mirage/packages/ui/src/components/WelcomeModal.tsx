@@ -1,7 +1,7 @@
-import { Check, ChevronUp, Minus, Power, Server, Sparkles, Waypoints, X } from 'lucide-react';
+import { Check, ChevronUp, Minus, Cable, Server, Sparkles, Waypoints, X } from 'lucide-react';
 import { MirageLogo } from './MirageLogo';
 import { Research } from './Research';
-import type { Page } from './Workspace';
+import { Prompt, type Page } from './Workspace';
 import { useI18n } from '../i18n';
 export type OnboardingMode = 'hidden' | 'modal' | 'floating' | 'minimized';
 interface Props {
@@ -11,8 +11,7 @@ interface Props {
   onModeChange: (m: OnboardingMode) => void;
   onDismissForever: () => void;
   onNavigate: (page: Page) => void;
-  onEnableBridge: () => void;
-  progress: { hasUpstreams: boolean; hasSlots: boolean; isBridged: boolean };
+  progress: { hasUpstreams: boolean; hasSlots: boolean; hasClient: boolean };
 }
 export default function WelcomeModal({
   setLang,
@@ -21,7 +20,6 @@ export default function WelcomeModal({
   onModeChange,
   onDismissForever,
   onNavigate,
-  onEnableBridge,
   progress: p,
 }: Props) {
   const { lang, t } = useI18n(),
@@ -50,17 +48,11 @@ export default function WelcomeModal({
       done: p.hasSlots,
     },
     {
-      icon: Power,
-      title: L('连接 Antigravity（可选）', 'Connect Antigravity (optional)'),
-      sub: L(
-        '备份当前配置，写入后重启 Antigravity。',
-        'Back up your configuration, apply changes and restart Antigravity.',
-      ),
-      action: () => {
-        go('routing');
-        onEnableBridge();
-      },
-      done: p.isBridged,
+      icon: Cable,
+      title: L('接入客户端（可选）', 'Connect a client (optional)'),
+      sub: L('按客户端预览变更，也可直接使用本机 API。', 'Preview client changes or use the local API directly.'),
+      action: () => go('ecosystem'),
+      done: p.hasClient,
     },
   ];
   const count = steps.filter((s) => s.done).length;
@@ -71,7 +63,7 @@ export default function WelcomeModal({
         {L('新手引导', 'Setup')} {count}/3 <ChevronUp size={15} />
       </button>
     );
-  return (
+  const guide = (
     <section
       className={'guide ' + (mode === 'floating' ? 'compact' : '')}
       aria-label={L('新手引导', 'Setup')}
@@ -89,16 +81,16 @@ export default function WelcomeModal({
           >
             <Minus size={15} />
           </button>
-          <button className="icon-button" aria-label={t.modal.close} onClick={onDismissForever}>
+          {mode !== 'modal' && <button className="icon-button" aria-label={t.modal.close} onClick={onDismissForever}>
             <X size={16} />
-          </button>
+          </button>}
         </div>
       </div>
-      <h1>{count === 3 ? L('配置完成', 'All set') : L('配置你的 Mirage', 'Set up Mirage')}</h1>
+      {mode !== 'modal' && <h1>{count === 3 ? L('配置完成', 'All set') : L('配置你的 Mirage', 'Set up Mirage')}</h1>}
       <p>
         {L(
-          '前两步完成后即可使用本机 API。接管前会先展示变更并备份。',
-          'The first two steps enable the local API. Review changes before connecting Antigravity.',
+          '先配置供应商和模型路由，再选择需要接入的客户端。',
+          'Set up a provider and route, then choose which clients to connect.',
         )}
       </p>
       <div className="steps">
@@ -125,14 +117,13 @@ export default function WelcomeModal({
             >
               {done
                 ? L('已完成', 'Done')
-                : [L('去添加', 'Add'), L('去配置', 'Set up'), L('查看变更', 'Review')][i]}
+                : [L('去添加', 'Add'), L('去配置', 'Set up'), L('去接入', 'Connect')][i]}
             </button>
           </div>
         ))}
       </div>
       {mode === 'modal' && newSetup && count === 0 && <Research surface="welcome" />}
       <div className="guide-links">
-        <button onClick={() => go('ecosystem')}>{L('接入其他客户端', 'Connect other clients')}</button>
         <button onClick={() => go('capabilities')}>{L('扩展能力', 'Capabilities')}</button>
         <button onClick={() => go('orchestrator')}>{L('协同编排', 'Orchestration')}</button>
         <button onClick={onDismissForever}>
@@ -141,4 +132,7 @@ export default function WelcomeModal({
       </div>
     </section>
   );
+  return mode === 'modal'
+    ? <Prompt title={L('欢迎使用 Mirage', 'Welcome to Mirage')} close={onDismissForever}>{guide}</Prompt>
+    : guide;
 }

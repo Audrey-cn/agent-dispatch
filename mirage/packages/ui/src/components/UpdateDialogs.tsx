@@ -31,23 +31,6 @@ export function UpdateNotes({ update }: { update: UpdateState }) {
   );
 }
 
-export function ReleaseHistory() {
-  const { lang } = useI18n();
-  return (
-    <div className="release-history">
-      <h3>{lang === 'zh' ? '更新记录' : 'Release history'}</h3>
-      <div className="setting-block">
-        {history.map((item) => (
-          <details key={item.version}>
-            <summary>Mirage v{item.version}</summary>
-            <UpdateNotes update={{ latest: item.version, available: false, notes: item }} />
-          </details>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export function installLabel(update: UpdateState, zh: boolean) {
   if (update.manual) return zh ? '显示安装包' : 'Show installer';
   if (update.active) return zh ? '请求结束后安装并重启' : 'Install and restart when idle';
@@ -76,7 +59,13 @@ export function UpdateDialogs({
   useEffect(() => {
     const change = () => setVisible(!document.hidden);
     document.addEventListener('visibilitychange', change);
-    return () => document.removeEventListener('visibilitychange', change);
+    window.addEventListener('focus', change);
+    // First paint can become visible between render and effect registration.
+    change();
+    return () => {
+      document.removeEventListener('visibilitychange', change);
+      window.removeEventListener('focus', change);
+    };
   }, []);
   useEffect(() => {
     if (!visible || highlight !== undefined) return;
@@ -91,12 +80,16 @@ export function UpdateDialogs({
     void request
       .then((v) => {
         if (alive) {
-          onInitialHighlight?.(v);
-          setHighlight(v);
+          const version = history.some(entry => entry.version === v) ? v : null;
+          onInitialHighlight?.(version);
+          setHighlight(version);
         }
       })
       .catch(() => {
-        if (alive) setHighlight(null);
+        if (alive) {
+          onInitialHighlight?.(null);
+          setHighlight(null);
+        }
       });
     return () => {
       alive = false;
@@ -126,15 +119,6 @@ export function UpdateDialogs({
           <Research surface="upgrade" />
         </div>
         <div className="release-actions">
-          <button
-            className="text-button"
-            onClick={() => {
-              close();
-              details();
-            }}
-          >
-            {zh ? '查看更新记录' : 'Release history'}
-          </button>
           <button className="primary-button" onClick={close}>
             {zh ? '开始使用' : 'Get started'}
           </button>

@@ -292,9 +292,6 @@ main{margin-left:0;width:auto;flex:1;min-width:0;overflow-y:auto}
 .eco-param-label small{display:block;margin-top:2px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .eco-param-value{font-size:12px;font-weight:600;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .eco-param-copy{padding:5px 11px;font-size:11.5px;min-width:68px}
-.diag-trigger{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:38px;padding:0 13px;border-radius:11px;border:1px solid var(--line);background:color-mix(in srgb,var(--surface) 78%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--text);font-size:12.5px;font-weight:600;cursor:pointer;-webkit-app-region:no-drag;box-shadow:var(--inset-hi),0 2px 8px rgba(15,23,42,.06);transition:all .18s var(--spring),transform 90ms ease-out}
-.diag-trigger:hover{border-color:var(--line-strong);background:var(--surface)}
-.diag-trigger:active{transform:scale(.97)}
 .diag-badge-dot{position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:999px;background:#f59e0b;box-shadow:0 0 0 2px var(--surface)}
 .diag-list{display:grid;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--canvas)}
 .diag-row{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid var(--line)}

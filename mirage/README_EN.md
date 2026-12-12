@@ -172,7 +172,11 @@ Start with the [Agnes AI console](https://platform.agnes-ai.com/). When we check
 
 ## Workspace
 
-Screenshots use sample data. Usage and latency figures are for illustration only.
+The desktop app opens on **Clients**. Use **Routes** above the client list to change models. **Health** is at the bottom of the sidebar. If another program changes the Antigravity configuration, use **Review changes** to compare the current gateway with the proposed one before choosing whether to reconnect.
+
+**Agent Dispatch** explains the standalone CLI and manages desktop executor permissions. Install the CLI separately. It uses its own project settings and queue. The Model API and Claude Code switches only affect new desktop tasks. Use **Manual test** to open the editor.
+
+Screenshots from earlier versions use sample data. Usage and latency figures are for illustration only.
 
 <table>
 <tr><td align="center" width="50%"><img width="100%" src="./docs/assets/preview-routing-dark-en.png" alt="Model routing"/><br/><b>Model routing</b> · slots, fallback, one-click test</td><td align="center" width="50%"><img width="100%" src="./docs/assets/preview-capabilities-dark-en.png" alt="Capabilities"/><br/><b>Capabilities</b> · search, images, Thought Guard</td></tr>
@@ -222,7 +226,7 @@ Port `18768` is an example. Copy the address from Clients in your own installati
 
 Mirage checks stable GitHub releases by default. After three idle minutes the gateway downloads an update in the background at up to 2 MiB/s. New requests pause the transfer until the gateway is idle again. A prompt appears after size and SHA-256 verification. Installation and the brief gateway restart require your confirmation. You can queue installation until active requests finish, cancel the wait, or postpone the reminder for two hours in the current session.
 
-In Settings → About & updates, check or download immediately, skip a version, or disable automatic checks, idle downloads and reminders. The first main window after an upgrade shows release highlights. Release history is also available offline.
+Find Software updates at the bottom of Settings → General. Check, download, skip a version or change automatic checks, idle downloads and reminders. Installation requires confirmation. The first main window after an upgrade shows the current release highlights.
 
 One-click installation requires default launch settings and a writable macOS installation in `/Applications` or `~/Applications`, or a standard per-user Windows x64 installation. On macOS, Mirage attempts to restore the old app if the replacement exits during startup. On Linux, portable Windows and unsupported installations, Mirage reveals the downloaded file for manual installation.
 

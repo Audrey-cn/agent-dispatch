@@ -22,6 +22,8 @@ export { clientModelIds };
 
 export interface EcosystemDeckProps {
   configure?: () => void;
+  onConnected?: (active: boolean) => void;
+  openRoutes?: () => void;
   hasProviders?: boolean;
   agents?: AgentAPI;
   bridge?: AgentBridge;
@@ -175,7 +177,7 @@ function ClientModels({
 }
 
 export default function EcosystemDeck({
-  getKey, status, routes, ccSwitchDetected, importing, setImporting, client, agents, bridge, manual, openManual, configure, hasProviders,
+  getKey, status, routes, ccSwitchDetected, importing, setImporting, client, agents, bridge, manual, openManual, configure, onConnected, openRoutes, hasProviders,
 }: EcosystemDeckProps) {
   const { lang } = useI18n();
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
@@ -257,7 +259,7 @@ export default function EcosystemDeck({
 
   const showManual = () => { setSetup(null); if (openManual) openManual(); else setImporting(false); };
   if (agents && !importing && !manual) return (
-    <AgentAccess configure={configure} hasProviders={hasProviders} api={agents} routes={routes} bridge={bridge} manual={showManual} ccSwitch={() => setImporting(true)} />
+    <AgentAccess onConnected={onConnected} openRoutes={openRoutes} configure={configure} hasProviders={hasProviders} api={agents} routes={routes} bridge={bridge} manual={showManual} ccSwitch={() => setImporting(true)} />
   );
   return (
     <div className="eco-page">

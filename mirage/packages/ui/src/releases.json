@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.6",
+    "zh": [
+      "启动后直接进入客户端接入，可从这里跳到模型路由。体检移到侧栏左下角，配置变化可点开核对。",
+      "Agent 调度优先展示命令行用法与桌面执行权限。需要手动运行任务时，打开「手动调试」。",
+      "软件更新移至「设置 → 通用」底部。可以闲时自动下载，安装仍由你确认。"
+    ],
+    "en": [
+      "Start in Clients and jump straight to Model routing. Health is at the bottom of the sidebar. Review external changes before reconnecting.",
+      "Agent Dispatch now explains CLI usage and desktop permissions. Use Manual test to run a task in the app.",
+      "Find Software update at the bottom of Settings → General. Downloads can run when idle. Installation still needs your approval."
+    ]
+  },
+  {
     "version": "0.5.5",
     "zh": [
       "工作台标明离线工具。首次试用 JSON 示例无需模型，点击「本机运行」后才会记录任务。",

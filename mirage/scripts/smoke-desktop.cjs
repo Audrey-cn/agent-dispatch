@@ -178,7 +178,7 @@ async function smoke() {
   const headers = new Map();
   const checkHeader = async (page, section) => {
     if (page) await wait('.rail [data-page=' + page + '][aria-current=page]');
-    if (section) await wait('.workspace-body .desk-sections [data-section-page=' + section + '][aria-current=page]');
+    if (section) await wait('.workspace-body .desk-context [data-section-page=' + section + '][aria-current=page]');
     await wait('.deskbar img[data-agent-banner=dispatch]');
     const layout = await evaluate(`(async () => {
       const bar = document.querySelector('.workspace-body .deskbar');
@@ -188,8 +188,12 @@ async function smoke() {
       const title = bar.querySelector('h1');
       const bounds = bar.getBoundingClientRect();
       const parts = [bar.querySelector('.fold-rail'), title, bar.querySelector('.dispatch-masthead'),
-        bar.querySelector('.jump-trigger'), bar.querySelector('.diag-trigger')];
+        bar.querySelector('.jump-trigger')];
+      const diag = document.querySelector('.rail nav .diag-trigger');
+      const health = diag?.getBoundingClientRect();
       const failures = [];
+      if (bar.querySelector('.diag-trigger') || !health || !health.height || health.bottom > innerHeight || health.left < 0)
+        failures.push('health not in sidebar');
       if (!title?.textContent.trim() || title.textContent.trim() !== nav?.textContent.trim()) failures.push('section title');
       if (document.querySelector('.deskbar .desk-sections, .desk-hero-art') ||
           bar.querySelectorAll('img[data-agent-banner=dispatch]').length !== 1) failures.push('structure');
@@ -201,7 +205,7 @@ async function smoke() {
       if (boxes.some(r => r.left < bounds.left-1 || r.right > bounds.right+1 || r.top < bounds.top-1 || r.bottom > bounds.bottom+1) ||
           bounds.top < -1 || bounds.bottom > innerHeight+1 || bounds.left < -1 || bounds.right > innerWidth+1) failures.push('clipping');
       if (boxes.some((box,i) => i && box.left < boxes[i-1].right-1)) failures.push('overlap');
-      const [, , portrait, jump, health] = boxes;
+      const [, , portrait, jump] = boxes;
       const cx = portrait.x + portrait.width/2, cy = portrait.y + portrait.height/2;
       const art = img.getBoundingClientRect();
       if (cx < art.left || cx > art.right || cy < art.top || cy > art.bottom) failures.push('empty portrait crop');
@@ -219,15 +223,33 @@ async function smoke() {
   const research = () => evaluate('window.mirageDesktop.researchStatus()');
   const welcomeChoice = '.research-invite[data-surface=welcome] input[type=checkbox]';
   await wait(welcomeChoice + ':not(:checked)');
+  await wait('dialog[open] .guide');
+  await wait('[data-page=ecosystem][aria-current=page]');
+  assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"),1);
+  await capture('welcome');
   await wait('[data-research=enable]:disabled');
   assert.equal((await research()).state, 'off');
   await click(welcomeChoice);
   await wait('[data-research=enable]:enabled');
   assert.equal((await research()).enabled, false, 'selecting without confirmation is not consent');
   await click('.guide-links button:last-child');
-  await wait('.diag-trigger');
+  await wait('.rail .diag-trigger');
+  await checkHeader('ecosystem');
+  await wait('[data-agent=access][aria-busy=false]');
+  await capture('start');
+  assert.equal(await evaluate("!!document.querySelector('.modal-card[role=dialog]')"),false);
+  await click('.rail .diag-trigger');
+  await wait('.modal-card[role=dialog] .modal-header');
+  await click('.modal-card .modal-header .icon-button');
+  await click('[data-agent=routes]');
+  await checkHeader('routing','routing');
+  const openManual = async () => {
+    await click('[data-page=home]');
+    await click('[data-page=dispatch]');
+  };
+  await click('[data-page=home]');
   await wait('[data-home=ready]');
-  await checkHeader('home');
+  await checkHeader('home','home');
   if (process.env.MIRAGE_SMOKE_PAGING === '1') {
     // Exercise both sides of the 20-row queue boundary via the 30-row editor history.
     const history = await evaluate(`(async () => {
@@ -241,7 +263,7 @@ async function smoke() {
     window.setSize(880,580);
     for (const rank of [30,21,20]) {
       const id = history[rank-1];
-      await click('[data-page=dispatch]');
+      await openManual();
       await click('[data-task-id="' + id + '"]:enabled');
       await wait('[data-task-id="' + id + '"][aria-pressed=true]');
       await wait('[data-dispatch=artifact]');
@@ -288,6 +310,20 @@ async function smoke() {
   await wait('[data-home-action=example]');
   assert.match(await visibleText('[data-home-action=example]'), /无需模型|no model/i);
   await capture('home-empty');
+  for (const key of ['dispatchAPI','dispatchClaude']) {
+    const trigger = '[data-access=' + key + ']';
+    await click(trigger + '[aria-checked=true]:enabled');
+    await wait(trigger + '[aria-checked=false]:enabled');
+    assert.equal(await evaluate("window.mirageDesktop.getPrefs().then(p=>p." + key + ")"),false);
+    assert.equal(await evaluate("window.mirageDesktop.dispatch.status().then(p=>p." + key + ")"),false);
+    assert.equal(await evaluate('window.mirageDesktop.dispatch.run(' + JSON.stringify({
+      kind:'prompt',text:'test',requestId:require('node:crypto').randomUUID(),routeId:'1'.repeat(64),
+      executor:key === 'dispatchClaude' ? 'claude' : undefined,
+    }) + ').then(()=>false,e=>String(e).includes("executor disabled"))'),true);
+    await click(trigger);
+    await wait(trigger + '[aria-checked=true]:enabled');
+  }
+  assert.equal((await evaluate('window.mirageDesktop.dispatch.list()')).length,0);
   await click('[data-home-action=example]');
   await wait('[data-dispatch-kind=json][aria-pressed=true]');
   assert.deepEqual(JSON.parse(await evaluate("document.querySelector('[data-dispatch=input]').value")), {status:'ready',items:[3,2,1]});
@@ -319,9 +355,9 @@ async function smoke() {
   await wait('.client-manual:not([hidden])');
   await click('.client-switch [data-agent=cc-switch]');
   await wait('.client-import:not([hidden])');
-  await click('[data-page=dispatch]');
+  await openManual();
   await wait('[data-dispatch=input]');
-  await checkHeader('dispatch', 'dispatch');
+  await checkHeader('home', 'dispatch');
   assert.equal(await evaluate('window.mirageDesktop.dispatch.status().then(s => s.available)'), true);
   await click('[data-dispatch-kind=count]');
   await evaluate(`(() => {
@@ -334,7 +370,7 @@ async function smoke() {
   assert.equal(await evaluate("document.querySelector('[data-dispatch=artifact]').textContent"), '2');
   await wait('[data-task-id]');
   await click('[data-page=routing]');
-  await click('[data-page=dispatch]');
+  await openManual();
   await click('[data-task-id]:enabled');
   await wait('[data-dispatch=artifact]');
   assert.equal((await evaluate('window.mirageDesktop.dispatch.list()')).length, 1);
@@ -367,37 +403,17 @@ async function smoke() {
     });
   }`);
   wc.send('mirage:refresh-state');
-  await wait('.gateway-info[data-attention] .gateway-title svg');
-  assert.match(
-    await evaluate("document.querySelector('.gateway-title').textContent"),
-    /外部配置已变更|Configuration changed/,
-  );
-  const theme = await evaluate('document.documentElement.dataset.theme');
-  for (const mode of ['dark', 'light']) {
-    const style = await evaluate(`(() => {
-      document.documentElement.dataset.theme = '${mode}';
-      const title = document.querySelector('.gateway-title');
-      const css = getComputedStyle(title);
-      const probe = document.createElement('span');
-      title.append(probe);
-      const color = name => {
-        probe.style.color = 'var(--' + name + ')';
-        return getComputedStyle(probe).color;
-      };
-      const result = {background:css.backgroundColor, padding:css.padding,
-        title:css.color, text:color('text'), icon:getComputedStyle(title.querySelector('svg')).color,
-        warning:color('warn')};
-      probe.remove();
-      return result;
-    })()`);
-    assert.equal(style.background, 'rgba(0, 0, 0, 0)', mode + ' gateway warning must not paint a banner');
-    assert.equal(style.padding, '0px');
-    assert.equal(style.title, style.text);
-    assert.equal(style.icon, style.warning);
-  }
-  await evaluate(`document.documentElement.dataset.theme = '${theme}'`);
+  await wait('[data-bridge=review] .signal.caution');
+  assert.equal(await evaluate("!!document.querySelector('.gateway-panel')"),false);
+  await capture('drift');
+  await click('[data-bridge=review]');
+  await wait('dialog[open] [data-bridge=comparison]');
+  await capture('compare-config');
+  await click('[data-bridge=keep]');
+  await wait('[data-bridge=review]');
+  assert.equal(await evaluate("!!document.querySelector('[data-bridge=comparison]')"),false);
   wc.send('mirage:refresh-state');
-  await wait('.gateway-info:not([data-attention]), .connection-chip');
+  await wait('[data-bridge=off], .connection-chip');
   await visibleDeck();
   // Simulate a release event over real IPC, without downloading or installing anything.
   wc.send('mirage:update-available', { latest: '9.9.9', available: true });
@@ -412,7 +428,19 @@ async function smoke() {
   wc.send('mirage:navigate', 'updates');
   await wait('.check-update');
   await wait('.download-update');
-  await wait('.release-history');
+  await wait('[data-section=home][aria-pressed=true]');
+  await wait('[data-settings-updates]');
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+  assert.equal(await evaluate("!!document.querySelector('[data-section=about],.release-history')"),false);
+  assert.equal(await evaluate("document.querySelector('.check-update').getBoundingClientRect().bottom <= innerHeight"),true);
+  await capture('updates');
+  const settingsDims = window.getSize();
+  window.setSize(880,580);
+  await delay(150);
+  await evaluate("document.querySelector('[data-settings-updates]').scrollIntoView({block:'end'})");
+  await wait('[data-pref=updateReminders]');
+  await capture('updates-compact');
+  window.setSize(...settingsDims);
   await wait('[data-pref=autoDownload]');
   if (process.platform === 'darwin') {
     await wait('[data-pref=autoDownload]:disabled');
@@ -450,9 +478,13 @@ async function smoke() {
     await visibleDeck();
     await wait('.diag-trigger');
   };
+  // Existing installation with cleared renderer storage must not wait behind setup.
+  await evaluate("localStorage.removeItem('mirage-welcome-seen')");
   await reload();
-  await wait('.release-welcome');
-  await checkHeader();
+  await wait('dialog[open] .release-welcome');
+  await checkHeader('ecosystem');
+  assert.equal(await evaluate("!!document.querySelector('.guide')"),false);
+  assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"),1);
   await capture('upgrade');
   const upgradeChoice = '.research-invite[data-surface=upgrade] input[type=checkbox]';
   await wait(upgradeChoice + ':not(:checked)');
@@ -570,7 +602,7 @@ async function smoke() {
     const policy = await fetch(baseUrl+'/admin/usage-budget',{headers:{Authorization:'Bearer '+adminToken}});
     await put('usage-budget',{revision:(await policy.json()).revision,policy:{slots:[],
       prices:['chat','draft','backup'].map((slot,i)=>({upstreamId:'fixture',model:'demo-'+slot,input:i+1,output:i+2}))}});
-    await click('[data-page=dispatch]');
+    await openManual();
     await click('[data-dispatch-kind=summarize]');
     await wait('[data-dispatch=route]:enabled');
     await evaluate(`(() => {
@@ -661,13 +693,13 @@ async function smoke() {
     await capture('home');
     await click('[data-home-action=tools]');
     await wait('[data-dispatch=demo]:enabled');
-    await checkHeader('dispatch', 'dispatch-tools');
+    await checkHeader('home', 'dispatch-tools');
     await click('[data-dispatch=demo]');
     await wait('[data-dispatch=demo-result]');
     assert.match(await evaluate("document.querySelector('[data-dispatch=demo-result]').textContent"),/验收|Accepted/);
     await checkWidth();
     await capture('tools');
-    await click('[data-dispatch=cli]');
+    await wait('details[open] [data-dispatch=cli]');
     await wait('[data-command=ask]');
     await capture('commands');
     await click('[data-section-page=dispatch]');
@@ -701,7 +733,7 @@ async function smoke() {
     await evaluate("document.documentElement.dataset.theme = 'dark'");
     await click('[data-home-action=queue]');
     await wait('[data-filter=review][aria-pressed=true]');
-    await checkHeader('dispatch', 'queue');
+    await checkHeader('home', 'queue');
     await wait('[data-queue=accept]:enabled');
     assert.equal(await evaluate("document.querySelector('[data-queue=input]').textContent"),brief);
     await click('.job-events summary');
@@ -721,7 +753,7 @@ async function smoke() {
     await wait('[data-dispatch=route]:enabled');
     assert.equal(await evaluate("document.querySelector('[data-dispatch=route]').value"),'');
     await reload();
-    await wait('[data-home=ready]');
+    await wait('[data-agent=access]');
     const after = await evaluate('window.mirageDesktop.dispatch.stats("day")');
     assert.equal(after.total,5);
     assert.equal(after.accepted,3);
@@ -746,7 +778,7 @@ async function smoke() {
     assert.equal((await study()).sampleSize,3);
     assert.equal((await research()).enabled,false);
     await capture('usage');
-    await click('[data-page=dispatch]');
+    await openManual();
     await wait('[data-dispatch=input]');
     assert.equal(await evaluate("document.querySelector('[data-dispatch=input]').value"),'');
     await evaluate(`(() => {
@@ -756,7 +788,7 @@ async function smoke() {
     })()`);
     await click('[data-page=routing]');
     await wait('.route-toolbar');
-    await click('[data-page=dispatch]');
+    await openManual();
     await wait('[data-dispatch=input]');
     assert.equal(await evaluate("document.querySelector('[data-dispatch=input]').value"), 'in-memory only');
     assert.equal(await evaluate("JSON.stringify(localStorage).includes('in-memory only')"), false);

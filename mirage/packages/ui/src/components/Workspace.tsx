@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   FileClock,
-  LayoutDashboard,
+  SlidersHorizontal,
   ListChecks,
   Workflow,
   Link2,
@@ -33,16 +33,16 @@ import { useI18n, type Lang } from '../i18n';
 import type { Takeover, Routes } from '../api/client';
 
 const navigation = [
-  ['home', LayoutDashboard, '工作台', 'Overview'],
-  ['dispatch', Workflow, '任务调度', 'Dispatch'],
-  ['queue', ListChecks, '执行与验收', 'Tasks & review'],
+  ['ecosystem', Cable, '客户端接入', 'Clients'],
   ['routing', Route, '模型路由', 'Model routing'],
   ['upstreams', Server, '供应商', 'Providers'],
-  ['inspector', FileClock, '请求与用量', 'Usage & logs'],
   ['capabilities', Puzzle, '扩展能力', 'Capabilities'],
-  ['ecosystem', Cable, '客户端接入', 'Clients'],
-  ['settings', Settings2, '设置', 'Settings'],
+  ['inspector', FileClock, '请求与用量', 'Usage & logs'],
+  ['home', Workflow, 'Agent 调度', 'Agent Dispatch'],
+  ['queue', ListChecks, '任务与验收', 'Tasks & review'],
   ['dispatch-tools', Box, '调度工具', 'Tools'],
+  ['dispatch', SlidersHorizontal, '手动调试', 'Manual test'],
+  ['settings', Settings2, '设置', 'Settings'],
 ] as const;
 export type Page = (typeof navigation)[number][0] | 'orchestrator' | 'cc-switch' | 'client-manual';
 type BridgeControl = {
@@ -91,9 +91,9 @@ export function Workspace({
 }) {
   const zh = lang === 'zh',
     current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' || page === 'client-manual' ? 'ecosystem' : page;
-  const group = ['queue','dispatch-tools'].includes(current) ? 'dispatch' :
+  const group = ['dispatch','queue','dispatch-tools'].includes(current) ? 'home' :
     ['upstreams','capabilities'].includes(current) ? 'routing' : current;
-  const childrenOf: Page[] = group === 'dispatch' ? ['dispatch','queue','dispatch-tools'] :
+  const childrenOf: Page[] = group === 'home' ? ['home','queue','dispatch-tools'] :
     group === 'routing' ? ['routing','upstreams','capabilities'] : [];
   const item = navigation.find((x) => x[0] === group)!;
   const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue', 'dispatch-tools'].includes(id) || desktop || page === id;
@@ -124,7 +124,7 @@ export function Workspace({
   const action = zh ? '操作' : 'Action';
   const items = (): JumpItem[] => {
     const terms = {
-      home: 'overview dashboard 总览 首页 工作台',
+      home: 'overview dashboard 总览 工作台 无头 调度 开关 headless dispatch',
       queue: 'execution history queue jobs 审批 验收 运行 取消 队列 任务历史',
       routing: 'route mapping 路由',
       upstreams: 'api 服务商 provider endpoint 渠道 密钥 key',
@@ -198,7 +198,7 @@ export function Workspace({
         {
           key: 'about',
           icon: Download,
-          label: zh ? '关于与更新' : 'About & updates',
+          label: zh ? '软件更新' : 'Software update',
           detail: pages,
           keywords: '版本 更新 update version',
           run: () => settings('about'),
@@ -225,7 +225,9 @@ export function Workspace({
   useEffect(() => {
     main.current?.scrollTo(0, 0);
   }, [page]);
-  const button = ([id, Icon, cn, en]: (typeof navigation)[number]) => (
+  const button = (key: Page) => {
+    const [id, Icon, cn, en] = navigation.find(([target]) => target === key)!;
+    return (
     <button
       key={id}
       type="button"
@@ -261,7 +263,8 @@ export function Workspace({
         />
       )}
     </button>
-  );
+    );
+  };
   return (
     <div className={'workspace' + (mac ? ' mac' : '') + (compact ? ' rail-folded' : '')}>
       <aside className="rail">
@@ -271,12 +274,20 @@ export function Workspace({
         </div>
         <nav aria-label={zh ? '控制台' : 'Console'}>
           <small>{zh ? '工作区' : 'Workspace'}</small>
-          {desktop && navigation.slice(0, 2).map(button)}
-          {button(navigation[3])}
-          {button(navigation[7])}
-          {button(navigation[5])}
+          {button('ecosystem')}
+          {button('routing')}
+          {button('inspector')}
+          {desktop && button('home')}
           <div className="rail-space" />
-          {button(navigation[8])}
+          {port && (
+            <button type="button" className="diag-trigger" aria-haspopup="dialog" title={zh ? '体检' : 'Health'} onClick={diagnose}
+              aria-label={issue ? (zh ? '体检，有待处理项' : 'Health, needs attention') : (zh ? '体检' : 'Health')}>
+              <Stethoscope size={16} />
+              <span className="nav-title">{zh ? '体检' : 'Health'}</span>
+              {issue && <i aria-hidden="true" className="signal caution" />}
+            </button>
+          )}
+          {button('settings')}
         </nav>
         <div className="rail-status">
           <i className={'signal ' + (!port ? 'inactive' : '')} />
@@ -319,14 +330,6 @@ export function Workspace({
               <span>{zh ? '搜索与跳转' : 'Quick jump'}</span>
               <kbd>{mac ? '⌘ K' : 'Ctrl K'}</kbd>
             </button>
-            {port && (
-              <button type="button" className="diag-trigger" onClick={diagnose}
-                aria-label={issue ? (zh ? '体检，有待处理项' : 'Health, needs attention') : (zh ? '体检' : 'Health')}>
-                <Stethoscope size={16} />
-                <span>{zh ? '体检' : 'Health'}</span>
-                {issue && <i className="signal caution" />}
-              </button>
-            )}
           </div>
         </header>
         {childrenOf.length > 0 && (
@@ -338,11 +341,27 @@ export function Workspace({
                   <button key={id} type="button" data-section-page={id} data-page={id === group ? undefined : id}
                     aria-current={id === current ? 'page' : undefined} onClick={() => setPage(id)}>
                     <Icon size={15} />
-                    {id === 'dispatch' ? (zh ? '新建任务' : 'New task') : id === 'routing' ? (zh ? '路由配置' : 'Routes') : (zh ? cn : en)}
+                    {id === 'home' ? (zh ? '调度概览' : 'Overview') : id === 'routing' ? (zh ? '路由配置' : 'Routes') : (zh ? cn : en)}
                   </button>
                 );
               })}
             </div>
+            {group === 'home' && <button type="button" className="text-button dispatch-manual-link"
+              data-page="dispatch" data-section-page="dispatch" data-home-action="create"
+              aria-current={current === 'dispatch' ? 'page' : undefined} onClick={() => setPage('dispatch')}>
+              <SlidersHorizontal size={14}/>{zh ? '手动调试' : 'Manual test'}
+            </button>}
+            {bridge && !bridge.state.configInvalid && (bridge.state.status === 'missing' || bridge.state.status === 'unmanaged') &&
+              <button className="bridge-review bridge-action" type="button" data-bridge="off"
+                disabled={bridge.busy} onClick={bridge.toggle} aria-haspopup="dialog"
+                title={[gatewayLabel(bridge.state,lang),gatewayHost(bridge.state)].filter(Boolean).join(' · ')}>
+                <Unplug size={14}/>{zh ? '接入 Antigravity…' : 'Connect Antigravity…'}
+              </button>}
+            {bridge?.state.status === 'external_drift' && !bridge.state.configInvalid &&
+              <button type="button" className="bridge-review" data-bridge="review" disabled={bridge.busy}
+                onClick={bridge.toggle} aria-haspopup="dialog" title={zh ? 'Antigravity 配置在外部修改，点击核对' : 'Review external changes to Antigravity'}>
+                <i className="signal caution" aria-hidden="true"/><span>Antigravity</span>{zh ? '核对变更' : 'Review changes'}
+              </button>}
             {bridge?.state.status === 'bridged' && !bridge.state.configInvalid && (
               <BridgeMenu bridge={bridge} zh={zh} />
             )}
@@ -430,8 +449,7 @@ function BridgeMenu({ bridge, zh }: { bridge: BridgeControl; zh: boolean }) {
 
 export function RouteHeader({
   state,
-  busy,
-  toggle,
+  openBackups,
   routes,
   groups,
   hasProviders = true,
@@ -439,63 +457,28 @@ export function RouteHeader({
   create,
 }: {
   state: Takeover | null;
-  busy: boolean;
-  toggle: () => void;
+  openBackups?: () => void;
   routes: Routes;
   groups: boolean;
   hasProviders?: boolean;
   change: (v: boolean) => void;
   create: () => void;
 }) {
-  const { lang } = useI18n(),
-    zh = lang === 'zh',
-    bridged = state?.status === 'bridged',
-    attention = state?.configInvalid || state?.status === 'external_drift';
+  const zh = useI18n().lang === 'zh';
   const count = routes.slots.filter((s) => s.kind === 'orchestrator' || s.synergy?.enabled).length;
   return (
     <>
-      {(!bridged || attention) && (
-        <div
-          className="gateway-panel"
-          data-bridge={attention ? 'attention' : 'off'}
-          role={attention ? 'alert' : 'status'}
-        >
-          {!attention && <Unplug size={19} aria-hidden="true" />}
-          <div className="gateway-info" data-attention={attention || undefined}>
+      {state?.configInvalid && (
+        <div className="gateway-panel" data-bridge="attention" role="alert">
+          <div className="gateway-info" data-attention>
             <h2 className="gateway-title">
-              {attention && <TriangleAlert size={18} aria-hidden="true" />}
-              {gatewayLabel(state, lang)}
+              <TriangleAlert size={18} aria-hidden="true" />{gatewayLabel(state, zh ? 'zh' : 'en')}
             </h2>
-            <small>
-              {!state
-                ? zh
-                  ? '正在读取 Antigravity 配置'
-                  : 'Reading Antigravity configuration'
-                : state.configInvalid
-                  ? zh
-                    ? '请在设置中检查配置或恢复备份'
-                    : 'Check the configuration or restore a backup in Settings'
-                  : state.status === 'external_drift'
-                    ? (zh
-                        ? '请核对当前网关，再决定是否重新接管。'
-                        : 'Check the current gateway before reconnecting. ') + gatewayHost(state)
-                    : gatewayHost(state) ||
-                      (!routes.slots.length
-                        ? zh
-                          ? '请先创建模型槽位'
-                          : 'Create a model slot first'
-                        : zh
-                          ? '接管后可在 Antigravity 中选择下方槽位，也可继续使用本地 API。'
-                          : 'Connect to use these slots in Antigravity, or use the local API directly.')}
-            </small>
+            <small>{zh ? '请检查配置格式，或选择可用的备份。' : 'Check the configuration format or choose a valid backup.'}</small>
           </div>
-          <button
-            className="secondary-button bridge-action"
-            disabled={busy || state?.configInvalid || !state}
-            onClick={toggle}
-          >
-            {attention ? (zh ? '查看变更…' : 'Review changes…') : zh ? '开启接管…' : 'Enable bridge…'}
-          </button>
+          {openBackups && <button type="button" className="secondary-button bridge-action" onClick={openBackups}>
+            {zh ? '查看备份' : 'View backups'}
+          </button>}
         </div>
       )}
       <div className="route-toolbar">
