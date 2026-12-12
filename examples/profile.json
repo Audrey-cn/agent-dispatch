@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "routes": [
+    {
+      "id": "local-count",
+      "kind": "local",
+      "pool": null,
+      "enabled": true,
+      "capabilities": ["count"],
+      "priority": 0
+    },
+    {
+      "id": "mock-api",
+      "kind": "api",
+      "pool": "demo-pool",
+      "enabled": true,
+      "capabilities": ["summarize"],
+      "priority": 10
+    },
+    {
+      "id": "mock-cli",
+      "kind": "cli",
+      "pool": "demo-pool",
+      "enabled": true,
+      "capabilities": ["summarize"],
+      "priority": 20
+    }
+  ]
+}

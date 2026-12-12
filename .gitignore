@@ -1,0 +1,44 @@
+# Python build / cache / env
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+.coverage.*
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Local agent / editor config (machine-specific)
+.claude/
+.DS_Store
+
+# Local-only working scratch (kept off git by choice)
+task_plan.md
+progress.md
+findings.md
+archive/
+
+# Packaging and local development
+build/
+dist/
+htmlcov/
+*.whl
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+
+# Machine-local profiles, receipts, credentials and runtime state
+.agent-dispatch/
+.agent-briefs/
+profiles/
+secrets/
+*.local.json
+*.sqlite*
+*.db
+*.db-*
+*.jsonl
+*.pem
+*.key
