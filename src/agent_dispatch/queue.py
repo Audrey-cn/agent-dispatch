@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from . import acceptance, quota, windows
 from .execution import Execution
+from .local_tools import LOCAL_TYPES, verified
 from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
 from .routing import identifier
 
@@ -65,8 +66,21 @@ class Job:
     origin: str = "cli"
     context: str | None = field(default=None, repr=False)
     acceptance: str | None = field(default=None, repr=False)
+    vision: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        if self.vision is not None:
+            from .vision import validate_snapshot
+
+            if (
+                self.kind != "api"
+                or self.capability != "vision"
+                or self.acceptance is not None
+                or self.expected_sha256 is not None
+                or self.retry_on_reject
+            ):
+                raise ValueError("invalid_vision_policy")
+            validate_snapshot(self.vision)
         if self.acceptance is not None:
             if (
                 self.kind == "local"
@@ -105,7 +119,11 @@ class Job:
             except UnicodeEncodeError:
                 raise ValueError("invalid_context") from None
         if self.kind == "local":
-            if self.capability != "count" or self.pool is not None or self.binding_hash is not None:
+            if (
+                self.capability not in LOCAL_TYPES
+                or self.pool is not None
+                or self.binding_hash is not None
+            ):
                 raise ValueError("invalid_local_job")
         elif self.kind not in ("cli", "api") or not identifier(self.pool) or not self.binding_hash:
             raise ValueError("unbound_route")
@@ -198,6 +216,13 @@ def _pool_status(db: sqlite3.Connection, name: str, limits: Pool) -> dict[str, A
 def _verdict(
     job: Job, obs: Execution, cancelling: bool, evidence: dict[str, Any]
 ) -> tuple[str, str]:
+    # A later failure or permission prompt cannot undo earlier tool effects.
+    if (
+        job.kind == "cli"
+        and obs.tool_receipt == "ok"
+        and obs.error in {"permission_required", "cli_failed"}
+    ):
+        return "uncertain", obs.error
     # With no transport acknowledgement a remote effect may already have happened.
     if job.pool and obs.error in {
         "cancelled",
@@ -221,6 +246,14 @@ def _verdict(
         return "failed", obs.error
     if obs.artifact is None or not obs.artifact.strip():
         return "failed", "missing_artifact"
+    if job.vision is not None:
+        from .vision import verify
+
+        result = verify(obs.artifact)
+        evidence["verification"] = result
+        if not result["passed"]:
+            return "failed", "invalid_vision_evidence"
+        return "review", "independent_review_required"
     if job.acceptance:
         result = acceptance.verify(job.acceptance, obs.artifact)
         evidence["verification"] = result
@@ -232,10 +265,8 @@ def _verdict(
     if job.expected_sha256 is not None and digest(obs.artifact) != job.expected_sha256:
         return "failed", "digest_mismatch"
     if job.kind == "local":
-        # Verify independently against the original snapshot, not the worker's count.
-        nonempty = [line for line in job.brief.splitlines() if line.strip()]
-        if obs.artifact != str(len(nonempty)):
-            return "failed", "count_mismatch"
+        if not verified(job.capability, job.brief, obs.artifact):
+            return "failed", "count_mismatch" if job.capability == "count" else "local_mismatch"
     elif job.expected_sha256 is None:
         return "review", "independent_review_required"
     return "accepted", "verified"
@@ -297,6 +328,8 @@ class Queue:
 
     def submit(self, job: Job, *, decision: dict[str, object] | None = None) -> str:
         fields = asdict(job)
+        if job.vision is None:
+            del fields["vision"]
         if job.acceptance is None:
             del fields["acceptance"]
         if job.context is None:
@@ -608,6 +641,12 @@ class Queue:
                 result["decision"] = json.loads(row["decision"])
             if job.acceptance:
                 result["acceptance"] = acceptance.summary(job.acceptance)
+            if job.vision is not None:
+                from .vision import request_summary
+
+                result["vision"] = request_summary(
+                    job.vision, job.brief, job.binding_hash, job.requested_model
+                )
             if job.context is not None:
                 result["context_bytes"] = len(job.context.encode())
                 result["context_sha256"] = digest(job.context)

@@ -7,6 +7,12 @@ uv sync --locked --extra mcp
 uv run --no-sync pytest -q tests/test_bridge.py tests/test_registry.py
 ```
 
+## 已初始化项目
+
+`agent-dispatch mcp-config` 输出 stdio 配置，宿主以 `serve` 启动。默认包含本地类型和已授权的普通任务书类型，排除视觉。用 `mcp-config --type count --type json` 可固定只开两个本地工具。连接后无参数调用 `dispatch_info` 列举能力，再用 `{"capability":"count"}` 检查单个类型。项目版提交需要显式类型，如 `{"capability":"count","key":"trial-1","text":"first\n\nsecond"}`，其余工具与下表相同。修改项目授权后重启服务。服务仅使用进程获得的凭据，不会把密钥写进配置片段。详见[项目接入](18-agent.md)。
+
+## 固定能力或受限资源库
+
 宿主启动项目虚拟环境内的 `agent-dispatch`，参数为 `--db`、私有 SQLite 文件绝对路径、`mcp`。请在宿主配置中使用本机绝对路径。服务通过 stdio 通信，不监听网络端口。基础版 `uv sync --locked` 可能移除可选依赖，启用 MCP 的环境继续使用带 extra 的命令。
 
 默认只开放本地非空行计数。先用下面的调用顺序验证。
@@ -15,6 +21,7 @@ uv run --no-sync pytest -q tests/test_bridge.py tests/test_registry.py
 | --- | --- | --- |
 | dispatch_info | `{}` | 固定能力、额度池与复核要求，当前预计的路线和模型。CLI 还返回客户端、会话策略和可选偏好摘要 |
 | submit_task | `{"key":"trial-1","text":"first\n\nsecond"}` | 只保存文本并返回 task_id。继承模式另需 context 字符串 |
+| start_task | `{"task_id":"返回的ID"}` | 独立进程认领后返回回执，按 revision 继续等待。[后台说明](12-background.md) |
 | run_task | `{"task_id":"返回的ID"}` | 等待一次任务运行，返回摘要 |
 | inspect_task | `{"task_id":"返回的ID","include_artifact":true}` | 取回 untrusted_artifact，本地示例为 2 |
 | wait_tasks | `{"after":{"返回的ID":1},"timeout_seconds":15}` | 按各自的 revision 合并等待最多 32 单，超时不执行、不重放 |

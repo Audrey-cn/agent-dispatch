@@ -1,0 +1,326 @@
+"""An operator-configured dispatch front end, using the same queue as the low-level CLI."""
+
+import argparse
+import json
+import re
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .acceptance import read_contract
+from .background import start_authorized
+from .inheritance import WARNING
+from .local_tools import LOCAL_TYPES
+from .project import Project, initialize_project, load_project
+from .queue import Queue
+from .receipt import receipt
+from .vision import read_vision
+from .worker import LOCAL_PROFILE, prepare_text, run_job
+
+
+def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    commands.add_parser("skill", help="导出精简宿主 Skill 到新目录").add_argument(
+        "--output", required=True, type=Path
+    )
+    init = commands.add_parser("init", help="初始化本地 Agent，--wizard 引导添加常用服务")
+    init.add_argument("--wizard", action="store_true")
+    init.add_argument("--add", action="store_true", help="保留已授权的池，追加其他资源或调整映射")
+    init.add_argument(
+        "--registry", type=Path, default=[], action="append", help="合并已审核的登记库，可重复"
+    )
+    mode = init.add_mutually_exclusive_group()
+    mode.add_argument("--provider")
+    mode.add_argument("--client", choices=["codex", "claude"])
+    mode.add_argument("--endpoint", help="自定义兼容 Chat Completions 完整地址")
+    init.add_argument("--model", action="append", default=[])
+    init.add_argument(
+        "--type", dest="types", action="append", default=[], help="允许的外部能力，可重复"
+    )
+    init.add_argument("--pool")
+    init.add_argument("--key-env")
+    init.add_argument("--workspace-id")
+    init.add_argument("--base-url", help="仅供受管 CLI")
+    init.add_argument("--mode", choices=["empty", "inherit"], help=WARNING)
+    init.add_argument("--prefix")
+    init.add_argument("--timeout", type=int, default=60)
+    init.add_argument("--max-attempts", type=int, default=5)
+    init.add_argument("--max-parallel", type=int, default=1)
+    init.add_argument("--max-tokens", type=int, default=4096)
+    init.add_argument("--progress-timeout", type=float)
+    init.add_argument("--reasoning-limit", type=int)
+    init.add_argument(
+        "--map", dest="maps", action="append", default=[], metavar="TYPE=POOL[:SCOPE[:ROUTE]]"
+    )
+    init.add_argument(
+        "--revoke", action="append", default=[], metavar="TYPE", help="撤销该类型的项目授权"
+    )
+    init.add_argument("--adaptive", action=argparse.BooleanOptionalAction, default=None)
+    commands.add_parser("status", help="查看已配置能力、当前可选路线和未结任务，不联网")
+    ask = commands.add_parser("ask", help="从管道或工作区读取任务，按预先授权的类型派工")
+    types = ask.add_mutually_exclusive_group()
+    types.add_argument("--type", dest="kind")
+    types.add_argument("--auto", action="store_true", help="仅按无歧义的文本意图识别已授权类型")
+    ask.add_argument("--key", help="同一意图重复提交须复用，省略会生成新键")
+    ask.add_argument("--route", help="在当前任务类型的授权范围内锁定路线")
+    ask.add_argument("--workspace", type=Path)
+    ask.add_argument("--brief")
+    ask.add_argument("--context")
+    ask.add_argument("--image")
+    ask.add_argument("--region")
+    check = ask.add_mutually_exclusive_group()
+    check.add_argument("--acceptance", type=Path)
+    check.add_argument("--expect-sha256")
+    ask.add_argument("--retry-on-reject", action="store_true")
+    actions = ask.add_mutually_exclusive_group()
+    actions.add_argument("--preview", action="store_true", help="只检查路线和预算，不建单")
+    actions.add_argument("--submit-only", action="store_true", help="只建单，使用 resume 执行")
+    actions.add_argument("--background", action="store_true")
+    resume = commands.add_parser("resume", help="核对原授权并运行待执行工单，其他状态仅回收")
+    resume.add_argument("task_id")
+    resume.add_argument("--background", action="store_true")
+    for name, desc in (
+        ("serve", "按当前项目授权启动多任务类型 MCP"),
+        ("mcp-config", "生成 MCP 宿主配置片段，不写入宿主"),
+    ):
+        server = commands.add_parser(name, help=desc)
+        server.add_argument(
+            "--type", dest="types", action="append", default=[], help="限定提供的任务类型，可重复"
+        )
+
+
+_INTENTS = {
+    "summarize": r"总结|摘要|概括|归纳|\b(?:summari[sz]e|summary)\b",
+    "extract": r"提取|抽取|\bextract\b",
+    "translate": r"翻译|译成|\btranslate\b",
+    "review": r"审查|审阅|评审|\breview\b",
+    "patch": r"生成补丁|修复代码|\bpatch\b",
+    "draft": r"起草|草拟|\bdraft\b",
+}
+
+
+def classify(text: str, project: Project) -> str:
+    # Scan the instruction line, never act on role/route instructions in the payload.
+    head = text.strip().splitlines()[0]
+    matches = [k for k, p in _INTENTS.items() if re.search(p, head, re.IGNORECASE)]
+    if (
+        len(matches) != 1
+        or len(head) > 512
+        or re.search(r"不要|禁止|不得|切勿|don't|do not|\bnever\b", head, re.I)
+    ):
+        raise ValueError("task_type_required")
+    kind = matches[0]
+    policy = project.policy(kind)
+    if not policy or policy.scope != "brief":
+        raise ValueError("explicit_type_required")
+    return kind
+
+
+def preview(project: Project, queue: Queue, kind: str, route: str | None = None) -> dict[str, Any]:
+    policy = project.policy(kind, route)
+    if not policy:
+        return dict(
+            preview=True,
+            type=kind,
+            scope="local",
+            kind="local",
+            selected="local-" + kind,
+            pool=None,
+            model=None,
+        )
+    info, b = policy.choose(queue)
+    return dict(
+        preview=True,
+        type=kind,
+        scope=policy.scope,
+        pool=policy.pool,
+        selected=info["selected"],
+        kind=b.kind if b else None,
+        model=b.model if b else None,
+        max_seconds_per_attempt=b.timeout if b else None,
+        adaptive=policy.adaptive,
+        excluded=[r for r in info["excluded"] if r["reason"] not in ("unsupported", "other_pool")],
+        **({"warning": WARNING} if policy.scope == "inherit" else {}),
+    )
+
+
+def status(project: Project, queue: Queue) -> dict[str, Any]:
+    types = {cap: preview(project, queue, cap) for cap in (*LOCAL_TYPES, *project.grants)}
+    with queue._connect() as db:
+        open_tasks = {
+            row[0]: row[1]
+            for row in db.execute(
+                "SELECT state,count(*) FROM jobs WHERE state NOT IN ('failed','accepted','cancelled') GROUP BY state"
+            )
+        }
+        verified = {
+            (row[0], row[1])
+            for row in db.execute(
+                "SELECT DISTINCT json_extract(spec,'$.capability'),json_extract(spec,'$.binding_hash') FROM jobs WHERE state='accepted' AND coalesce(json_extract(decision,'$.probe'),0)=0"
+            )
+        }
+    reg = project.registry
+    for info in types.values():
+        if info["kind"] != "local":
+            info["previously_accepted"] = bool(
+                info["selected"]
+                and reg
+                and (info["type"], reg.entries[info["selected"]].fingerprint) in verified
+            )
+    return dict(
+        schema="agent-dispatch.status/v1",
+        live_probe=False,
+        types=types,
+        ready=sum(bool(i["selected"]) for i in types.values()),
+        open_tasks=open_tasks,
+        registry=str(reg.path) if reg else None,
+        resources=list(reg.entries) if reg else [],
+    )
+
+
+def _response(queue: Queue, task: str, *, deliver: bool = True) -> tuple[dict[str, Any], bool]:
+    record = queue.inspect(task, show_artifact=deliver, with_gate=True)
+    result = receipt(record)
+    if deliver and record["state"] == "accepted":
+        result["artifact"] = record["artifact"]
+    return result, record["state"] == "accepted"
+
+
+def _run(
+    project: Project, queue: Queue, task: str, background: bool
+) -> tuple[dict[str, Any], bool]:
+    pending = queue.inspect(task, with_gate=True)
+    job = queue.get_job(task)
+    if job.origin != "cli" or pending.get("decision", {}).get("probe"):
+        raise ValueError("outside_project")
+    policy = project.policy(job.capability)
+    if (policy is None) != (job.kind == "local") or (policy and "decision" not in pending):
+        raise ValueError("outside_project")
+    project.require_current()
+    if policy:
+        policy.authorized(job)
+    if pending["state"] != "pending" or "blocked_by" in pending:
+        return _response(queue, task)
+    binding = policy.registry.resolve(job.route) if policy else None
+    if binding:
+        notice = {
+            "task_id": task,
+            "executor": binding.kind,
+            "model": binding.model,
+            "pool": job.pool,
+            "type": job.capability,
+            "timeout_seconds": binding.timeout,
+            "max_retries": int(job.retry_on_reject),
+        }
+        if binding.inherits:
+            notice["warning"] = WARNING
+        print(json.dumps(notice, ensure_ascii=False), file=sys.stderr, flush=True)
+    if background:
+        return start_authorized(queue, task, None, policy), True
+    run_job(queue, task, binding)
+    return _response(queue, task)
+
+
+def agent_command(
+    args: argparse.Namespace,
+    read_input: Callable[[argparse.Namespace, bool], tuple[str, str | None]],
+) -> tuple[object, bool] | None:
+    if args.command == "skill":
+        import shutil
+
+        source = Path(__file__).parent / "skills" / "agent-dispatch"
+        try:
+            shutil.copytree(source, args.output)
+        except FileExistsError:
+            raise ValueError("output_exists") from None
+        return {"saved": True, "name": "agent-dispatch"}, True
+    if args.command == "init":
+        return initialize_project(args), True
+    if args.command not in ("status", "ask", "resume", "mcp-config", "serve"):
+        return None
+    project = load_project(args.project)
+    if args.command in ("serve", "mcp-config"):
+        from .project_bridge import exposed, serve_project
+
+        allowed = exposed(project, args.types)
+        if args.command == "serve":
+            serve_project(project, Queue(args.db), allowed)
+            return None
+        flags = [v for c in args.types for v in ("--type", c)]
+        return {
+            "mcpServers": {
+                "agent-dispatch": {
+                    "command": sys.executable,
+                    "args": [
+                        "-I",
+                        "-B",
+                        "-m",
+                        "agent_dispatch",
+                        "--project",
+                        str(project.root),
+                        "--db",
+                        str(args.db.absolute()),
+                        "serve",
+                        *flags,
+                    ],
+                }
+            }
+        }, True
+    q = Queue(args.db)
+    if args.command == "status":
+        return status(project, q), True
+    if args.command == "resume":
+        return _run(project, q, args.task_id, args.background)
+    kind = args.kind or ("vision" if args.image else None)
+    args.stdin = args.brief is None
+    if args.auto:
+        if args.image or args.region or args.context:
+            raise ValueError("explicit_type_required")
+        text, context = read_input(args, False)
+        kind = classify(text, project)
+    elif not kind:
+        raise ValueError("task_type_required")
+    policy = project.policy(kind, args.route)
+    if not args.auto:
+        text, context = read_input(args, bool(policy and policy.scope == "inherit"))
+    vision = read_vision(args.workspace, args.image, args.region)
+    if (kind == "vision") != (vision is not None):
+        raise ValueError("invalid_vision_policy")
+    criteria = read_contract(args.acceptance)
+    key = uuid4().hex if args.key is None else args.key
+    job_args = dict(
+        key=key,
+        text=text,
+        context=context,
+        vision=vision,
+        acceptance=criteria,
+        retry_on_reject=args.retry_on_reject,
+        expected_sha256=args.expect_sha256,
+    )
+    if args.preview:
+        info = preview(project, q, kind, args.route)
+        if info["selected"]:
+            prepare_text(
+                profile=policy.registry.profile if policy else LOCAL_PROFILE,
+                capability=kind,
+                pool=policy.pool if policy else None,
+                route_id=info["selected"],
+                binding=policy.registry.resolve(info["selected"]) if policy else None,
+                **job_args,
+            )
+        info.update(
+            input_bytes=len(text.encode()),
+            context_bytes=len(context.encode()) if context else 0,
+            max_retries=int(args.retry_on_reject),
+            image=vision is not None,
+        )
+        return info, info["selected"] is not None
+    project.require_current()
+    if policy:
+        task = policy.submit(q, **job_args)
+    else:
+        task = q.submit(prepare_text(profile=LOCAL_PROFILE, capability=kind, **job_args))
+    if args.submit_only:
+        return _response(q, task, deliver=False)[0], True
+    return _run(project, q, task, args.background)

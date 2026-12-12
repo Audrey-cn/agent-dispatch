@@ -294,25 +294,28 @@ def test_transient_permission_error_retry_after_reaping(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "event, expected, state",
+    "tool, event, expected, state",
     [
-        (frame("permission_required"), "permission_required", "failed"),
-        (frame("tool_result", ok=False), "tool_failed", "uncertain"),
-        (frame("final", success=False), "cli_failed", "failed"),
-        (THOUGHT * 3, "reasoning_limit", "uncertain"),
-        (FINAL, "independent_review_required", "review"),
+        (b"", frame("permission_required"), "permission_required", "failed"),
+        (b"", frame("final", success=False), "cli_failed", "failed"),
+        (TOOL_OK, frame("permission_required"), "permission_required", "uncertain"),
+        (TOOL_OK, frame("tool_result", ok=False), "tool_failed", "uncertain"),
+        (TOOL_OK, frame("final", success=False), "cli_failed", "uncertain"),
+        (TOOL_OK, THOUGHT * 3, "reasoning_limit", "uncertain"),
+        (TOOL_OK, FINAL, "independent_review_required", "review"),
     ],
 )
 def test_worker_rejects_failed_stream_without_replay_or_private_output(
-    tmp_path, event, expected, state
+    tmp_path, tool, event, expected, state
 ):
     from agent_dispatch.queue import Queue
+    from agent_dispatch.receipt import receipt
     from agent_dispatch.worker import parse_binding, prepare_text, run_job
 
     examples = Path(__file__).resolve().parents[1] / "examples"
     config = json.loads((examples / "cli.binding.json").read_bytes())
     profile = json.loads((examples / "profile.json").read_bytes())
-    command = f"import sys; sys.stdout.buffer.write({THOUGHT + TOOL_OK + TEXT + event!r})"
+    command = f"import sys; sys.stdout.buffer.write({THOUGHT + tool + TEXT + event!r})"
     config["argv"] = [sys.executable, "-I", "-c", command]
     config["supervision"] = {"progress_timeout": 2, "reasoning_limit": 40}
     binding = parse_binding(config, tmp_path)
@@ -337,6 +340,10 @@ def test_worker_rejects_failed_stream_without_replay_or_private_output(
     assert attempt["observation"]["progress"]["output_chars"] == len("useful-output")
     assert queue.pools()[0]["reserved_total"] == 1
     assert queue.pools()[0]["held"] == (state == "uncertain")
+    if state == "uncertain":
+        assert receipt(result)["next_action"] == "reconcile"
+    elif expected == "permission_required":
+        assert receipt(result)["next_action"] == "request_permission"
     assert b"sensitive-thought" not in queue.path.read_bytes()
 
 

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from .environment import RESERVED
 from .execution import Execution
+from .vision import messages as vision_messages
 
 _MAX_RESPONSE = 1024 * 1024
 _MAX_ARTIFACT = 64 * 1024
@@ -198,6 +199,7 @@ def _prepare_api(
     cancelled: Callable[[], bool],
     limit_field: str,
     stream: bool,
+    vision: str | None = None,
 ) -> tuple[str, bytes] | Execution:
     try:
         validate_api(endpoint, model, key_env, max_tokens)
@@ -222,6 +224,11 @@ def _prepare_api(
         limit_field: max_tokens,
         "stream": stream,
     }
+    if vision is not None:
+        try:
+            body["messages"] = vision_messages(vision, prompt)
+        except ValueError:
+            return Execution(error="invalid_config")
     if stream:
         body["stream_options"] = {"include_usage": True}
     return secret, json.dumps(body).encode()
@@ -237,6 +244,7 @@ def run_api(
     max_tokens: int,
     cancelled: Callable[[], bool],
     limit_field: str = "max_tokens",
+    vision: str | None = None,
 ) -> Execution:
     """Bound wall time, including DNS and trickle responses. Cancellation is local only."""
     request = _prepare_api(
@@ -249,6 +257,7 @@ def run_api(
         cancelled=cancelled,
         limit_field=limit_field,
         stream=False,
+        vision=vision,
     )
     if isinstance(request, Execution):
         return request
@@ -285,6 +294,7 @@ def _request(
     connection = http.HTTPSConnection if url.scheme == "https" else http.HTTPConnection
     deadline = stream.deadline if stream else monotonic() + timeout
     stopped, done = threading.Event(), threading.Event()
+    wake, send_gate = threading.Event(), threading.Event()
     result: bytes | Execution = Execution(error="network_error")
     transport: socket.socket | None = None
 
@@ -305,6 +315,10 @@ def _request(
                     return
                 if url.scheme == "http" and not ip_address(transport.getpeername()[0]).is_loopback:
                     return
+                # Even a fast connect can race cancellation. Wait for a fresh check
+                # on the caller thread before sending credentials or a request body.
+                wake.set()
+                send_gate.wait()
                 if stopped.is_set() or monotonic() >= due():
                     result = expired()
                     return
@@ -318,18 +332,25 @@ def _request(
             result = Execution(error="network_error")
         finally:
             done.set()
+            wake.set()
 
     # Poll on the caller thread so the cancellation hook can use its own database connection.
     threading.Thread(target=send, daemon=True).start()
     try:
-        while not done.wait(min(0.05, max(0.0, due() - monotonic()))):
+        while True:
+            notified = wake.wait(min(0.05, max(0.0, due() - monotonic())))
+            if done.is_set():
+                return result
             if cancelled():
                 return Execution(error="cancelled")
             if monotonic() >= due():
                 return expired()
-        return result
+            if notified:
+                wake.clear()
+                send_gate.set()
     finally:
         stopped.set()
+        send_gate.set()
         if not done.is_set() and transport is not None:
             with suppress(OSError):
                 transport.shutdown(socket.SHUT_RDWR)

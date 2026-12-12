@@ -79,6 +79,8 @@ def plan(
             reason = "other_route"
         elif capability not in capabilities:
             reason = "unsupported"
+        elif capability == "vision" and kind != "api":
+            reason = "vision_requires_api"
         else:
             candidates.append({"id": name, "kind": kind, "pool": pool, "priority": priority})
             continue

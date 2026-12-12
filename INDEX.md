@@ -4,6 +4,14 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [项目入门](docs/18-agent.md)、[ADR 0010](docs/decisions/0010-dispatch-agent.md) | 安装、授权、日常使用和边界 |
+| [project.py](src/agent_dispatch/project.py)、[agent_commands.py](src/agent_dispatch/agent_commands.py)、[project_bridge.py](src/agent_dispatch/project_bridge.py) | 私有配置代、任务授权、日常 CLI 和多类型 MCP |
+| [Skill](src/agent_dispatch/skills/agent-dispatch/SKILL.md)、[显示配置](src/agent_dispatch/skills/agent-dispatch/agents/openai.yaml) | 宿主使用说明及打包资源 |
+| [local_tools.py](src/agent_dispatch/local_tools.py)、[background.py](src/agent_dispatch/background.py) | 四种确定性本地任务和独立后台进程 |
+| [vision.py](src/agent_dispatch/vision.py)、[patch_check.py](src/agent_dispatch/patch_check.py)、[patch_commands.py](src/agent_dispatch/patch_commands.py) | 视觉快照及证据、隔离基线与候选补丁检查 |
+| [trials.py](src/agent_dispatch/trials.py)、[配对样例](examples/trial.json) | 区分新任务、回放和合成材料，核算三组结果 |
+| [probe.py](src/agent_dispatch/probe.py)、[free_models.py](src/agent_dispatch/free_models.py) | 单发及双并发试题、免费目录只读核验 |
+| [项目](tests/test_agent.py)、[本地](tests/test_local_tools.py)、[后台](tests/test_background.py)、[视觉](tests/test_vision.py)、[补丁](tests/test_patch_check.py)、[评估](tests/test_trials.py)、[探测](tests/test_probe.py)、[免费档](tests/test_free_models.py) | 安装后使用路径和各阶段反例 |
 | [cli.py](src/agent_dispatch/cli.py) 与 [bridge.py](src/agent_dispatch/bridge.py) | 命令行和可选 MCP |
 | [窗口读数](src/agent_dispatch/windows.py) 与 [管理命令](src/agent_dispatch/window_commands.py) | 账户别名、窗口暂停、预览、手工观测与显式刷新 |
 | [streaming.py](src/agent_dispatch/streaming.py) 与 [sse.py](src/agent_dispatch/sse.py) | 流式响应边界、进展和思考字符上限 |

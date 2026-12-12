@@ -1,10 +1,22 @@
 # Agent Dispatch
 
-让宿主 Agent 把一项文本工作交给本地程序、受信 CLI 或兼容的模型 API，跨进程取回结果，再独立决定能否交付。默认只运行本地计数。外部任务可指定单条路线，或在一个已授权的池内自动选择。
+把可核对的工作交给本地工具、模型 API 或独立 CLI。主模型给出目标、允许发送的材料和验收条件。调度器在授权池内选择资源，监督执行并交回证据。支持跨进程回收，宿主退出后可继续查询同一工单。
 
-**当前可用**　SQLite 任务队列、幂等提交、预检、资源登记、同池自动选路、共享额度预留、多窗口暂停、流式监督、JSON 验收、合并等待、验收报告和配对统计、策略备份、版本化分发包、可选的签名稳定通道、本地统计预览、供应商预设、模型目录与资料、账户余额与订阅窗口查询、隔离 CLI 会话、空状态与继承向导、精选偏好快照、独立复核、有限返工、UAEK 账本和可选 MCP 标准输入输出服务。CLI 核心只使用 Python 3.11+ 标准库。文件预检和进程管理面向 macOS、Linux。原生 Windows 宿主可用 `submit --stdin` 通过管道发送 UTF-8 任务书，执行本地计数或直连 API。
+## 三步上手
 
-**验证边界**　使用真实 Codex 和 Claude Code 配合回环模拟服务做过会话对照。已读取无凭据公开目录，未验证桌面侧栏、真实账户推理或订阅扣费。当前处理文本任务，不提供代码工作区沙箱。
+在仓库根目录执行，需要 Python 3.11+ 和 uv。只用 CLI 可以去掉 `--extra mcp`。
+
+```bash
+uv sync --locked --extra mcp
+uv run --no-sync agent-dispatch init
+printf '{"b":2,"a":1}' | uv run --no-sync agent-dispatch ask --type json --key first-json
+```
+
+预期 `state=accepted`，正文已按键排序。初始化默认只启用本地计数、哈希、JSON 整理和逐行去重。稍后运行 `init --add --wizard` 添加常用模型、额度池和受管客户端。`status` 查就绪情况，`ask --preview` 检查选路，`ask --background` 启动独立工作进程，`resume ID` 核对并回收。
+
+**[安装包与一次配置指南](docs/18-agent.md)** · [后台派工](docs/12-background.md) · [视觉接力](docs/13-vision.md) · [隔离补丁检查](docs/14-patch-check.md) · [三组配对评估](docs/15-trials.md) · [路线探测](docs/16-probe.md) · [免费档](docs/17-free.md)
+
+**验证范围**　真实 API 已用合成短题、后台 JSON 和双色图检查。Codex 与 Claude Code 使用真实客户端配合回环服务。未验证 Desktop 侧栏、实际订阅扣额和真实工程任务的节省比例。补丁在指定 Git 基线的临时副本做静态检查，不执行候选代码。原生 Windows 支持管道、本地工具、直连 API 和后台回收，文件工作区与受管客户端请使用 WSL。
 
 **已有用户升级**　先停止使用同一队列的旧进程，核对未结任务并备份 SQLite 数据库。新版首次以队列方式打开会从 v1 或 v2 升级到 v3，旧版无法重新打开。详见[额度和升级说明](docs/06-routing.md)。
 

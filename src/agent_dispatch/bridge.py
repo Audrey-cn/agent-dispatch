@@ -1,11 +1,13 @@
 """Optional stdio bridge. Only the operator may provide bindings or an authorization scope."""
 
 import asyncio
+import sys
 from dataclasses import replace
 from importlib import import_module
 from typing import Any
 
 from .acceptance import summary as check_summary
+from .background import start_authorized
 from .inheritance import WARNING
 from .preflight import MAX_BRIEF_BYTES, MAX_CONTEXT_BYTES
 from .queue import Job, Queue, digest
@@ -14,6 +16,23 @@ from .routing import identifier
 from .selection import Selection
 from .waiting import wait_for_changes
 from .worker import Binding, check_context, prepare_text, run_job
+
+
+def _allows_background() -> bool:
+    """Respect a Windows stdio host that closes its entire job on disconnect."""
+    if sys.platform != "win32":
+        return True
+    try:
+        api = import_module("win32api")
+        jobs = import_module("win32job")
+        if not jobs.IsProcessInJob(api.GetCurrentProcess(), None):
+            return True
+        current = jobs.QueryInformationJobObject(None, jobs.JobObjectExtendedLimitInformation)
+        flags = current["BasicLimitInformation"]["LimitFlags"]
+        return not (flags & jobs.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+    except Exception:
+        # An unavailable job query must not turn an unknown lifetime into a promise.
+        return False
 
 
 class DispatchTools:
@@ -26,11 +45,25 @@ class DispatchTools:
         *,
         selection: Selection | None = None,
         acceptance: str | None = None,
+        vision: str | None = None,
     ):
         self.queue = queue
         self.binding = binding
         self.selection = selection
         self.acceptance = acceptance
+        self.vision = vision
+        if capability == "vision" and vision is None:
+            raise ValueError("vision_image_required")
+        if vision is not None:
+            if (
+                capability != "vision"
+                or acceptance is not None
+                or (selection and selection.scope != "brief")
+            ):
+                raise ValueError("invalid_vision_policy")
+            from .vision import validate_snapshot
+
+            validate_snapshot(vision)
         self.template: Job | None = None
         if selection is not None:
             if binding is not None or selection.capability != capability:
@@ -47,17 +80,24 @@ class DispatchTools:
             binding=binding,
             origin="mcp",
             acceptance=acceptance,
+            vision=vision,
         )
 
     def dispatch_info(self) -> dict[str, Any]:
         """Describe the authorized scope. The chosen route becomes fixed at submission."""
         checks = check_summary(self.acceptance) if self.acceptance else None
+        extra: dict[str, Any] = {"background_supported": _allows_background()}
+        if self.vision is not None:
+            from .vision import summary
+
+            extra["vision"] = summary(self.vision)
         if self.selection is not None:
             policy = self.selection
             policy.registry.require_current()
             preview, selected = policy.choose(self.queue)
             inherit = policy.scope == "inherit"
             return {
+                **extra,
                 "capability": policy.capability,
                 "pool": policy.pool,
                 "scope": policy.scope,
@@ -75,6 +115,7 @@ class DispatchTools:
         job = self.template
         assert job is not None
         return {
+            **extra,
             "capability": job.capability,
             "route": job.route,
             "kind": job.kind,
@@ -94,6 +135,7 @@ class DispatchTools:
                 or job.retry_on_reject
                 or job.expected_sha256 is not None
                 or job.acceptance != self.acceptance
+                or job.vision != self.vision
             ):
                 raise ValueError("unknown_task")
             try:
@@ -121,6 +163,7 @@ class DispatchTools:
                 context=context,
                 origin="mcp",
                 acceptance=self.acceptance,
+                vision=self.vision,
             )
             return self._summary(task_id)
         assert self.template is not None
@@ -131,6 +174,18 @@ class DispatchTools:
     def _summary(self, task_id: str) -> dict[str, Any]:
         return receipt(self.queue.inspect(task_id, with_gate=True))
 
+    async def start_task(self, task_id: str) -> dict[str, Any]:
+        """Start one authorized pending job in a detached worker.
+        Wait for claim confirmation. Use wait_tasks or inspect_task for the outcome.
+        If confirmation is lost, inspect the original task before any further action.
+        """
+        self._check_scope(task_id)
+        if not _allows_background():
+            raise ValueError("background_host_restricted")
+        return await asyncio.to_thread(
+            start_authorized, self.queue, task_id, self.binding, self.selection
+        )
+
     async def run_task(self, task_id: str) -> dict[str, Any]:
         """Run one pending job on the configured route. Review is not acceptance."""
         self._check_scope(task_id)
@@ -138,6 +193,8 @@ class DispatchTools:
         if self.selection is not None:
             self.selection.registry.require_current()
             binding = self.selection.binding_for(self.queue.get_job(task_id))
+        elif binding and "decision" in self.queue.inspect(task_id):
+            raise ValueError("registry_required")
         await asyncio.to_thread(run_job, self.queue, task_id, binding)
         return self._summary(task_id)
 
@@ -174,19 +231,27 @@ def serve(
     *,
     selection: Selection | None = None,
     acceptance: str | None = None,
+    vision: str | None = None,
 ) -> None:
     try:
         sdk = import_module("mcp.server.fastmcp")
     except ImportError:
         raise ValueError("install_mcp_extra") from None
     tools = DispatchTools(
-        queue, profile, capability, binding, selection=selection, acceptance=acceptance
+        queue,
+        profile,
+        capability,
+        binding,
+        selection=selection,
+        acceptance=acceptance,
+        vision=vision,
     )
     server = sdk.FastMCP("agent-dispatch", log_level="WARNING")
     for tool in (
         tools.dispatch_info,
         tools.submit_task,
         tools.run_task,
+        tools.start_task,
         tools.inspect_task,
         tools.wait_tasks,
         tools.cancel_task,

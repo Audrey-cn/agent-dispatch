@@ -191,6 +191,7 @@ def run_stream_api(
     progress_timeout: float,
     reasoning_limit: int,
     limit_field: str = "max_tokens",
+    vision: str | None = None,
 ) -> Execution:
     """Supervise one streamed response. A local stop cannot confirm remote cancellation."""
     if (
@@ -211,6 +212,7 @@ def run_stream_api(
         cancelled=cancelled,
         limit_field=limit_field,
         stream=True,
+        vision=vision,
     )
     if isinstance(request, Execution):
         return request

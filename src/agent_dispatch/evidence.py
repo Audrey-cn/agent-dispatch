@@ -67,6 +67,7 @@ _DIAGNOSTICS = {
     "missing_tool_receipt": "缺少必需工具回执，核实实际操作与执行记录，禁止仅凭正文通过。",
     "cli_failed": "执行器明确报告失败，请核对执行条件与已有外部效果。",
     "check_failed": "核对未通过的 JSON 检查编号和数据类型，保留原验收条件。",
+    "invalid_vision_evidence": "视觉回答缺失有效的区域证据或不确定项，请核对响应格式并独立查验原图。",
 }
 PROGRESS_FIELDS = (
     "first_byte_ms",
@@ -97,7 +98,8 @@ j.task_id, j.state, json_extract(j.spec, '$.capability') AS capability,
 _QUERY = f"""
 WITH recent AS (
     SELECT task_id, max(seq) AS latest
-    FROM (SELECT task_id, rowid AS seq FROM attempts ORDER BY rowid DESC LIMIT ?)
+    FROM (SELECT a.task_id, a.rowid AS seq FROM attempts a
+          {{exclude_probes}} ORDER BY a.rowid DESC LIMIT ?)
     GROUP BY task_id ORDER BY latest DESC LIMIT ?
 )
 SELECT {_FIELDS}
@@ -273,7 +275,15 @@ def report(queue: Queue, *, limit: int = 200) -> dict[str, Any]:
     identity = ("capability", "route", "pool", "binding_hash", "kind")
     groups: dict[tuple[str | None, ...], _Group] = {}
     with queue._connect() as db:
-        cursor = db.execute(_QUERY, (limit * 2, limit))
+        # Synthetic availability checks must not dilute quality, including at the
+        # report limit boundary. Read-only v1 journals predate jobs.decision.
+        exclude = ""
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 2:
+            exclude = (
+                "JOIN jobs AS probe ON probe.task_id=a.task_id "
+                "WHERE json_extract(probe.decision, '$.probe') IS NOT 1"
+            )
+        cursor = db.execute(_QUERY.format(exclude_probes=exclude), (limit * 2, limit))
         for _, attempts in groupby(cursor, key=itemgetter("task_id")):
             rows = list(attempts)
             key = tuple(rows[0][name] for name in identity)

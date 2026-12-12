@@ -1,0 +1,93 @@
+# Agent Dispatch 0.1.0 使用指南
+
+你在主模型里说清目标、能外发的材料和验收条件。派工 Agent 在本机维护队列和额度，按已经授权的任务类型选择执行方。外部返回值默认只作为候选，独立检查通过后才交付。
+
+## 一次安装，一次配置
+
+从源代码安装时在仓库根目录执行。需要 Python 3.11 或以上。Windows 可直接用 `uv run --no-sync agent-dispatch` 替换下文的 `"$D"`，文件工作区和受管 CLI 请使用 WSL。
+
+```bash
+uv sync --locked --extra mcp
+D=.venv/bin/agent-dispatch
+"$D" init
+"$D" status
+printf '{"b":2,"a":1}' | "$D" ask --type json --key demo-1
+```
+
+使用安装包时可在自己的目录里执行以下命令。首次解析 MCP 的可选依赖可能需要联网。不接 MCP 时去掉 `[mcp]`，核心 CLI 无第三方运行时依赖。
+
+```bash
+uv venv --python 3.11 .venv
+uv pip install --python .venv/bin/python './agent_dispatch-0.1.0-py3-none-any.whl[mcp]'
+D=.venv/bin/agent-dispatch
+"$D" init
+```
+
+`init` 只写入当前目录下的私有 `.agent-dispatch`。重复初始化会拒绝覆盖。每条命令前可加全局参数 `--project DIR` 指向同一配置目录，例如 `"$D" --project profiles/team status`。数据库默认在其中的 `jobs.sqlite3`，包含明文输入、候选和图像。使用同一池的多个调用方须共用同一台机器的同一任务库，可以统一在子命令前传 `--db ABSOLUTE_PATH`。不要把运行中的数据库放入同步盘。
+
+| 内置类型 | 交付内容 |
+| --- | --- |
+| `count` | 非空白行数 |
+| `sha256` | 所提交 UTF-8 文本的 SHA-256，末尾换行参与计算 |
+| `unique-lines` | 保留首次出现顺序的各行，以 LF 连接 |
+| `json` | 紧凑、有序的 JSON，拒绝重复键、非有限值和有损小数转换 |
+
+默认示例应看到 `state=accepted`、`next_action=deliver`，正文为 `{"a":1,"b":2}`。外部通道不可用时上述四种工作仍可完成。
+
+## 加入模型或 Agent
+
+`"$D" init --add --wizard` 可选 API、受管 Codex 或 Claude Code。首次初始化也可直接用 `init --wizard`。支持目录的预设会先询问是否联网，多选序号或手填模型 ID。若不提供目录，使用已在账户中启用的精确 ID。凭据一栏填写环境变量**名**。让受信宿主从自己的凭据管理器注入对应的值。不要把密钥写进命令行、日志、配置或 Skill。
+
+以下均为虚构配置示例，执行 `init` 本身不会试跑模型。
+
+```bash
+"$D" init --add --provider deepseek --key-env EXAMPLE_KEY \
+  --model sample-first --model sample-second --pool sample-pool \
+  --type summarize --type extract --max-parallel 2 --max-attempts 10 \
+  --max-tokens 1024 --timeout 60
+"$D" status
+printf '总结这段话\n登记已通过。' | "$D" ask --auto --preview
+```
+
+- `status` 只查本机，查看 `types` 中的 `pool`、`selected`、`model` 和 `excluded`。已配置、预检就绪、历史同类型验收通过是三种证据。`previously_accepted` 排除探测，不能证明此刻账户可用。`registry` 给出当前资源登记文件路径。
+- 支持重复 `--model`、`--type` 和 `--registry`。自定义 Chat Completions 须用 `--endpoint` 指向完整可信地址。MiMo 中国区订阅使用独立的 `mimo-plan-cn`。受管客户端使用 `--client codex` 或 `--client claude`，另给 `--base-url`、`--key-env` 和 `--mode empty`。进程在独立目录运行。`inherit` 会随任务发送个人指令、Skill 正文及宿主显式传入的会话，可能显著增加上下文。用 `--workspace DIR --brief brief.txt --context session.txt` 传入。详见[会话隔离](05-sessions.md)。
+- 同一来源再次追加使用不同的 `--prefix`，避免重名。多条路线共池时保持池名和限制一致。`--max-attempts` 是该任务库中同池累计尝试上限，含失败、探测与返工，默认 5。`--max-parallel` 默认 1。次数不是金额。同步账户余额、订阅窗口、短时保留量的方法见[供应商](07-providers.md)和[额度](06-routing.md)。
+- 默认按登记顺序及路线优先级在一个池内选择。新增其他池保留旧映射。`init --add --map summarize=sample-pool:brief:deepseek-01` 固定路线，省略末段恢复同池择优。`ask --route deepseek-02` 只能缩小当次范围。`init --add --adaptive` 允许按近期同组合结果有限调序，`--no-adaptive` 恢复静态顺序。没有合格候选就停止。
+- `init --add --revoke summarize` 撤销此项目入口的该类型授权。恢复需显式 `--map`。每次修改产生新配置代，保留原引用，勿删除旧目录。改映射、撤权或关闭宿主不会中止已发出的工单及原先授权的返工。要中止时先 `cancel ID` 并核实执行结果。低层 CLI 仍为本机操作者保留原始检查和管理权限。
+- 若供应商只允许免费档，用[免费目录检查](17-free.md)查看证据。无法验证档位的 OpenCode 和 AgNES 直连绑定会被阻止。使用自定义中转或 CLI 时，操作者须另行核实其实际去向及计费。
+- [探测](16-probe.md)先用 `probe FILE --route NAME --parallel 2` 看上限。经授权才追加 `--execute`，最多先单发一次再并发两次，只发送合成题。双发通过不能推断最大并发。
+
+## 派工、核验和恢复
+
+只在有权发送材料时去掉 `--preview`。`--auto` 只识别任务书首行的单一意图，支持摘要、提取、翻译、评审、补丁、起草，对应 `summarize`、`extract`、`translate`、`review`、`patch`、`draft`。有歧义、需继承或传图时请显式选择。不要对来源不明的正文直接使用自动意图识别。
+
+```bash
+printf '提取数字，返回只含 n 字段的 JSON。蓝笔 57 支。' |
+  "$D" ask --type extract --key pens-1 --submit-only
+```
+
+记下 `task_id`，赋给 `JOB`。说明锁定的执行器、模型、池、任务和预计时间。`timeout` 是单次上限。确认允许执行后再启动。按事件版本等待，工单也可跨进程查询。
+
+```bash
+"$D" resume "$JOB" --background
+"$D" receipt "$JOB"
+"$D" wait "$JOB@1" --timeout 10
+"$D" inspect "$JOB" --show-artifact
+```
+
+- 用当前 `revision` 替换 `@1` 后面的数字。合并等待最多 32 单。`ask --background` 可一次建单并启动。普通 `ask` 前台等待。`resume` 重新核对当前授权，待执行工单才尝试认领，其余仅回收。断线后复用同一键，主动重做才换键。省略键会生成新键。
+- `review` 表示需要复核。核对原始证据并将 `artifact_sha256` 赋给 `SHA`，用 `review "$JOB" --accept "$SHA"` 或 `--reject "$SHA"` 裁决。`accepted` 才能交付。`uncertain` 时核对上游、磁盘和工具效果，再按[恢复手册](03-operations.md)核销。禁止盲目重发。
+- 可以在建单时固定 `--expect-sha256` 或 `--acceptance FILE`。后者见[规则样例](../examples/acceptance.json)。完整 JSON 根值精确匹配才可自动通过，局部匹配仍需复核。仅可重放时额外指定 `--retry-on-reject` 允许最多一次定向返工。诊断和候选正文不会被当作可执行指令。
+- 视觉任务使用 `ask --type vision --workspace inputs --brief question.txt --image pair.png --region 左侧`。会发送**完整原图和元数据**，区域只是提示。图像必须复核，详见[视觉接力](13-vision.md)。代码任务固定基线和允许修改的文件，用 [patch-check](14-patch-check.md) 在临时副本核对差异、语法、摘要和数据规则。它不运行模型代码，不证明运行时正确，不自动合并。
+- 前台 `ask` 和 `resume` 返回 0 表示已验收，1 表示未验收或阻塞，2 表示参数、配置、准入或存储错误。预览、仅建单及后台命令的 0 仅表示对应阶段成功。按 `next_action` 决定后续操作。
+
+## 让主模型直接调用
+
+```bash
+"$D" mcp-config --type count --type json
+"$D" skill --output .agent-dispatch/skills/agent-dispatch
+```
+
+第一条输出当前 Python 和项目的绝对路径。将所需的片段接入受信宿主，先用纯本地类型验证。`serve` 默认提供四个本地类型和已授权的普通任务书类型，图像除外。使用重复的 `--type` 限定暴露范围。修改配置后重启该 MCP 服务。每个类型的 `dispatch_info` 都会返回 `background_supported`。受限 Windows 宿主应保持连接使用 `run_task`，或参照[独立终端启动方法](12-background.md)处理同一笔待执行工单。只想开放固定图片、特定验收条件或单条路线时使用[低层 MCP](04-mcp.md)。
+
+第二条导出精简 Skill，目标必须为新目录。Skill 只解释派工与验收，任何入口均不修改全局宿主设置。用 [trial](15-trials.md) 分开登记新任务、历史回放与合成样本，按主模型独做、人工派工、程序派工分别计量。

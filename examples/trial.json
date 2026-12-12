@@ -1,0 +1,96 @@
+{
+  "schema": "agent-dispatch.trial/v1",
+  "cohort": "synthetic",
+  "main_unit": "tokens",
+  "currencies": [
+    "CNY"
+  ],
+  "pools": {
+    "demo": "requests"
+  },
+  "cases": [
+    {
+      "id": "skipped",
+      "excluded": "non_replayable"
+    },
+    {
+      "id": "example-01",
+      "capability": "count",
+      "baseline": "fixture-v1",
+      "brief_sha256": "4252f8d56b4bb236d0b1bc95a1202e392ca84ce0644bf628398fbb9517287da8",
+      "permissions_sha256": "5160ce6d4126c39adcd52b898c49c6259b4619ad66de90ea793a6ae8c59c185b",
+      "acceptance_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+      "arms": [
+        {
+          "arm": "A",
+          "contract_sha256": "a7c0f908195c3e321b6324256ec8a0ff870a0f515788cf628a5cc887e819d045",
+          "accepted": true,
+          "attempts": 1,
+          "errors": [],
+          "takeover": false,
+          "repaired": false,
+          "effect": "none",
+          "within_budget": true,
+          "elapsed_ms": 800,
+          "human_ms": 100,
+          "costs": [
+            {
+              "id": "A-1",
+              "values": {
+                "main": 100,
+                "cash_micros.CNY": 0,
+                "pool.demo": 0
+              }
+            }
+          ]
+        },
+        {
+          "arm": "B",
+          "contract_sha256": "a7c0f908195c3e321b6324256ec8a0ff870a0f515788cf628a5cc887e819d045",
+          "accepted": true,
+          "attempts": 1,
+          "errors": [],
+          "takeover": false,
+          "repaired": false,
+          "effect": "none",
+          "within_budget": true,
+          "elapsed_ms": 720,
+          "human_ms": 180,
+          "costs": [
+            {
+              "id": "B-1",
+              "values": {
+                "main": 70,
+                "cash_micros.CNY": 2500,
+                "pool.demo": 1
+              }
+            }
+          ]
+        },
+        {
+          "arm": "C",
+          "contract_sha256": "a7c0f908195c3e321b6324256ec8a0ff870a0f515788cf628a5cc887e819d045",
+          "accepted": true,
+          "attempts": 1,
+          "errors": [],
+          "takeover": false,
+          "repaired": false,
+          "effect": "none",
+          "within_budget": true,
+          "elapsed_ms": 650,
+          "human_ms": 50,
+          "costs": [
+            {
+              "id": "C-1",
+              "values": {
+                "main": 55,
+                "cash_micros.CNY": 2500,
+                "pool.demo": 1
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

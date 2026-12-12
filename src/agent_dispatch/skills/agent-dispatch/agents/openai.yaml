@@ -1,0 +1,3 @@
+interface:
+  display_name: "Agent Dispatch"
+  short_description: "Dispatch scoped tasks and verify returned work"

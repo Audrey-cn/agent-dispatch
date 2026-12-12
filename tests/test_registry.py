@@ -290,7 +290,10 @@ def test_mcp_stdio_registry(lab):
 
     async def scenario():
         async with asyncio.timeout(25):
-            async with stdio_client(params) as streams, mcp.ClientSession(*streams) as client:
+            async with (
+                stdio_client(params, errlog=sys.stderr) as streams,
+                mcp.ClientSession(*streams) as client,
+            ):
                 await client.initialize()
                 info = (await client.call_tool("dispatch_info", {})).structuredContent
                 assert info["route"] == "mock-cli" and info["pool"] == "demo-pool"

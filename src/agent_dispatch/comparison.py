@@ -15,6 +15,7 @@ def _contract(job: Job) -> tuple[object, ...]:
         job.expected_sha256,
         job.retry_on_reject,
         job.acceptance,
+        job.vision,
     )
 
 
@@ -22,6 +23,13 @@ def _side(queue: Queue, task: str, job: Job) -> dict[str, Any]:
     # Job specs are immutable. Only terminal results are usable, so an earlier
     # read cannot become stale while we collect the second side of the pair.
     with queue._connect() as db:
+        if (
+            db.execute("PRAGMA user_version").fetchone()[0] >= 2
+            and db.execute(
+                "SELECT 1 FROM jobs WHERE task_id=? AND json_extract(decision,'$.probe')=1", (task,)
+            ).fetchone()
+        ):
+            raise ValueError("comparison_probe")
         rows = db.execute(
             f"SELECT {_FIELDS} FROM jobs j JOIN attempts a USING(task_id) "
             "WHERE j.task_id=? ORDER BY a.rowid",

@@ -1,4 +1,4 @@
-"""Bind an operator-selected route to a single trusted, read-only text executor."""
+"""Bind an operator-selected route to a single trusted executor."""
 
 import json
 import os
@@ -8,10 +8,12 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .execution import Execution
 from .http_api import LIMIT_FIELDS, run_api, validate_api
 from .inheritance import ContextProfile
+from .local_tools import LOCAL_TYPES, transform
 from .preferences import render_preferences
 from .preflight import read_brief, read_context
 from .process import run_cli, validate_cli
@@ -23,15 +25,26 @@ LOCAL_PROFILE = {
     "version": 1,
     "routes": [
         {
-            "id": "local-count",
+            "id": f"local-{cap}",
             "kind": "local",
             "pool": None,
             "enabled": True,
-            "capabilities": ["count"],
+            "capabilities": [cap],
             "priority": 0,
         }
+        for cap in LOCAL_TYPES
     ],
 }
+
+
+def check_tier(url: str) -> None:
+    """Block known Free-only services until a route can prove its account tier."""
+    try:
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        raise ValueError("invalid_api_endpoint") from None
+    if any(host == n or host.endswith("." + n) for n in ("opencode.ai", "agnes-ai.com")):
+        raise ValueError("free_tier_unconfirmed")
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -150,6 +163,8 @@ class Binding:
         return digest(json.dumps(spec, sort_keys=True))
 
     def preflight(self) -> None:
+        if self.session or self.kind == "api":
+            check_tier(self.session.base_url if self.session else self.endpoint)
         if self.kind == "api":
             if not re.fullmatch(r"[!-~]{1,8192}", os.environ.get(self.key_env, "")):
                 raise ValueError("missing_credential")
@@ -295,6 +310,7 @@ def prepare_job(
     binding: Binding | None = None,
     expected_sha256: str | None = None,
     acceptance: str | None = None,
+    vision: str | None = None,
     retry_on_reject: bool = False,
 ) -> Job:
     """Preflight and snapshot at submission. Credentials are never queued."""
@@ -310,6 +326,7 @@ def prepare_job(
         binding=binding,
         expected_sha256=expected_sha256,
         acceptance=acceptance,
+        vision=vision,
         retry_on_reject=retry_on_reject,
     )
 
@@ -326,6 +343,7 @@ def prepare_text(
     binding: Binding | None = None,
     expected_sha256: str | None = None,
     acceptance: str | None = None,
+    vision: str | None = None,
     retry_on_reject: bool = False,
     origin: str = "cli",
 ) -> Job:
@@ -344,6 +362,8 @@ def prepare_text(
     ):
         raise ValueError("binding_mismatch")
     check_context(binding, context)
+    if capability == "vision" and vision is None:
+        raise ValueError("vision_image_required")
     return Job(
         key=key,
         context=context,
@@ -357,6 +377,7 @@ def prepare_text(
         requested_model=binding.model if binding else None,
         expected_sha256=expected_sha256,
         acceptance=acceptance,
+        vision=vision,
         retry_on_reject=retry_on_reject,
     )
 
@@ -390,8 +411,7 @@ def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:
     start = time.perf_counter_ns()
     try:
         if binding is None:
-            count = sum(bool(line.strip()) for line in claim.job.brief.splitlines())
-            result = Execution(str(count), reported_success=True)
+            result = transform(job.capability, claim.job.brief)
         elif binding.kind == "cli":
             prompt = (
                 binding.context_profile.prompt(job.brief, job.context)
@@ -420,6 +440,8 @@ def _attempt(queue: Queue, task: str, binding: Binding | None) -> bool:
                 limit_field=binding.limit_field,
                 cancelled=cancelled,
             )
+            if claim.job.vision is not None:
+                options["vision"] = claim.job.vision
             if binding.supervision:
                 from .streaming import run_stream_api
 

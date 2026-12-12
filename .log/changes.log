@@ -26,3 +26,7 @@
 2026-12-12 | src/agent_dispatch/, tests/ | 增加流式 API 和自定义 CLI 监督、工具回执条件、JSON 独立验收、定向返工、分项诊断与有限调序
 2026-12-12 | src/agent_dispatch/, tests/, examples/, integrations/, .github/workflows/ | 统一紧凑回执与按事件版本合并等待，增加独立临时库四请求演练
 2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 记录队列升级、兼容性、接口和四环境验收范围
+2026-12-12 | src/agent_dispatch/, pyproject.toml, uv.lock | 0.1.0 增加项目初始化与撤权、四个本地任务、同池派工、后台回收、多类型 MCP 和随包 Skill
+2026-12-12 | src/agent_dispatch/, tests/, examples/ | 视觉证据、隔离补丁检查、受限探测、免费目录核验、三组配对复算与非业务样本隔离
+2026-12-12 | tests/, .github/workflows/ | 复验 MCP 错误流、受限 Windows 宿主、超时与工具回执，增加安装后使用路径
+2026-12-12 | docs/, README.md, INDEX.md, PROJECT_PANORAMA.md | 记录项目配置、权限、独立验收、四环境验证和真实试点边界

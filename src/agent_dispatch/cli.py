@@ -10,17 +10,23 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .acceptance import read_contract
+from .agent_commands import add_agent_commands, agent_command
 from .demo import demo_ledger, run_demo
+from .free_models import add_free_commands, free_command
 from .inheritance import MODES, WARNING
 from .operations import add_operations, operation, selection_for, selection_options
 from .pack_commands import add_pack_commands, pack_command
+from .patch_commands import add_patch_commands, patch_command
 from .preflight import MAX_BRIEF_BYTES, decode_brief, read_brief, read_context
+from .probe import add_probe_commands, probe_command
 from .provider_commands import add_provider_commands, provider_command
 from .queue import Queue
 from .registry import load_registry
 from .routing import plan
 from .selection import Selection
 from .setup import choices, configure
+from .trials import add_trial_commands, trial_command
+from .vision import read_vision
 from .window_commands import add_window_commands, window_command
 from .worker import LOCAL_PROFILE, prepare_text, read_binding, read_config, run_job
 
@@ -32,11 +38,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--db",
         type=Path,
-        default=Path(".agent-dispatch/jobs.sqlite3"),
+        default=None,
         help="队列数据库路径，放在子命令前",
     )
+    parser.add_argument(
+        "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
+    )
+    parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
     commands = parser.add_subparsers(dest="command", required=True)
+    add_agent_commands(commands)
     add_operations(commands)
+    add_patch_commands(commands)
+    add_trial_commands(commands)
+    add_probe_commands(commands)
+    add_free_commands(commands)
     add_window_commands(commands)
     doctor = commands.add_parser("doctor", help="检查 PATH 和可选绑定，不运行 Agent，不连接服务")
     checks = doctor.add_mutually_exclusive_group()
@@ -90,7 +105,9 @@ def _parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser("run", help="显式认领一项待处理任务并等待其结果")
     run.add_argument("task_id")
-    for command in (submit, run):
+    start = commands.add_parser("start", help="独立进程认领一项任务，认领后立即返回回执")
+    start.add_argument("task_id")
+    for command in (submit, run, start):
         command.add_argument("--binding", type=Path, help="外部路线需要的可信执行配置")
 
     server = commands.add_parser("mcp", help="启动可选的 stdio MCP 服务，默认只允许本地计数")
@@ -100,7 +117,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     server.add_argument("--capability", default="count")
     server.add_argument("--acceptance", type=Path, help="由操作者固定的 JSON 验收条件")
-    for command in (submit, run, server):
+    server.add_argument("--workspace", type=Path, help="仅用于操作者固定的图片快照")
+    for command in (submit, server):
+        command.add_argument("--image", help="允许完整发送的 PNG 或 JPEG，工作区内相对路径")
+        command.add_argument("--region", help="图片关注区域，仅作提示，仍发送整图")
+    for command in (submit, run, start, server):
         command.add_argument("--registry", type=Path, help="使用已登记的本地资源库")
     for command in (submit, server):
         selection_options(command)
@@ -154,7 +175,15 @@ def _submission_input(args: argparse.Namespace, inherit: bool) -> tuple[str, str
 def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     cmd = args.command
     managed = (
-        pack_command(args) or window_command(args) or provider_command(args) or operation(args)
+        agent_command(args, _submission_input)
+        or free_command(args)
+        or probe_command(args)
+        or trial_command(args)
+        or patch_command(args)
+        or pack_command(args)
+        or window_command(args)
+        or provider_command(args)
+        or operation(args)
     )
     if managed is not None:
         return managed
@@ -198,6 +227,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         )
         return body, receipt.outcome == "accepted"
     if cmd == "submit":
+        vision = read_vision(args.workspace, args.image, args.region)
         acceptance = read_contract(args.acceptance)
         policy = selection_for(args)
         if policy is not None:
@@ -211,6 +241,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
                 retry_on_reject=args.retry_on_reject,
                 expected_sha256=args.expect_sha256,
                 acceptance=acceptance,
+                vision=vision,
             )
             record = queue.inspect(task)
             if policy.scope == "inherit":
@@ -228,6 +259,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
             pool=args.pool,
             expected_sha256=args.expect_sha256,
             acceptance=acceptance,
+            vision=vision,
             retry_on_reject=args.retry_on_reject,
             binding=selected,
         )
@@ -259,6 +291,10 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         from .ledger import task_ledger
 
         return task_ledger(queue.inspect(task)), True
+    if cmd == "start":
+        from .background import start_task
+
+        return start_task(queue, task, binding=args.binding, registry=args.registry), True
     if cmd == "run":
         if args.registry:
             if args.binding:
@@ -271,6 +307,8 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
             saved = Selection(registry, job.pool, job.capability, ref.scope)
             run_job(queue, task, saved.binding_for(job))
         else:
+            if queue.inspect(task).get("decision"):
+                raise ValueError("registry_required")
             run_job(queue, task, read_binding(args.binding) if args.binding else None)
     elif cmd == "cancel":
         queue.cancel(task)
@@ -289,11 +327,16 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.db is None:
+        args.db = args.project / "jobs.sqlite3"
     if argv is None and args.command in ("pack", "providers", "report", "init-provider"):
         # Limit the process setting to operator CLI invocations. Ed25519 does
         # not use the optional legacy OpenSSL provider.
         os.environ.setdefault("CRYPTOGRAPHY_OPENSSL_NO_LEGACY", "1")
     try:
+        if args.command == "serve":
+            agent_command(args, _submission_input)
+            return 0
         if args.command == "mcp":
             from .bridge import serve
 
@@ -307,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
                 read_binding(args.binding) if args.binding else None,
                 selection=policy,
                 acceptance=read_contract(args.acceptance),
+                vision=read_vision(args.workspace, args.image, args.region),
             )
             return 0
         result, success = _dispatch(args)

@@ -1,0 +1,422 @@
+"""Exercise high-level agent entry points with fictional accounts and local inputs."""
+
+import hashlib
+import io
+import json
+import os
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from agent_dispatch.cli import main
+from agent_dispatch.execution import Execution
+from agent_dispatch.queue import Queue
+
+
+@pytest.fixture()
+def call(tmp_path, monkeypatch, capfd):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("EXAMPLE_KEY", "synthetic-only")
+
+    def execute(*args, code=0, text="input"):
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(text.encode())))
+        rc = main(["--project", str(tmp_path / "app"), *args])
+        out, err = capfd.readouterr()
+        assert rc == code, err + out
+        assert "synthetic-only" not in out + err
+        return json.loads(
+            (err if code == 2 else out).strip().splitlines()[-1] if code == 2 else out
+        )
+
+    execute.home = tmp_path / "app"
+    return execute
+
+
+API = [
+    "--provider",
+    "deepseek",
+    "--key-env",
+    "EXAMPLE_KEY",
+    "--model",
+    "test-one",
+    "--model",
+    "test-two",
+    "--pool",
+    "sample",
+    "--type",
+    "summarize",
+    "--type",
+    "extract",
+]
+
+
+def test_local_bootstrap_and_previews(call):
+    assert call("init")["saved"]
+    assert call("init", code=2)["error"] == "already_initialized"
+    assert call("status")["ready"] >= 4
+    assert call("ask", "--type", "count", "--key", "test", text="a\n\nb")["artifact"] == "2"
+    assert call("ask", "--type", "count", "--key", "test", text="a\n\nb")["attempts"] == 1
+    assert call("ask", "--type", "sha256", "--key", "new", "--preview")["preview"]
+    assert len(call("list")["tasks"]) == 1
+    assert call("ask", "--type", "invented", code=2)["error"] == "task_type_not_authorized"
+    assert call("mcp-config")["mcpServers"]["agent-dispatch"]["args"][-1] == "serve"
+
+
+def test_no_leak_automatic_selection_and_review(call):
+    call("init", *API)
+    status = call("status")
+    assert status["types"]["summarize"]["pool"] == "sample"
+    assert "synthetic-only" not in "".join(p.read_text() for p in call.home.rglob("*.json"))
+    with patch("agent_dispatch.worker.run_api", return_value=Execution("candidate")) as api:
+        plan = call("ask", "--auto", "--preview", text="请总结这段文字")
+        assert plan["model"] == "test-one" and plan["pool"] == "sample" and not api.called
+        r = call("ask", "--auto", "--key", "a", text="请总结这段文字", code=1)
+        assert r["state"] == "review" and "candidate" not in json.dumps(r)
+        assert (
+            call("ask", "--type", "summarize", "--key", "a", text="请总结这段文字", code=1)[
+                "attempts"
+            ]
+            == 1
+        )
+        assert api.call_count == 1
+        assert (
+            call("ask", "--auto", text="总结并提取所有正文", code=2)["error"]
+            == "task_type_required"
+        )
+        assert call("ask", "--auto", text="ambiguous", code=2)["error"] == "task_type_required"
+        assert call("inspect", r["task_id"], "--show-artifact")["artifact"] == "candidate"
+
+
+def test_project_add_never_overwrites_a_pool_or_grant(call):
+    call("init", *API)
+    extra = [
+        "--provider",
+        "moonshot-cn",
+        "--model",
+        "fake",
+        "--key-env",
+        "EXAMPLE_KEY",
+        "--pool",
+        "other",
+        "--type",
+        "summarize",
+    ]
+    call("init", "--add", *extra)
+    assert call("ask", "--type", "summarize", "--preview")["pool"] == "sample"
+    call(
+        "set-quota",
+        "sample",
+        "--remaining",
+        "0",
+        "--reserve",
+        "0",
+        "--source",
+        "fixture",
+        "--ttl",
+        "60",
+    )
+    failed = call("ask", "--type", "summarize", "--preview", code=1)
+    assert failed["selected"] is None
+    assert call("ask", "--type", "summarize", code=2)["error"] == "no_eligible_route"
+    call("init", "--add", "--map", "summarize=other")
+    assert call("ask", "--type", "summarize", "--preview")["pool"] == "other"
+
+
+def test_registration_revocation_and_identity(call):
+    call("init", *API)
+    result = call(
+        "ask", "--type", "extract", "--submit-only", "--key", "one", "--route", "deepseek-02"
+    )
+    assert result["state"] == "pending" and result["requested_model"] == "test-two"
+    job = result["task_id"]
+    with patch("agent_dispatch.worker.run_api", return_value=Execution("fake")) as api:
+        assert call("run", job, code=2)["error"] == "registry_required"
+        pending = call("resume", job, code=1)
+        assert pending["state"] == "review" and api.call_count == 1
+        assert call("resume", job, code=1)["state"] == "review" and api.call_count == 1
+
+
+def test_acceptance_and_missing_credential(call, monkeypatch):
+    call("init", *API)
+    path = Path("checks")
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "agent-dispatch.acceptance/v1",
+                "checks": [{"path": [], "equals": {"ok": True}}],
+            }
+        )
+    )
+    with patch(
+        "agent_dispatch.worker.run_api", side_effect=[Execution("{}"), Execution('{"ok":true}')]
+    ):
+        r = call(
+            "ask", "--type", "extract", "--key", "r", "--acceptance", str(path), "--retry-on-reject"
+        )
+    assert r["state"] == "accepted" and r["artifact"] == '{"ok":true}' and r["attempts"] == 2
+    monkeypatch.delenv("EXAMPLE_KEY")
+    assert call("status")["types"]["extract"]["selected"] is None
+    assert call("ask", "--type", "extract", code=2)["error"] == "no_eligible_route"
+    assert len(Queue(call.home / "jobs.sqlite3").recent()) == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX managed CLI")
+def test_client_config_and_manual_picker(call, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: sys.executable)
+    call(
+        "init",
+        "--client",
+        "codex",
+        "--pool",
+        "desk",
+        "--base-url",
+        "https://example.invalid/v1",
+        "--key-env",
+        "EXAMPLE_KEY",
+        "--model",
+        "sample",
+        "--type",
+        "work",
+    )
+    s = call("ask", "--type", "work", "--preview")
+    assert s["kind"] == "cli" and s["scope"] == "brief"
+    assert (
+        call("ask", "--type", "work", "--context", "secret", code=2)["error"]
+        == "context_not_allowed"
+    )
+
+
+def test_bad_grants_and_no_silent_exposure(call):
+    assert call("init", *API, "--map", "summarize=unknown", code=2)["error"] == "invalid_grant"
+    assert not (call.home / "agent.json").exists()
+    call("init", *API)
+    assert (
+        call("ask", "--type", "extract", "--preview", "--route", "unknown", code=1)["selected"]
+        is None
+    )
+    assert call("ask", "--type", "vision", code=2)["error"] == "task_type_not_authorized"
+
+
+def test_local_service_multitype_routing_and_reload(call):
+    import asyncio
+
+    from agent_dispatch.project import load_project
+    from agent_dispatch.project_bridge import ProjectTools, exposed
+
+    call("init", *API)
+    project = load_project(call.home)
+    queue = Queue(call.home / "jobs.sqlite3")
+    server = ProjectTools(project, queue, exposed(project, []))
+    assert "extract" in server.dispatch_info()["capabilities"]
+    restricted = ProjectTools(project, queue, exposed(project, ["count"]))
+    a = server.submit_task("count", "same", "hello")
+    b = server.submit_task("unique-lines", "other", "1\n2\n2")
+    with pytest.raises(ValueError, match="unknown_task"):
+        restricted.inspect_task(b["task_id"])
+    assert asyncio.run(server.run_task(a["task_id"]))["state"] == "accepted"
+    call("init", "--add", "--adaptive")
+    with pytest.raises(ValueError, match="project_changed"):
+        server.submit_task("extract", "sample", "x")
+    assert server.inspect_task(a["task_id"], True)["untrusted_artifact"] == "1"
+
+
+def test_project_real_mcp(call):
+    import asyncio
+
+    # The SDK default captures this capfd stream at import and outlives the fixture.
+    mcp = pytest.importorskip("mcp")
+    from mcp.client.stdio import stdio_client
+
+    call("init")
+    cfg = call("mcp-config")["mcpServers"]["agent-dispatch"]
+
+    async def scenario():
+        params = mcp.StdioServerParameters(**cfg, cwd=str(call.home))
+        async with asyncio.timeout(30):
+            async with (
+                stdio_client(params, errlog=sys.stderr) as streams,
+                mcp.ClientSession(*streams) as client,
+            ):
+                await client.initialize()
+                task = (
+                    await client.call_tool(
+                        "submit_task",
+                        {"capability": "json", "key": "project", "text": ' {"ok": true}'},
+                    )
+                ).structuredContent
+                info = await client.call_tool("dispatch_info", {"capability": "json"})
+                action = (
+                    "start_task" if info.structuredContent["background_supported"] else "run_task"
+                )
+                result = await client.call_tool(action, {"task_id": task["task_id"]})
+                assert not result.isError
+                while True:
+                    entry = (
+                        await client.call_tool(
+                            "inspect_task", {"task_id": task["task_id"], "include_artifact": True}
+                        )
+                    ).structuredContent
+                    if entry["state"] != "running":
+                        break
+                    await asyncio.sleep(0.1)
+                assert entry["state"] == "accepted" and entry["untrusted_artifact"] == '{"ok":true}'
+
+    asyncio.run(scenario())
+
+
+def test_wizard_offline_and_ambiguous_routes(call):
+    call("init", "--wizard", text="local\n")
+    call(
+        "init",
+        "--wizard",
+        "--add",
+        text="deepseek\nEXAMPLE_KEY\nn\nfake-one,fake-two\ndemo\nsummarize\n6\n",
+    )
+    assert call("ask", "--auto", "--preview", text="Summarize this")["pool"] == "demo"
+    for task in ("不要总结", "Please translate and summarize", "anything"):
+        assert (
+            call("ask", "--auto", "--preview", text=task, code=2)["error"] == "task_type_required"
+        )
+
+
+@pytest.mark.parametrize("host", ["opencode.ai", "apihub.agnes-ai.com"])
+def test_unconfirmed_free_endpoint_not_auto_enabled(call, host):
+    result = call("init", "--endpoint", f"https://{host}/v1/chat/completions", *API[2:], code=2)
+    assert result["error"] == "free_tier_unconfirmed"
+
+
+def test_skill_exports_only_to_new_directory(call, tmp_path):
+    dest = tmp_path / "agent-dispatch"
+    call("skill", "--output", str(dest))
+    assert (dest / "SKILL.md").is_file() and (dest / "agents" / "openai.yaml").is_file()
+    assert call("skill", "--output", str(dest), code=2)["error"] == "output_exists"
+
+
+def test_status_evidence_is_per_type(call):
+    call("init", *API)
+    with patch("agent_dispatch.worker.run_api", return_value=Execution("ok")):
+        call("ask", "--type", "extract", "--expect-sha256", hashlib.sha256(b"ok").hexdigest())
+    types = call("status")["types"]
+    assert types["extract"]["previously_accepted"] and not types["summarize"]["previously_accepted"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX managed CLI")
+def test_adding_one_inherited_type_never_enables_another(call, monkeypatch, tmp_path):
+    monkeypatch.setattr("shutil.which", lambda name: sys.executable)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "empty"))
+    client = [
+        "--client",
+        "codex",
+        "--base-url",
+        "https://example.invalid/v1",
+        "--key-env",
+        "EXAMPLE_KEY",
+        "--mode",
+        "inherit",
+        "--model",
+        "sample",
+    ]
+    call("init", *client, "--type", "review", "--pool", "old")
+    reg = call("status")["registry"]
+    other = tmp_path / "other"
+    assert main(["--project", str(other), "init", *API, "--registry", reg]) == 0
+    assert (
+        main(
+            [
+                "--project",
+                str(other),
+                "init",
+                "--add",
+                *client,
+                "--type",
+                "patch",
+                "--pool",
+                "second",
+                "--prefix",
+                "second",
+            ]
+        )
+        == 0
+    )
+    assert "review" not in json.loads((other / "agent.json").read_text())["grants"]
+
+
+def test_resume_checks_scope_before_delivering_terminal_result(call):
+    from agent_dispatch.project import load_project
+    from agent_dispatch.project_bridge import ProjectTools, exposed
+
+    call("init", *API)
+    project = load_project(call.home)
+    q = Queue(call.home / "jobs.sqlite3")
+    mcp = ProjectTools(project, q, exposed(project, []))
+    entry = mcp.submit_task("count", "session", "one")
+    import asyncio
+
+    assert asyncio.run(mcp.run_task(entry["task_id"]))["state"] == "accepted"
+    assert call("resume", entry["task_id"], code=2)["error"] == "outside_project"
+    with patch("agent_dispatch.worker.run_api", return_value=Execution("ok")):
+        job = call("ask", "--type", "extract", "--expect-sha256", hashlib.sha256(b"ok").hexdigest())
+    assert job["state"] == "accepted"
+    call("init", "--add", "--map", "extract=sample:brief:deepseek-02")
+    assert call("resume", job["task_id"], code=2)["error"] == "outside_selection"
+
+
+def test_preview_validates_job_without_queueing(call):
+    call("init", *API)
+    assert (
+        call("ask", "--type", "json", "--preview", "--retry-on-reject", code=2)["error"]
+        == "invalid_retry_permission"
+    )
+    assert (
+        call("ask", "--type", "extract", "--preview", "--expect-sha256", "bad", code=2)["error"]
+        == "invalid_sha256"
+    )
+    assert call("list")["tasks"] == []
+    assert call("mcp-config")["mcpServers"]["agent-dispatch"]["args"][:2] == ["-I", "-B"]
+
+
+@pytest.mark.parametrize("host", ["opencode.ai", "apihub.agnes-ai.com"])
+def test_low_level_preflight_also_requires_free_tier_proof(call, host):
+    from agent_dispatch.worker import parse_binding
+
+    binding = parse_binding(
+        dict(
+            version=1,
+            kind="api",
+            route="test",
+            pool="example",
+            model="claimed-free",
+            timeout=15,
+            max_attempts=1,
+            max_parallel=1,
+            max_tokens=32,
+            key_env="EXAMPLE_KEY",
+            endpoint=f"https://{host}/v1/chat/completions",
+        ),
+        call.home,
+    )
+    with pytest.raises(ValueError, match="free_tier_unconfirmed"):
+        binding.preflight()
+
+
+def test_explicit_revoke_is_sticky_and_old_jobs_are_not_rerouted(call):
+    call("init", *API)
+    task = call("ask", "--submit-only", "--type", "extract")["task_id"]
+    call("init", "--add", "--revoke", "summarize", "--revoke", "extract")
+    assert call("status")["ready"] == 4
+    call("init", "--add", "--adaptive")
+    assert call("resume", task, code=2)["error"] == "task_type_not_authorized"
+    assert (
+        call("ask", "--type", "summarize", "--preview", code=2)["error"]
+        == "task_type_not_authorized"
+    )
+    call("init", "--add", "--map", "extract=sample")
+    assert call("status")["ready"] == 5
+    assert call("receipt", task)["attempts"] == 0
+    assert (
+        call("init", "--add", "--revoke", "extract", "--map", "extract=sample", code=2)["error"]
+        == "invalid_grant"
+    )

@@ -253,6 +253,36 @@ def test_cancellation_while_connecting_blocks_late_send(api, monkeypatch):
     assert not api.requests
 
 
+def test_cancel_on_fast_connect_stops_before_post_on_callers_thread(api, monkeypatch):
+    connected, posted, closed = threading.Event(), threading.Event(), threading.Event()
+    original = http.client.HTTPConnection
+    caller = threading.get_ident()
+    checks = []
+
+    class FastConnection(original):
+        def connect(self):
+            super().connect()
+            connected.set()
+
+        def request(self, *args, **kwargs):
+            posted.set()
+            return super().request(*args, **kwargs)
+
+        def close(self):
+            super().close()
+            closed.set()
+
+    def cancelled():
+        checks.append(threading.get_ident())
+        return connected.is_set()
+
+    monkeypatch.setattr(http.client, "HTTPConnection", FastConnection)
+    assert execute(api, cancelled=cancelled).error == "cancelled"
+    assert closed.wait(timeout=2)
+    assert set(checks) == {caller}
+    assert not posted.is_set() and not api.requests
+
+
 def test_cancel_during_body_read(api):
     api.hold.clear()
     assert execute(api, cancelled=api.sent.is_set).error == "cancelled"

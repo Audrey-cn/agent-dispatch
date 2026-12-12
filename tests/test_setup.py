@@ -301,7 +301,10 @@ def test_mcp_stdio_inheritance_contract(lab):
 
     async def scenario():
         async with asyncio.timeout(30):
-            async with stdio_client(params) as streams, mcp.ClientSession(*streams) as client:
+            async with (
+                stdio_client(params, errlog=sys.stderr) as streams,
+                mcp.ClientSession(*streams) as client,
+            ):
                 await client.initialize()
                 info = (await client.call_tool("dispatch_info", {})).structuredContent
                 assert info["context_required"] and info["context_mode"] == "inherit"

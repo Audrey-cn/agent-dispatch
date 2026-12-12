@@ -20,6 +20,8 @@ _KNOWN = set(_DIAGNOSTICS) | {
     "verified",
     "approved",
     "count_mismatch",
+    "local_mismatch",
+    "invalid_local_input",
     "retry_scheduled",
     "invalid_config",
     "invalid_command",
@@ -126,6 +128,7 @@ def receipt(record: dict[str, Any]) -> dict[str, Any]:
                 "artifact_sha256",
                 "context_bytes",
                 "acceptance",
+                "vision",
                 "blocked_by",
                 "cooldown_until",
             )

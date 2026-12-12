@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .local_tools import LOCAL_TYPES
 from .private_files import encode_json, write_new
 from .queue import Pool, Queue
 from .routing import plan
@@ -87,7 +88,9 @@ class Registry:
         if not row["enabled"]:
             info["reason"] = "disabled"
         elif row["kind"] == "local":
-            if row["id"] != "local-count" or row["capabilities"] != ["count"]:
+            if not any(
+                row["id"] == f"local-{c}" and row["capabilities"] == [c] for c in LOCAL_TYPES
+            ):
                 info["reason"] = "unsupported_local"
         elif not ref:
             info["reason"] = "unregistered"
