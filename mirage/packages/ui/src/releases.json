@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.12",
+    "zh": [
+      "在模型编排列表底部添加单个模型或编排组。新接入的客户端默认共享现有和今后新增的槽位。",
+      "Claude Desktop 支持自定义槽位名称和思考档位。受管列表自动同步，保留原密钥。",
+      "Qoder 桌面端和 CLI 各有分步接入指引。已限定范围的客户端授权保持不变。"
+    ],
+    "en": [
+      "Add a model or group at the bottom of the slot list. Newly connected clients share existing and future slots by default.",
+      "Claude Desktop supports custom slot names and thinking levels. Managed catalogs sync without rotating the client key.",
+      "Follow separate setup guides for Qoder Desktop and CLI. Existing restrictions on client access stay in place."
+    ]
+  },
+  {
     "version": "0.5.11",
     "zh": [
       "客户端接入使用统一开关。开启后，新会话默认经本机网关转发。仅能手动选用的客户端单独列出。",
