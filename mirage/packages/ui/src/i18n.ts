@@ -31,7 +31,7 @@ const zh={
   slots:'模型槽位',instant:'即时生效',
   primaryUpstream:'主上游',selectUpstream:'选择上游',noSlots:'暂无模型槽位',
   last5min:'近 5 分钟',requests:'次请求',ttft:'毫秒 TTFT',sanitizations:'次清洗',
-  restoreOfficial:'还原官方登录',openDeck:'打开控制台',
+  restoreOfficial:'恢复官方直连',openDeck:'打开控制台',
   bridged:'已接管 Antigravity',unbridged:'未接管 Antigravity'
  },
  routing:{
@@ -138,7 +138,7 @@ const zh={
   checklistNote:'端口可用性、客户端版本和路径权限未由此接口提供。',
   recovery:'备份时间轴',restoreBaseline:'恢复首次快照',restoreOfficial:'恢复官方直连',backups:'历史备份快照',backupCount:'{n} 个备份',
   baseline:'基线',snapshot:'配置快照',restore:'还原',noBackups:'暂无备份快照。',
-  takeoverOn:'Mirage 网关接管',takeoverOff:'还原官方登录',viewDiff:'查看配置差异',
+  takeoverOn:'Mirage 网关接管',takeoverOff:'恢复官方直连',viewDiff:'查看配置差异',
   officialTag:'官方账号订阅',officialDesc:'直连 Antigravity 官方登录与订阅额度，不经过本地网关',
   officialActive:'当前已启用',officialEnable:'启用官方直连',
   slotsTitle:'Mirage 模型槽位',unmanagedHint:'未接管',enableTakeover:'启用接管',
@@ -192,7 +192,7 @@ const en:Dict={
   slots:'Model slots',instant:'Applies instantly',
   primaryUpstream:'Primary upstream',selectUpstream:'Select upstream',noSlots:'No model slots yet',
   last5min:'Last 5 min',requests:'req',ttft:'ms TTFT',sanitizations:'sanitized',
-  restoreOfficial:'Restore official login',openDeck:'Open console',
+  restoreOfficial:'Restore direct connection',openDeck:'Open console',
   bridged:'Antigravity taken over',unbridged:'Antigravity not taken over'
  },
  routing:{
@@ -299,7 +299,7 @@ const en:Dict={
   checklistNote:'Port availability, client version and path permissions are not provided by this API.',
   recovery:'Backup timeline',restoreBaseline:'Restore baseline',restoreOfficial:'Restore official connection',backups:'Backup snapshots',backupCount:'{n} backups',
   baseline:'Baseline',snapshot:'Config snapshot',restore:'Restore',noBackups:'No backup snapshots yet.',
-  takeoverOn:'Mirage gateway takeover',takeoverOff:'Restore official login',viewDiff:'View config diff',
+  takeoverOn:'Mirage gateway takeover',takeoverOff:'Restore direct connection',viewDiff:'View config diff',
   officialTag:'Official account subscription',officialDesc:'Direct Antigravity official login and subscription quota, bypassing the local gateway',
   officialActive:'Active',officialEnable:'Enable official direct',
   slotsTitle:'Mirage model slots',unmanagedHint:'Not taken over',enableTakeover:'Enable takeover',

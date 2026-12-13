@@ -1,5 +1,9 @@
 # 项目全景与对话交接
 
+## 2026-12-13 · Mirage 0.5.8 恢复官方直连
+
+配置待核对时可保留、重新接管或恢复直连。确认时核对版本，保留其他设置和写入前备份。账号与登录仍由 Antigravity 处理。[恢复说明](docs/58-mirage.md) · [验证方法](docs/decisions/0027-workspace-review.md)
+
 ## 2026-12-13 · Mirage 0.5.7 与 Agent Dispatch 0.10.0rc2
 
 桌面保留 Mirage 名称与 V 图标。Agent Dispatch 作为派工引擎和独立命令行，沿用人物插画。共用数据目录的 CLI、MCP 与后台任务在提交、领取时读取同一份无头权限，桌面手动调试独立管理。客户端默认逐项接入，网关状态可直达协议地址与密钥。自动检查默认开启并包含提醒。[接入步骤](docs/58-mirage.md) · [验收方法](docs/decisions/0027-workspace-review.md)

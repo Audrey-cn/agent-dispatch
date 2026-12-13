@@ -60,6 +60,7 @@ async function launch() {
       MIRAGE_UI_DEV_URL: '',
       MIRAGE_RESTART_DRY_RUN: '1',
       MIRAGE_SMOKE_CLAUDE: process.env.MIRAGE_SMOKE_CLAUDE || '',
+      MIRAGE_SMOKE_RESTORE: process.env.MIRAGE_SMOKE_RESTORE || '',
       MIRAGE_SMOKE_PAGING: process.env.MIRAGE_SMOKE_PAGING || '',
       MIRAGE_SMOKE_HEADLESS: process.env.MIRAGE_SMOKE_HEADLESS || '',
       MIRAGE_SMOKE_CAPTURE: process.env.MIRAGE_SMOKE_CAPTURE || '',
@@ -87,7 +88,8 @@ async function launch() {
     if (require('node:fs').existsSync(failure)) throw Error(readFileSync(failure, 'utf8'));
     if (child.error) throw child.error;
     assert.equal(child.status, 0);
-    assert.equal(readFileSync(config, 'utf8'), '{}');
+    if (env.MIRAGE_SMOKE_RESTORE === '1') assert.deepEqual(JSON.parse(readFileSync(config,'utf8')), {sampleSetting:'keep'});
+    else assert.equal(readFileSync(config, 'utf8'), '{}');
     assert.equal(readFileSync(join(root, 'passed'), 'utf8'), process.platform);
     console.log('Desktop smoke passed on', process.platform, process.arch);
   } finally {
@@ -249,6 +251,92 @@ async function smoke() {
   await click('.modal-card .modal-header .icon-button');
   await click('[data-agent=routes]');
   await checkHeader('routing','routing');
+  if (process.env.MIRAGE_SMOKE_RESTORE === '1') {
+    // Scope this exercise to the disposable files created in launch().
+    const file = process.env.MIRAGE_CONFIG_PATH;
+    const data = process.env.MIRAGE_DATA_DIR;
+    assert.equal(file,join(data, '..', 'config.json'));
+    assert.equal(readFileSync(file,'utf8'),'{}');
+    const {baseUrl,adminToken} = await evaluate('window.mirageDesktop.getConnection()');
+    assert.equal(new URL(baseUrl).port, process.env.MIRAGE_PORT);
+    const headers = {Authorization:'Bearer ' + adminToken, 'Content-Type':'application/json'};
+    const base = baseUrl + '/admin/takeover/';
+    const state = async () => (await fetch(base + 'status',{headers})).json();
+    assert.equal((await state()).configPath,file);
+    const put = async (endpoint, body) => {
+      const response = await fetch(baseUrl + '/admin/' + endpoint,{method:'PUT',headers,body:JSON.stringify(body)});
+      assert.equal(response.status,200);
+    };
+    const { DEFAULT_SANITIZER_FLAGS } = await import('@agy-mirage/core');
+    await put('upstreams', {version:1,upstreams:[{
+      id:'fixture',name:'本机模拟服务',protocol:'openai',networkMode:'direct',enabled:true,
+      sanitizer:DEFAULT_SANITIZER_FLAGS,apiKey:'synthetic-secret',baseUrl:'http://127.0.0.1:1',
+    }]});
+    await put('routes', {version:1,defaultSlotId:'chat',slots:['chat','draft','backup'].map(id => ({
+      slotId:id,displayName:id,maxTokens:8192,maxOutputTokens:512,supportsImages:false,
+      targets:[{upstreamId:'fixture',model:'demo-' + id}],
+    }))});
+
+    assert.equal((await fetch(base + 'apply',{method:'POST',headers,body:'{}'})).status,200);
+    const managed = JSON.parse(readFileSync(file,'utf8'));
+    const changed = JSON.stringify({...managed, sampleSetting:'first'});
+    writeFileSync(file,changed);
+    assert.equal((await state()).status,'external_drift');
+    wc.send('mirage:refresh-state');
+    const review = async () => {
+      await click('[data-bridge=review]:enabled');
+      await wait('dialog[open] [data-bridge=direct]');
+    };
+    await review();
+    await wait('.bridge-choices .apply-bridge');
+    await capture('direct-entry');
+    await click('[data-bridge=keep]');
+    assert.equal(readFileSync(file,'utf8'),changed);
+    await review();
+    await click('[data-bridge=direct]');
+    await wait('[data-bridge=confirm-direct]:enabled');
+    await capture('direct-confirm');
+    assert.equal(await evaluate("!!document.querySelector('[data-bridge=auto-note]')"),false);
+    await click('[data-bridge=cancel-direct]');
+    assert.equal(readFileSync(file,'utf8'),changed);
+    await evaluate('window.mirageDesktop.setPrefs({autoTakeoverOnLaunch:true})');
+    await review();
+    await click('[data-bridge=direct]');
+    await wait('[data-bridge=auto-note]');
+    const newer = JSON.stringify({...managed, sampleSetting:'keep'});
+    writeFileSync(file,newer);
+    await click('[data-bridge=confirm-direct]');
+    await wait('.failure-toast');
+    assert.equal(readFileSync(file,'utf8'),newer);
+    assert.equal(await evaluate('window.mirageDesktop.getPrefs().then(p=>p.autoTakeoverOnLaunch)'),true);
+    const latest = await state();
+    await review();
+    await click('[data-bridge=direct]');
+    await wait('[data-bridge=auto-note]');
+    await capture('direct-auto');
+    await click('[data-bridge=confirm-direct]');
+    await wait('[data-bridge=off]');
+    await wait('.notice-bar[data-kind=restart]');
+    assert.equal(await evaluate('window.mirageDesktop.getPrefs().then(p=>p.autoTakeoverOnLaunch)'),false);
+    assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{sampleSetting:'keep'});
+    const after = await state();
+    assert.equal(after.status,'unmanaged');
+    const backup = after.backups.find(item => item.sha256 === latest.currentSha256);
+    assert.equal(readFileSync(join(data,'backups',backup.filename),'utf8'),newer);
+    await capture('direct-complete');
+    await click('[data-page=settings]');
+    await click('[data-section=backups]');
+    await click('[data-bridge=settings-official]');
+    await wait('[data-bridge=confirm-direct]:enabled');
+    await click('[data-bridge=backups]');
+    await wait('[data-section=backups][aria-pressed=true]');
+    assert.equal(await evaluate("!!document.querySelector('dialog[open] [data-bridge=confirm-direct]')"), false);
+    app.once('quit', (_event, code) => {
+      if (code === 0) writeFileSync(join(data, '..', 'passed'), process.platform);
+    });
+    app.quit();
+    return;
+  }
   const openManual = async () => {
     await click('[data-page=home]');
     await click('[data-page=dispatch]');

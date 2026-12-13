@@ -150,7 +150,7 @@ export default function SettingsDeck({
         .catch(() => setPrefsError(true));
     refresh();
     return window.mirageDesktop?.onRefreshState?.(refresh);
-  }, [hasDesktopBridge]);
+  }, [hasDesktopBridge, takeover?.currentSha256]);
 
   const toggleDesktopPref = async (key: keyof DesktopPrefs) => {
     if (!window.mirageDesktop?.setPrefs) return;
@@ -337,18 +337,9 @@ export default function SettingsDeck({
                 <button
                   type="button"
                   className="secondary-button"
-                  disabled={takeover?.configInvalid}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        L(
-                          '将移除网关与自定义模型列表，保留当前配置备份。继续吗？',
-                          'Remove the gateway and custom model list after backing up?',
-                        ),
-                      )
-                    )
-                      void onRestore('official');
-                  }}
+                  data-bridge="settings-official"
+                  disabled={!takeover?.configExists || takeover.configInvalid}
+                  onClick={() => void onRestore('official')}
                 >
                   {t.takeover.restoreOfficial}
                 </button>

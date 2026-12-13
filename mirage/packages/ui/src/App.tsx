@@ -1,3 +1,4 @@
+import { RestoreDirect, RestoreDirectEntry } from './components/RestoreDirect';
 import { UpdateDialogs } from './components/UpdateDialogs';
 import type { DispatchFilter, DispatchKind, UpdateState } from './api/client';
 import { useSoftwareUpdate } from './useSoftwareUpdate';
@@ -237,7 +238,19 @@ export default function App() {
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
     saveLang(lang);
   }, [lang]);
-  const [decision, setDecision] = useState<'apply' | 'restore' | null>(null);
+  type BridgeChoice = 'apply' | 'restore' | 'official';
+  const [review, setReview] = useState<{choice: BridgeChoice; snapshot: Takeover}>();
+  const decision = review?.choice;
+  // A refresh while a dialog is open must not silently approve a different file.
+  const setDecision = (choice: BridgeChoice | null) => {
+    const snapshot = choice === 'official' ? review?.snapshot ?? takeover : takeover;
+    setReview(choice && snapshot ? {choice, snapshot} : undefined);
+  };
+  const openBackups = () => {
+    setDecision(null);
+    requestSettings('backups');
+    setPage('settings');
+  };
   const [addingProvider, setAddingProvider] = useState(false);
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
   const [editor, setEditor] = useState<string | null>(null);
@@ -508,16 +521,31 @@ export default function App() {
     setFailure('');
     return true;
   };
-  const restore = async (source: string) => {
+  const restore = async (source: string, disableAuto = false) => {
     try {
       if (!client) return;
-      const result = await client.restore(source);
+      const original = review?.snapshot ?? takeover;
+      if (!original) return;
+      const result = await client.restore(source, original.currentSha256 ?? 'missing');
+      let prefsFailed = false;
+      if (source === 'official' && disableAuto) {
+        try {
+          const prefs = await window.mirageDesktop?.setPrefs?.({autoTakeoverOnLaunch:false});
+          prefsFailed = prefs?.autoTakeoverOnLaunch !== false;
+        } catch { prefsFailed = true; }
+      }
       setTakeover(result);
       setPreview(await client.preview().catch(() => null));
 
       void window.mirageDesktop?.routesChanged?.();
       markRestartNeeded('restore');
+      if (prefsFailed) warn(L('已恢复直连，但启动时自动接管未关闭。请在「设置 → 通用」关闭。','Restored direct access. Turn off automatic bridging in Settings → General.'));
     } catch (e) {
+      if (e instanceof Error && e.message === '409') {
+        await refresh();
+        warn(L('配置又有变化，未恢复。请重新核对。','The file changed again. Review it before restoring.'));
+        return;
+      }
       warn(
         fill(t.shell.toast.restoreFailed, {
           e: e instanceof Error ? e.message : String(e),
@@ -528,7 +556,7 @@ export default function App() {
   const apply = async () => {
     try {
       if (!client) return;
-      setTakeover(await client.apply(takeover?.currentSha256??'missing'));
+      setTakeover(await client.apply((review?.snapshot ?? takeover)?.currentSha256 ?? 'missing'));
       setPreview(await client.preview().catch(() => null));
       void window.mirageDesktop?.routesChanged?.();
       markRestartNeeded('apply');
@@ -658,11 +686,11 @@ export default function App() {
       setPrior('');
     }
   };
-  const confirmMode = async (source?: string) => {
+  const confirmMode = async (source?: string, disableAuto = false) => {
     setSwitching(true);
     setDecision(null);
     try {
-      if (source) await restore(source);
+      if (source) await restore(source, disableAuto);
       else await apply();
     } finally {
       setSwitching(false);
@@ -1337,7 +1365,10 @@ export default function App() {
                     takeover={takeover}
                     preview={preview}
                     onPreviewSource={(source) => client.preview(source)}
-                    onRestore={restore}
+                    onRestore={async source => {
+                      if (source === 'official') setDecision('official');
+                      else await restore(source);
+                    }}
                     onExportBundle={exportBundle}
                     onImportBundle={importBundle}
                     onOpenWelcome={() => setOnboardMode('floating')}
@@ -1399,7 +1430,10 @@ export default function App() {
           </button>
         </Prompt>
       )}
-      {decision && (
+      {review?.choice === 'official' ? (
+        <RestoreDirect snapshot={review.snapshot} cancel={() => setDecision(null)} backups={openBackups}
+          confirm={disable => void confirmMode('official', disable)}/>
+      ) : decision && (
         <Prompt
           title={
             decision === 'restore'
@@ -1423,16 +1457,10 @@ export default function App() {
               >
                 {L('接管前配置', 'Previous configuration')} · {prior || L('暂不可用', 'Unavailable')}
               </button>
-              <button className="secondary-button official" onClick={() => void confirmMode('official')}>
-                {L('官方直连 · 移除网关和自定义模型', 'Official direct · Remove gateway and custom models')}
-              </button>
+              <RestoreDirectEntry open={() => setDecision('official')}/>
               <button
                 className="text-button"
-                onClick={() => {
-                  setDecision(null);
-                  requestSettings('backups');
-                  setPage('settings');
-                }}
+                onClick={openBackups}
               >
                 {L('查看设置与历史备份', 'Settings and backups')}
               </button>
@@ -1440,19 +1468,27 @@ export default function App() {
           ) : (
             <>
               {drift ? <div className="bridge-comparison" data-bridge="comparison">
-                <p>{L('配置已在 Mirage 外修改。要继续使用当前配置，还是切换到 Mirage？', 'Antigravity was changed outside Mirage. Keep its settings or switch to Mirage?')}</p>
-                <div><span>{L('当前网关','Current gateway')}</span><code>{gatewayHost(takeover) || (takeover?.gatewayEnabled ? L('地址未知','Unknown address') : L('官方直连','Direct'))}</code></div>
-                <div><span>{L('接管后','After connecting')}</span><code>{takeover?.bridgeUrl}</code></div>
+                {takeover.gatewayEnabled && takeover.currentGatewayUrl === takeover.bridgeUrl && takeover.currentWireProtocol === 'genai' ? <>
+                  <p>{L('当前仍指向 Mirage，配置与上次接管时不同。','Antigravity still points to Mirage. Its configuration has changed since setup.')}</p>
+                  <div><span>{L('当前网关','Current gateway')}</span><code>{gatewayHost(takeover)}</code></div>
+                </> : <>
+                  <p>{L('配置与上次接管时不同，请核对请求去向。','The configuration has changed. Check where requests will go.')}</p>
+                  <div><span>{L('当前网关','Current gateway')}</span><code>{gatewayHost(takeover) || (takeover.gatewayEnabled ? L('地址未知','Unknown address') : L('官方直连','Direct'))}</code></div>
+                  <div><span>{L('接管后','After connecting')}</span><code>{takeover.bridgeUrl}</code></div>
+                </>}
               </div> : <p>{gatewayLabel(takeover, lang)} {gatewayHost(takeover)} → {takeover?.bridgeUrl}</p>}
-              <p>
+              {routes.slots.length > 0 && <p>
                 {L(
-                  drift ? '重新接管会先备份，再切换网关。重启 Antigravity 后生效。' : '先备份当前配置，再写入本机网关和模型列表。重启 Antigravity 后生效。',
+                  drift ? '重新接管会先备份，再写入 Mirage 的网关和模型。重启 Antigravity 后生效。' : '先备份当前配置，再写入本机网关和模型列表。重启 Antigravity 后生效。',
                   'Back up the current configuration and write the local gateway and model list. Restart Antigravity to apply.',
                 )}
-              </p>
-              {(drift||takeover?.modelsOutOfSync)&&<>
-                {!!routes.slots.length && <p style={{overflowWrap:'anywhere'}}>{L('当前模型','Current models')} · {((preview?.before as {models?:{modelIds?:string[]}})?.models?.modelIds||[]).join(' · ')||'—'}<br/>{L('将写入','Proposed')} · {routes.slots.map(s=>s.displayName).join(' · ')||'—'}</p>}
-              </>}
+              </p>}
+              {(drift || takeover?.modelsOutOfSync) && !!routes.slots.length &&
+                <details className="bridge-models">
+                  <summary>{L('核对模型列表','Compare model lists')}</summary>
+                  <p>{L('当前模型','Current models')} · {((preview?.before as {models?:{modelIds?:string[]}})?.models?.modelIds||[]).join(' · ')||'—'}<br/>{L('将写入','Proposed')} · {routes.slots.map(s=>s.displayName).join(' · ')||'—'}</p>
+                </details>}
+              {drift && !takeover.configInvalid && <RestoreDirectEntry open={() => setDecision('official')}/>}
               <div className="bridge-choices">
               {(drift || takeover?.modelsOutOfSync) && <button className="secondary-button" data-bridge="keep"
                 onClick={()=>setDecision(null)}>{L('保留现状','Keep current')}</button>}

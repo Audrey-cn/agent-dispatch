@@ -405,3 +405,22 @@
 @media(max-width:780px) { .rail button.rail-status {display:none} }
 .workspace-dialog .bridge-choices {display:flex; flex-wrap:wrap; justify-content:flex-end; gap:9px}
 .workspace-dialog .bridge-choices button {width:auto; min-width:84px}
+
+.workspace-dialog .bridge-direct-entry {
+  display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; border-radius:12px;
+  background:var(--soft); border:1px solid var(--line); color:var(--text); text-align:left;
+}
+.workspace-dialog .bridge-direct-entry:hover {border-color:var(--accent); background:var(--hero)}
+.bridge-direct-entry > svg {color:var(--accent); flex-shrink:0}
+.bridge-direct-entry > span {flex:1; display:grid; gap:4px}
+.bridge-direct-entry strong {font-size:14px; font-weight:600}
+.bridge-direct-entry small, .bridge-models summary {color:var(--muted);font-size:12px;line-height:1.55}
+.bridge-models summary {cursor:pointer}
+.bridge-models summary:hover {color:var(--accent)}
+.workspace-dialog .bridge-models p {font-size:12px; margin-top:8px}
+.bridge-direct-target {display:flex; gap:12px; align-items:center; justify-content:space-between; background:var(--soft); padding:12px 14px; border-radius:10px}
+.bridge-direct-target code {font-size:13px; overflow-wrap:anywhere}
+.bridge-direct-target strong {color:var(--accent); font-size:14px; flex-shrink:0}
+.workspace-dialog .bridge-auto-note {border-left:2px solid var(--accent);padding-left:10px;font-size:13px}
+.workspace-dialog .bridge-choices .bridge-backups {display:inline-flex;align-items:center;gap:6px;margin-right:auto;justify-content:flex-start;padding-inline:0;color:var(--muted);white-space:nowrap}
+.workspace-dialog .bridge-choices .bridge-backups:hover {color:var(--accent)}

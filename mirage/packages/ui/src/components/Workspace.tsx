@@ -360,7 +360,7 @@ export function Workspace({
               </button>}
             {bridge?.state.status === 'external_drift' && !bridge.state.configInvalid &&
               <button type="button" className="bridge-review" data-bridge="review" disabled={bridge.busy}
-                onClick={bridge.toggle} aria-haspopup="dialog" title={zh ? 'Antigravity 配置在外部修改，点击核对' : 'Review external changes to Antigravity'}>
+                onClick={bridge.toggle} aria-haspopup="dialog" title={zh ? 'Antigravity 配置与上次接管时不同，点击核对' : 'Review external changes to Antigravity'}>
                 <i className="signal caution" aria-hidden="true"/><span>Antigravity</span>{zh ? '核对变更' : 'Review changes'}
               </button>}
             {bridge?.state.status === 'bridged' && !bridge.state.configInvalid && (

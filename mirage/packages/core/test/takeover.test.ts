@@ -153,3 +153,15 @@ it("keeps an external edit made between preview and restore of an existing file"
   expect(() => manager.restore("previous")).toThrow(/changed/i);
   expect(readFileSync(configPath, "utf8")).toBe(changed);
 });
+
+it("keeps new settings when a previously absent file drifts and the user chooses direct", () => {
+  const {manager,configPath} = fixture(false);
+  manager.takeover(routes, "demo-key");
+  const changed = JSON.stringify({...JSON.parse(readFileSync(configPath,"utf8")), preference: { keep:true }});
+  writeFileSync(configPath,changed);
+  const {currentSha256} = manager.status();
+  expect(() => manager.restore("previous",currentSha256)).toThrow(/changed/i);
+  expect(readFileSync(configPath, "utf8")).toBe(changed);
+  expect(manager.restore("official",currentSha256).status).toBe("unmanaged");
+  expect(JSON.parse(readFileSync(configPath,"utf8"))).toEqual({preference:{keep:true}});
+});

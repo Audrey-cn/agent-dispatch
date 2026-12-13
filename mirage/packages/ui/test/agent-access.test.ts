@@ -198,3 +198,16 @@ it.each(['zh','en'] as const)('offers setup directly when the route list is empt
   expect(view(h(EcosystemDeck,{...props,hasProviders:true}),lang)).toContain(lang==='zh' ? '配置路由' : 'Configure routes');
   expect(view(h(EcosystemDeck,{...props,routes,hasProviders:true}),lang)).not.toContain('data-agent="configure"');
 });
+
+it.each(['zh','en'] as const)('keeps Antigravity review available with no routes after drift (%s)', lang => {
+  const toggle = vi.fn();
+  const props = { agents: {...api(),sandbox:false}, routes:{...routes,slots:[]}, status:null,
+    getKey:vi.fn(), importing:false,setImporting:vi.fn(),
+    bridge:{state:{status:'external_drift',configExists:true,gatewayEnabled:true} as Takeover,
+      toggle, refresh:vi.fn(),busy:false} };
+  const page = view(h(EcosystemDeck,props),lang);
+  expect(page).toContain('data-agent="review"');
+  expect(page).not.toMatch(/data-agent="review"[^>]*disabled/);
+  expect(page).toContain(lang==='zh'?'待核对':'Review needed');
+  expect(toggle).not.toHaveBeenCalled();
+});

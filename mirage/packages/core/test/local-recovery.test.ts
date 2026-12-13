@@ -266,3 +266,34 @@ it("keeps balance per key across reordering, discards stale or unknown readings 
   balances.sync([{ ...a, baseUrl: "https://different.invalid" }]);
   expect(balances.list().some((r) => r.rule)).toBe(false);
 });
+
+it("backs up drifted Antigravity settings and restores only the official connection", async () => {
+  const { api, path, root } = await fixture();
+  const original = { userSettings: { theme: "first" }, external: { retained: true } };
+  writeFileSync(path, JSON.stringify(original));
+  await api("takeover/apply", {});
+  const managed = JSON.parse(readFileSync(path, "utf8"));
+  const changed = { ...managed, userSettings: { theme:"new" }, future: [1, 2, 3] };
+  writeFileSync(path, JSON.stringify(changed));
+  const review = await api("takeover/status");
+  expect(review.status).toBe("external_drift");
+  expect(review.currentGatewayUrl).toBe(review.bridgeUrl);
+  await api("takeover/restore", {source:"previous", expected:review.currentSha256}, "POST", 409);
+  await api("takeover/restore", {source:"official", expected:true}, "POST", 400);
+  const newer = JSON.stringify({...changed, lastEdit:"after preview"});
+  writeFileSync(path, newer);
+  for (const source of ["official","baseline","previous"]) {
+    await api("takeover/restore", {source, expected:review.currentSha256}, "POST", 409);
+    expect(readFileSync(path, "utf8")).toBe(newer);
+  }
+  const latest = await api("takeover/status");
+  expect(latest.backups.length).toBe(review.backups.length);
+  const result = await api("takeover/restore", {source:"official", expected:latest.currentSha256});
+  expect(result).toMatchObject({status:"unmanaged",gatewayEnabled:false});
+  expect(JSON.parse(readFileSync(path,"utf8"))).toEqual({
+    userSettings:{theme:"new"}, external:original.external, future:[1,2,3], lastEdit:"after preview",
+  });
+  const saved = result.backups.find((item: {sha256:string}) => item.sha256 === latest.currentSha256);
+  expect(readFileSync(join(root,"backups",saved.filename),"utf8")).toBe(newer);
+  expect(JSON.parse(readFileSync(join(root,"backups","baseline-original.json"),"utf8"))).toEqual(original);
+});

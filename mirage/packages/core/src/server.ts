@@ -30,7 +30,7 @@ import {
 import {
   buildUrlContextBody, extractUrlsFromLatestUserTurn, fetchUrlContexts, hasUrlContextTool, stripUrlContextTool,
 } from "./capabilities/url-context.js";
-import { ConfigTakeoverManager } from "./config/takeover.js";
+import { ConfigTakeoverManager, TakeoverConflict } from "./config/takeover.js";
 import { object } from "./config/atomic.js";
 import { ConfigVersions } from "./config/versions.js";
 import { exchange } from "./config/exchange.js";
@@ -1044,10 +1044,16 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         return json(res, 200, report);
       }
       case "POST /admin/takeover/restore": {
-        const { source = "baseline" } = object(await readBody(req));
-        if (typeof source !== "string") throw new Error("Invalid restore source");
-        const report = takeover.restore(source);
-        return json(res, 200, report);
+        const { source = "baseline", expected } = object(await readBody(req));
+        if (typeof source !== "string" || (expected !== undefined && typeof expected !== "string")) {
+          throw new UpstreamError(400, "Invalid restore request");
+        }
+        try {
+          return json(res, 200, takeover.restore(source, expected));
+        } catch (error) {
+          if (error instanceof TakeoverConflict) throw new UpstreamError(409, error.message);
+          throw error;
+        }
       }
       case "POST /admin/probe": {
         const probe = object(await readBody(req));

@@ -5,6 +5,8 @@
 | 文件 | 责任 |
 | --- | --- |
 | [工作区整体审查](docs/decisions/0027-workspace-review.md) | 接入首页、[无头权限](src/agent_dispatch/access.py)与桌面调试权限、首屏引导、更新偏好、批量预览、分页及配置恢复。 |
+| [恢复官方直连](mirage/packages/ui/src/components/RestoreDirect.tsx) · [接管与恢复](mirage/packages/core/src/config/takeover.ts) | 配置发生变化后核对请求去向，备份并恢复直连，保护确认后的新修改。 |
+
 | [文件身份检查](mirage/packages/core/src/config/file-identity.ts) · [桌面执行器](mirage/apps/desktop/src/dispatch.ts) | Windows 路径与句柄复核、并发状态探测与运行任务限制。 |
 | [客户端与任务入口](docs/decisions/0026-client-portal.md) | `AgentPoster.tsx` 绘制行内海报，`Workspace.tsx` 承载 Dispatch 顶栏与分组导航。`DispatchBrief`、`DispatchChecks`、`DispatchCompare` 与 `DispatchTools` 负责需求、核对、比选与工具。 |
 | [原生客户端接管](docs/decisions/0025-client-takeover.md) | 配置模板、快照与预览在 `mirage/packages/core/src/config/agent-*.ts`。窗口入口为 `AgentAccess.tsx` 和 `AgentPoster.tsx`。 |

@@ -508,7 +508,7 @@ function setupTray(): void {
     const statusHeader = isBridged
       ? L(`🟢 Mirage 接管中 · 127.0.0.1:${mirage?.port ?? PORT}`, `🟢 Mirage bridge · 127.0.0.1:${mirage?.port ?? PORT}`)
       : isDrift
-        ? L("🟡 外部配置已变更 · 建议重新接管", "🟡 External changes detected")
+        ? L("🟡 Antigravity 配置待核对", "🟡 Review Antigravity configuration")
         : statusKind === "external" ? L("🟡 第三方网关已启用", "🟡 External gateway enabled")
         : statusKind === "unmanaged" ? L("⚪ Antigravity 官方直连", "⚪ Antigravity direct")
         : statusKind === "missing" ? L("⚪ 尚未配置", "⚪ Not configured") : L("🟡 请检查配置文件", "🟡 Check the configuration file");
@@ -557,7 +557,8 @@ function setupTray(): void {
       { label: L("默认模型槽位", "Default model slot"), submenu: slotSubmenu },
       { type: "separator" },
       {
-        label: isBridged ? L("恢复配置…","Restore configuration…") : L("开启 Mirage 接管…","Enable Mirage bridge…"),
+        label: isDrift ? L("核对配置…","Review configuration…")
+          : isBridged ? L("恢复配置…","Restore configuration…") : L("开启 Mirage 接管…","Enable Mirage bridge…"),
         enabled: statusKind !== "invalid" && statusKind !== "unknown",
         click: () => openDeckAt("manage"),
       },

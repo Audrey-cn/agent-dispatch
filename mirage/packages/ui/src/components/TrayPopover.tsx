@@ -117,7 +117,7 @@ export default function TrayPopover({
               disabled={switching || takeover?.configInvalid}
               onClick={toggleAction}
             >
-              {bridged ? L('恢复配置…', 'Restore…') : L('开启接管…', 'Enable bridge…')}
+              {takeover?.status === 'external_drift' ? L('核对配置…', 'Review configuration…') : bridged ? L('恢复配置…', 'Restore…') : L('开启接管…', 'Enable bridge…')}
             </button>
           )}
           <button

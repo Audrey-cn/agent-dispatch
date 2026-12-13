@@ -52,6 +52,10 @@ function gatewayView(gateway: Record<string, unknown>) {
   };
 }
 
+export class TakeoverConflict extends Error {
+  constructor() { super("External configuration changed"); }
+}
+
 export class ConfigTakeoverManager {
   readonly configPath?: string;
   readonly dataDir: string;
@@ -188,9 +192,15 @@ export class ConfigTakeoverManager {
     return this.status();
   }
 
-  restore(source: string): TakeoverStateReport {
+  restore(source: string, expected?: string): TakeoverStateReport {
     const path = this.configForWrite();
     const current = this.readConfig();
+    if (expected !== undefined && expected !== (current === undefined ? "missing" : sha256(current))) {
+      throw new TakeoverConflict();
+    }
+    const unchanged = () => {
+      if (this.readConfig() !== current) throw new TakeoverConflict();
+    };
     let restored: string | undefined;
     if (source === "official") {
       const config = this.parseConfig(current);
@@ -205,9 +215,9 @@ export class ConfigTakeoverManager {
       // Only remove an intact file created by this takeover. A stale reference
       // must never allow a subsequent user-created file to be removed.
       if (current !== undefined) {
-        if (readOptional(this.statePath)?.trim() !== sha256(current)) throw new Error("External configuration changed");
+        if (readOptional(this.statePath)?.trim() !== sha256(current)) throw new TakeoverConflict();
         this.backup(current);
-        if (this.readConfig() !== current) throw new Error("External configuration changed");
+        unchanged();
         unlinkSync(path);
       }
       rmSync(this.statePath, { force: true });
@@ -216,12 +226,13 @@ export class ConfigTakeoverManager {
     if (source === "previous") {
       const expected = readOptional(this.statePath)?.trim();
       if (expected && (current === undefined || sha256(current) !== expected)) {
-        throw new Error("External configuration changed");
+        throw new TakeoverConflict();
       }
     }
     if (current !== undefined) this.backup(current);
-    if (source === "previous" && this.readConfig() !== current) throw new Error("External configuration changed");
-    atomicWrite(path, restored, current === undefined);
+    // Opening the dialog does not lock Antigravity. Check again after the
+    // backup and temporary write, immediately before publishing the restore.
+    atomicWrite(path, restored, current === undefined, unchanged);
     const gateway = gatewayView(child(this.parseConfig(restored).gateway));
     if (gateway.enabled && gateway.url === this.bridgeUrl && gateway.wireProtocol === "genai") {
       atomicWrite(this.statePath, sha256(restored) + "\n");

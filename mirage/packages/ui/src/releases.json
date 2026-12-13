@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.5.8",
+    "zh": [
+      "Antigravity 显示「待核对」时，可从核对窗口恢复官方直连，或查看历史备份。",
+      "恢复前会自动备份。如果确认期间配置再次变化，Mirage 会暂停写入，等你重新核对。"
+    ],
+    "en": [
+      "Restore a direct Antigravity connection or open backup history from the configuration review dialog.",
+      "Mirage backs up your current file and stops the restore if it changes while you review it."
+    ]
+  },
+  {
     "version": "0.5.7",
     "zh": [
       "Agent 调度可管理本机无头调用，分别控制模型 API 直调与本机 Agent。请将外部调用端升级到 Agent Dispatch 0.10.0rc2 或更高版本。",
