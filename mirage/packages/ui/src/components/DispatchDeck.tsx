@@ -1,3 +1,4 @@
+import { ManualPermissions } from './ManualPermissions';
 import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
 import {
   AlignLeft, ChartNoAxesCombined, Braces, Check, CheckCheck, CircleAlert, CircleX, Clipboard, Clock3, Cloud,
@@ -265,6 +266,7 @@ function DispatchWorkspace({ api, configure, hasProviders, showStats, showQueue,
           </button>
         </div>
       </div>
+      <ManualPermissions runtime={runtime} refresh={refresh} disabled={!!busy}/>
       {runtime && !runtime.available && (
         <div role="alert" className="dispatch-offline">
           <CircleAlert size={16} />
@@ -401,7 +403,7 @@ export function ExecutorPicker({ value, runtime, disabled, choose }: {
   const restricted = value === 'api' ? runtime?.dispatchAPI === false : runtime?.dispatchClaude === false;
   const note = !runtime ? (zh ? '正在检测执行方式…' : 'Checking executors…')
     : !runtime.available ? (zh ? '请在调度服务恢复后刷新。' : 'Refresh when dispatch is available.')
-    : restricted ? (zh ? '此执行方式已关闭。可在「调度概览」的「手动调试权限」中开启。' : 'This executor is off. Enable it under Manual test permissions in Overview.')
+    : restricted ? (zh ? '此执行方式已关闭。在上方「手动调试权限」中开启。' : 'This executor is off. Enable it under Manual test permissions above.')
     : runtime.dispatchClaude === false ? (zh ? 'Claude Code 已在「手动调试权限」中关闭。' : 'Claude Code is off under Manual test permissions.')
     : !claude ? (zh ? '未检测到可受管的 Claude Code。安装后请刷新。'
       : 'No compatible Claude Code installation found. Refresh after installing it.')

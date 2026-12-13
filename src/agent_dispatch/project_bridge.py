@@ -20,6 +20,7 @@ from .private_files import encode_json
 from .project import Project
 from .queue import Queue, digest
 from .routing import identifier
+from .verification import dispatch_verify
 from .waiting import wait_for_changes
 from .worker import LOCAL_PROFILE
 from .workflow_bridge import FixedWorkflow
@@ -358,6 +359,7 @@ def serve_project(
         tools = ProjectTools(project, queue, types)
         for entry in (
             tools.dispatch_info,
+            dispatch_verify,
             tools.check_delegation,
             tools.submit_task,
             tools.run_task,

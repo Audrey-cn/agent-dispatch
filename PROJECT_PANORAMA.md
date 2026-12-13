@@ -1,5 +1,11 @@
 # 项目全景与对话交接
 
+## 2026-12-13 · Mirage 0.5.13 调度面板（本地候选）
+
+[交互和验证约定](docs/decisions/0031-dispatch-panel.md) · [接入说明](docs/58-mirage.md)
+
+侧栏「Agent 调度」在当前工作区打开面板。独立 Agent Dispatch 0.10.0rc3 可经 CLI 或 MCP 完成一次性接入核对，接入回执和任务执行状态分开显示。桌面调试、任务与验收及演练保留独立入口。新旧界面做了模拟走查，尚无真实用户随机分组结果。
+
 ## 2026-12-13 · 客户端名称和自动同步（本地候选）
 
 [决策与实机复验](docs/decisions/0030-native-catalog-sync.md) · [桌面操作](docs/58-mirage.md)

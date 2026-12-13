@@ -16,6 +16,7 @@ from .queue import TRANSIENT_GATES, Job, Queue, digest
 from .receipt import receipt
 from .routing import identifier
 from .selection import Selection, history_reader
+from .verification import dispatch_verify
 from .waiting import wait_for_changes
 from .worker import Binding, check_context, prepare_text, run_job
 
@@ -296,6 +297,7 @@ def serve(
     server = sdk.FastMCP("agent-dispatch", log_level="WARNING", instructions=HOST_INSTRUCTIONS)
     for tool in (
         tools.dispatch_info,
+        dispatch_verify,
         tools.submit_task,
         tools.run_task,
         tools.start_task,

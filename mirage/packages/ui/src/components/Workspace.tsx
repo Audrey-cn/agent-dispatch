@@ -23,10 +23,11 @@ import {
 import dispatchArt from '../../../../../docs/assets/dispatch.jpg';
 import { QuickJump, type JumpItem } from './QuickJump';
 import { auxiliaryRoles, isGroup } from '../orchestration';
+import { DispatchPanel } from './DispatchPanel';
 import { MirageLogo } from './MirageLogo';
 import { gatewayLabel } from '../gateway-state';
 import { useI18n, type Lang } from '../i18n';
-import type { Takeover, Routes } from '../api/client';
+import type { DispatchAPI, Takeover, Routes } from '../api/client';
 
 const navigation = [
   ['ecosystem', Cable, '客户端接入', 'Clients'],
@@ -55,6 +56,7 @@ export function Workspace({
   feedback,
   hasUpdate,
   desktop,
+  dispatch,
   shortcuts,
 }: {
   slotCount?: number;
@@ -70,6 +72,12 @@ export function Workspace({
   feedback?: ReactNode;
   hasUpdate?: boolean;
   desktop?: boolean;
+  dispatch?: {
+    api: DispatchAPI;
+    open: boolean;
+    show: (open:boolean)=>void;
+    select: (target:'review'|'queue'|'problems'|'create'|'example'|'tools')=>void;
+  };
   shortcuts?: {
     routes: Routes;
     jump: (id: string) => void;
@@ -82,10 +90,36 @@ export function Workspace({
     current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' || page === 'client-manual' ? 'ecosystem' : page;
   const group = ['dispatch','queue','dispatch-tools'].includes(current) ? 'home' :
     current === 'capabilities' ? 'routing' : current;
-  const childrenOf: Page[] = group === 'home' ? ['home','queue','dispatch-tools'] :
+  const childrenOf: Page[] = group === 'home' ? ['queue','dispatch-tools'] :
     group === 'routing' ? ['routing','capabilities'] : [];
   const item = navigation.find((x) => x[0] === group)!;
   const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue', 'dispatch-tools'].includes(id) || desktop || page === id;
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [waiting,setWaiting] = useState<number>();
+  const [reload,refreshQueue] = useState(0);
+  const api = dispatch?.api;
+  useEffect(() => {
+    if (!api) return;
+    let invalid = false;
+    let timer: number;
+    let version = 0;
+    const update = () => {
+      const current = ++version;
+      void api.overview().then(value => {
+        if (!invalid && version === current) setWaiting(value.waiting);
+      }, () => { if (!invalid && version === current) setWaiting(undefined); });
+    };
+    const unsubscribe = api.onChange(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(update, 180);
+    });
+    update();
+    return () => { invalid = true; window.clearTimeout(timer); unsubscribe(); };
+  },[api,reload]);
+  const navigate = (id: Page) => {
+    if(id === 'home') {dispatch?.show(true); return;}
+    setPage(id);
+  };
   const [searching, showSearch] = useState(false);
   const [compact, setCompact] = useState(false);
   const toggleRail = () => setCompact((value) => !value);
@@ -113,7 +147,7 @@ export function Workspace({
   const action = zh ? '操作' : 'Action';
   const items = (): JumpItem[] => {
     const terms = {
-      home: 'overview dashboard 总览 工作台 无头 调度 开关 headless dispatch',
+      home: 'overview dashboard 总览 工作台 无头 调度 开关 接入权限 验证 headless dispatch verify',
       queue: 'execution history queue jobs 审批 验收 运行 取消 队列 任务历史',
       routing: 'route mapping 路由 模型路由 全部槽位 model routing all slots',
       upstreams: 'api 服务商 provider endpoint 渠道 密钥 key',
@@ -130,7 +164,7 @@ export function Workspace({
       label: zh ? cn : en,
       detail: pages,
       keywords: [cn, en, terms[key]].join(' '),
-      run: () => setPage(key),
+      run: () => navigate(key),
     }));
     links.push({
       key: 'cc-switch',
@@ -214,7 +248,12 @@ export function Workspace({
       type="button"
       data-page={id}
       aria-current={group === id ? 'page' : undefined}
+      ref={id==='home'?anchor:undefined}
+      aria-haspopup={id==='home'?'dialog':undefined}
+      aria-controls={id==='home' && dispatch?.open?'dispatch-panel':undefined}
+      aria-expanded={id==='home'?!!dispatch?.open:undefined}
       aria-label={
+        id === 'home' && waiting ? (zh ? cn+'，'+waiting+' 项待验收' : en+', '+waiting+' awaiting review') :
         id === 'settings' && hasUpdate
           ? zh
             ? cn + '，有新版本可用'
@@ -224,10 +263,11 @@ export function Workspace({
             : en
       }
       title={zh ? cn : en}
-      onClick={() => setPage(id)}
+      onClick={() => navigate(id)}
     >
       <Icon size={18} />
       <span className="nav-title">{zh ? cn : en}</span>
+      {id === 'home' && !!waiting && <i aria-hidden="true" data-review-dot className="signal caution"/>}
       {id === 'settings' && hasUpdate && (
         <span
           className="update-dot"
@@ -325,7 +365,7 @@ export function Workspace({
                   <button key={id} type="button" data-section-page={id} data-page={id === group ? undefined : id}
                     aria-current={id === current ? 'page' : undefined} onClick={() => setPage(id)}>
                     <Icon size={15} />
-                    {id === 'home' ? (zh ? '调度概览' : 'Overview') : id === 'routing' ? (zh ? '全部槽位' : 'All slots') : (zh ? cn : en)}
+                    {id === 'routing' ? (zh ? '全部槽位' : 'All slots') : (zh ? cn : en)}
                     {count !== undefined && <span>{count}</span>}
                   </button>
                 );
@@ -348,6 +388,8 @@ export function Workspace({
         <main ref={main}>
           <div className="desk-content">{children}</div>
         </main>
+        {dispatch?.open && <DispatchPanel api={dispatch.api} anchor={anchor.current} waiting={waiting}
+          close={()=>dispatch.show(false)} open={dispatch.select} reloadQueue={()=>refreshQueue(n=>n+1)}/>}
         {searching && <QuickJump items={items()} close={() => showSearch(false)} />}
       </div>
     </div>

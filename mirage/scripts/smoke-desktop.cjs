@@ -428,13 +428,15 @@ async function smoke() {
     app.quit();
     return;
   }
-  const openManual = async () => {
+  const openFlyout = async () => {
     await click('[data-page=home]');
-    await click('[data-page=dispatch]');
+    await wait('dialog[open][data-home=ready]');
   };
-  await click('[data-page=home]');
-  await wait('[data-home=ready]');
-  await checkHeader('home','home');
+  const openManual = async () => {
+    await openFlyout();
+    await click('[data-home-action=more]');
+    await click('[data-home-action=create]');
+  };
   if (process.env.MIRAGE_SMOKE_PAGING === '1') {
     // Exercise both sides of the 20-row queue boundary via the 30-row editor history.
     const history = await evaluate(`(async () => {
@@ -492,15 +494,33 @@ async function smoke() {
     assert.ok(text.trim(), 'Expected visible text on ' + selector);
     return text.trim().replace(/\s+/g,' ');
   };
-  await wait('[data-home-action=example]');
-  assert.match(await visibleText('[data-home-action=example]'), /无需模型|no model/i);
+  // Keep the system clipboard untouched. Verify exactly what an agent would receive.
+  await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.dispatchPrompt=value}}});true");
+  const previousPage = await evaluate("document.querySelector('.rail [aria-current=page]').dataset.page");
+  await openFlyout();
+  await checkHeader(previousPage);
   await wait('[data-headless=enabled][aria-checked=true]:enabled');
+  await wait('[data-verify=begin]');
+  assert.equal(await evaluate('document.querySelectorAll("#dispatch-panel [role=switch]").length'),1);
+  assert.equal(await evaluate(`(() => {
+    const button=document.querySelector('.dispatch-panel [data-home-action=more]');
+    const [icon,label]=['svg','span'].map(q=>button.querySelector(q).getBoundingClientRect());
+    return Math.abs(icon.top+icon.height/2-label.top-label.height/2)<2;
+  })()`),true,'Panel actions must align icons with their labels');
   await capture('home-empty');
-  await click('[data-dispatch-connect]');
-  await wait('#dispatch-connect-guide:not([hidden])');
-  assert.match(await visibleText('#dispatch-connect-guide'),/agent-dispatch mcp-config --type count --type json/);
+  await click('[data-verify=begin]');
+  await wait('[data-verify=pending]');
+  await capture('dispatch-waiting');
+  await click('[data-home-action=more]');
+  await click('[data-home-action=help]');
+  await wait('#dispatch-connect-guide');
+  assert.match(await evaluate("document.querySelector('#dispatch-connect-guide').textContent"),/agent-dispatch mcp-config --type count --type json/);
   await capture('dispatch-guide');
-  await click('[data-dispatch-connect]');
+  await click('[data-dp-back]');
+  await click('[data-dp-close]');
+  await checkHeader(previousPage);
+  await openFlyout();
+  await wait('[data-verify=pending]');
   const project = join(process.env.MIRAGE_DATA_DIR, '..', 'external');
   const python = process.env.MIRAGE_SMOKE_HEADLESS;
   const cli = (...args) => {
@@ -516,15 +536,44 @@ async function smoke() {
     require('node:fs').mkdirSync(project);
     assert.equal(cli('init').saved,true);
     assert.equal(cli('access-status').configured,false);
+    const ticket=await evaluate('window.mirageDesktop.dispatch.verification().then(v=>v.pending)');
+    assert.equal(await evaluate('window.dispatchPrompt.includes("agent-dispatch verify "+' + JSON.stringify(ticket.code) + ')'),true);
+    assert.equal(cli('verify',ticket.code,'--agent','claude').verified,true);
+    await wait('[data-verified=cli]');
+    assert.match(await visibleText('[data-verified=cli]'),/Claude Code/);
+    await capture('dispatch-verified');
+    await click('[data-dp-close]');
+    await click('[data-page=ecosystem]');
+    await wait('[data-agent=access][aria-busy=false]');
+    await openFlyout();
+    await wait('[data-verified=cli]');
+    await capture('client-dispatch');
+    await click('[data-verify=again]');
+    await wait('[data-verify=pending]');
   }
+  await click('[data-verify=cancel]');
+  await wait('[data-headless=enabled]:enabled');
+  await click('[data-home-action=scope]');
+  await capture('dispatch-scope');
   for (const key of ['api','agents','enabled']) {
+    if(key==='enabled')await click('[data-dp-back]');
     const selector = '[data-headless=' + key + ']';
     await click(selector);
     await wait(selector + '[aria-checked=false]:enabled');
     if (python) assert.equal(cli('access-status')[key],false);
     if (key === 'enabled') {
-      await wait('[data-headless=agents]:disabled');
-      await wait('[data-headless=api]:disabled');
+      await click('[data-home-action=scope]');
+      await wait('[data-headless=agents]:enabled');
+      await click('[data-headless=api]:enabled');
+      await wait('[data-headless=api][aria-checked=false]:enabled');
+      if(python){
+        const paused = cli('access-status');
+        assert.equal(paused.enabled,false);
+        assert.equal(paused.api,false);
+      }
+      await click('[data-headless=api]:enabled');
+      await wait('[data-headless=api][aria-checked=true]:enabled');
+      await click('[data-dp-back]');
       if (python) assert.equal(cli('ask','--type','json','--key','paused').error,'dispatch_disabled');
       await capture('paused');
     }
@@ -533,6 +582,9 @@ async function smoke() {
     if (python) assert.equal(cli('access-status')[key],true);
   }
   if (python) assert.equal(cli('ask','--type','json','--key','resumed').state,'accepted');
+  if(python) await wait('[data-verify=begin]');
+  await click('[data-home-action=more]');
+  await click('[data-home-action=create]');
   await click('[data-home-action=manual-access]');
   for (const key of ['dispatchAPI','dispatchClaude']) {
     const trigger = '[data-access=' + key + ']';
@@ -549,10 +601,15 @@ async function smoke() {
   }
   assert.equal((await evaluate('window.mirageDesktop.dispatch.list()')).length,0);
   await click('[data-home-action=manual-access]');
+  await openFlyout();
+  await click('[data-home-action=more]');
+  assert.match(await visibleText('[data-home-action=example]'), /无需模型|no model/i);
   await click('[data-home-action=example]');
   await wait('[data-dispatch-kind=json][aria-pressed=true]');
   assert.deepEqual(JSON.parse(await evaluate("document.querySelector('[data-dispatch=input]').value")), {status:'ready',items:[3,2,1]});
-  await click('[data-page=home]');
+  await openFlyout();
+  await click('[data-dp-close]');
+  await evaluate("delete navigator.clipboard;delete window.dispatchPrompt;true");
   const opened = join(process.env.MIRAGE_DATA_DIR, 'desktop-version.txt');
   assert.equal(readFileSync(opened, 'utf8'), current);
   assert.equal(await evaluate("!!document.querySelector('.release-welcome')"), false);
@@ -884,6 +941,7 @@ async function smoke() {
     // Send to three explicit routes, fail one and retain the two independent review receipts.
     await click('[data-page=home]');
     await wait('[data-home=ready]');
+    await click('[data-home-action=more]');
     await click('[data-home-action=create]');
     await wait('[data-dispatch-kind=prompt][aria-pressed=true]');
     await wait('[data-dispatch=route]:enabled');
@@ -927,12 +985,19 @@ async function smoke() {
     await click('[data-page=home]');
     await wait('[data-home=ready]');
     await wait('[data-waiting=true]');
+    await wait('[data-review-dot]');
     const dims = window.getSize();
-    const checkWidth = async () => assert.ok(await evaluate(`['.workspace main','.desk-content','.task-center','.dispatch-home','.dispatch-deck']
+    const checkWidth = async () => assert.ok(await evaluate(`['.workspace main','.desk-content','.task-center','.dispatch-panel','.dispatch-deck']
       .every(q => !document.querySelector(q) || document.querySelector(q).scrollWidth <= document.querySelector(q).clientWidth + 1)`));
     await checkWidth();
     await evaluate("document.documentElement.dataset.theme = 'dark'");
     await capture('home');
+    await click('[data-home-action=more]');
+    await capture('dispatch-more');
+    await click('[data-home-action=problems]');
+    await wait('[data-filter=problems][aria-pressed=true]');
+    await openFlyout();
+    await click('[data-home-action=more]');
     await click('[data-home-action=tools]');
     await wait('[data-dispatch=demo]:enabled');
     await checkHeader('home', 'dispatch-tools');
@@ -961,8 +1026,13 @@ async function smoke() {
     await click('[data-dispatch=apply-brief]');
     assert.match(await evaluate("document.querySelector('[data-dispatch=input]').value"),/复现步骤/);
     await setField('[data-dispatch=input]', '');
-    await click('[data-page=home]');
-    await wait('[data-home=ready]');
+    await setField('[data-dispatch=input]', 'Keep my unsent draft');
+    await evaluate('window.draftElement=document.querySelector("[data-dispatch=input]");true');
+    await openFlyout();
+    await click('[data-dp-close]');
+    assert.equal(await evaluate('window.draftElement===document.querySelector("[data-dispatch=input]") && window.draftElement.value'), 'Keep my unsent draft');
+    await setField('[data-dispatch=input]', '');
+    await openFlyout();
     await evaluate("document.documentElement.dataset.theme = 'light'");
     await checkHeader('home');
     await capture('home-light');
@@ -973,6 +1043,7 @@ async function smoke() {
     await capture('compact');
     window.setSize(...dims);
     await evaluate("document.documentElement.dataset.theme = 'dark'");
+    await wait('[data-waiting] .primary-button[data-home-action=queue]');
     await click('[data-home-action=queue]');
     await wait('[data-filter=review][aria-pressed=true]');
     await checkHeader('home', 'queue');
@@ -987,6 +1058,7 @@ async function smoke() {
     await click('[data-queue=confirm]');
     await wait('.task-center .job-panel.job-empty');
     assert.equal((await reviews()).total,0);
+    await wait('[data-page=home]:not(:has([data-review-dot]))');
     await click('[data-filter=accepted]');
     await wait('[data-queue=draft]');
     await click('[data-queue=draft]');

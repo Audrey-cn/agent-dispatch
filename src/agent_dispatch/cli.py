@@ -10,6 +10,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
+from . import __version__
 from .acceptance import read_contract
 from .agent_commands import add_agent_commands, agent_command
 from .batch import add_batch_commands, batch_command
@@ -61,9 +62,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--project", type=Path, default=Path(".agent-dispatch"), help="私有项目配置和队列目录"
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.10.0rc2")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("access-status", help="查看本机无头派工权限，不访问项目队列")
+    check = commands.add_parser("verify", help="回传 Mirage 本机一次性验证，不访问项目或执行任务")
+    check.add_argument("code", metavar="CODE")
+    check.add_argument("--agent", default="", help="可选的自报客户端标识（如 codex、claude）")
     add_agent_commands(commands)
     add_tokens(commands)
     add_savings(commands)
@@ -217,6 +221,10 @@ def _submission_input(args: argparse.Namespace, inherit: bool) -> tuple[str, str
 
 def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     cmd = args.command
+    if cmd == "verify":
+        from .verification import verify
+
+        return verify(args.code, args.agent), True
     if cmd == "access-status":
         from .access import status
 

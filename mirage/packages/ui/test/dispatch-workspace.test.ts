@@ -2,7 +2,7 @@ import { createElement as h, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { DispatchTask } from '../src/api/client';
-import { HomeView } from '../src/components/DispatchHome';
+import { PanelContent, verificationPrompt } from '../src/components/DispatchPanel';
 import { JobDetail } from '../src/components/TaskCenter';
 import { TaskRow } from '../src/components/TaskRows';
 import { Workspace } from '../src/components/Workspace';
@@ -35,26 +35,53 @@ it('does not expose desktop commands in the browser', () => {
   expect(view(false)).toContain('data-page="routing"');
 });
 
-it('shows an example only for an empty queue and never renders task input on the overview', () => {
-  const args = {loading:false, compose:vi.fn(),showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn()};
-  expect(render(h(HomeView,{...args,snapshot:{tasks:[],waiting:0}}))).toContain('data-home-action="example"');
-  expect(render(h(HomeView,{...args,snapshot:{}}))).not.toContain('data-home-action="example"');
-  const page = render(h(HomeView,{...args,snapshot:{waiting:56,tasks:[task]}}));
-  expect(page).toContain('56 项任务待验收');
-  expect(page).not.toContain(task.input);
-  expect(page).not.toContain('script&gt;');
-  expect(render(h(TaskRow,{task,open:vi.fn()}),'en')).toContain('Review text');
-  expect(args.compose).not.toHaveBeenCalled();
+const policy = {version:1 as const, enabled:true, api:true, agents:true, configured:false};
+const last = {source:'cli' as const, agent:'claude', verifiedAt:Date.now(), stale:false};
+const panel = (props: Partial<Parameters<typeof PanelContent>[0]> = {}, lang: Lang = 'zh') =>
+  render(h(PanelContent, {view:'main',policy,receipt:{},waiting:0,busy:false,action:vi.fn(),...props}),lang);
+
+it('opens a dialog from the sidebar while retaining the selected work page', () => {
+  const markup = render(h(Workspace,{page:'routing',desktop:true,setPage:vi.fn(),lang:'zh',issue:false,
+    diagnose:vi.fn(),children:null,mac:false,notice:null}));
+  expect(markup).toMatch(/data-page="home"[^>]*aria-haspopup="dialog"/);
+  expect(markup).toContain('data-page="routing" aria-current="page"');
+  expect(markup).not.toContain('调度概览');
 });
 
-it.each(['zh','en'] as const)('distinguishes trying a sample from running it on device in %s', lang => {
-  const props = {loading:false,compose:vi.fn(),showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn()};
-  const home = (tasks: DispatchTask[]) => render(h(HomeView,{...props,snapshot:{waiting:0,tasks}}),lang);
-  expect(home([])).toContain(lang === 'zh' ? '无需模型' : 'No model needed');
-  expect(home([])).toContain(lang === 'zh' ? '本机运行' : 'Run locally');
-  expect(home([task])).not.toContain('data-home-action="example"');
-  expect(home([task])).toContain(lang === 'zh' ? '离线可用' : 'Offline');
-  expect(props.compose).not.toHaveBeenCalled();
+it.each(['zh','en'] as const)('keeps only the master control visible and never treats enabled as verified in %s', lang => {
+  const first = panel({},lang);
+  expect(first.match(/role="switch"/g)).toHaveLength(1);
+  expect(first).toContain('data-verify="begin"');
+  expect(first).not.toMatch(/data-verified|data-access=|agent-dispatch init|data-home-action="create"/);
+  const day = panel({receipt:{last}},lang);
+  expect(day).toContain('data-verified="cli"');
+  expect(day).not.toContain('data-verify="begin"');
+  expect(panel({receipt:{last:{...last,stale:true}}},lang)).not.toContain('data-verified');
+  expect(panel({receipt:{last:{...last,source:'mcp'}}},lang)).toContain('data-verified="mcp"');
+  expect(panel({receipt:{last},policy:undefined},lang)).not.toContain('data-verified');
+  expect(panel({view:'scope'},lang).match(/role="switch"/g)).toHaveLength(2);
+  expect(panel({view:'scope'},lang)).toContain(lang==='zh'?'项目':'project');
+  expect(panel({view:'more'},lang)).toContain('data-home-action="create"');
+  expect(panel({view:'more'},lang)).toContain('data-home-action="example"');
+});
+it('does not misreport old verification while waiting, paused or offline', () => {
+  const pending={code:'1'.repeat(24),expiresAt:Date.now()+50000};
+  const page=panel({receipt:{last,pending}});
+  expect(page).toContain('data-verify="cancel"');
+  expect(page).not.toMatch(/data-verified|Claude Code/);
+  expect(panel({policy:{...policy,enabled:false},receipt:{last}})).not.toContain('data-verified');
+  expect(panel({receipt:undefined})).not.toContain('data-verified');
+  expect(panel({waiting:56})).toContain('56');
+  expect(panel({waiting:0})).not.toContain('data-waiting="true"');
+  expect(render(h(TaskRow,{task,open:vi.fn()}),'en')).toContain('Review text');
+});
+it.each([true,false])('gives only bounded, non-executing checks to the caller', zh => {
+  const code='abcdef0123456789abcdef01';
+  const prompt=verificationPrompt(code,zh);
+  expect(prompt).toContain('agent-dispatch verify '+code);
+  expect(prompt).toContain('dispatch_verify');
+  expect(prompt).not.toMatch(/install|ask --|init --|token=|https?:|\/Users\//);
+  expect(()=>verificationPrompt('bad input',zh)).toThrow();
 });
 
 it('shows original text only in detail, escapes untrusted output and localizes the timeline', () => {
@@ -78,32 +105,20 @@ it('offers cancellation only while waiting and never suggests automatic replay',
   }
 });
 
-it('separates headless CLI access from the desktop controls and never runs a job on mount', () => {
-  const compose = vi.fn();
-  const panel=render(h(HomeView,{loading:false,compose,showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn(),
-    snapshot:{tasks:[],waiting:0,runtime:{available:true,routes:[],dispatchAPI:false,dispatchClaude:true}}}));
-  expect(panel).toContain('agent-dispatch access-status');
-  expect(panel).toContain('data-dispatch-connect');
-  expect(panel).toContain('agent-dispatch mcp-config --type count --type json');
-  expect(panel).toContain('agent-dispatch --version');
-  expect(panel).toContain('data-headless-state="unknown"');
-  expect(panel).toContain('data-home-action="manual-access"');
-  expect(panel).toMatch(/data-access="dispatchAPI"[^>]*aria-checked="false"/);
-  expect(panel).toMatch(/data-access="dispatchClaude"[^>]*aria-checked="true"/);
-  expect(panel).not.toContain('data-dispatch="input"');
-  expect(compose).not.toHaveBeenCalled();
-});
 
-it.each(['zh','en'] as const)('explains client requests, project pools and gateway use before opening manual tests in %s', lang => {
-  const view = render(h(HomeView, {loading:false,compose:vi.fn(),showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn(),
-    snapshot:{tasks:[],waiting:0,routeCount:1}}), lang);
-  const [visible, manual] = view.split('<details');
-  expect(visible).toContain(lang === 'zh' ? '不会自动转成任务' : 'never become jobs automatically');
-  expect(visible).toContain(lang === 'zh' ? '不会自动切换额度池' : 'within each task’s authorized pool');
-  expect(visible).toContain(lang === 'zh' ? '不计入网关统计' : 'bypass gateway tracking');
-  expect(visible).toContain(lang === 'zh' ? '可能共用额度' : 'may share the same account quota');
-  expect(visible).toContain(lang === 'zh' ? '协同或备援规则可能增加调用次数' : 'orchestration or failover can add model calls');
-  expect(manual.split('</summary>')[0]).toContain(lang === 'zh' ? '共用网关预算' : 'Shared gateway budget');
-  expect(manual).toContain(lang === 'zh' ? '模型编排' : 'Model orchestration');
-  expect(manual).toContain(lang === 'zh' ? '1 条固定路由' : '1 pinned route.');
+it('explains where to paste, distinguishes dismissal from pausing and lets users prepare limits before resuming', () => {
+  const first = panel();
+  expect(first).toContain('粘贴');
+  expect(first).toContain('对话');
+  expect(first).toContain('收起面板');
+  expect(first).toContain('暂停');
+  const paused={...policy,enabled:false};
+  const scope=panel({view:'scope',policy:paused});
+  expect(scope).toContain('恢复');
+  expect(scope).toContain('模型 API 直调');
+  expect(scope).not.toContain('disabled=""');
+  const day=panel({receipt:{last}});
+  expect(day).toContain('Claude Code');
+  expect(day).toContain('CLI');
+  expect(day).toContain('自报');
 });

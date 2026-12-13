@@ -1,4 +1,4 @@
-# Agent Dispatch 0.10.0rc2 使用指南
+# Agent Dispatch 0.10.0rc3 使用指南
 
 你在主模型里说清目标、能外发的材料和验收条件。派工 Agent 在本机维护队列和额度，按已经授权的任务类型选择执行方。外部返回值默认只作为候选，独立检查通过后才交付。
 
@@ -34,7 +34,7 @@ printf '{"b":2,"a":1}' | "$D" ask --type json --key demo-1
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python './agent_dispatch-0.10.0rc2-py3-none-any.whl[mcp]'
+uv pip install --python .venv/bin/python './agent_dispatch-0.10.0rc3-py3-none-any.whl[mcp]'
 D=.venv/bin/agent-dispatch
 "$D" init
 ```

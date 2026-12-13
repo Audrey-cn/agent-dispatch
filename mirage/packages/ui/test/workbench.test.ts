@@ -102,7 +102,7 @@ it.each(['zh','en'] as const)('routes client actions to a single destination in 
 });
 
 it.each(['en', 'zh'] as const)('keeps the portrait and global actions separate from section controls in %s', lang => {
-  for (const page of ['home', 'dispatch', 'queue', 'dispatch-tools', 'routing', 'upstreams', 'capabilities',
+  for (const page of ['dispatch', 'queue', 'dispatch-tools', 'routing', 'upstreams', 'capabilities',
     'ecosystem', 'cc-switch', 'client-manual', 'inspector', 'settings'] as const) {
     const html = renderToStaticMarkup(h(Workspace, {
       page, desktop:true, setPage:noop, port:1234, lang, issue:false, diagnose:noop, children:null, mac:true, notice:null,
@@ -114,7 +114,7 @@ it.each(['en', 'zh'] as const)('keeps the portrait and global actions separate f
     expect(bar).not.toContain('class="diag-trigger"');
     expect(html.slice(0,html.indexOf('</aside>'))).toContain('class="diag-trigger"');
     expect(bar).not.toContain('data-section-page');
-    if (['home', 'dispatch', 'queue', 'dispatch-tools', 'routing', 'capabilities'].includes(page)) {
+    if (['dispatch', 'queue', 'dispatch-tools', 'routing', 'capabilities'].includes(page)) {
       expect(html.slice(html.indexOf('</header>'), html.indexOf('<main'))).toContain('data-section-page="' + page + '"');
     }
   }

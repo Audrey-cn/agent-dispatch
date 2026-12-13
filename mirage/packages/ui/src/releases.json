@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.13",
+    "zh": [
+      "在侧栏点「Agent 调度」即可查看接入状态和暂停新任务，原来的工作页面会保留。",
+      "复制一次性检查指令给 Agent，收到本机 CLI 或 MCP 的回执后显示验证时间。需独立 Dispatch 0.10.0rc3 或更新版本。",
+      "有待验收任务时，侧栏会显示提示点。手动调试和演练已移到面板的「更多」。"
+    ],
+    "en": [
+      "Check Dispatch and pause new jobs from the sidebar without leaving your page.",
+      "Send a one-time check to your agent. Local CLI and MCP receipts show when access was verified. Requires standalone Dispatch 0.10.0rc3 or later.",
+      "Look for a dot when a desktop task needs review. Find manual tests and demos under More."
+    ]
+  },
+  {
     "version": "0.5.12",
     "zh": [
       "在模型编排列表底部添加单个模型或编排组。新接入的客户端默认共享现有和今后新增的槽位。",

@@ -1,4 +1,4 @@
-import { readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
+import { beginVerification, cancelVerification, readVerification, readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import { createAgentInstallProbe } from "./agent-install.js";
 import { syncBlocked, watchAgentCatalogs } from "./agent-sync.js";
@@ -751,6 +751,9 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     requireLocalDeck(event);
     if (installing || isQuitting || quitPromptOpen || !dispatch) throw Error("Dispatch unavailable");
     switch (op) {
+      case "begin-verification": return beginVerification(DATA_DIR);
+      case "verification": return readVerification(DATA_DIR);
+      case "cancel-verification": return cancelVerification(DATA_DIR, args[0]);
       case "headless-access": return readHeadlessAccess(DATA_DIR);
       case "set-headless-access": return changeHeadlessAccess(DATA_DIR, args[0], args[1], args[2]);
       case "overview": return dispatch.overview();

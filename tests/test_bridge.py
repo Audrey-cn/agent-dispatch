@@ -66,6 +66,7 @@ def test_mcp_real_stdio_roundtrip_and_restart(tmp_path):
                 await client.initialize()
                 assert {t.name for t in (await client.list_tools()).tools} == {
                     "dispatch_info",
+                    "dispatch_verify",
                     "submit_task",
                     "run_task",
                     "start_task",

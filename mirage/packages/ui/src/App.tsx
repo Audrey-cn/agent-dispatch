@@ -29,7 +29,6 @@ const UpstreamsVault = lazy(() => import('./components/UpstreamsVault'));
 import { ConfigImportDialog, type ImportOptions, type PendingImport } from './components/ConfigImportDialog';
 const LiveInspector = lazy(() => import('./components/LiveInspector'));
 const EcosystemDeck = lazy(() => import('./components/EcosystemDeck'));
-const DispatchHome = lazy(() => import('./components/DispatchHome'));
 const TaskCenter = lazy(() => import('./components/TaskCenter'));
 const DispatchTools = lazy(() => import('./components/DispatchTools'));
 const DispatchDeck = lazy(() => import('./components/DispatchDeck'));
@@ -53,6 +52,7 @@ export default function App() {
   const [settingsRequest, requestSettings] = useState<'backups' | 'about'>();
   const desk = window.mirageDesktop?.dispatch;
   const [page, setPage] = useState<Page>(window.mirageDesktop?.agents ? 'ecosystem' : 'routing');
+  const [dispatchOpen, showDispatch] = useState(false);
   const draftMemory = useRef<Partial<Record<DispatchKind, string>>>({});
   const [editorDraft, setEditorDraft] = useState<{ kind: DispatchKind; text?: string }>();
   const [queueTarget, setQueueTarget] = useState<{ id?: string; filter: DispatchFilter }>();
@@ -281,6 +281,7 @@ export default function App() {
         setThoughtAlert((prev) => (prev?.id === p.slice(8) ? null : prev));
         setRequestFailure((prev) => (prev?.id === p.slice(8) ? null : prev));
       }
+      showDispatch(p === 'home');
       if (p === 'updates') {
         requestSettings('about');
         setPage('settings');
@@ -309,7 +310,6 @@ export default function App() {
           'upstreams',
           'inspector',
           'dispatch',
-          'home',
           'queue',
           'dispatch-tools',
           'ecosystem',
@@ -796,6 +796,12 @@ export default function App() {
     <I18nContext.Provider value={lang}>
       <Workspace
         desktop={!!desk}
+        dispatch={desk && {api:desk,open:dispatchOpen,show:showDispatch,select(target) {
+          if(target==='example') compose('json', JSON.stringify({status:'ready',items:[3,2,1]},null,2));
+          else if(target==='create') setPage('dispatch');
+          else if(target==='tools') setPage('dispatch-tools');
+          else showQueue(undefined,target==='review'||target==='problems'?target:'all');
+        }}}
         slotCount={client && status ? routes.slots.length : undefined}
         page={page}
         setPage={(p) => {
@@ -1028,25 +1034,22 @@ export default function App() {
           </>
         }
       >
-        {(page === 'dispatch' || page === 'home' || page === 'queue' || page === 'dispatch-tools') && (
+        {(page === 'dispatch' || page === 'queue' || page === 'dispatch-tools') && (
           <Suspense key={page} fallback={<p role="status">{L('正在载入…', 'Loading…')}</p>}>
             <div className="main-view-stage">
-              {desk && page === 'home' ? (
-                <DispatchHome api={desk} client={client} online={!!status && !offline} lastRequest={records[0]?.id}
-                  compose={compose} navigate={setPage} showQueue={showQueue} />
-              ) : desk && page === 'dispatch-tools' ? (
+              {desk && page === 'dispatch-tools' ? (
                 <DispatchTools api={desk} navigate={setPage} />
               ) : desk && page === 'queue' ? (
-                <TaskCenter api={desk} filter={queueTarget?.filter ?? 'all'} taskId={queueTarget?.id}
+                <TaskCenter key={(queueTarget?.filter ?? 'all') + (queueTarget?.id ?? '')} api={desk} filter={queueTarget?.filter ?? 'all'} taskId={queueTarget?.id}
                   compose={compose} showStats={() => setPage('inspector')} />
               ) : (
-                <DispatchDeck api={desk} configure={configureModels} hasProviders={upstreams.length > 0} showStats={() => setPage('inspector')} showQueue={showQueue}
+                <DispatchDeck key={editorDraft?.kind} api={desk} configure={configureModels} hasProviders={upstreams.length > 0} showStats={() => setPage('inspector')} showQueue={showQueue}
                   initialKind={editorDraft?.kind} initialText={editorDraft?.text} draftMemory={draftMemory} />
               )}
             </div>
           </Suspense>
         )}
-        {page !== 'dispatch' && page !== 'home' && page !== 'queue' && page !== 'dispatch-tools' && (
+        {page !== 'dispatch' && page !== 'queue' && page !== 'dispatch-tools' && (
           <>
             {(!client || (!status && offline)) && connectionBar(t.shell.connectTitle, t.shell.connectHint)}
             {client && status && (

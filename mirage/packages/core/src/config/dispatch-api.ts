@@ -47,7 +47,16 @@ export type DispatchStats = Record<
 >;
 export type HeadlessControl = "enabled" | "api" | "agents";
 export type HeadlessAccess = { version: 1; configured: boolean } & Record<HeadlessControl, boolean>;
+export interface DispatchChallenge { code: string; expiresAt: number }
+export interface DispatchVerification {
+  pending?: DispatchChallenge;
+  /** Transport is observed. A nonempty client label is self-reported, never an authorization. */
+  last?: { source: "cli" | "mcp"; agent: string; verifiedAt: number; stale: boolean };
+}
 export interface DispatchAPI {
+  beginVerification?(): Promise<DispatchChallenge>;
+  verification?(): Promise<DispatchVerification>;
+  cancelVerification?(code: string): Promise<void>;
   headlessAccess?(): Promise<HeadlessAccess>;
   setHeadlessAccess?(key: HeadlessControl, value: boolean, expected: HeadlessAccess): Promise<HeadlessAccess>;
   demo?(scenario: 'ok'|'recover'|'exhausted'): Promise<{outcome:'accepted'|'failed'; attempts:string[]}>;

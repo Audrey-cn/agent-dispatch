@@ -174,7 +174,7 @@ Start with the [Agnes AI console](https://platform.agnes-ai.com/). When we check
 
 The desktop app opens on **Clients**. Use **Routes** above the client list to change models. **Health** is at the bottom of the sidebar. If another program changes the Antigravity configuration, use **Review changes** to compare the current gateway with the proposed one before choosing whether to reconnect.
 
-**Agent Dispatch** manages headless jobs sharing the local data directory. Install Agent Dispatch 0.10.0rc2 or later, restart older services and verify with `agent-dispatch access-status`. Limit direct model APIs and local agents separately. Desktop jobs have their own Manual test permissions. [Setup](../docs/58-mirage.md)
+Open **Agent Dispatch** in the sidebar to pause new jobs, adjust permissions or review desktop results. Paste the check instruction into your agent chat. A local CLI or MCP receipt shows when the check completed. Requires standalone Agent Dispatch 0.10.0rc3 or later. [Setup](../docs/58-mirage.md)
 
 Screenshots from earlier versions use sample data. Usage and latency figures are for illustration only.
 

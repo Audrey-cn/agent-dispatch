@@ -1,8 +1,12 @@
-# Agent Dispatch 0.10.0rc2 命令速查
+# Agent Dispatch 0.10.0rc3 命令速查
 
 [回到首页](../README.md) · [安装与配置](18-agent.md) · [全部文档](README.md)
 
 在已检出的仓库根目录执行，示例假设已按[三步上手](../README.md#三步上手)安装。示例中的 `D` 是当前终端里的可执行文件路径。初始化后的默认本机工具不使用模型额度。接入外部供应商前先核对授权。
+
+## 在调用端核对 Mirage 接入
+
+点「Agent 调度 → 复制检查指令」，把指令发给目标 Agent。命令行可用 `agent-dispatch verify CODE`，MCP 可用 `dispatch_verify(code="CODE")`。使用面板生成的一次性检查码，5 分钟内任选一种方式执行。只回传本机接入检查，不提交任务。
 
 ## 只读查看与本地演练
 

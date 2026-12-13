@@ -146,7 +146,7 @@ def test_demo_never_creates_a_job(db):
 
 
 def test_local_history_and_conflicts(db):
-    assert success(db, op="status") == {"version": "0.10.0rc2", "protocol": 2}
+    assert success(db, op="status") == {"version": "0.10.0rc3", "protocol": 2}
     assert not db.exists()
     request = run("count", "  \n甲\n\t\n乙")
     task = success(db, **request)

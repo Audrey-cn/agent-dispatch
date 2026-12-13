@@ -28,3 +28,4 @@ export * from "./server.js";
 export { localAccessKey } from "./config/access.js";
 
 export { readHeadlessAccess, changeHeadlessAccess } from "./config/headless-access.js";
+export { beginVerification, readVerification, cancelVerification } from "./config/dispatch-verification.js";
