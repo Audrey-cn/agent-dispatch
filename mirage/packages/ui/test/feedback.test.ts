@@ -65,3 +65,8 @@ it('only alerts on stalled, blocked or unconfirmed Desktop tasks', () => {
     expect(requestNotice(r)).toBe(['tool','handoff','answer'].includes(state)?'none':'thought');
   }
 });
+
+it('replaces stale pending bridge reasons when direct access has been restored', () => {
+  expect(addRestartReason(['routes', 'apply'], 'direct')).toEqual(['direct']);
+  expect(addRestartReason(['direct'], 'apply')).toEqual(['apply']);
+});

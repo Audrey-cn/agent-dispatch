@@ -330,6 +330,7 @@ function hideDeckWindow(): void {
   deckDock?.hide();
 }
 
+let autoBridgeNotice = false;
 function createDeckWindow(): BrowserWindow {
   deckDock?.show();
   if (deckWindow && !deckWindow.isDestroyed()) {
@@ -360,6 +361,11 @@ function createDeckWindow(): BrowserWindow {
   });
 
   attachExternalLinkHandler(deckWindow);
+  if (autoBridgeNotice) {
+    autoBridgeNotice = false;
+    const win = deckWindow;
+    win.webContents.once("did-finish-load", () => win.webContents.send("mirage:navigate", "bridge-auto"));
+  }
   loadUi(deckWindow, "deck");
   deckWindow.once("ready-to-show", () => deckWindow?.show());
   deckWindow.on("close", event => {
@@ -526,8 +532,7 @@ function setupTray(): void {
               if (latest.defaultSlotId===s.slotId) return;
               mirage.store.setRoutes({ ...latest, defaultSlotId: s.slotId });
               if (mirage.takeover.status().status === "bridged") {
-                if(deckWindow && !deckWindow.isDestroyed())deckWindow.webContents.send("mirage:navigate","routes-updated");
-                if(!deckWindow?.isFocused())sendSystemNotification("default-slot",L("默认模型已更改","Default model changed"),L("重启 Antigravity 以应用更改。","Restart Antigravity to apply changes."),()=>openDeckAt("routing"));
+                openDeckAt("routes-updated");
               }
               broadcastRefresh();
             } catch (err) {
@@ -894,14 +899,7 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
   ipcMain.handle("mirage:show-tray", () => toggleTrayPopover());
   ipcMain.handle("mirage:manage", () => openDeckAt("manage"));
   ipcMain.handle("mirage:routes-changed", (event, restart?: boolean) => {
-    if (
-      restart === true &&
-      event.sender === trayWindow?.webContents &&
-      deckWindow &&
-      !deckWindow.isDestroyed()
-    ) {
-      deckWindow.webContents.send("mirage:navigate", "routes-updated");
-    }
+    if (restart === true && event.sender === trayWindow?.webContents) openDeckAt("routes-updated");
     const other = event.sender === deckWindow?.webContents ? trayWindow : deckWindow;
     if (other && !other.isDestroyed()) other.webContents.send("mirage:refresh-state");
   });
@@ -1012,7 +1010,8 @@ if (!hasSingleInstanceLock) {
         const status = mirage.takeover.status();
         if (routes.slots.length > 0 && !status.configInvalid && !status.gatewayEnabled && (status.status === "unmanaged" || status.status === "missing")) {
           applyTakeover(mirage);
-          sendSystemNotification("auto-takeover", L("Mirage 已自动接管 Antigravity", "Mirage bridge enabled"), L("配置已写入，如客户端已打开请重启。", "Configuration saved. Restart Antigravity if already running."),()=>openDeckAt("routing"));
+          autoBridgeNotice = true;
+          sendSystemNotification("auto-takeover", L("Mirage 已自动接管 Antigravity", "Mirage bridge enabled"), L("配置已写入，如客户端已打开请重启。", "Configuration saved. Restart Antigravity if already running."),()=>openDeckAt("restart"));
         }
       } catch (err) {
         sendSystemNotification("auto-takeover-failed",L("自动接管失败","Auto-takeover failed"),L("请打开体检查看配置状态。","Open Health to review the configuration."),()=>openDeckAt("routing",true));

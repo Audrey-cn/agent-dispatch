@@ -1,7 +1,8 @@
 import { DesktopTasks } from "./router/continuity.js";
 import { localAccessKey, matchesToken } from "./config/access.js";
 import { ClientKeyStore, clientModels, permittedModel, type ClientKey, type ClientVerification } from "./config/client-keys.js";
-import { restartDesktop } from "./config/restart.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { desktopRunning, restartDesktop } from "./config/restart.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -125,7 +126,11 @@ export interface MirageServerOptions {
   beginStreamSample?: () => ((hit: boolean) => void) | undefined;
 }
 
+// Imports and verification can await I/O before committing. Keep the receipt
+// local to that mutation, without adding UI metadata to saved routes or exports.
+const adminWrite = new AsyncLocalStorage<{ changed: boolean }>();
 function json(res: ServerResponse, status: number, body: unknown): void {
+  if (status === 200 && adminWrite.getStore()?.changed) res.setHeader("x-mirage-antigravity-changed", "1");
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(JSON.stringify(body));
 }
@@ -157,6 +162,7 @@ function applyLocalCors(req: IncomingMessage, res: ServerResponse): void {
     res.setHeader("access-control-allow-origin", origin);
     res.setHeader("vary", "Origin");
   }
+  res.setHeader("access-control-expose-headers", "x-mirage-antigravity-changed");
   res.setHeader("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS");
   res.setHeader("access-control-allow-headers", "content-type, authorization, x-admin-token, x-mirage-admin-token");
 }
@@ -267,6 +273,10 @@ export function createMirageServer(options: MirageServerOptions = {}) {
   });
   const sidecars = new CapabilitySidecarStore(store.dataDir);
   const takeover = new ConfigTakeoverManager({
+    onConfigChanged: () => {
+      const write = adminWrite.getStore();
+      if (write) write.changed = true;
+    },
     dataDir: store.dataDir, configPath: options.configPath,
     ccSwitchLiveStatePath: options.ccSwitchLiveStatePath, bridgeUrl: "http://" + HOST + ":" + port,
   });
@@ -966,10 +976,18 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       // Keep serving existing image clients. Host configuration belongs to the host.
       case "POST /admin/mcp/install":
         return json(res, 410, { error: "Client integration management is no longer available." });
+      case "GET /admin/antigravity/runtime":
       case "POST /admin/antigravity/restart": {
         const realAgyConfig = resolve(join(homedir(), ".gemini", "config", "config.json"));
         const isSandboxConfig = Boolean(options.configPath && resolve(options.configPath) !== realAgyConfig);
-        if (isSandboxConfig || process.env.MIRAGE_RESTART_DRY_RUN === "1") {
+        const simulate = options.sandbox || isSandboxConfig || process.env.MIRAGE_RESTART_DRY_RUN === "1";
+        if (req.method === "GET") {
+          const running = simulate ? true : process.platform === "darwin" ? await desktopRunning().catch(() => null) : null;
+          return json(res, 200, { running, busy: pendingWork > 0 });
+        }
+        // The restart POST itself counts as one pending operation.
+        if (pendingWork > 1) return json(res, 200, { restarted: false, busy: true, message: "Gateway busy" });
+        if (simulate) {
           return json(res, 200, {
             restarted: false,
             simulated: true,
@@ -983,8 +1001,11 @@ export function createMirageServer(options: MirageServerOptions = {}) {
           });
         }
         try {
-          await restartDesktop();
-          return json(res, 200, { restarted: true, message: "Antigravity Desktop 已重新启动" });
+          const launchOnly = url.searchParams.get("launchOnly") === "1";
+          await restartDesktop(undefined, launchOnly);
+          return json(res, 200, launchOnly
+            ? { restarted: false, opened: true, message: "Antigravity Desktop 已打开" }
+            : { restarted: true, message: "Antigravity Desktop 已重新启动" });
         } catch {
           throw new UpstreamError(500, "Restart not confirmed. Check Antigravity and restart manually.");
         }
@@ -1227,7 +1248,10 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       }
       const parsedUrl = new URL(req.url ?? "/", "http://" + HOST);
       const path = parsedUrl.pathname;
-      if (path.startsWith("/admin/")) return await admin(req, res, parsedUrl, signal);
+      if (path.startsWith("/admin/")) {
+        if (blocksRestart) return await adminWrite.run({ changed: false }, () => admin(req, res, parsedUrl, signal));
+        return await admin(req, res, parsedUrl, signal);
+      }
       if (req.method === "GET" && path === "/health") return json(res, 200, { status: "ok" });
       if (path === "/mcp" || path === "/mcp/") {
         if (req.headers.origin === "null" || !matchesToken(header(req, "authorization")?.replace(/^Bearer +/i, ""), mcpToken)) {

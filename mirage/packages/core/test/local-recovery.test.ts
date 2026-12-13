@@ -297,3 +297,56 @@ it("backs up drifted Antigravity settings and restores only the official connect
   expect(readFileSync(join(root,"backups",saved.filename),"utf8")).toBe(newer);
   expect(JSON.parse(readFileSync(join(root,"backups","baseline-original.json"),"utf8"))).toEqual(original);
 });
+
+it("signals only the request that actually changed Antigravity settings", async () => {
+  const { app, path, api } = await fixture();
+  const send = async (endpoint: string, body: unknown, method = "POST", code = 200) => {
+    const res = await fetch("http://127.0.0.1:" + app.port + "/admin/" + endpoint, {
+      method, headers: { Authorization: "Bearer " + app.adminToken, "Content-Type": "application/json", Origin: "null" },
+      body: JSON.stringify(body),
+    });
+    await res.json();
+    expect(res.status).toBe(code);
+    expect(res.headers.get("access-control-expose-headers")).toContain("x-mirage-antigravity-changed");
+    return res.headers.get("x-mirage-antigravity-changed");
+  };
+  const routes = app.store.getRoutes();
+  expect(await send("routes", routes, "PUT")).toBeNull();
+  expect(await send("takeover/apply", {})).toBe("1");
+  expect(await send("takeover/apply", {})).toBeNull();
+  const slot = routes.slots[0]!;
+  slot.targets[0]!.model = "different-internal-name";
+  expect(await send("routes", routes, "PUT")).toBeNull();
+  slot.displayName = "Changed label";
+  expect(await Promise.all([
+    send("routes", routes, "PUT"),
+    send("takeover/preview", {}),
+  ])).toEqual(["1", null]);
+  expect(await send("routes", routes, "PUT")).toBeNull();
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), changed: true }));
+  slot.displayName = "Local only";
+  expect(await send("routes", routes, "PUT")).toBeNull();
+  expect(await send("takeover/restore", { source: "official", expected: "stale" }, "POST", 409)).toBeNull();
+  expect(await send("takeover/restore", { source: "official" })).toBe("1");
+  writeFileSync(path, '{"changed":true}');
+  expect(await send("takeover/restore", { source: "official" })).toBeNull();
+  expect(await api("antigravity/runtime")).toEqual({ busy: false, running: true });
+  expect(await api("antigravity/restart", {})).toMatchObject({ simulated: true, restarted: false });
+});
+
+it("does not restart while another request is still being processed", async () => {
+  const { app, api } = await fixture();
+  const { request } = await import("node:http");
+  const req = request("http://127.0.0.1:" + app.port + "/admin/config/import/preview", {
+    method: "POST", headers: { Authorization: "Bearer " + app.adminToken, "Content-Type": "application/json" },
+  });
+  req.on("error", () => {});
+  try {
+    req.write("{");
+    await expect.poll(() => app.activeRequests).toBe(1);
+    expect(await api("antigravity/runtime")).toMatchObject({ busy: true });
+    expect(await api("antigravity/restart", {})).toMatchObject({ busy: true, restarted: false });
+  } finally { req.destroy(); }
+  await expect.poll(() => app.activeRequests).toBe(0);
+  expect(await api("antigravity/restart", {})).toMatchObject({ simulated: true });
+});

@@ -120,7 +120,21 @@ export class MirageAdminClient {
  setHistoryDays(days:number){return this.request<LocalHistory>('/admin/history','PUT',{days})}
  clearHistory(){return this.request<LocalHistory>('/admin/history','DELETE')}
  constructor(public connection:Connection) {}
- private async request<T>(path:string, method='GET', body?:unknown):Promise<T> {const res=await fetch(this.connection.baseUrl.replace(/\/$/,'')+path,{method,headers:{Authorization:`Bearer ${this.connection.adminToken}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)}); if(res.status===409 || (path==="/admin/sync" && res.status===502))throw new Error(String(res.status)); if(!res.ok){throw new Error(adminFailure(res.status,document.documentElement.lang.startsWith("zh")?"zh":"en"))} return res.status===204?undefined as T:res.json() as Promise<T>}
+ // Response metadata stays out of route objects and config exports.
+ private readonly changedFiles = new WeakSet<object>();
+ changedAntigravity(result:object) { return this.changedFiles.has(result) }
+ private async request<T>(path:string, method='GET', body?:unknown):Promise<T> {
+  const res=await fetch(this.connection.baseUrl.replace(/\/$/,'')+path,{
+   method, headers:{Authorization:`Bearer ${this.connection.adminToken}`,...(body===undefined?{}:{'Content-Type':'application/json'})},
+   body:body===undefined?undefined:JSON.stringify(body)
+  });
+  if(res.status===409 || (path==="/admin/sync" && res.status===502))throw new Error(String(res.status));
+  if(!res.ok) throw new Error(adminFailure(res.status,document.documentElement.lang.startsWith("zh")?"zh":"en"));
+  if(res.status===204)return undefined as T;
+  const result=await res.json();
+  if(result && typeof result==='object' && res.headers?.get('x-mirage-antigravity-changed')==='1') this.changedFiles.add(result);
+  return result as T;
+ }
  status(){return this.request<{status:string;host:string;port:number;defaultSlotId:string;openCircuits?:OpenCircuit[];keyAlerts?:StickyKeyAlert[]}>('/admin/status')}
  resetCircuit(upstreamId?:string){return this.request<{openCircuits:OpenCircuit[];keyAlerts?:StickyKeyAlert[]}>('/admin/circuits/reset','POST',upstreamId?{upstreamId}:{})}
  clientKeys(){return this.request<{clients:ClientKey[]}>('/admin/client-keys')}
@@ -163,7 +177,11 @@ export class MirageAdminClient {
  capabilitySidecars(){return this.request<CapabilitySidecarsState>('/admin/capability-sidecars')}
  saveCapabilitySidecars(payload:Record<string,unknown>){return this.request<CapabilitySidecarsState>('/admin/capability-sidecars','PUT',payload)}
  testWebSearch(query?:string){return this.request<WebSearchTestResult>('/admin/capability-sidecars/test-search','POST',query?{query}:{})}
- restartAntigravity(){return this.request<{restarted:boolean;simulated?:boolean;message:string}>('/admin/antigravity/restart','POST')}
+ antigravityRuntime(){return this.request<{running:boolean|null;busy:boolean}>('/admin/antigravity/runtime')}
+ restartAntigravity(launchOnly=false){
+  return this.request<{restarted:boolean;opened?:boolean;simulated?:boolean;busy?:boolean;message:string}>(
+   '/admin/antigravity/restart'+(launchOnly?'?launchOnly=1':''),'POST')
+ }
  stream(onRecord:(r:RecordEntry)=>void,onError?:()=>void){const u=new URL('/admin/inspector/stream',this.connection.baseUrl);u.searchParams.set('token',this.connection.adminToken);const s=new EventSource(u);s.onmessage=e=>{try{onRecord(JSON.parse(e.data) as RecordEntry)}catch{}};if(onError)s.onerror=onError;return s}
  takeover(){return this.request<Takeover>('/admin/takeover/status')} preview(source?:string){return this.request<{before:unknown;after:unknown}>(source?`/admin/takeover/preview?source=${encodeURIComponent(source)}`:'/admin/takeover/preview')} apply(expected?:string){return this.request<Takeover>('/admin/takeover/apply'+(expected?'?expected='+encodeURIComponent(expected):''),'POST')} restore(source:string, expected?:string){return this.request<Takeover>('/admin/takeover/restore','POST',{source,expected})}
  probe(slotId:string){return this.request<ProbeResult>('/admin/probe','POST',{slotId,multimodal:true})}

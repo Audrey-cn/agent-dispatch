@@ -1,3 +1,4 @@
+import { RestartPrompt } from './components/RestartPrompt';
 import { RestoreDirect, RestoreDirectEntry } from './components/RestoreDirect';
 import { UpdateDialogs } from './components/UpdateDialogs';
 import type { DispatchFilter, DispatchKind, UpdateState } from './api/client';
@@ -40,20 +41,6 @@ import WelcomeModal, { type OnboardingMode } from './components/WelcomeModal';
 import TrayPopover from './components/TrayPopover';
 import { I18nContext, fill, getDict, loadLang, saveLang, type Lang } from './i18n';
 const initialRoutes: Routes = { version: 1, defaultSlotId: '', slots: [] };
-const antigravityModelSignature = (r: Routes) =>
-  JSON.stringify({
-    d: r.defaultSlotId,
-    s: r.slots.map((x) => ({
-      id: x.slotId,
-      n: x.displayName,
-      img: Boolean(x.supportsImages),
-      th: Boolean(x.supportsThinking),
-      tl: x.thinkingLevel || '',
-      mt: x.maxTokens || 0,
-      mo: x.maxOutputTokens || 0,
-      ev: (x.effortVariants || []).map((v) => v.effort).sort(),
-    })),
-  });
 export default function App() {
   const query = new URLSearchParams(location.search);
   const [connection, setConnection] = useState<Connection | null>(
@@ -137,10 +124,10 @@ export default function App() {
   };
   const [imageAlert, setImageAlert] = useState<string | null>(null);
   const [restartReasons, setRestartReasons] = useState<RestartReason[]>([]);
-  const [restartFailed, setRestartFailed] = useState(false);
-  const [restartDismissed, setRestartDismissed] = useState(false);
-  const [restartPrompt, showRestartPrompt] = useState(false);
-  const [restartingAgy, setRestartingAgy] = useState(false);
+  const [sortingSlots, setSortingSlots] = useState(false);
+  const [restartRequested, showRestartPrompt] = useState(false);
+  const restartPrompt = restartRequested && !(sortingSlots && restartReasons.at(-1) === 'routes');
+  const [restartWarning, setRestartWarning] = useState('');
   const [diagOpen, setDiagOpen] = useState(false);
   const [onboardMode, setOnboardMode] = useState<OnboardingMode>(() =>
     localStorage.getItem('mirage-welcome-seen') === '1' ? 'hidden' : 'modal',
@@ -196,40 +183,13 @@ export default function App() {
       .catch(() => {});
     return desktop.onUpdateAvailable?.((info) => setAvailableUpdate(info));
   }, []);
-  const markRestartNeeded = useCallback((reason: RestartReason) => {
+  const markRestartNeeded = useCallback((reason: RestartReason, warning = '') => {
     setToast('');
     setFailure('');
-    setRestartFailed(false);
-    setRestartReasons((prev) => addRestartReason(prev, reason));
-    setRestartDismissed(false);
+    setRestartWarning(warning);
+    setRestartReasons(prev => addRestartReason(prev, reason));
+    showRestartPrompt(true);
   }, []);
-  const restartAntigravity = useCallback(async () => {
-    if (!client || restartingAgy) return;
-    setFailure('');
-    setRestartingAgy(true);
-    setRestartFailed(false);
-    setRestartDismissed(false);
-    setToast('');
-    try {
-      const res = await client.restartAntigravity();
-      if (res.restarted || res.simulated) {
-        setFailure('');
-        setRestartReasons([]);
-        setRestartDismissed(false);
-      }
-      if (res.restarted || res.simulated)
-        notify(
-          res.simulated
-            ? L('已模拟重启', 'Restart simulated')
-            : L('Antigravity 已重启', 'Antigravity restarted'),
-        );
-      else setRestartFailed(true);
-    } catch {
-      setRestartFailed(true);
-    } finally {
-      setRestartingAgy(false);
-    }
-  }, [client, lang, notify, restartingAgy]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('mirage-theme', theme);
@@ -329,6 +289,10 @@ export default function App() {
         openImage((n) => n + 1);
         setPage('capabilities');
         setImageAlert(null);
+      }
+      if (p === 'bridge-auto') {
+        setRestartReasons(prev => addRestartReason(prev, 'apply'));
+        return;
       }
       if (p === 'routes-updated') markRestartNeeded('routes');
       if (p === 'restart') showRestartPrompt(true);
@@ -439,8 +403,6 @@ export default function App() {
       unsubRefresh?.();
     };
   }, [client, refresh, connection]);
-  const routesRef = useRef(routes);
-  routesRef.current = routes;
   const saveError = async (e: unknown) => {
     if (e instanceof Error && e.message === '409') await refresh();
     warn(
@@ -459,18 +421,20 @@ export default function App() {
     return state;
   };
   const localSave = L('已保存到 Mirage，未同步至 Antigravity。请查看外部变更。','Saved in Mirage only. Review external changes before syncing to Antigravity.');
+  const syncMessage = (latest: Takeover | null | undefined, fallback: string) =>
+    !latest ? L('已保存。暂时无法确认 Antigravity 的同步状态。','Saved. Could not confirm Antigravity sync.')
+    : latest.status === 'external_drift' ? localSave : fallback;
   const selectPrimary = async (slot: Routes['slots'][number], upstreamId: string) => {
     if (!client) return;
     try {
       const saved = await client.switchPrimary(slot.slotId, upstreamId, slot.targets);
-      const latest=await syncState();
-      const restart = latest?.status === 'bridged' && antigravityModelSignature(routesRef.current) !== antigravityModelSignature(saved);
       setRoutes(saved);
-      setFailure('');
-      notify(latest?.status==='external_drift'?localSave:restart
-        ? L('窗口已变更，请重启 Antigravity', 'Window changed. Restart Antigravity.')
-        : L('主供应商已切换，下次请求生效', 'Provider changed for the next request'));
+      const restart = client.changedAntigravity(saved);
       void window.mirageDesktop?.routesChanged?.(restart);
+      const latest = await syncState();
+      if (restart) {
+        if (!tray) markRestartNeeded('routes');
+      } else notify(syncMessage(latest, L('主供应商已切换，下次请求生效', 'Provider changed for the next request')));
     } catch (e) {
       await saveError(e);
     }
@@ -480,14 +444,11 @@ export default function App() {
     setSaving(true);
     try {
       const saved = await client.saveRoutes(r);
-      const changed = antigravityModelSignature(routesRef.current) !== antigravityModelSignature(saved);
       setRoutes(saved);
       void window.mirageDesktop?.routesChanged?.();
       const latest=await syncState();
-      if(latest?.status==='external_drift')notify(localSave);
-      else if (changed && latest?.status === 'bridged') {
-        markRestartNeeded('routes');
-      } else notify(L('路由已保存，下次请求生效', 'Routes saved for the next request'));
+      if (client.changedAntigravity(saved)) markRestartNeeded('routes');
+      else notify(syncMessage(latest, L('路由已保存，下次请求生效', 'Routes saved for the next request')));
     } catch (e) {
       await saveError(e);
       return false;
@@ -506,11 +467,9 @@ export default function App() {
       const updated = await client.routes().catch(() => null);
       const latest=await syncState();
       if (updated) setRoutes(updated);
-      if (!updated) warn(L('供应商已保存，请刷新路由', 'Providers saved. Refresh routes.'));
-      else if(latest?.status==='external_drift')notify(localSave);
-      else if (latest?.status === 'bridged' && antigravityModelSignature(routesRef.current) !== antigravityModelSignature(updated)) {
-        markRestartNeeded('routes');
-      } else notify(L('供应商已保存', 'Providers saved'));
+      if (client.changedAntigravity(saved)) markRestartNeeded('routes');
+      else if (!updated) warn(L('供应商已保存，请刷新路由', 'Providers saved. Refresh routes.'));
+      else notify(syncMessage(latest, L('供应商已保存', 'Providers saved')));
       void window.mirageDesktop?.routesChanged?.();
     } catch (e) {
       await saveError(e);
@@ -518,7 +477,6 @@ export default function App() {
     } finally {
       setSaving(false);
     }
-    setFailure('');
     return true;
   };
   const restore = async (source: string, disableAuto = false) => {
@@ -538,8 +496,10 @@ export default function App() {
       setPreview(await client.preview().catch(() => null));
 
       void window.mirageDesktop?.routesChanged?.();
-      markRestartNeeded('restore');
-      if (prefsFailed) warn(L('已恢复直连，但启动时自动接管未关闭。请在「设置 → 通用」关闭。','Restored direct access. Turn off automatic bridging in Settings → General.'));
+      const warning = prefsFailed ? L('启动时自动接管未关闭，请在「设置 → 通用」关闭。','Turn off automatic bridging in Settings → General.') : '';
+      if (client.changedAntigravity(result)) markRestartNeeded(source === 'official' ? 'direct' : 'restore', warning);
+      else if (warning) warn(warning);
+      else notify(L('配置已是最新', 'Settings are already up to date'));
     } catch (e) {
       if (e instanceof Error && e.message === '409') {
         await refresh();
@@ -556,10 +516,12 @@ export default function App() {
   const apply = async () => {
     try {
       if (!client) return;
-      setTakeover(await client.apply((review?.snapshot ?? takeover)?.currentSha256 ?? 'missing'));
+      const result = await client.apply((review?.snapshot ?? takeover)?.currentSha256 ?? 'missing');
+      setTakeover(result);
       setPreview(await client.preview().catch(() => null));
       void window.mirageDesktop?.routesChanged?.();
-      markRestartNeeded('apply');
+      if (client.changedAntigravity(result)) markRestartNeeded('apply');
+      else notify(L('配置已是最新', 'Settings are already up to date'));
     } catch (e) {
       if(e instanceof Error&&e.message==='409'){
         await refresh();
@@ -598,6 +560,7 @@ export default function App() {
       const saved = await client.saveUpstreams(next);
       setUpstreams(saved.upstreams);
       notify(lang === 'zh' ? '已切换出站网络模式' : 'Outbound network mode updated');
+      afterProviderChange(saved);
     }
   };
   const hasHealthIssue = Boolean(
@@ -645,20 +608,19 @@ export default function App() {
     if (!pendingImport || !client) return;
     const res = await client.importConfig(pendingImport.bundle);
     const latest=await syncState();
-    const needsRestart = latest?.status === 'bridged' &&
-      antigravityModelSignature(routesRef.current) !== antigravityModelSignature(res.routes);
+    const needsRestart = client.changedAntigravity(res);
     setUpstreams(res.upstreams);
     setRoutes(res.routes);
     setPendingImport(null);
     setFailure('');
     void window.mirageDesktop?.routesChanged?.();
-    if (needsRestart) markRestartNeeded('routes');
     const pending = res.upstreams.filter(u => u.repair).length;
     if (pending) {
       setPage('upstreams');
       notify(L(`配置已导入，${pending} 个供应商待补齐或验证`, `Imported. ${pending} providers need credentials or verification.`));
-    } else notify(latest?.status==='external_drift'?localSave:L('配置已导入', 'Configuration imported'));
+    } else if (!needsRestart) notify(syncMessage(latest, L('配置已导入', 'Configuration imported')));
     pendingImport.onApplied?.();
+    if (needsRestart) markRestartNeeded('routes', pending ? L(`还有 ${pending} 个供应商待补齐或验证。`, `${pending} providers still need credentials or verification.`) : '');
   };
   const requestBridge = async () => {
     if (!client || !takeover || switching || takeover.configInvalid) return;
@@ -696,11 +658,12 @@ export default function App() {
       setSwitching(false);
     }
   };
-  const restartLabels: Record<RestartReason, string> = {
-    routes: L('模型列表', 'Model list'),
-    apply: L('接管配置', 'Bridge configuration'),
-    restore: L('已恢复的配置', 'Restored configuration'),
-    mcp: L('生图服务', 'Image MCP'),
+  const afterProviderChange = (result: object) => {
+    void window.mirageDesktop?.routesChanged?.();
+    if (client?.changedAntigravity(result)) {
+      markRestartNeeded('routes');
+      void refresh();
+    }
   };
   const connectionBar = (title: string, hint: string) => (
     <div className="connection">
@@ -1003,57 +966,6 @@ export default function App() {
                   </button>
                 </div>
               )}
-              {client &&
-                status &&
-                !restartDismissed &&
-                (restartReasons.length > 0 || restartFailed || restartingAgy) && (
-                  <div
-                    key="restart"
-                    data-kind="restart"
-                    className="notice-content"
-                    role={restartFailed ? 'alert' : 'status'}
-                  >
-                    <span>
-                      <strong>
-                        {restartFailed
-                          ? L(
-                              '重启未完成，请重试或手动重启 Antigravity',
-                              'Restart failed. Retry or restart Antigravity manually',
-                            )
-                          : restartingAgy
-                            ? L('正在重启 Antigravity…', 'Restarting Antigravity…')
-                            : manualRestart
-                              ? L(
-                                  '请手动重启 Antigravity 以应用更改',
-                                  'Restart Antigravity manually to apply changes',
-                                )
-                              : L('重启 Antigravity 以应用更改', 'Restart Antigravity to apply changes')}
-                      </strong>
-                      {restartReasons.length > 0 && (
-                        <small>{restartReasons.map((r) => restartLabels[r]).join(' · ')}</small>
-                      )}
-                    </span>
-                    {!manualRestart && !restartingAgy && (
-                      <button
-                        className="secondary-button restart-now"
-                        onClick={() => showRestartPrompt(true)}
-                      >
-                        {restartFailed ? L('重试', 'Retry') : L('立即重启', 'Restart now')}
-                      </button>
-                    )}
-                    {!restartingAgy && (
-                      <button
-                        className="text-button restart-later"
-                        onClick={() => {
-                          setRestartDismissed(true);
-                          setRestartFailed(false);
-                        }}
-                      >
-                        {restartReasons.length ? L('稍后', 'Later') : t.modal.close}
-                      </button>
-                    )}
-                  </div>
-                )}
               {hasPendingUpdate &&
                 availableUpdate &&
                 (availableUpdate.queued || (!availableUpdate.ready && availableUpdate.latest !== seenUpdate)) &&
@@ -1100,8 +1012,8 @@ export default function App() {
         notice={
           <>
             {saving && <small>{L('保存中…', 'Saving…')}</small>}
-            {!restartPrompt && !decision && !diagOpen && restartDismissed && restartReasons.length > 0 && (
-              <button className="pending" onClick={() => setRestartDismissed(false)}>
+            {!restartPrompt && !decision && !diagOpen && !restartRequested && restartReasons.length > 0 && (
+              <button className="pending" aria-haspopup="dialog" aria-label={L('查看 Antigravity 重启提示', 'Review Antigravity restart')} onClick={() => showRestartPrompt(true)}>
                 {L('待重启', 'Restart pending')}
               </button>
             )}
@@ -1174,6 +1086,7 @@ export default function App() {
                       }
                     }}
                     save={saveRoutes}
+                    onSortingChange={setSortingSlots}
                     onProbe={async (id) => {
                       const res = await client.probe(id);
                       if (res.persistedCapability) {
@@ -1257,7 +1170,10 @@ export default function App() {
                     previewLocalApps={() => client.previewLocalApps()}
                     verifyProvider={async (provider, live, activate) => {
                       const result = await client.verifyProvider(provider, live, activate);
-                      if (result.upstreams) setUpstreams(result.upstreams);
+                      if (result.upstreams) {
+                        setUpstreams(result.upstreams);
+                        afterProviderChange(result);
+                      }
                       return result;
                     }}
                     applyLocalApps={async (ids) => {
@@ -1268,6 +1184,7 @@ export default function App() {
                           ? `已导入 ${res.imported} 个供应商`
                           : `Imported ${res.imported} provider(s)`,
                       );
+                      afterProviderChange(res);
                       return res;
                     }}
                     parseImportText={(text) => client.parseImportText(text)}
@@ -1279,6 +1196,7 @@ export default function App() {
                           ? `已智能导入 ${res.imported} 个供应商`
                           : `Imported ${res.imported} provider(s)`,
                       );
+                      afterProviderChange(res);
                       return res;
                     }}
                   />
@@ -1323,6 +1241,7 @@ export default function App() {
                     agents={window.mirageDesktop?.agents} onConnected={setHasClient}
                     bridge={takeover ? {
                       state: takeover, toggle: requestBridge, busy: switching || saving || offline, refresh,
+                      restart: restartReasons.length ? () => showRestartPrompt(true) : undefined,
                     } : undefined}
                     importing={page === 'cc-switch'}
                     manual={page === 'client-manual'}
@@ -1404,31 +1323,14 @@ export default function App() {
       )}
       <UpdateDialogs software={software} onInitialHighlight={resolveStartup} blocked={!!(showGuide || restartPrompt || decision || diagOpen || editor !== null || addingProvider)}
         details={()=>{ requestSettings('about');setPage('settings'); }} skip={()=>void skipUpdate()} />
-      {restartPrompt && (
-        <Prompt
-          title={L('重启 Antigravity？', 'Restart Antigravity?')}
-          close={() => showRestartPrompt(false)}
-        >
-          <p>
-            {L(
-              '请先保存工作。重启可能中断正在运行的任务。',
-              'Save your work first. Restarting may interrupt active tasks.',
-            )}
-          </p>
-          <button className="secondary-button" onClick={() => showRestartPrompt(false)}>
-            {t.modal.cancel}
-          </button>
-          <button
-            className="primary-button confirm-restart"
-            disabled={!client || restartingAgy}
-            onClick={() => {
-              showRestartPrompt(false);
-              void restartAntigravity();
-            }}
-          >
-            {L('确认重启', 'Restart')}
-          </button>
-        </Prompt>
+      {restartPrompt && client && !decision && !showGuide && (
+        <RestartPrompt client={client} manual={manualRestart} reasons={restartReasons} warning={restartWarning}
+          later={() => showRestartPrompt(false)} complete={message => {
+            showRestartPrompt(false);
+            setRestartReasons([]);
+            setRestartWarning('');
+            if (message) notify(message);
+          }} />
       )}
       {review?.choice === 'official' ? (
         <RestoreDirect snapshot={review.snapshot} cancel={() => setDecision(null)} backups={openBackups}

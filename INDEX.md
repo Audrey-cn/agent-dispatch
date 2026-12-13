@@ -5,6 +5,7 @@
 | 文件 | 责任 |
 | --- | --- |
 | [工作区整体审查](docs/decisions/0027-workspace-review.md) | 接入首页、[无头权限](src/agent_dispatch/access.py)与桌面调试权限、首屏引导、更新偏好、批量预览、分页及配置恢复。 |
+| [重启提示](mirage/packages/ui/src/components/RestartPrompt.tsx) · [客户端下一步](mirage/packages/ui/src/components/AgentAccess.tsx) | 核对实际写入，展示打开、重启、稍后或手动操作。 |
 | [恢复官方直连](mirage/packages/ui/src/components/RestoreDirect.tsx) · [接管与恢复](mirage/packages/core/src/config/takeover.ts) | 配置发生变化后核对请求去向，备份并恢复直连，保护确认后的新修改。 |
 
 | [文件身份检查](mirage/packages/core/src/config/file-identity.ts) · [桌面执行器](mirage/apps/desktop/src/dispatch.ts) | Windows 路径与句柄复核、并发状态探测与运行任务限制。 |

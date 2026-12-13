@@ -56,9 +56,9 @@ export function adminFailure(status: number, lang: string) {
   return 'HTTP ' + status + ' · ' + hint;
 }
 
-export type RestartReason = 'routes' | 'apply' | 'restore' | 'mcp';
+export type RestartReason = 'routes' | 'apply' | 'restore' | 'direct' | 'mcp';
 export function addRestartReason(current: RestartReason[], reason: RestartReason): RestartReason[] {
-  if (reason === 'restore') return ['restore'];
+  if (reason === 'restore' || reason === 'direct') return [reason];
   if (reason === 'apply') return current.includes('mcp') ? ['apply', 'mcp'] : ['apply'];
   return current.includes(reason) ? current : [...current, reason];
 }

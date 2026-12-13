@@ -19,6 +19,7 @@ export function ConfigLibrary({ client, refresh, preview }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [preferencesRestored, setPreferencesRestored] = useState(false);
   const [confirm, setConfirm] = useState<Check>();
   const [passphrase, setPassphrase] = useState('');
   const [remote, setRemote] = useState(false);
@@ -82,12 +83,8 @@ export function ConfigLibrary({ client, refresh, preview }: Props) {
         setVersions(await client.undo(id, diff.revision));
         await refresh();
         void window.mirageDesktop?.routesChanged?.();
-        setNotice(
-          l(
-            '已恢复本机版本。重启 Mirage 后应用桌面偏好。如需更新 Antigravity，请确认同步。',
-            'Restored locally. Restart Mirage for desktop preferences. Confirm sync separately for Antigravity.',
-          ),
-        );
+        if (diff.preferences.length) setPreferencesRestored(true);
+        else setNotice(l('已恢复本机版本。Antigravity 配置保持不变。','Restored locally. Antigravity settings are unchanged.'));
       },
     });
   };
@@ -348,6 +345,11 @@ export function ConfigLibrary({ client, refresh, preview }: Props) {
           {error || notice}
         </p>
       )}
+      {preferencesRestored && <Prompt title={l('本机版本已恢复', 'Local version restored')} close={() => setPreferencesRestored(false)}>
+        <p>{l('重新打开 Mirage 后应用新的桌面偏好。请等任务完成后从托盘退出 Mirage，再打开应用。', 'To apply desktop preferences, wait for tasks to finish, quit Mirage from the tray, then reopen it.')}</p>
+        <p>{l('Antigravity 配置保持不变。', 'Antigravity settings are unchanged.')}</p>
+        <div className="bridge-choices"><button className="primary-button" onClick={() => setPreferencesRestored(false)}>{l('知道了', 'Got it')}</button></div>
+      </Prompt>}
       {confirm && (
         <Prompt title={confirm.title} close={() => setConfirm(undefined)}>
           <p>{confirm.message}</p>

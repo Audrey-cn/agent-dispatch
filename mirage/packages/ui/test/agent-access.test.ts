@@ -160,8 +160,10 @@ it.each(['zh', 'en'] as const)('guards native mutations with preview, skipped co
 });
 
 it.each(['zh', 'en'] as const)('aggregates batch outcomes and explains a forgotten client without a restart prompt (%s)', lang => {
-  const clients = [base, managed, conflict];
-  const outcome = view(h(AgentOutcome, { clients, outcome: {
+  const clients: AgentInfo[] = [{ ...base, restart: true },
+    { ...managed, kind: 'shared', restart: true, verified: false }, conflict];
+  const props = { clients, sandbox: false, busy: false, refresh: vi.fn(), dismiss: vi.fn() };
+  const outcome = view(h(AgentOutcome, { ...props, outcome: {
     action: 'takeover', conflicts: [conflict], results: [
       { id: 'claude', ok: true, files: [] }, { id: 'codex', ok: true, files: [] },
       { id: 'pi', ok: false, files: [], issue: 'unsupported' }, { id: 'hermes', ok: false, files: [], issue: 'unsupported' },
@@ -171,11 +173,57 @@ it.each(['zh', 'en'] as const)('aggregates batch outcomes and explains a forgott
   expect(outcome).toContain(lang === 'zh' ? '跳过或未完成 3 项' : '3 skipped or incomplete');
   expect(outcome).toContain('pi, hermes');
   expect(outcome.match(lang === 'zh' ? /重新打开/g : /Reopen/g)).toHaveLength(1);
-  const forgotten = view(h(AgentOutcome, { clients, outcome: {
+  expect(outcome).toContain(lang === 'zh' ? 'Claude Code · 重启 CLI 并新建会话' : 'Claude Code · Restart the CLI and start a new session');
+  expect(outcome).not.toMatch(/Gemini CLI · (重启|Restart)/);
+  const forgotten = view(h(AgentOutcome, { ...props, outcome: {
     action: 'forget', conflicts: [], results: [{ id: conflict.id, ok: true, files: [] }],
   } }), lang);
   expect(forgotten).toContain(lang === 'zh' ? '请手动检查' : 'manually');
   expect(forgotten).not.toContain(lang === 'zh' ? '重新打开' : 'Reopen');
+});
+
+it.each(['zh', 'en'] as const)('shows next steps only for the actions and clients that succeeded (%s)', lang => {
+  const zh = lang === 'zh';
+  const client: AgentInfo = { ...base, id: 'zcode', name: 'ZCode', kind: 'desktop', restart: true };
+  const result = (agent: AgentInfo, action: 'add' | 'restore' | 'takeover', sandbox = false) => view(h(AgentOutcome, {
+    clients: [agent], sandbox, busy: false, refresh: vi.fn(), dismiss: vi.fn(),
+    outcome: { action, conflicts: [], results: [{ id: agent.id, ok: true, files: [] }] },
+  }), lang);
+  const added = result(client, 'add');
+  expect(added).toContain(zh ? 'ZCode · 完全退出后重新打开' : 'ZCode · Quit and reopen the app');
+  expect(added).toContain(zh ? '手动选择 Mirage' : 'Select Mirage manually');
+  expect(added).toContain(zh ? '原默认模型不变' : 'default model is unchanged');
+  expect(added).toContain('data-agent="result-refresh"');
+  expect(added).toContain('data-agent="result-dismiss"');
+  const restored = result(client, 'restore');
+  expect(restored).toContain(zh ? '完全退出后重新打开' : 'Quit and reopen the app');
+  expect(restored).not.toMatch(/Mirage|result-refresh|发送一次请求|Send a request/);
+  const noRestart = result({ ...base, id: 'opencode', name: 'OpenCode' }, 'add');
+  expect(noRestart).toContain(zh ? '手动选择 Mirage' : 'Select Mirage manually');
+  expect(noRestart).not.toMatch(/重启|重新打开|restart|reopen/i);
+  expect(result({ ...base, id: 'openclaw', kind: 'shared', name: 'OpenClaw', restart: true }, 'takeover'))
+    .toContain(zh ? '重启 OpenClaw Gateway' : 'Restart the OpenClaw Gateway');
+  const copilot = { ...base, id: 'copilot' as const, name: 'Copilot', restart: true };
+  expect(result(copilot, 'takeover')).toContain('mirage/primary');
+  expect(result(copilot, 'restore')).not.toContain('mirage/primary');
+  const verified = result({ ...managed, restart: true }, 'takeover');
+  expect(verified).toContain(zh ? '请求已验证 1/1' : 'Requests verified 1/1');
+  expect(verified).not.toMatch(/重启|restart|result-refresh|do-not-display-key-id/i);
+  const demo = result(client, 'add', true);
+  expect(demo).toContain(zh ? '仅更新了隔离目录' : 'Only sandbox files changed');
+  expect(demo).not.toMatch(/Mirage|重新打开|reopen|result-refresh/i);
+});
+
+it.each(['zh', 'en'] as const)('offers a status refresh after an unknown or failed outcome (%s)', lang => {
+  for (const results of [[], [{ id: base.id, ok: false, files: [] }]]) {
+    const page = view(h(AgentOutcome, {
+      clients: [{ ...base, restart: true }], sandbox: false, busy: false, refresh: vi.fn(), dismiss: vi.fn(),
+      outcome: { action: 'takeover', conflicts: [], results },
+    }), lang);
+    expect(page).toContain('data-agent="result-refresh"');
+    expect(page).toContain(lang === 'zh' ? '刷新状态' : 'Refresh status');
+    expect(page).not.toMatch(/重启|restart|发送一次请求|Send a request/i);
+  }
 });
 
 it('gives each client a different composition even after removing its colors and unique IDs', () => {

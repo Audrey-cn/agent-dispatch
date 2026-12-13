@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.5.9",
+    "zh": [
+      "接管、恢复或更新模型后，若需要重启，当前页面会直接提示下一步。选择稍后，可在 Antigravity 行继续。",
+      "其他客户端接入后，按需提示重新打开、新建会话或选择模型。"
+    ],
+    "en": [
+      "After connecting, restoring or changing models, follow the restart prompt in place or return to the Antigravity row later.",
+      "See the next step for each client, including reopening it, starting a session or choosing a model."
+    ]
+  },
+  {
     "version": "0.5.8",
     "zh": [
       "Antigravity 显示「待核对」时，可从核对窗口恢复官方直连，或查看历史备份。",

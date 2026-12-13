@@ -12,7 +12,7 @@ import { Prompt } from './Workspace';
 import { AgentLogo, AgentPoster } from './AgentPoster';
 import './agent-access.css';
 
-export type AgentBridge = { state: Takeover; toggle: () => void; busy: boolean; refresh: () => void };
+export type AgentBridge = { restart?: () => void; state: Takeover; toggle: () => void; busy: boolean; refresh: () => void };
 type Action = 'add' | 'takeover' | 'restore' | 'forget';
 type Operation = { action: Action; targets: AgentInfo[]; skipped?: AgentInfo[] };
 type Outcome = { results: AgentResult[]; action: Action; conflicts: AgentInfo[] };
@@ -188,9 +188,14 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
     setApplied(undefined);
     setOperation(undefined);
     const report = (results: AgentResult[]) => {
-      if (rev === generation.current) setApplied({
-        results, action, conflicts: operation.skipped?.filter(a => a.state === 'conflict') ?? [],
-      });
+      if (rev !== generation.current) return;
+      // A new key must not inherit the old key's verification if the follow-up listing fails.
+      const changed = new Set(results.filter(r => r.ok).map(r => r.id));
+      if (changed.size) {
+        setItems(rows => rows?.map(a => changed.has(a.id) && a.verified ? { ...a, verified: false } : a));
+        focus(current => current && changed.has(current) ? undefined : current);
+      }
+      setApplied({ results, action, conflicts: operation.skipped?.filter(a => a.state === 'conflict') ?? [] });
     };
     try { report(await api.apply(id)); }
     catch { report([]); }
@@ -222,9 +227,14 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
         <span title={[a.name,kind,note,a.model].filter(Boolean).join(' · ')}><strong>{a.name}</strong><small>{[kind, note, a.model].filter(Boolean).join(' · ')}</small>
         </span>
       </button>
-      <span className="agent-status" data-tone={warns ? 'warn' : active(a) ? a.verified ? 'ok' : 'set' : ''}>
+      {antigravity && bridge?.restart && !review && !warns ?
+        <button type="button" className="agent-status agent-restart" data-agent="restart" data-tone="warn"
+          onClick={bridge.restart} aria-haspopup="dialog" aria-label={zh ? '查看 Antigravity 重启提示' : 'Review Antigravity restart'}>
+          {zh ? '待重启' : 'Restart pending'}
+        </button>
+        : <span className="agent-status" data-tone={warns ? 'warn' : active(a) ? a.verified ? 'ok' : 'set' : ''}>
         {review ? (zh ? '待核对' : 'Review needed') : agentStatus(a, zh)}
-      </span>
+      </span>}
       <button className="icon-button" data-agent="details" aria-haspopup="dialog"
         aria-label={a.name + (zh ? ' · 详情和操作' : ' · Details and actions')} disabled={busy}
         onClick={() => { focus(a.id); setDetails(a); }}><Ellipsis size={17}/></button>
@@ -289,7 +299,8 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
       </button>
     </div>}
     {saving && <p role="status" className="agent-info">{zh ? '正在应用变更…' : 'Applying changes…'}</p>}
-    {applied && <AgentOutcome outcome={applied} clients={all}/>}
+    {applied && <AgentOutcome outcome={applied} clients={items ?? []} sandbox={api.sandbox}
+      busy={busy} refresh={refresh} dismiss={() => setApplied(undefined)}/>}
     <section className="agent-panel">
       {filter && <div className="agent-filter" role="status">
         {zh ? '匹配客户端' : 'Matching clients'} · {visible.length}
@@ -313,7 +324,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
         <Layers size={15}/>{zh ? '导入到 CC Switch' : 'Import to CC Switch'}<ArrowUpRight size={14}/>
       </button>
     </div>
-    {details && <AgentDetails agent={details} reveal={api.revealBackup} close={() => setDetails(undefined)}
+    {details && <AgentDetails agent={details} sandbox={api.sandbox} reveal={api.revealBackup} close={() => setDetails(undefined)}
       disabled={failed || busy} start={action => {
         if (needsSetup && writing(action)) {setDetails(undefined); configure?.();}
         else begin(details, action);
@@ -323,31 +334,76 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
   </div>;
 }
 
-export function AgentOutcome({ outcome, clients }: { outcome: Outcome; clients: AgentInfo[] }) {
+function clientStep(a: AgentInfo, action: Action, zh: boolean) {
+  const steps: string[] = [];
+  if (a.restart) {
+    if (a.id === 'openclaw') steps.push(zh ? '重启 OpenClaw Gateway' : 'Restart the OpenClaw Gateway');
+    else if (a.id === 'pi') steps.push(zh ? '重新打开桌面端或新建会话' : 'Reopen the desktop app or start a new session');
+    else if (a.kind === 'desktop') steps.push(zh ? '完全退出后重新打开' : 'Quit and reopen the app');
+    else if (a.kind === 'cli') steps.push(zh ? '重启 CLI 并新建会话' : 'Restart the CLI and start a new session');
+    else steps.push(zh ? '重新打开客户端并新建会话' : 'Reopen the client and start a new session');
+  }
+  if (writing(action) && a.id === 'copilot') steps.push(zh ? '在 /model 选择 mirage/primary' : 'Select mirage/primary in /model');
+  else if (writing(action) && a.id === 'codebuddy') steps.push(zh ? '在 /model 确认选用 Mirage' : 'Confirm Mirage in /model');
+  else if (action === 'add') steps.push(zh ? '手动选择 Mirage' : 'Select Mirage manually');
+  return steps.join(zh ? '，再' : '. ');
+}
+
+export function AgentOutcome({ outcome, clients, sandbox, busy, refresh, dismiss }: {
+  outcome: Outcome; clients: AgentInfo[]; sandbox: boolean; busy: boolean; refresh: () => void; dismiss: () => void;
+}) {
   const zh = useLang() === 'zh';
   const { results, action, conflicts } = outcome;
-  if (!results.length) return <p className="agent-caution" role="status" data-agent="result">{zh
-    ? '无法确认操作结果，请刷新核对。' : 'Outcome unconfirmed. Refresh to check.'}</p>;
+  const result = useRef<HTMLDivElement>(null);
+  // Confirmation may have come from the last row. Only reveal a new outcome, never a status poll.
+  useEffect(() => { result.current?.scrollIntoView({ block: 'nearest' }); }, [outcome]);
   const grouped = new Map<AgentIssue, string[]>();
+  const steps = new Map<string, string[]>();
   const done = results.filter(r => r.ok).length;
   const missed = results.length - done + conflicts.length;
+  const verify = !!done && !sandbox && writing(action);
+  let verified = 0;
   function group(issue: AgentIssue, name: string) {
     grouped.set(issue, [...(grouped.get(issue) ?? []), name]);
   }
   for (const agent of conflicts) group(agent.issue ?? 'conflict', agent.name);
-  for (const r of results) if (!r.ok) group(r.issue ?? 'failed', clients.find(a => a.id === r.id)?.name ?? r.id);
-  return <div className={missed ? 'agent-caution' : 'agent-info'} role="status" data-agent="result">
-    <strong>{zh ? '已完成 ' + done + ' 项' : done + ' completed'}
-      {!!missed && (zh ? ' · 跳过或未完成 ' + missed + ' 项' : ' · ' + missed + ' skipped or incomplete')}</strong>
-    {!!done && (action === 'forget'
-      ? zh ? '。当前文件未改动，请手动检查客户端配置。' : '. Files were left unchanged. Check the client settings manually.'
-      : zh ? '。请重新打开已更新的客户端。' : '. Reopen the updated clients.')}
-    {[...grouped].map(([issue, names]) => <div key={issue}>{names.join(', ')} · {issueLabel(issue, zh)}</div>)}
+  for (const r of results) {
+    const a = clients.find(client => client.id === r.id);
+    if (!r.ok) group(r.issue ?? 'failed', a?.name ?? r.id);
+    else if (a && !sandbox && action !== 'forget' && a.id !== 'antigravity') {
+      if (verify && active(a) && a.verified && !a.issue) { verified++; continue; }
+      const step = clientStep(a, action, zh);
+      if (step) steps.set(step, [...(steps.get(step) ?? []), a.name]);
+    }
+  }
+  const pending = verify && verified < done;
+  const caution = !results.length || !!missed;
+  return <div ref={result} className={'agent-result ' + (caution ? 'agent-caution' : 'agent-info')} data-agent="result">
+    <div role="status" className="agent-result-body">
+      {!results.length ? <strong>{zh ? '无法确认操作结果，请刷新核对。' : 'Outcome unconfirmed. Refresh to check.'}</strong>
+        : <strong>{zh ? '已完成 ' + done + ' 项' : done + ' completed'}
+          {!!missed && (zh ? ' · 跳过或未完成 ' + missed + ' 项' : ' · ' + missed + ' skipped or incomplete')}
+          {!!verified && (zh ? ' · 请求已验证 ' + verified + '/' + done : ' · Requests verified ' + verified + '/' + done)}
+        </strong>}
+      {!!done && action === 'forget' && <div>{zh ? '当前文件未改动，请手动检查客户端配置。' : 'Files were left unchanged. Check the client settings manually.'}</div>}
+      {!!done && action !== 'forget' && sandbox && <div>{zh ? '仅更新了隔离目录，真实客户端不受影响。' : 'Only sandbox files changed. Your clients are unaffected.'}</div>}
+      {[...steps].map(([step, names]) => <div className="agent-result-step" key={step}>{names.join(zh ? '、' : ', ')} · {step}</div>)}
+      {pending && <div>{action === 'add' && (zh ? '原默认模型不变。' : 'Your default model is unchanged. ')}
+        {zh ? '请在客户端通过 Mirage 发送一次请求，再刷新验证。' : 'Send a request through Mirage from the client, then refresh to verify.'}</div>}
+      {[...grouped].map(([issue, names]) => <div key={issue}>{names.join(', ')} · {issueLabel(issue, zh)}</div>)}
+    </div>
+    <div className="agent-result-actions">
+      {(pending || caution) && <button type="button" className="text-button" data-agent="result-refresh" disabled={busy} onClick={refresh}>
+        <RefreshCw size={14} className={busy ? 'agent-spin' : ''}/>
+        {pending ? (zh ? '刷新验证' : 'Refresh to verify') : (zh ? '刷新状态' : 'Refresh status')}
+      </button>}
+      <button type="button" className="text-button" data-agent="result-dismiss" onClick={dismiss}>{zh ? '知道了' : 'Got it'}</button>
+    </div>
   </div>;
 }
 
-export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitch, reveal }: {
-  reveal?: AgentAPI['revealBackup'];
+export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitch, reveal, sandbox }: {
+  reveal?: AgentAPI['revealBackup']; sandbox?: boolean;
   agent: AgentInfo; close: () => void; disabled: boolean; start: (action: Action) => void;
   manual: () => void; ccSwitch: () => void;
 }) {
@@ -365,10 +421,10 @@ export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitc
         : 'If you selected this model manually, switch back in the client before restoring.'}</p>}
       {a.hint && <p>{a.hint[lang]}</p>}
       {!!a.files.length && <div className="agent-file-list">{a.files.map(f => <code key={f}>{f}</code>)}</div>}
-      {active(a) && a.id !== 'antigravity' && <p>{a.verified
+      {!sandbox && active(a) && a.id !== 'antigravity' && <p>{a.verified
         ? zh ? '本机网关已收到此客户端独立密钥的成功请求。' : 'The gateway recorded a successful request using this client key.'
-        : zh ? '配置写入不代表连接成功。重新打开客户端，使用 Mirage 发送一次请求，再刷新状态。'
-          : 'Setup alone does not verify access. Reopen your client, send a request through Mirage, then refresh.'}</p>}
+        : zh ? '请在客户端通过 Mirage 发送一次请求，再刷新验证。'
+          : 'Send a request through Mirage from the client, then refresh to verify.'}</p>}
       {a.state === 'conflict' && a.id !== 'antigravity' && !a.actions.includes('restore') && <p>{zh
         ? '为保护外部修改，已暂停自动写入和恢复。请备份当前配置，核对文件后再刷新。'
         : 'Automatic changes and restore are paused to protect external edits. Back up and inspect your files, then refresh.'}</p>}
@@ -513,7 +569,6 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
           <input data-agent="ack-forget" type="checkbox" checked={risk} onChange={e => acknowledge(e.target.checked)}/>
           {zh ? '我了解原备份会永久删除，无法再通过 Mirage 恢复。' : 'I understand the backup will be permanently deleted and Mirage cannot restore it.'}
         </label>}
-        {needsModel && <small>{zh ? '完成后重新打开客户端，发送首个请求再刷新验证。' : 'Reopen the client, send a request, then refresh to verify.'}</small>}
       </div>
       <div className="agent-actions">
         {plan && skipped && <span data-agent="counts" role="status">

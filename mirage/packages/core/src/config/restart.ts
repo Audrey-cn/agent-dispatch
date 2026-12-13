@@ -17,6 +17,8 @@ const mac = {
   wait: () => new Promise<void>((resolve) => setTimeout(resolve, 250)),
 };
 
+export const desktopRunning = mac.running;
+
 export async function restartDesktop(
   system: {
     running: () => Promise<boolean>;
@@ -24,6 +26,7 @@ export async function restartDesktop(
     launch: () => Promise<unknown>;
     wait: () => Promise<void>;
   } = mac,
+  launchOnly = false,
 ) {
   async function waitFor(running: boolean) {
     let consecutive = 0;
@@ -35,6 +38,8 @@ export async function restartDesktop(
     return false;
   }
   if (await system.running()) {
+    // An “Open” click must never quit an app started after the prompt appeared.
+    if (launchOnly) return;
     // An Apple event can lose its reply when the receiver exits.
     try {
       await system.quit();

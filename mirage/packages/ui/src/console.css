@@ -424,3 +424,21 @@
 .workspace-dialog .bridge-auto-note {border-left:2px solid var(--accent);padding-left:10px;font-size:13px}
 .workspace-dialog .bridge-choices .bridge-backups {display:inline-flex;align-items:center;gap:6px;margin-right:auto;justify-content:flex-start;padding-inline:0;color:var(--muted);white-space:nowrap}
 .workspace-dialog .bridge-choices .bridge-backups:hover {color:var(--accent)}
+
+.workspace-dialog:has(.restart-step) {width:min(440px,93vw)}
+.restart-step {display:flex;align-items:flex-start;gap:12px;padding:15px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.restart-symbol {display:grid;place-items:center;flex:0 0 34px;height:34px;border-radius:10px;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.restart-symbol[data-failed=true] {color:var(--warn);background:color-mix(in srgb,currentColor 12%,transparent)}
+.restart-step strong {font-size:14px;line-height:1.5;font-weight:600}
+.restart-step small:not(:empty) {display:block;font-size:13px;line-height:1.6;margin-top:4px;color:var(--muted)}
+.workspace-dialog [data-restart=busy] {font-size:13px;color:var(--muted)}
+.workspace-dialog [data-restart=ack] {display:inline-flex;gap:6px;align-items:center;justify-content:center}
+@media (prefers-reduced-motion:no-preference) {
+  .restart-step .lucide-loader-circle {animation: restart-spin 1s linear infinite}
+  @keyframes restart-spin { to {transform:rotate(360deg)} }
+}
+
+/* Keep a single continuation when the Antigravity row is on this page. */
+.workspace:has(.agent-restart) .deskbar .pending {display:none}
+.agent-row button.agent-restart {background:color-mix(in srgb,var(--warn) 9%,transparent)}
+.agent-row button.agent-restart:after {content:'›';font-size:16px;line-height:1}

@@ -23,6 +23,7 @@ const LABELS={
 };
 // takeover* props are unused here (App.tsx owns that UI now) but stay optional so the current App call still type-checks.
 export interface Props {
+ onSortingChange?:(active:boolean)=>void;
  inspect:(r:RecordEntry)=>void;selectedSlot:string;selectSlot:(id:string)=>void;
  records:RecordEntry[];choose:(s:Slot,id:string)=>Promise<void>;editor:string|null;clearEditor:()=>void;groups:boolean;probeSynergy:(id:string)=>Promise<SynergyProbeResult>;
  routes:Routes;upstreams:Upstream[];save:(r:Routes)=>Promise<boolean>;
@@ -33,7 +34,7 @@ export interface Props {
  takeover?:Takeover|null;takeoverPreview?:{before:unknown;after:unknown}|null;
  onApplyTakeover?:()=>void;onRestoreTakeover?:(source:string)=>void;onLoadTakeoverPreview?:()=>void;
 }
-export default function RoutingMatrix({inspect,selectedSlot,selectSlot,records,choose,editor,clearEditor,groups,probeSynergy,routes,upstreams,capabilities=[],onSaveCapabilityOverride,save,probe,onProbe}:Props) {
+export default function RoutingMatrix({onSortingChange,inspect,selectedSlot,selectSlot,records,choose,editor,clearEditor,groups,probeSynergy,routes,upstreams,capabilities=[],onSaveCapabilityOverride,save,probe,onProbe}:Props) {
  const {t,lang}=useI18n();
  const L=LABELS[lang];
  const [committing,setCommitting]=useState(false);
@@ -73,7 +74,7 @@ export default function RoutingMatrix({inspect,selectedSlot,selectSlot,records,c
  const matched=lookupModelDefaults(model).matched;
  const r=test?.result;
  useEffect(()=>{if(editor===''){if(groups)setGroupDraft(null);else open();clearEditor()}},[editor,groups]);
- return <div><RouteWorkbench inspect={inspect} selectedSlot={selectedSlot} selectSlot={selectSlot} routes={routes} records={records} upstreams={upstreams} choose={choose} groups={groups} probeGroup={runGroup} edit={s=>isGroup(s)?setGroupDraft(s):open(s)} run={runTest} remove={remove} testing={!!test?.loading} reorder={reorderSlots} setDefault={s=>void save({...routes,defaultSlotId:s.slotId})}/>
+ return <div><RouteWorkbench onSortingChange={onSortingChange} inspect={inspect} selectedSlot={selectedSlot} selectSlot={selectSlot} routes={routes} records={records} upstreams={upstreams} choose={choose} groups={groups} probeGroup={runGroup} edit={s=>isGroup(s)?setGroupDraft(s):open(s)} run={runTest} remove={remove} testing={!!test?.loading} reorder={reorderSlots} setDefault={s=>void save({...routes,defaultSlotId:s.slotId})}/>
    {groupDraft!==undefined&&<OrchestratorDeck initial={groupDraft} routes={routes} upstreams={upstreams} save={save} selected={selectSlot}
      switchToSingle={draft?()=>setGroupDraft(undefined):undefined} close={()=>{setGroupDraft(undefined);setDraft(null)}}/>}
    {groupTest&&<GroupResults {...groupTest} close={()=>setGroupTest(null)}/>}

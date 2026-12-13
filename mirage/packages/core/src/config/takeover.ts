@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
@@ -17,6 +18,7 @@ export interface ConfigTakeoverOptions {
   dataDir?: string;
   ccSwitchLiveStatePath?: string;
   bridgeUrl: string;
+  onConfigChanged?: () => void;
 }
 
 function readOptional(path: string): string | undefined {
@@ -62,7 +64,19 @@ export class ConfigTakeoverManager {
   private readonly ccSwitchLiveStatePath: string;
   private bridgeUrl: string;
 
+  private readonly onConfigChanged?: () => void;
+  private reportChange(before?: string, after?: string) {
+    if (!this.onConfigChanged || before === after) return;
+    if (before !== undefined && after !== undefined) {
+      try {
+        if (isDeepStrictEqual(JSON.parse(before), JSON.parse(after))) return;
+      } catch { /* A valid backup can replace malformed JSON. */ }
+    }
+    this.onConfigChanged();
+  }
+
   constructor(options: ConfigTakeoverOptions) {
+    this.onConfigChanged = options.onConfigChanged;
     this.configPath = options.configPath === undefined ? undefined : resolve(options.configPath);
     this.dataDir = options.dataDir ?? DEFAULT_DATA_DIR;
     this.ccSwitchLiveStatePath = options.ccSwitchLiveStatePath ?? join(homedir(), ".cc-switch", "live-state.json");
@@ -170,6 +184,7 @@ export class ConfigTakeoverManager {
     // missing-file snapshot. Its contents were never captured by Mirage.
     atomicWrite(path, next, raw === undefined);
     atomicWrite(this.statePath, sha256(next) + "\n");
+    this.reportChange(raw, next);
     return this.status();
   }
 
@@ -189,6 +204,7 @@ export class ConfigTakeoverManager {
     atomicWrite(path, next);
     try { atomicWrite(this.statePath, sha256(next) + "\n"); }
     catch (error) { if (raw !== undefined) atomicWrite(path, raw); throw error; }
+    this.reportChange(raw, next);
     return this.status();
   }
 
@@ -221,6 +237,7 @@ export class ConfigTakeoverManager {
         unlinkSync(path);
       }
       rmSync(this.statePath, { force: true });
+      this.reportChange(current, undefined);
       return this.status();
     }
     if (source === "previous") {
@@ -239,6 +256,7 @@ export class ConfigTakeoverManager {
     } else {
       rmSync(this.statePath, { force: true });
     }
+    this.reportChange(current, restored);
     return this.status();
   }
 

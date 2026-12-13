@@ -1,5 +1,9 @@
 # 项目全景与对话交接
 
+## 2026-12-13 · Mirage 0.5.9 就地重启提示
+
+手动改动 Antigravity 配置后，在当前工作区确认打开或重启客户端。选择稍后可回到客户端行继续，连续排序结束时只提示一次。其他客户端逐项显示下一步。[使用说明](docs/58-mirage.md) · [验证方法](docs/decisions/0027-workspace-review.md)
+
 ## 2026-12-13 · Mirage 0.5.8 恢复官方直连
 
 配置待核对时可保留、重新接管或恢复直连。确认时核对版本，保留其他设置和写入前备份。账号与登录仍由 Antigravity 处理。[恢复说明](docs/58-mirage.md) · [验证方法](docs/decisions/0027-workspace-review.md)

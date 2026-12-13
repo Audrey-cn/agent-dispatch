@@ -54,6 +54,7 @@ export function recentMedian(records: RecordEntry[], slot: Slot, now: number, up
   return n ? Math.round((values[Math.floor((n - 1) / 2)]! + values[Math.floor(n / 2)]!) / 2) : null;
 }
 export function RouteWorkbench({
+  onSortingChange,
   routes,
   upstreams,
   records,
@@ -76,6 +77,7 @@ export function RouteWorkbench({
   edit: (s: Slot) => void;
   remove: (s: Slot) => void;
   reorder: (from: string, to: string) => void;
+  onSortingChange?: (active: boolean) => void;
   run: (s: Slot) => void;
   setDefault: (s: Slot) => void;
   choose: (slot: Slot, id: string) => Promise<void>;
@@ -109,6 +111,12 @@ export function RouteWorkbench({
   }, [records]);
   const [more, setMore] = useState('');
   const [sorting, setSorting] = useState(false);
+  // Each move saves immediately. Offer a single restart when sorting ends.
+  useEffect(() => {
+    if (!sorting) return;
+    onSortingChange?.(true);
+    return () => onSortingChange?.(false);
+  }, [sorting, onSortingChange]);
   useEffect(() => {
     setSorting(false);
     start('');

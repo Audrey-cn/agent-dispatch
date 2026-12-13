@@ -307,6 +307,7 @@ async function smoke() {
     writeFileSync(file,newer);
     await click('[data-bridge=confirm-direct]');
     await wait('.failure-toast');
+    assert.equal(await evaluate("!!document.querySelector('[data-restart=step], .deskbar .pending')"),false);
     assert.equal(readFileSync(file,'utf8'),newer);
     assert.equal(await evaluate('window.mirageDesktop.getPrefs().then(p=>p.autoTakeoverOnLaunch)'),true);
     const latest = await state();
@@ -316,7 +317,12 @@ async function smoke() {
     await capture('direct-auto');
     await click('[data-bridge=confirm-direct]');
     await wait('[data-bridge=off]');
-    await wait('.notice-bar[data-kind=restart]');
+    const automatic = process.platform === 'darwin';
+    const restartAction = automatic ? 'dialog[open] .confirm-restart:enabled' : 'dialog[open] [data-restart=ack]';
+    await wait(restartAction);
+    assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"),1);
+    assert.match(await evaluate("document.querySelector('dialog[open] h2').innerText"), /直连|Direct/);
+    assert.equal(await evaluate("!!document.querySelector('.notice-bar[data-kind=restart]')"),false);
     assert.equal(await evaluate('window.mirageDesktop.getPrefs().then(p=>p.autoTakeoverOnLaunch)'),false);
     assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{sampleSetting:'keep'});
     const after = await state();
@@ -324,6 +330,65 @@ async function smoke() {
     const backup = after.backups.find(item => item.sha256 === latest.currentSha256);
     assert.equal(readFileSync(join(data,'backups',backup.filename),'utf8'),newer);
     await capture('direct-complete');
+    await click('.restart-later');
+    await wait('.deskbar .pending');
+    await click('[data-page=ecosystem]');
+    await wait('[data-agent-row=antigravity] [data-agent=restart]');
+    await capture('restart-later');
+    await click('[data-agent=restart]');
+    await wait(restartAction);
+    if (automatic) {
+      // Simulate a failed request once. Retry goes to the real, isolated dry-run endpoint.
+      await evaluate("window.savedFetch=window.fetch;window.fetch=async (url,opts)=>String(url).includes('/antigravity/restart')?new Response('{}',{status:500}):window.savedFetch(url,opts);true");
+      await click(restartAction);
+      await wait('dialog[open] [data-restart=step][role=alert]');
+      await capture('restart-retry');
+      await evaluate('window.fetch=window.savedFetch;delete window.savedFetch;true');
+    }
+    await click(restartAction);
+    await wait('[data-agent-row=antigravity]:not(:has([data-agent=restart]))');
+    assert.equal(await evaluate("!!document.querySelector('dialog[open], .deskbar .pending')"),false);
+    await click('[data-page=routing]');
+    await click('[data-bridge=off]:enabled');
+    if (automatic) await evaluate("window.savedFetch=window.fetch;window.fetch=async (url,opts)=>String(url).endsWith('/antigravity/runtime')?Response.json({running:false,busy:false}):window.savedFetch(url,opts);true");
+    await click('.apply-bridge');
+    await wait(restartAction);
+    if (automatic) {
+      assert.match(await evaluate("document.querySelector('.confirm-restart').textContent"),/打开|Open/);
+      await capture('restart-open');
+      await evaluate('window.fetch=window.savedFetch;delete window.savedFetch;true');
+    }
+    await click('.restart-later');
+    await click('.sort-list');
+    await wait('.ordered-list[data-sorting=true]');
+    for (let n = 0; n < 2; n++) {
+      const before = readFileSync(file,'utf8');
+      await click('.ordered-list .work-label .icon-button:nth-of-type(2):enabled');
+      for (let j=0; j<70 && readFileSync(file,'utf8') === before; j++) await delay(100);
+      assert.notEqual(readFileSync(file,'utf8'),before);
+      await delay(150);
+      assert.equal(await evaluate("!!document.querySelector('[data-restart=step]')"),false);
+    }
+    await click('.sort-list');
+    await wait(restartAction);
+    assert.match(await evaluate("document.querySelector('dialog[open] h2').innerText"), /模型列表|Model list/);
+    await capture('restart-routes');
+    await click('.restart-later');
+    await click('.connection-chip');
+    await click('.end-bridge');
+    if (automatic) await evaluate("window.savedFetch=window.fetch;window.fetch=async (url,opts)=>String(url).endsWith('/antigravity/runtime')?Response.json({running:true,busy:true}):window.savedFetch(url,opts);true");
+    await click('dialog[open] .previous:enabled');
+    if (automatic) {
+      await wait('[data-restart=busy]');
+      assert.equal(await evaluate("document.querySelector('.confirm-restart').disabled"),true);
+      await capture('restart-busy');
+      await evaluate('window.fetch=window.savedFetch;delete window.savedFetch;true');
+    }
+    await wait(restartAction);
+    await click(restartAction);
+    await wait('.workspace:not(:has(.deskbar .pending)) [data-bridge=off]');
+    await wait('body:not(:has([data-restart=step]))');
+    assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{sampleSetting:'keep'});
     await click('[data-page=settings]');
     await click('[data-section=backups]');
     await click('[data-bridge=settings-official]');

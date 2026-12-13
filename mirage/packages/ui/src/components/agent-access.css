@@ -151,6 +151,13 @@ SOFTWARE.
   margin:0; background:var(--hero); color:var(--accent); border-radius:10px; font-size:12px; line-height:1.5; padding:9px 12px;
 }
 .agent-access .agent-caution, .workspace-dialog .agent-dialog .agent-caution { background:var(--warn-tint); color:var(--warn) }
+.agent-result { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; scroll-margin-block:12px }
+.agent-result-body { flex:1 1 320px; min-width:0; overflow-wrap:anywhere }
+.agent-result-body strong { font-size:13px }
+.agent-result-body > div { margin-top:3px }
+.agent-result-step { color:var(--text) }
+.agent-result-actions { display:flex; align-items:center; gap:12px; margin-inline-start:auto }
+.agent-result-actions .text-button { min-height:30px; font-size:12px }
 .workspace-dialog:has(.agent-dialog) { width:min(475px,94vw); max-height:90dvh; overflow-y:auto }
 .workspace-dialog:has(.agent-dialog) section, .agent-dialog { display:grid; grid-template-columns:minmax(0,1fr) }
 .agent-dialog { font-size:13px; line-height:1.55; gap:14px; overflow-wrap:anywhere }
@@ -254,3 +261,6 @@ SOFTWARE.
   .workspace .agent-tools .agent-search input[type=search] {width:100px}
   .agent-routes svg:first-child {display:none}
 }
+
+.agent-row button.agent-restart {justify-self:start;min-height:28px;padding:0 6px;border:0;background:transparent;cursor:pointer;border-radius:6px}
+.agent-row button.agent-restart:hover {background:color-mix(in srgb,var(--warn) 10%,transparent);text-decoration:underline}

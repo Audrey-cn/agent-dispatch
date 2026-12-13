@@ -511,10 +511,12 @@ export function RouteHeader({
 }
 
 export function Prompt({
+  dismissible = true,
   title,
   close,
   children,
 }: {
+  dismissible?: boolean;
   title: string;
   close: () => void;
   children: ReactNode;
@@ -531,15 +533,15 @@ export function Prompt({
       ref={ref}
       aria-label={title}
       className="workspace-dialog"
-      onCancel={close}
+      onCancel={event => { event.preventDefault(); if (dismissible) close(); }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (dismissible && e.target === e.currentTarget) close();
       }}
     >
       <section>
         <div className="routing-heading">
           <h2>{title}</h2>
-          <button className="icon-button" aria-label={t.modal.close} onClick={close}>
+          <button className="icon-button" disabled={!dismissible} aria-label={t.modal.close} onClick={close}>
             <X size={16} />
           </button>
         </div>

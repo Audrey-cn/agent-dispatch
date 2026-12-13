@@ -49,3 +49,14 @@ it('does not launch twice if the first open timed out but the process appeared l
   await restartDesktop(app);
   expect(app.launch).toHaveBeenCalledOnce();
 });
+
+it('never quits a newly running app after the user chose Open', async () => {
+  const app = fixture([true]);
+  await restartDesktop(app, true);
+  expect(app.quit).not.toHaveBeenCalled();
+  expect(app.launch).not.toHaveBeenCalled();
+  const stopped = fixture([false, true]);
+  await restartDesktop(stopped, true);
+  expect(stopped.launch).toHaveBeenCalledOnce();
+  expect(stopped.quit).not.toHaveBeenCalled();
+});
