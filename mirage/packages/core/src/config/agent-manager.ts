@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { discoverableSlots } from "../sanitizer/effort.js";
+import { clientModelDisplayName, discoverableSlots } from "../sanitizer/effort.js";
 import type { ModelSlot } from "../types.js";
 import type { AgentAction, AgentId, AgentInfo, AgentIssue, AgentPlan, AgentRequest, AgentResult } from "./agent-api.js";
 import { agentModels, type AgentModel, type AgentAdapter } from "./agent-adapter.js";
@@ -24,6 +24,8 @@ interface Options {
   installed?(agent: AgentAdapter): boolean;
   now?(): number;
   clientBusy?(id: string): boolean;
+  /** Clients whose config is only safe to refresh while they are closed. */
+  syncBlocked?(id: AgentId): boolean;
 }
 
 interface Journal {
@@ -41,6 +43,8 @@ interface Journal {
   limits?: Pick<ModelSlot, "maxTokens" | "maxOutputTokens">;
   created?: CreatedDirectory[];
   original: Images;
+  // Preserve the first snapshot separately from any independently edited preferences.
+  reconciled?: Images;
   after: Record<string, string>;
   // A pending transaction can contain any mix of the two known file images.
   pending?: Record<string, string>;
@@ -72,6 +76,7 @@ function issue(e: unknown): AgentIssue {
 const safeModel = (s: unknown): s is string => typeof s === "string" && !!s && s.length <= 256 &&
   !/[\x00-\x1f\x7f]|mrg_|[0-9a-f]{48}/i.test(s);
 const keyId = /^[a-f0-9]{24}$/;
+const journalLimit = 32 * 1024 * 1024;
 const placeholder = "mrg_" + "0".repeat(24) + "_" + "x".repeat(43);
 
 // The desktop runs one instance per profile. Each operation is synchronous and
@@ -91,7 +96,7 @@ export class AgentManager {
   }
 
   private journal(agent: AgentAdapter): Journal | undefined {
-    const stored = readImage(this.options.stateDir, agent.id + ".json", 32 * 1024 * 1024);
+    const stored = readImage(this.options.stateDir, agent.id + ".json", journalLimit);
     if (!stored) return;
     const j = JSON.parse(stored.text) as Journal;
     if (j.version !== 1 || !safeModel(j.model) || !keyId.test(j.keyId) ||
@@ -105,10 +110,14 @@ export class AgentManager {
     if (j.catalog !== undefined) {
       agentModels({catalog:j.catalog, action:j.action, model:j.model, key:placeholder, root:j.origin, files:{}});
     }
-    for (const [name, value] of Object.entries(j.original)) {
-      if (!agent.files.includes(name) || typeof j.after[name] !== "string" ||
-          (value !== null && (typeof value.text !== "string" || !Number.isInteger(value.mode) ||
-           value.mode < 0 || value.mode > 0o777))) throw Error("unsafe");
+    for (const images of [j.original, j.reconciled]) {
+      if (images === undefined) continue;
+      if (Object.keys(images).length !== Object.keys(j.original).length) throw Error("unsafe");
+      for (const [name, value] of Object.entries(images)) {
+        if (!Object.hasOwn(j.original, name) || !agent.files.includes(name) || typeof j.after[name] !== "string" ||
+            (value !== null && (typeof value.text !== "string" || !Number.isInteger(value.mode) ||
+             value.mode < 0 || value.mode > 0o777))) throw Error("unsafe");
+      }
     }
     return j;
   }
@@ -117,11 +126,8 @@ export class AgentManager {
     if (agent.locks?.some(p => existsSync(join(this.options.home, p)))) throw Error("busy");
   }
 
-  // Reconstruct the published image using the adapter and the credential still
-  // present in the live files. The journal stores only its ID and fingerprints.
-  // Never presume a changed template, replaced key or missing file is mergeable.
-  private reconcile(agent: AgentAdapter, journal: Journal, current: Images): Images {
-    if (journal.pending || !agent.edit) throw Error("changed");
+  // Recover only the designated key from owned files. Never persist it in the journal.
+  private managedKey(journal: Journal, current: Images) {
     const keys = new Set<string>();
     const pattern = new RegExp("mrg_" + journal.keyId + "_[A-Za-z0-9_-]{43}", "g");
     for (const path of Object.keys(journal.original)) {
@@ -129,15 +135,25 @@ export class AgentManager {
     }
     const [key] = keys;
     if (keys.size !== 1 || !key) throw Error("changed");
+    return key;
+  }
+
+  // Reconstruct the published image using the adapter and the credential still
+  // present in the live files. Never presume a changed template is mergeable.
+  private reconcile(agent: AgentAdapter, journal: Journal, current: Images): Images {
+    if (journal.pending || !agent.edit) throw Error("changed");
+    const key = this.managedKey(journal, current);
     const limits = journal.limits ?? this.slot(journal.model);
     const render = (baseline: Images) => agent.edit!({
       action: journal.action, model: journal.model, root: journal.origin, key, catalog: journal.catalog,
+      displayName: journal.catalog?.find(entry => entry.model === journal.model)?.displayName,
       maxTokens: limits?.maxTokens, maxOutputTokens: limits?.maxOutputTokens,
       files: Object.fromEntries(Object.entries({ ...current, ...baseline }).map(([p, f]) => [p, f?.text])),
     });
-    const generated = render(journal.original);
-    const baseline = { ...journal.original };
-    for (const [name, original] of Object.entries(journal.original)) {
+    const previous = journal.reconciled ?? journal.original;
+    const generated = render(previous);
+    const baseline = { ...previous };
+    for (const [name, original] of Object.entries(previous)) {
       if (digest(current[name]) === journal.after[name]) continue;
       const text = generated[name];
       if (!text) throw Error("changed");
@@ -230,12 +246,19 @@ export class AgentManager {
       info.issue = issue(e);
       info.actions = [];
     }
-    return { agent, journal, current, info, baseline: baseline ?? journal?.original };
+    return { agent, journal, current, info, baseline: baseline ?? journal?.reconciled ?? journal?.original };
   }
 
   private catalog(): AgentModel[] {
-    return discoverableSlots(this.options.slots()).groups.flatMap(({slot, ids}) =>
-      ids.map(model => ({model, maxTokens:slot.maxTokens, maxOutputTokens:slot.maxOutputTokens})));
+    return discoverableSlots(this.options.slots()).groups.flatMap(({slot, ids}) => {
+      const named = slot.displayName ? slot : {...slot, displayName: slot.slotId};
+      return ids.map(model => {
+        const label = clientModelDisplayName(named, model);
+        // A pasted credential or control character must not become a client label or snapshot.
+        return {model, displayName: safeModel(label) ? label : model,
+          maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens};
+      });
+    });
   }
 
   private slot(model?: string) {
@@ -251,6 +274,53 @@ export class AgentManager {
 
   list(): AgentInfo[] {
     return this.adapters.map(agent => this.inspect(agent, true).info);
+  }
+
+  // No renderer-supplied model, action, file or credential. A refresh is narrower
+  // than a takeover: it can only republish an existing grant to its own files.
+  syncCatalogs(id?: AgentId): AgentResult[] {
+    if (id !== undefined && !this.adapters.some(a => a.id === id)) throw Error("invalid");
+    const results: AgentResult[] = [];
+    for (const agent of this.adapters) {
+      if (id !== undefined && agent.id !== id) continue;
+      const item: AgentResult = {id: agent.id, ok: true, files: []};
+      try {
+        if (!agent.edit || agent.id === "codex" ||
+            !existsSync(join(this.options.stateDir, agent.id + ".json"))) {
+          if (id !== undefined) throw Error("unsupported");
+          continue;
+        }
+        const ctx = this.inspect(agent, true);
+        const { journal, info } = ctx;
+        if (info.issue) throw Error(info.issue);
+        if (!journal?.catalog || !info.allSlots || journal.pending || journal.oldKeyId ||
+            !info.actions.includes(journal.action)) {
+          if (id !== undefined) throw Error("unsupported");
+          continue;
+        }
+        if (!info.catalogChanged) {
+          if (id !== undefined) results.push(item);
+          continue;
+        }
+        if (this.options.syncBlocked?.(agent.id)) throw Error("busy");
+        const key = this.managedKey(journal, ctx.current);
+        const grant = this.keys.authenticate(key);
+        if (!grant || grant.id !== journal.keyId) throw Error("revoked");
+        if (!grant.allSlots || (agent.id === "claude-desktop") !== !!grant.claudeDesktop) throw Error("unsupported");
+        const request = {ids: [agent.id], action: journal.action, model: journal.model};
+        const targets = this.targets(ctx, request, key);
+        for (const [name, desired] of Object.entries(targets)) {
+          if (!Object.hasOwn(journal.original, name) || !desired || !ctx.current[name]) throw Error("changed");
+          if (digest(desired) !== digest(ctx.current[name])) item.files.push(name);
+        }
+        if (info.preserveEdits) item.preserveEdits = true;
+        this.commit(ctx, request, targets);
+        results.push(item);
+      } catch (e) {
+        results.push({id: agent.id, ok: false, issue: issue(e), files: []});
+      }
+    }
+    return results;
   }
 
   private operation(ctx: Context, request: AgentRequest): Operation {
@@ -284,7 +354,8 @@ export class AgentManager {
     if (catalog?.some(entry => !safeModel(entry.model))) throw Error("invalid");
     const edits = agent.edit({
       catalog,
-      action, model, key, root: this.origin, maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens,
+      action, model, key, root: this.origin, displayName: catalog?.find(entry => entry.model === model)?.displayName,
+      maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens,
       files: Object.fromEntries(Object.entries(baseline).map(([p, image]) => [p, image?.text])),
     });
     const output: Images = { ...ctx.baseline };
@@ -359,11 +430,15 @@ export class AgentManager {
     });
   }
 
-  private commit(ctx: Context, request: Operation) {
+  private commit(ctx: Context, request: Operation, refresh?: Images) {
     const { agent, current, journal } = ctx;
     const { home, stateDir } = this.options;
     const path = join(stateDir, agent.id + ".json");
-    const save = (j: Journal) => atomicWrite(path, jsonText(j));
+    const save = (j: Journal) => {
+      const text = jsonText(j);
+      if (Buffer.byteLength(text) > journalLimit) throw Error("unsafe");
+      atomicWrite(path, text);
+    };
     const { action, model } = request;
     if (action === "forget" && journal) {
       this.keys.revoke(journal.keyId);
@@ -377,35 +452,45 @@ export class AgentManager {
     let targets: Images = {};
     const attempted: string[] = [];
     const created: CreatedDirectory[] = [];
-    let published = false;
+    let irreversible = false;
     try {
       if (restore && journal) {
         targets = ctx.baseline!;
-        next = { ...journal, original: targets, pending: fingerprints(current) };
+        next = { ...journal, original: targets, reconciled: undefined, pending: fingerprints(current) };
         save(next);
       } else if ((action === "takeover" || action === "add") && model) {
         const slot = this.slot(model);
         if (!slot) throw Error("unavailable");
-        const issue = (publish: Parameters<ClientKeyStore["createForCatalog"]>[2]) =>
-          request.legacyAddition
-            ? this.keys.create({name:agent.name, slotIds:[slot.slotId]}, this.options.slots(), publish)
-            : this.keys.createForCatalog(agent.name, this.options.slots(), publish);
-        issue(({key, client}) => {
+        const limits = { maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens };
+        const publish: NonNullable<Parameters<ClientKeyStore["createForCatalog"]>[2]> = ({key, client}) => {
           targets = this.targets(ctx, request, key);
           const original = Object.fromEntries(Object.keys(targets).map(p => [p, current[p]!]));
           next = { version: 1, origin: this.origin, action, model, keyId: client.id, oldKeyId: journal?.keyId,
             catalog: client.allSlots ? this.catalog() : undefined,
             addedAllSlots: action === "takeover" ? (journal?.action === "add" ? !!journal.catalog : journal?.addedAllSlots) : undefined,
             addedModel: action === "takeover" ? (journal?.action === "add" ? journal.model : journal?.addedModel) : undefined,
-            limits: { maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens },
+            limits,
             created: journal?.created, original: { ...original, ...ctx.baseline },
             pending: fingerprints(current), after: fingerprints(targets) };
           save(next);
-        });
+        };
+        if (refresh && journal) {
+          targets = refresh;
+          next = { ...journal, limits, catalog: this.catalog(),
+            reconciled: ctx.info.preserveEdits ? ctx.baseline : journal.reconciled,
+            pending: fingerprints(current), after: fingerprints(targets) };
+          save(next);
+        } else if (request.legacyAddition) {
+          this.keys.create({name:agent.name, slotIds:[slot.slotId]}, this.options.slots(), publish);
+        } else {
+          this.keys.createForCatalog(agent.name, this.options.slots(), publish,
+            agent.id === "claude-desktop" ? {claudeDesktop: true} : undefined);
+        }
       }
       if (!next) throw Error("invalid");
       for (const [name, desired] of Object.entries(targets)) {
         this.ensureIdle(agent);
+        if (refresh && digest(current[name]) === digest(desired)) continue;
         if (!current[name] && desired) {
           const before = created.length;
           ensureParents(home, name, created);
@@ -418,13 +503,15 @@ export class AgentManager {
         attempted.push(name);
         writeImage(home, name, current[name]!, desired);
       }
-      for (const name of attempted) {
+      for (const name of Object.keys(targets)) {
         if (digest(readImage(home, name)) !== digest(targets[name])) throw Error("changed");
       }
       // A failed rekey must leave the previous grant and files in place.
       // Once the old grant is actually gone it is unsafe to roll back to it.
       if (next.oldKeyId) this.keys.revoke(next.oldKeyId);
-      published = true;
+      // A refresh has no irreversible grant change. Roll it back even when
+      // the final journal write fails after successful client verification.
+      irreversible = !refresh;
       if (restore) {
         this.keys.revoke(next.keyId);
         unlinkSync(path);
@@ -432,7 +519,7 @@ export class AgentManager {
       } else {
         // Returning to add-only may release a separate defaults file. The
         // client can edit it freely without blocking removal of the provider.
-        for (const name of Object.keys(next.original)) {
+        if (!refresh) for (const name of Object.keys(next.original)) {
           if (next.after[name] === digest(next.original[name])) {
             delete next.original[name];
             delete next.after[name];
@@ -444,9 +531,9 @@ export class AgentManager {
       // Never roll back over a third-party edit. Leave the journal for explicit
       // recovery if the files, key store or journal can no longer be reconciled.
       if (!next) throw e;
-      if (published) throw Error("interrupted");
+      if (irreversible) throw Error("interrupted");
       let interrupted = false;
-      if (!restore) {
+      if (!restore && !refresh) {
         try { this.keys.revoke(next.keyId); } catch { interrupted = true; }
       }
       for (const name of attempted.reverse()) {

@@ -1,10 +1,10 @@
-import { supportsClaudeDesktopModel } from "./agent-models.js";
+import { desktopCatalog } from "./desktop-catalog.js";
 // Pure configuration patches. No path expansion, processes, network or credentials from the host.
 import { isDeepStrictEqual } from "node:util";
 import { applyEdits, getNodeValue, modify, parseTree, type Node } from "jsonc-parser";
 import { parse as parseToml, stringify as writeToml } from "smol-toml";
 import { isAlias, isMap, isNode, isScalar, parseDocument, visit } from "yaml";
-import { agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
+import { agentModelLabel, agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
 import { createHash } from "node:crypto";
 
 type Fields = Record<string, unknown>;
@@ -90,9 +90,10 @@ function editOpenCode(ctx: AgentEdit) {
   }
   const legacy = provider !== undefined && providers === undefined;
   const settings = { baseURL: ctx.root + "/v1", apiKey: ctx.key };
-  const models = Object.fromEntries(catalog.map(({model, maxTokens, maxOutputTokens}) => {
+  const models = Object.fromEntries(catalog.map(entry => {
+    const {model, maxTokens, maxOutputTokens} = entry;
     const limit = maxTokens && maxOutputTokens ? { context: maxTokens, output: maxOutputTokens } : undefined;
-    return [model, { name: model, ...(limit && { limit }), ...(!legacy && { modelID: model }) }];
+    return [model, { name: agentModelLabel(entry), ...(limit && { limit }), ...(!legacy && { modelID: model }) }];
   }));
   // The singular provider map uses the AI SDK package. The plural map is OpenCode's native schema.
   const entry = legacy
@@ -114,8 +115,8 @@ function editPi(ctx: AgentEdit) {
   checkRegistry(models.data.providers);
   models.set(["providers", id], {
     name: "Mirage", api: "openai-completions", baseUrl: ctx.root + "/v1", apiKey: ctx.key, authHeader: true,
-    models: catalog.map(({model, maxTokens, maxOutputTokens}) => ({
-      id: model, name: model, contextWindow: maxTokens, maxTokens: maxOutputTokens,
+    models: catalog.map(entry => ({
+      id: entry.model, name: agentModelLabel(entry), contextWindow: entry.maxTokens, maxTokens: entry.maxOutputTokens,
     })),
   });
   if (ctx.action === "add" && !ctx.catalog) return models.changes(); // Replay legacy add-only snapshots.
@@ -220,14 +221,15 @@ function editGrok(ctx: AgentEdit) {
   const catalog = agentModels(ctx);
   const models = config.models === undefined ? {} : fields(config.models);
   const used = new Set(Object.keys(fields(config.model ?? {})).map(k => k.trim().toLowerCase()));
-  const profiles = Object.fromEntries(catalog.map(({model, maxTokens, maxOutputTokens}) => {
+  const profiles = Object.fromEntries(catalog.map(entry => {
+    const {model, maxTokens, maxOutputTokens} = entry;
     // TOML profile names stay independent of slashes, dots and slot reordering.
     const alias = model === ctx.model ? id : id + "-" + createHash("sha256").update(model).digest("hex").slice(0, 16);
     if (used.has(alias) || (ctx.action === "add" && models.default === alias)) reject("conflict");
     used.add(alias);
     checkAllowed(models.allowed_models, [alias, model]);
     return [alias, {
-      name: catalog.length > 1 ? "Mirage · " + model : "Mirage", model,
+      name: entry.displayName || catalog.length > 1 ? "Mirage · " + agentModelLabel(entry) : "Mirage", model,
       api_backend: "chat_completions", base_url: ctx.root + "/v1", api_key: ctx.key,
       ...(maxTokens && { context_window: maxTokens }),
       ...(maxOutputTokens && { max_completion_tokens: maxOutputTokens }),
@@ -272,10 +274,7 @@ const profileId = "b7b3cfc5-08e3-4eb2-9a0e-f019eb7b71b9";
 const profile = library + profileId + ".json";
 const metadata = library + "_meta.json";
 function editDesktop(ctx: AgentEdit) {
-  // The desktop validates the entire allowlist. Do not alias unrelated slots to a Claude name.
-  if (!supportsClaudeDesktopModel(ctx.model)) reject("unsupported");
-  const inferenceModels = [ctx.model, ...agentModels(ctx).map(m => m.model)
-    .filter(model => model !== ctx.model && supportsClaudeDesktopModel(model))];
+  const inferenceModels = desktopCatalog(agentModels(ctx), ctx.model);
   const deployment = [normal, thirdParty].map(path => jsonFile(ctx, path, true));
   for (const {data} of deployment) {
     if (data.deploymentMode !== undefined && !["1p","3p"].includes(String(data.deploymentMode))) reject("conflict");
@@ -343,8 +342,8 @@ export const extraAdapters: AgentAdapter[] = [
     files: [normal, thirdParty, metadata, profile], markers: [support + "/Claude", support + "/Claude-3p"],
     canAdd: true, edit: editDesktop,
     hint: {
-      zh: "请先退出 Claude Desktop。接管会切换到 Mirage 的第三方网关配置。仅添加会保存同一份配置，当前连接不变。仅列出兼容的 Claude 模型 ID。",
-      en: "Quit Claude Desktop first. Takeover activates Mirage in third-party mode. Add only saves the same gateway profile without switching. Only compatible Claude model IDs appear in the list.",
+      zh: "请先退出 Claude Desktop。接管会切换到 Mirage 的第三方网关配置。仅添加会保存同一份配置，当前连接不变。按槽位名称显示，网关别名只用于转发。",
+      en: "Quit Claude Desktop first. Takeover activates Mirage in third-party mode. Add only saves the same gateway profile without switching. Slot names are shown in the picker. Gateway aliases are for routing only.",
     },
   },
 ];

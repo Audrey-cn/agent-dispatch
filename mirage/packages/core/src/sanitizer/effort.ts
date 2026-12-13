@@ -58,6 +58,12 @@ export function clientModelIds(slot: Pick<ModelSlot, "slotId" | "effortVariants"
     : [slot.slotId];
 }
 
+/** Match by public ID. A reserved legacy ID can hide an earlier variant in the list. */
+export function clientModelDisplayName(slot: Pick<ModelSlot, "slotId" | "displayName" | "effortVariants">, id: string): string {
+  const variant = slot.effortVariants?.find(item => id === `${slot.slotId}@effort-${item.effort}`);
+  return variant ? `${slot.displayName} (${variant.label ?? capitalize(variant.effort)})` : slot.displayName;
+}
+
 // Legacy IDs ending in an effort suffix can shadow an expanded ID. Keep the
 // original slots editable, but publish only unambiguous client IDs.
 export function discoverableSlots<T extends Pick<ModelSlot, "slotId" | "effortVariants">>(slots: T[]) {
@@ -85,7 +91,7 @@ export function expandSlotToAntigravityModels(slot: ModelSlot): Array<Record<str
       return buildEntry(
         slot,
         ids[index]!,
-        `${slot.displayName} (${variant.label ?? capitalize(variant.effort)})`,
+        clientModelDisplayName(slot, ids[index]!),
         true,
         level,
         variant.thinkingBudget,

@@ -37,4 +37,13 @@
   .client-key-row > button {grid-column: 2; grid-row: 1 / 3}
 }
 
-.client-step select[data-key-scope] { display:block; width:100%; color:var(--text); background-color:var(--soft); border:1px solid var(--line); padding:7px 10px; border-radius:8px; }
+.client-step select:is([data-key-scope],[data-qoder-protocol]) { display:block; width:100%; min-width:0; color:var(--text); background-color:var(--soft); border:1px solid var(--line); padding:7px 10px; border-radius:8px; }
+.qoder-models {max-height: 190px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px}
+.qoder-models > div {display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 4px 8px; padding: 7px; font-size: 12px}
+.qoder-models > div:first-child {position: sticky; top: 0; color: var(--muted); background: var(--soft)}
+.qoder-models > div + div {border-top: 1px solid var(--line)}
+.qoder-models small {grid-column: 1 / -1; font-size: 11px; color: var(--muted)}
+.client-step button[data-qoder-copy] {min-width: 0; max-width: 100%; min-height: 30px; justify-content: start; font-size: 12px; text-align: left}
+.client-step button[data-qoder-copy] svg {flex: none}
+.client-step button[data-qoder-copy] code {white-space: normal; overflow-wrap: anywhere}
+.client-step button[data-qoder-local] {white-space: normal; font-size: 12px}

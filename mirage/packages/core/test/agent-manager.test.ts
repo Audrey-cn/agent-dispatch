@@ -3,14 +3,18 @@ import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, 
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { standardAdapters } from "../src/config/agent-standard.js";
+import { BridgeStore } from "../src/router/store.js";
+import { watchAgentCatalogs } from "../../../apps/desktop/src/agent-sync.js";
 import { AgentManager } from "../src/config/agent-manager.js";
 import type { AgentAction, AgentId } from "../src/config/agent-api.js";
 import { ClientKeyStore } from "../src/config/client-keys.js";
 import * as files from "../src/config/agent-files.js";
+import * as atomic from "../src/config/atomic.js";
 import type { ModelSlot } from "../src/types.js";
 
 const folders: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const p of folders.splice(0)) rmSync(p, { recursive: true, force: true });
 });
@@ -290,9 +294,10 @@ it("can connect the original eight default profiles, then restore them after res
   const installed = { ...options, installed: () => true };
   const desk = new AgentManager(installed);
   const inventory = desk.list();
-  expect(new Set(inventory.map(a=>a.id)).size).toBe(21);
+  expect(new Set(inventory.map(a=>a.id)).size).toBe(23);
   expect(inventory.filter(a=>a.actions.includes("takeover"))).toHaveLength(15);
-  expect(inventory.filter(a=>a.state==="assisted").map(a=>a.id).sort()).toEqual(["qoder","qoder-cn"]);
+  expect(inventory.filter(a=>a.state==="assisted").map(a=>a.id).sort())
+    .toEqual(["qoder","qoder-cn","qoder-desktop","qoder-desktop-cn"]);
   const ids = inventory.filter(a=>["claude","codex","gemini","opencode","pi","hermes","grokbuild","claude-desktop"].includes(a.id)).map(a=>a.id);
   expect(new Set(ids).size).toBe(8);
   const plan = desk.preview({ids,action:"takeover",model});
@@ -535,7 +540,7 @@ it("releases a separate defaults file on returning to an added provider", () => 
 });
 
 it("restores all writable clients, including both stages of every upgrade", () => {
-  const {options,keys,home} = setup();
+  const {options,keys,home,routes,read} = setup();
   const installed = {...options,installed:()=>true};
   const mgr = new AgentManager(installed);
   const editable = mgr.list().filter(a => a.actions.length);
@@ -549,6 +554,17 @@ it("restores all writable clients, including both stages of every upgrade", () =
     expect(a.defaultCapable).toBe(a.actions.includes("takeover"));
     expect(run(canAdd ? "add" : "takeover"),a.id).toMatchObject({ok:true});
     const first = keys.list()[0]!.id;
+    routes.reverse();
+    const label = "Refreshed · " + a.id;
+    routes.find(slot => slot.slotId === model)!.displayName = label;
+    if (a.id !== "codex") expect(mgr.syncCatalogs(a.id), a.id).toMatchObject([{ok:true}]);
+    if (["claude", "opencode", "pi", "grokbuild", "openclaw", "mcode", "dsh", "omp",
+      "copilot", "copilot-vscode", "workbuddy", "workbuddy-global", "codebuddy"].includes(a.id)) {
+      const output = mgr.list().find(row => row.id === a.id)!.files.map(read).join("\n");
+      expect(output, a.id).toContain(label);
+      expect(output, a.id).toContain(model);
+    }
+    expect(keys.active(first)).toBe(true);
     expect(run(a.defaultCapable ? "takeover" : "add"),a.id).toMatchObject({ok:true});
     expect(keys.active(first)).toBe(false);
     if (canAdd && a.defaultCapable) {
@@ -706,4 +722,344 @@ it("never upgrades a legacy added credential merely by inspecting it or undoing 
   expect(apply(["codex"],"restore")[0]?.ok).toBe(true);
   expect(keys.list()[0]?.allSlots).toBeFalsy();
   expect(keys.list()[0]?.slotIds).toEqual([model]);
+});
+
+it("refreshes ordered public IDs, display names and limits without rotating the grant or losing the first snapshot", () => {
+  const {put, read, keys, mgr, info, apply, routes} = setup();
+  put(claude, original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const key = read(claude).match(/mrg_[\w-]+/)![0];
+  keys.note(keys.authenticate(key)!.id, 200, model);
+  const grants = keys.list();
+  const path = mgr.backupPath("claude")!;
+  const snapshot = () => JSON.parse(readFileSync(path, "utf8"));
+  const before = snapshot();
+  const stale = mgr.preview({ids:["claude"], action:"restore"});
+  const write = vi.spyOn(files, "writeImage");
+  routes[0]!.targets[0]!.model = "private-upstream";
+  expect(mgr.syncCatalogs()).toEqual([]);
+  expect(mgr.syncCatalogs("claude")).toEqual([{id:"claude", ok:true, files:[]}]);
+  expect(write).not.toHaveBeenCalled();
+  routes[0]!.displayName = "主模型";
+  routes[0]!.maxTokens *= 2;
+  routes[1]!.effortVariants = [{effort:"low", label:"Quick"}, {effort:"high"}];
+  routes.reverse();
+  routes.push({...routes[1]!, slotId:"third", displayName:"Third"});
+  expect(mgr.syncCatalogs()).toEqual([{id:"claude", ok:true, files:[claude]}]);
+  expect(mgr.apply(stale.id)[0]?.issue).toBe("changed");
+  expect(info("claude")).toMatchObject({model, verified:true, catalogChanged:false});
+  expect(snapshot().catalog).toMatchObject([
+    {model:"other@effort-low", displayName:"A (Quick)"},
+    {model:"other@effort-high", displayName:"A (High)"},
+    {model, displayName:"主模型", maxTokens:65536},
+    {model:"third", displayName:"Third"},
+  ]);
+  const rows = () => JSON.parse(read(claude)).modelPicker.options.map((entry:{model:string}) => entry.model);
+  expect(rows()).toEqual(["other@effort-low","other@effort-high",model,"third"]);
+  routes.shift();
+  expect(mgr.syncCatalogs("claude")[0]?.ok).toBe(true);
+  expect(rows()).toEqual([model,"third"]);
+  routes[1]!.displayName = "Renamed";
+  expect(mgr.syncCatalogs("claude")[0]?.ok).toBe(true);
+  expect(snapshot().catalog[1].displayName).toBe("Renamed");
+  expect(JSON.parse(read(claude)).modelPicker.options).toMatchObject([
+    {model, label:"主模型"}, {model:"third", label:"Renamed"},
+  ]);
+  expect(snapshot().original).toEqual(before.original);
+  expect(snapshot().pending).toBeUndefined();
+  expect(readFileSync(path,"utf8")).not.toContain(key);
+  expect(read(claude)).toContain(key);
+  expect(read(claude)).not.toContain("private-upstream");
+  expect(keys.list()).toEqual(grants);
+  expect(mgr.syncCatalogs()).toEqual([]);
+  expect(apply(["claude"], "restore")[0]?.ok).toBe(true);
+  expect(read(claude)).toBe(original);
+  expect(keys.list()).toEqual([]);
+});
+
+it("keeps independent client edits through repeated sync, restart and restore", () => {
+  const {put, read, mgr, apply, routes, options} = setup();
+  put(claude, original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const path = mgr.backupPath("claude")!;
+  for (const theme of ["first", "second"]) {
+    put(claude, JSON.stringify({...JSON.parse(read(claude)), theme}));
+    routes.push({...routes[0]!, slotId:theme});
+    const manager = new AgentManager(options);
+    expect(manager.syncCatalogs()).toMatchObject([{ok:true, preserveEdits:true}]);
+    expect(JSON.parse(read(claude)).theme).toBe(theme);
+    expect(JSON.parse(readFileSync(path,"utf8")).original[claude].text).toBe(original);
+    expect(readFileSync(path,"utf8")).not.toContain("mrg_");
+  }
+  expect(apply(["claude"], "restore")[0]?.ok).toBe(true);
+  expect(JSON.parse(read(claude))).toEqual({...JSON.parse(original),theme:"second"});
+});
+
+it("updates add-only registries without taking ownership of the user's default file", () => {
+  const {put, read, mgr, apply, routes, info} = setup();
+  const models = ".pi/agent/models.json", defaults = ".pi/agent/settings.json";
+  put(models, "{}\n");
+  put(defaults, '{"defaultProvider":"other"}');
+  expect(apply(["pi"],"add")[0]?.ok).toBe(true);
+  const selected = '{"defaultProvider":"new", "defaultModel":"mine"}';
+  put(defaults, selected);
+  routes.push({...routes[0]!, slotId:"new-slot"});
+  expect(mgr.syncCatalogs()).toEqual([{id:"pi", ok:true, files:[models]}]);
+  expect(read(models)).toContain("new-slot");
+  expect(read(defaults)).toBe(selected);
+  expect(info("pi").state).toBe("added");
+  expect(apply(["pi"])[0]?.ok).toBe(true);
+  routes.reverse();
+  expect(mgr.syncCatalogs()[0]?.ok).toBe(true);
+  expect(apply(["pi"],"restore")[0]).toMatchObject({ok:true, restoreToAdded:true});
+  expect(read(defaults)).toBe(selected);
+  expect(apply(["pi"],"restore")[0]?.ok).toBe(true);
+  expect(read(models)).toBe("{}\n");
+  expect(read(defaults)).toBe(selected);
+});
+
+it("never expands the set of owned files when a previously matching default changes independently", () => {
+  const {put, read, mgr, apply, routes, info} = setup();
+  const models = ".pi/agent/models.json", defaults = ".pi/agent/settings.json";
+  put(models, "{}");
+  put(defaults, JSON.stringify({defaultProvider:"mirage", defaultModel:model}));
+  expect(apply(["pi"])[0]?.ok).toBe(true);
+  expect(info("pi").files).toEqual([models]);
+  const published = read(models);
+  put(defaults, "{}");
+  routes.reverse();
+  expect(mgr.syncCatalogs("pi")).toMatchObject([{ok:false, issue:"changed"}]);
+  expect(read(defaults)).toBe("{}");
+  expect(read(models)).toBe(published);
+});
+
+it("skips dynamic and unmanaged clients and refuses a busy, conflicted or missing-default publication", () => {
+  const {put, read, mgr, apply, routes, info, options, keys} = setup();
+  put(claude, original);
+  put(codex, "# existing");
+  put(gemini, "UNCHANGED=true");
+  expect(apply(["claude","codex"])).toMatchObject([{ok:true},{ok:true}]);
+  const published = read(claude), live = read(codex);
+  const grants = keys.list();
+  const keyId = info("claude").keyId;
+  routes.reverse();
+  for (const manager of [
+    new AgentManager({...options, clientBusy:id => id === keyId}),
+    new AgentManager({...options, syncBlocked:id => id === "claude"}),
+  ]) expect(manager.syncCatalogs()).toMatchObject([{id:"claude", ok:false, issue:"busy"}]);
+  expect(new AgentManager({...options, port:12345}).syncCatalogs()[0]?.issue).toBe("unavailable");
+  routes.pop();
+  expect(mgr.syncCatalogs()).toMatchObject([{id:"claude", ok:false, issue:"unavailable"}]);
+  expect(mgr.syncCatalogs("codex")[0]?.issue).toBe("unsupported");
+  expect(mgr.syncCatalogs("gemini")[0]?.issue).toBe("unsupported");
+  expect(() => mgr.syncCatalogs("../../invalid" as AgentId)).toThrow("invalid");
+  expect(read(codex)).toBe(live);
+  expect(read(gemini)).toBe("UNCHANGED=true");
+  expect(read(claude)).toBe(published);
+  put(claude, "{}");
+  expect(mgr.syncCatalogs()).toMatchObject([{id:"claude", ok:false, issue:"changed"}]);
+  expect(read(claude)).toBe("{}");
+  expect(keys.list()).toEqual(grants);
+});
+
+it("never refreshes stale, revoked or narrowed grants, even if the file fingerprint still matches", () => {
+  const {put, read, mgr, apply, routes, options, keys} = setup();
+  put(claude, original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const published = read(claude), active = keys.list()[0]!;
+  const path = join(options.dataDir, "client-keys", active.id + ".json");
+  const grant = JSON.parse(readFileSync(path,"utf8"));
+  routes.reverse();
+  writeFileSync(path, JSON.stringify({...grant, allSlots:undefined}));
+  expect(mgr.syncCatalogs()).toEqual([]);
+  expect(mgr.syncCatalogs("claude")[0]?.issue).toBe("unsupported");
+  writeFileSync(path, JSON.stringify({...grant, hash:"0".repeat(64)}));
+  expect(mgr.syncCatalogs()[0]?.issue).toBe("revoked");
+  keys.revoke(active.id);
+  expect(mgr.syncCatalogs()[0]?.issue).toBe("revoked");
+  expect(read(claude)).toBe(published);
+  expect(keys.list()).toEqual([]);
+});
+
+it("rolls back a refresh after publication failure without revoking the existing credential", () => {
+  const {put, read, mgr, apply, routes, keys} = setup();
+  put(claude, original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const published = read(claude), grants = keys.list();
+  const path = mgr.backupPath("claude")!;
+  const before = readFileSync(path,"utf8");
+  routes.reverse();
+  const write = files.writeImage;
+  vi.spyOn(files, "writeImage").mockImplementationOnce((...args) => {
+    write(...args);
+    throw Error("permission");
+  });
+  expect(mgr.syncCatalogs()).toMatchObject([{ok:false, issue:"permission"}]);
+  expect(read(claude)).toBe(published);
+  expect(readFileSync(path,"utf8")).toBe(before);
+  expect(keys.list()).toEqual(grants);
+  expect(mgr.syncCatalogs()[0]?.ok).toBe(true);
+  expect(apply(["claude"], "restore")[0]?.ok).toBe(true);
+  expect(read(claude)).toBe(original);
+});
+
+it("requires explicit reissue to migrate an unflagged Claude Desktop grant", () => {
+  const {options, routes, keys, read} = setup();
+  const manager = new AgentManager({...options, installed:() => true});
+  const id = "claude-desktop";
+  const run = (action:AgentAction) => manager.apply(manager.preview({ids:[id], action, model}).id)[0];
+  expect(run("takeover")?.ok).toBe(true);
+  const grant = keys.list()[0]!;
+  expect(grant.claudeDesktop).toBe(true);
+  const path = join(options.dataDir,"client-keys",grant.id + ".json");
+  const record = JSON.parse(readFileSync(path,"utf8"));
+  delete record.claudeDesktop;
+  writeFileSync(path,JSON.stringify(record));
+  const names = manager.list().find(a => a.id === id)!.files;
+  const published = names.map(read);
+  routes.push({...routes[0]!,slotId:"claude-opus-4"});
+  expect(manager.syncCatalogs(id)[0]?.issue).toBe("unsupported");
+  expect(names.map(read)).toEqual(published);
+  expect(keys.active(grant.id)).toBe(true);
+  expect(run("takeover")?.ok).toBe(true);
+  expect(keys.active(grant.id)).toBe(false);
+  const current = keys.list();
+  expect(current[0]?.claudeDesktop).toBe(true);
+  routes.reverse();
+  expect(manager.syncCatalogs(id)[0]?.ok).toBe(true);
+  expect(keys.list()).toEqual(current);
+  expect(manager.list().find(a => a.id === id)).toMatchObject({model, catalogChanged:false});
+  expect(run("restore")?.ok).toBe(true);
+});
+
+it("returns to the prior client and journal when the final refresh journal write fails", () => {
+  const {put, read, mgr, apply, routes, keys} = setup();
+  put(claude, original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const published = read(claude), grants = keys.list();
+  const path = mgr.backupPath("claude")!;
+  const before = readFileSync(path,"utf8");
+  routes.reverse();
+  const write = atomic.atomicWrite;
+  let saves = 0;
+  vi.spyOn(atomic, "atomicWrite").mockImplementation((...args) => {
+    if (args[0] === path && ++saves === 2) throw Error("permission");
+    return write(...args);
+  });
+  expect(mgr.syncCatalogs()).toMatchObject([{ok:false, issue:"permission"}]);
+  expect(read(claude)).toBe(published);
+  expect(readFileSync(path,"utf8")).toBe(before);
+  expect(keys.list()).toEqual(grants);
+});
+
+it("keeps secrets out of user-facing model labels during refresh", () => {
+  const {put, read, mgr, apply, routes} = setup();
+  put(claude, original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const token = read(claude).match(/mrg_[\w-]+/)![0];
+  routes[0]!.displayName = token;
+  expect(mgr.syncCatalogs()[0]?.ok).toBe(true);
+  const journal = readFileSync(mgr.backupPath("claude")!,"utf8");
+  expect(journal).not.toContain(token);
+  expect(JSON.parse(journal).catalog[0].displayName).toBe(model);
+});
+
+it("retains explicit picker labels and writes no file or environment expansion in managed names", () => {
+  const {put, read, mgr, apply, routes} = setup();
+  const open = ".config/opencode/opencode.json";
+  const custom = JSON.stringify({modelPicker:{options:[{model, label:"My own label"}]}});
+  put(claude, custom);
+  put(open, "{}");
+  expect(apply(["claude","opencode"])).toMatchObject([{ok:true},{ok:true}]);
+  routes[0]!.displayName = "{file:fixture.txt}";
+  routes[1]!.displayName = "${EXAMPLE_TOKEN}";
+  expect(mgr.syncCatalogs()).toMatchObject([{ok:true},{ok:true}]);
+  for (const name of [claude, open]) expect(read(name)).not.toMatch(/fixture\.txt|EXAMPLE_TOKEN/);
+  expect(JSON.parse(read(claude)).modelPicker.options).toMatchObject([
+    {model, label:"My own label"}, {model:"other@effort-high", label:"other@effort-high"},
+  ]);
+  expect(JSON.parse(read(open)).providers.mirage.models[model]).toMatchObject({name:model, modelID:model});
+  expect(apply(["claude","opencode"],"restore")).toMatchObject([{ok:true},{ok:true}]);
+  expect(read(claude)).toBe(custom);
+  expect(read(open)).toBe("{}");
+});
+
+it("debounces committed routes, ignores rollback and cancels publication for local-only undo", () => {
+  const {options, routes} = setup();
+  const update = {version:1 as const, defaultSlotId:model, slots:routes};
+  let fail = false;
+  const store = new BridgeStore({dataDir:options.dataDir, syncRoutes:() => { if (fail) throw Error("rollback"); }});
+  vi.useFakeTimers();
+  const syncCatalogs = vi.fn(() => [{id:"claude" as const, ok:true, files:[claude]}]);
+  const refresh = vi.fn();
+  const hook = watchAgentCatalogs(store, {syncCatalogs}, () => false, refresh);
+  vi.advanceTimersByTime(500);
+  expect(syncCatalogs).toHaveBeenCalledTimes(1);
+  store.setRoutes(update);
+  vi.advanceTimersByTime(300);
+  store.setRoutes({...update,slots:[...routes].reverse()});
+  vi.advanceTimersByTime(300);
+  expect(syncCatalogs).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(200);
+  expect(syncCatalogs).toHaveBeenCalledTimes(2);
+  fail = true;
+  expect(() => store.setRoutes(update)).toThrow("rollback");
+  vi.advanceTimersByTime(500);
+  expect(syncCatalogs).toHaveBeenCalledTimes(2);
+  fail = false;
+  store.setRoutes(update);
+  store.restoreLocal(store.getUpstreams(), {...update,slots:[...routes].reverse()}, {}, {});
+  vi.advanceTimersByTime(500);
+  expect(syncCatalogs).toHaveBeenCalledTimes(2);
+  store.setRoutes(update);
+  hook.close();
+  store.setRoutes(update);
+  vi.advanceTimersByTime(500);
+  expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])("resumes after a long busy interval with or without focus (%s)", focus => {
+  const {options, put, apply, routes, read} = setup();
+  put(claude, original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const before = read(claude);
+  const store = new BridgeStore({dataDir:options.dataDir});
+  let active = true;
+  const manager = new AgentManager({...options, slots:()=>store.getRoutes().slots, clientBusy:()=>active});
+  vi.useFakeTimers();
+  const refresh = vi.fn();
+  const hook = watchAgentCatalogs(store, manager, () => false, refresh);
+  store.setRoutes({version:1, defaultSlotId:model, slots:[...routes,{...routes[0]!,slotId:"added"}]});
+  vi.advanceTimersByTime(60_000);
+  expect(read(claude)).toBe(before);
+  expect(refresh).not.toHaveBeenCalled();
+  active = false;
+  if (focus) hook.focus();
+  vi.advanceTimersByTime(focus ? 500 : 31_000);
+  expect(read(claude)).toContain("added");
+  expect(refresh).toHaveBeenCalledTimes(1);
+  hook.close();
+});
+
+it("publishes validated external route edits via the store watcher", async () => {
+  const {options, routes, put, read, apply} = setup();
+  put(claude, original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const store = new BridgeStore({dataDir:options.dataDir, watch:true});
+  const config = {version:1, defaultSlotId:model, slots:routes};
+  store.setRoutes(config);
+  const manager = new AgentManager({...options, slots:()=>store.getRoutes().slots});
+  const observed = vi.fn();
+  const unsubscribe = store.onRoutesChanged(observed);
+  const hook = watchAgentCatalogs(store, manager, () => false, () => {});
+  try {
+    const external = {...config, slots:[...routes,{...routes[0]!, slotId:"external"}]};
+    writeFileSync(join(options.dataDir,"routes.json"), JSON.stringify(external));
+    await vi.waitFor(() => expect(read(claude)).toContain("external"), {timeout:4000});
+    expect(observed).toHaveBeenCalledExactlyOnceWith(true);
+  } finally {
+    unsubscribe();
+    hook.close();
+    store.close();
+  }
 });

@@ -3,7 +3,7 @@ import type { AgentId } from "./agent-api.js";
 import type { ModelSlot } from "../types.js";
 
 export interface DeepLinkTarget {
-  app: Exclude<AgentId,"antigravity"|"codebuddy"|"qoder"|"qoder-cn"|"copilot-vscode"|"workbuddy-global"> | "agy";
+  app: Exclude<AgentId,"antigravity"|"codebuddy"|`qoder${string}`|"copilot-vscode"|"workbuddy-global"> | "agy";
   labelZh: string;
   labelEn: string;
   endpointType: 'openai' | 'anthropic' | 'google';

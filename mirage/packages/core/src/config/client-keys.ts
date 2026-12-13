@@ -1,3 +1,4 @@
+import { resolveDesktopRoute } from "./desktop-catalog.js";
 import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ interface Grant {
   /** For a live catalog key these IDs describe issuance only. */
   slotIds: string[];
   allSlots?: true;
+  claudeDesktop?: true;
   createdAt: string;
 }
 interface Activity {
@@ -39,6 +41,11 @@ export function clientModels(slots: ModelSlot[], grant?: Grant) {
 }
 
 export function permittedModel(slots: ModelSlot[], grant: Grant, model: string): string | undefined {
+  if (grant.claudeDesktop && grant.allSlots) {
+    const resolved = resolveDesktopRoute(clientModels(slots, grant).map(m => String(m.modelId)), model);
+    if (!resolved) return;
+    model = resolved;
+  }
   const { slotId, effort } = parseModelEffort(model);
   if (!grant.allSlots && !grant.slotIds.includes(slotId)) return;
   const canonical = effort ? slotId + "@effort-" + effort : slotId;
@@ -68,7 +75,8 @@ export class ClientKeyStore {
           typeof createdAt !== "string" || !Array.isArray(slotIds) || !slotIds.every(s => typeof s === "string")) {
         throw Error("Invalid client key record");
       }
-      return { id, name, slotIds, createdAt, hash, ...(record.allSlots === true && { allSlots: true as const }) };
+      return { id, name, slotIds, createdAt, hash, ...(record.allSlots === true && { allSlots: true as const,
+        ...(record.claudeDesktop === true && { claudeDesktop: true as const }) }) };
     } catch (e) {
       if (!isMissing(e)) throw e;
     }
@@ -108,12 +116,13 @@ export class ClientKeyStore {
     return this.issue(input, slots, false, beforeWrite);
   }
 
-  createForCatalog(name: string, slots: ModelSlot[], beforeWrite?: (issued: {key: string; client: Grant}) => void) {
+  createForCatalog(name: string, slots: ModelSlot[], beforeWrite?: (issued: {key: string; client: Grant}) => void,
+    options?: {claudeDesktop?: boolean}) {
     const slotIds = discoverableSlots(slots).groups.map(g => g.slot.slotId);
-    return this.issue({name, slotIds}, slots, true, beforeWrite);
+    return this.issue({name, slotIds}, slots, true, beforeWrite, options?.claudeDesktop);
   }
 
-  private issue(input: unknown, slots: ModelSlot[], allSlots: boolean, beforeWrite?: (issued: {key: string; client: Grant}) => void) {
+  private issue(input: unknown, slots: ModelSlot[], allSlots: boolean, beforeWrite?: (issued: {key: string; client: Grant}) => void, claudeDesktop = false) {
     const { name, slotIds } = object(input);
     const allowed = new Set(discoverableSlots(slots).groups.map(g => g.slot.slotId));
     if (typeof name !== "string" || !name.trim() || name.length > 60 || /[\x00-\x1f\x7f]|mrg_|[0-9a-f]{48}/i.test(name) ||
@@ -122,7 +131,7 @@ export class ClientKeyStore {
     }
     const id = randomBytes(12).toString("hex");
     const key = "mrg_" + id + "_" + randomBytes(32).toString("base64url");
-    const client: Grant = { id, ...(allSlots && { allSlots: true }), name: name.trim(), slotIds: [...new Set<string>(slotIds)], createdAt: new Date().toISOString() };
+    const client: Grant = { id, ...(allSlots && { allSlots: true, ...(claudeDesktop && { claudeDesktop:true }) }), name: name.trim(), slotIds: [...new Set<string>(slotIds)], createdAt: new Date().toISOString() };
     // Journal the grant before it can become active, even across a process crash.
     beforeWrite?.({key, client});
     atomicWrite(this.path(id), jsonText({ ...client, hash: digest(key) }), true);

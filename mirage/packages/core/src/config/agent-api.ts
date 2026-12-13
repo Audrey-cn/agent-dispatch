@@ -1,7 +1,7 @@
 /** No credential, raw configuration or executable path ever crosses the desktop bridge. */
 export type AgentId = "antigravity" | "claude" | "codex" | "gemini" | "opencode" | "pi" | "hermes" | "grokbuild" | "claude-desktop"
   | "openclaw" | "mcode" | "kimi" | "dsh" | "omp" | "copilot" | "copilot-vscode" | "workbuddy"
-  | "codebuddy" | "zcode" | "qoder" | "qoder-cn" | "workbuddy-global";
+  | "codebuddy" | "zcode" | "qoder" | "qoder-cn" | "qoder-desktop" | "qoder-desktop-cn" | "workbuddy-global";
 export type AgentAction = "takeover" | "add" | "restore" | "forget";
 export type AgentIssue = "conflict" | "unsupported" | "unsafe" | "changed" | "invalid" | "missing" | "permission" | "revoked" | "failed" | "interrupted" | "busy" | "expired" | "unavailable";
 export interface AgentInfo {
@@ -51,6 +51,7 @@ export interface AgentPlan {
 export interface AgentAPI {
   readonly sandbox: boolean;
   list(): Promise<AgentInfo[]>;
+  sync?(id: AgentId): Promise<AgentResult[]>;
   revealBackup?(id: AgentId): Promise<boolean>;
   preview(request: AgentRequest): Promise<AgentPlan>;
   apply(id: string): Promise<AgentResult[]>;

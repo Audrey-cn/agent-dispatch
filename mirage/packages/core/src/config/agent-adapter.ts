@@ -2,8 +2,15 @@ import type { AgentId, AgentInfo } from "./agent-api.js";
 export type AgentFiles = Record<string, string | undefined>;
 export interface AgentModel {
   model: string;
+  displayName?: string;
   maxTokens?: number;
   maxOutputTokens?: number;
+}
+// Display fields may still be processed by a client's configuration loader
+// (e.g. OpenCode's file/environment references). IDs remain the wire values.
+export function agentModelLabel({model, displayName}: AgentModel): string {
+  const label = displayName?.trim();
+  return label && !/[$\x00-\x1f\x7f{}]|%[A-Za-z_]\w*%|mrg_/i.test(label) ? label : model;
 }
 export interface AgentEdit extends AgentModel {
   files: AgentFiles;
@@ -23,6 +30,8 @@ export function agentModels(ctx: AgentEdit): readonly AgentModel[] {
       if (typeof id !== "string" || !/^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_@.+:/-]{0,255}$/u.test(id) ||
           id.split("/").some(part => !part || part === "." || part === "..") ||
           /^(?:__proto__|prototype|constructor)$/i.test(id) || seen.has(id)) throw Error("invalid");
+      if (entry.displayName !== undefined && (typeof entry.displayName !== "string" ||
+          /[\x00-\x1f\x7f]/.test(entry.displayName))) throw Error("invalid");
       seen.add(id);
       for (const limit of [entry.maxTokens, entry.maxOutputTokens]) {
         if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw Error("invalid");

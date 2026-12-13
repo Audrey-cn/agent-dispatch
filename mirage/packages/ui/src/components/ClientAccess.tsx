@@ -3,8 +3,9 @@ import { Check, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import type { ClientKey, ClientVerification } from '../../../core/src/config/client-keys';
 import type { DeepLinkTarget } from '../../../core/src/config/cc-switch-link';
 import { discoverableSlots } from '../../../core/src/sanitizer/effort';
-import type { MirageAdminClient, Routes } from '../api/client';
+import type { AgentInfo, MirageAdminClient, Routes } from '../api/client';
 import { useI18n } from '../i18n';
+import { QoderRestore, QoderSetup } from './QoderSetup';
 import { Prompt } from './Workspace';
 import './client-access.css';
 
@@ -12,6 +13,7 @@ export interface ClientSetup {
   mode: 'verify' | 'create';
   started: number;
   target?: DeepLinkTarget;
+  qoder?: AgentInfo;
   model?: string;
   state?: 'opening' | 'sent' | 'failed';
 }
@@ -78,6 +80,9 @@ export function ClientAccess({ client, routes, root, setup, setSetup, manual }: 
     } catch { setFailed(true); }
     finally { setBusy(false); }
   };
+  const dialog = setup && <SetupDialog client={client} routes={routes} root={root} setup={setup} manual={manual}
+    keys={keys} offline={offline} close={() => setSetup(null)} refresh={refresh}/>;
+  if (setup?.qoder) return dialog;
   return (
     <div className="panel client-keys">
       <div className="client-key-heading">
@@ -125,8 +130,7 @@ export function ClientAccess({ client, routes, root, setup, setSetup, manual }: 
           </div>
         </Prompt>
       )}
-      {setup && <SetupDialog client={client} routes={routes} root={root} setup={setup} manual={manual}
-        keys={keys} offline={offline} close={() => setSetup(null)} refresh={refresh} />}
+      {dialog}
     </div>
   );
 }
@@ -136,14 +140,15 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
 }) {
   const { lang } = useI18n();
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
-  const { target, model, state } = setup;
+  const { target, model, state, qoder } = setup;
   const { groups } = discoverableSlots(routes.slots);
   const initial = groups.find(g => model ? g.ids.includes(model) : g.slot.slotId === routes.defaultSlotId);
-  const label = target ? (lang === 'zh' ? target.labelZh : target.labelEn) : '';
+  const label = target ? (lang === 'zh' ? target.labelZh : target.labelEn) : qoder?.name ?? '';
   const address = root + (target?.endpointType === 'openai' ? '/v1' : '');
   const [mode, setMode] = useState(setup.mode);
   const [name, setName] = useState(label);
   const [allSlots, setAllSlots] = useState(true);
+  const [localAllowed, setLocalAllowed] = useState(qoder?.kind !== 'cli');
   const [selected, setSelected] = useState<string[]>(initial ? [initial.slot.slotId] : []);
   const [issued, setIssued] = useState<{ key: string; client: ClientKey }>();
   const [check, setCheck] = useState<ClientVerification>();
@@ -155,6 +160,11 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
   const active = valid?.kind === 'scoped' ? keys.find(k => k.id === valid.clientKeyId) : undefined;
   const inactive = !offline && valid?.kind === 'scoped' && !active;
   const available = valid?.models.filter(id => groups.some(g => g.ids.includes(id))) ?? [];
+  // Before issuance, preview the selected scope. Afterwards show only the IDs
+  // verified for this key, even if a route was added while the guide was open.
+  const allowed = qoder && (check || issued || mode === 'verify')
+    ? new Set(!offline && active ? available : [])
+    : qoder && !allSlots ? new Set(groups.filter(g => selected.includes(g.slot.slotId)).flatMap(g => g.ids)) : undefined;
   const missing = !!valid && (!available.length || (!!model && !available.includes(model)));
   const verified = !offline && !missing && !!active?.lastModel && available.includes(active.lastModel) && observedRequest(active, setup);
   const failed = active?.lastRequestAt && Date.parse(active.lastRequestAt) >= setup.started && (active.lastStatus ?? 0) >= 400;
@@ -167,7 +177,7 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
     } catch { setError(L('复制失败，请检查剪贴板权限。', 'Copy failed. Check clipboard permissions.')); }
   };
   const verify = async () => {
-    if (busy) return;
+    if (busy || !localAllowed) return;
     setBusy(true);
     setError('');
     setCheck(undefined);
@@ -194,8 +204,11 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
   };
 
   return (
-    <Prompt title={label || L('客户端接入', 'Client setup')} close={close}>
+    <Prompt title={label || L('客户端接入', 'Client setup')} close={close} dismissible={!qoder || !busy}>
       <div className="client-guide">
+        {qoder && <QoderSetup agent={qoder} root={root} routes={routes} allowed={allowed} copied={copied}
+          copy={copy} confirmLocal={localAllowed ? undefined : () => setLocalAllowed(true)}/>}
+        {qoder && error && <p role="alert">{error}</p>}
         {target && (
           <div className="client-step">
             <strong><b>1</b>{state === 'opening' ? L('正在打开 CC Switch…', 'Opening CC Switch…')
@@ -212,8 +225,9 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
             {model && <code>{model}</code>}
           </div>
         )}
+        {localAllowed && <>
         <div className="client-step">
-          <strong><b>{target ? 2 : 1}</b>{L('验证密钥与槽位', 'Verify key and slots')}</strong>
+          <strong><b>{target || qoder ? 2 : 1}</b>{L('验证密钥与槽位', 'Verify key and slots')}</strong>
           {!issued && mode === 'create' && <>
             <label>{L('客户端名称', 'Client name')}
               <input type="text" value={name} maxLength={60} placeholder={L('例如，工作电脑上的 Codex', 'e.g. Codex on my laptop')}
@@ -242,7 +256,7 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
             </label>
           )}
           {issued && !inactive && <div className="client-issued">
-            <strong>{issued.client.name}</strong>
+            <strong>{issued.client.name}{qoder && ' ··' + issued.client.id.slice(-6)}</strong>
             <p>{L('仅本次可复制。请妥善保存，关闭后无法再次读取。', 'Copy and save the key now. It cannot be retrieved after closing this dialog.')}</p>
             <button className="primary-button" onClick={() => copy('key', issued.key)}>
               {copied === 'key' ? <Check size={14} /> : <Copy size={14} />}
@@ -259,22 +273,22 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
               {mode === 'create' ? L('使用已有密钥', 'Use existing key') : L('新建独立密钥', 'Create a client key')}
             </button>}
           </div>
-          {error && <p role="alert">{error}</p>}
+          {!qoder && error && <p role="alert">{error}</p>}
           {(inactive || check?.kind === 'invalid') && <p role="alert">{L('密钥无效或已撤销。请用本机接入密钥替换占位符。', 'Invalid or revoked key. Use a local access key to replace the placeholder.')}</p>}
-          {valid && !inactive && !offline && (
+          {valid && (!qoder || active) && !inactive && !offline && (
             <>
               <p className="client-success">{L('密钥有效', 'Valid key')} · {available.length} {L('个模型 ID', available.length === 1 ? 'model ID' : 'model IDs')}</p>
               {missing && <p role="alert">{L('需要的模型不存在或没有授权，请核对槽位和模型 ID。', 'Required model unavailable. Check its ID and slot permissions.')}</p>}
-              <div className="client-model-options">
+              {!qoder && <div className="client-model-options">
                 {available.map(id => <button key={id} className="secondary-button" onClick={() => copy('id-' + id, id)}>
                   {copied === 'id-' + id ? <Check size={12} /> : <Copy size={12} />}<code>{id}</code>
                 </button>)}
-              </div>
+              </div>}
             </>
           )}
         </div>
         <div className="client-step" role="status">
-          <strong className={verified ? 'client-success' : ''}><b>{target ? 3 : 2}</b>
+          <strong className={verified ? 'client-success' : ''}><b>{target || qoder ? 3 : 2}</b>
             {verified ? L('已收到成功请求', 'Successful request received') : L('等待验证', 'Awaiting verification')}
           </strong>
           {offline ? <p role="alert">{L('暂时无法刷新请求状态。', 'Unable to refresh activity.')}</p>
@@ -285,6 +299,8 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
             ? L('请检查授权槽位和模型 ID。', 'Check slot permissions and model ID.')
             : L('请在请求记录中检查上游状态。', 'Inspect the upstream status in Requests.')}</p>}
         </div>
+        </>}
+        {qoder && <QoderRestore agent={qoder} manual={manual} busy={busy}/>}
       </div>
     </Prompt>
   );

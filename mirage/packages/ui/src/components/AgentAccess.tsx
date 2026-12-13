@@ -3,8 +3,8 @@ import {
   ArrowUpRight, ChevronDown, CircleAlert, Ellipsis, Search, Layers, LayoutGrid, LoaderCircle,
   RefreshCw, Route, RotateCcw, ShieldCheck, Terminal,
 } from 'lucide-react';
-import { supportsClaudeDesktopModel } from '../../../core/src/config/agent-models';
-import { discoverableSlots } from '../../../core/src/sanitizer/effort';
+import { CLAUDE_DESKTOP_LIMIT } from '../../../core/src/config/agent-models';
+import { clientModelDisplayName, discoverableSlots } from '../../../core/src/sanitizer/effort';
 import type {
   AgentAPI, AgentId, AgentInfo, AgentIssue, AgentPlan, AgentRequest, AgentResult, Routes, Takeover,
 } from '../api/client';
@@ -18,7 +18,7 @@ export type AgentBridge = { restart?: () => void; state: Takeover; toggle: () =>
 type Action = 'add' | 'takeover' | 'restore' | 'forget';
 type Operation = { action: Action; targets: AgentInfo[]; skipped?: AgentInfo[]; fullRestore?: boolean };
 type Outcome = { results: AgentResult[]; action: Action; conflicts: AgentInfo[] };
-type Props = { onConnected?: (active: boolean) => void; openRoutes?: () => void; configure?: () => void; hasProviders?: boolean; api: AgentAPI; routes: Routes; bridge?: AgentBridge; manual: () => void; ccSwitch: () => void };
+type Props = { setupQoder?: (agent: AgentInfo) => void; onConnected?: (active: boolean) => void; openRoutes?: () => void; configure?: () => void; hasProviders?: boolean; api: AgentAPI; routes: Routes; bridge?: AgentBridge; manual: () => void; ccSwitch: () => void };
 const active = (a: AgentInfo) => a.state === 'managed' || a.state === 'added';
 const writing = (action: Action) => action === 'takeover' || action === 'add';
 const issues: Record<AgentIssue, [string, string]> = {
@@ -67,7 +67,7 @@ export function batchTargets(items: AgentInfo[], action: 'takeover' | 'restore')
 
 export function agentModels(routes: Routes) {
   return discoverableSlots(routes.slots).groups.flatMap(({ slot, ids }) => ids.map(id => ({
-    id, label: slot.displayName === id ? id : slot.displayName + ' · ' + id,
+    id, displayName: clientModelDisplayName(slot, id), label: slot.displayName === id ? id : slot.displayName + ' · ' + id,
     preferred: slot.slotId === routes.defaultSlotId,
   })));
 }
@@ -105,8 +105,8 @@ function clientHint(a: AgentInfo, lang: 'zh' | 'en') {
       ? 'CLI 和桌面端共用配置，原登录保持不变。重新打开客户端并新建会话，项目配置可能覆盖默认选择。'
       : 'CLI and desktop share settings. Your login is preserved. Reopen the client and start a new session. Project settings may override the default.';
     if (a.id === 'claude-desktop') return zh
-      ? '请先退出 Claude Desktop。接管将启用第三方网关配置，需使用兼容的 Claude 模型 ID。'
-      : 'Quit Claude Desktop before switching to the third-party gateway profile. A compatible Claude model ID is required.';
+      ? '先退出 Claude Desktop。接管后按槽位名称选模型，网关别名用于转发。'
+      : 'Quit Claude Desktop before switching. Pick a slot by name. Mirage routes it through a gateway alias.';
     if (a.id === 'copilot') return zh
       ? '使用默认目录的 BYOK 配置，重启后用 /model 核对 mirage/primary。启动参数和环境变量可能覆盖默认模型。'
       : 'Uses the default BYOK folder. Restart and check mirage/primary in /model. Flags or environment settings may override the default.';
@@ -153,7 +153,7 @@ export function confirmLabel(action: Action, zh: boolean, count?: number) {
   return (action === 'restore' ? 'Restore ' : 'Connect ') + count + (count === 1 ? ' client' : ' clients');
 }
 
-export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, onConnected, openRoutes, hasProviders }: Props) {
+export function AgentAccess({ api, routes, bridge, manual, ccSwitch, setupQoder, configure, onConnected, openRoutes, hasProviders }: Props) {
   const zh = useLang() === 'zh';
   const [items, setItems] = useState<AgentInfo[]>();
   const [loading, setLoading] = useState(false);
@@ -240,6 +240,10 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
   };
   const row = (a: AgentInfo, pin?: React.ReactNode) => {
     const primary = primaryAction(a);
+    const showDetails = () => {
+      if (a.state === 'assisted' && a.id.startsWith('qoder') && setupQoder) setupQoder(a);
+      else setDetails(a);
+    };
     const antigravity = a.id === 'antigravity';
     const automatic = canManageDefault(a);
     const stale = !antigravity && failed;
@@ -301,7 +305,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
         </span>}
       <button className="icon-button" data-agent="details" aria-haspopup="dialog"
         aria-label={a.name + (zh ? ' · 详情和操作' : ' · Details and actions')} disabled={busy || stale}
-        onClick={() => setDetails(a)}><Ellipsis size={17}/></button>
+        onClick={showDetails}><Ellipsis size={17}/></button>
       {stale ? <button type="button" data-agent="retry" className="agent-setup" disabled={busy} onClick={refresh}>
         {zh ? '重试' : 'Retry'}
       </button> : review ? <button type="button" data-agent="review" className="agent-setup"
@@ -320,7 +324,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
         <button type="button" data-agent="setup" data-agent-action={primary ?? 'info'} className="agent-setup"
           disabled={busy || (primary === 'add' && needsSetup)} aria-haspopup="dialog"
           aria-label={a.name + ' · ' + (primary ? actionTitle(primary, zh) : status)}
-          onClick={() => { if (primary) begin(a, primary); else setDetails(a); }}>
+          onClick={() => { if (primary) begin(a, primary); else showDetails(); }}>
           {a.state === 'assisted' ? (zh ? '向导' : 'Guide') :
            primary === 'add' ? (zh ? '添加' : 'Add') : primary === 'restore' ? (zh ? '还原' : 'Restore') : (zh ? '查看' : 'View')}
         </button>}
@@ -383,7 +387,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
         <Layers size={15}/>{zh ? '导入到 CC Switch' : 'Import to CC Switch'}<ArrowUpRight size={14}/>
       </button>
     </div>
-    {details && <AgentDetails agent={details} sandbox={api.sandbox} reveal={api.revealBackup} close={() => setDetails(undefined)}
+    {details && <AgentDetails agent={details} sandbox={api.sandbox} sync={api.sync} refresh={refresh} reveal={api.revealBackup} close={() => setDetails(undefined)}
       disabled={failed || busy} start={(action, fullRestore) => {
         if (needsSetup && writing(action)) {setDetails(undefined); configure?.();}
         else begin(details, action, fullRestore);
@@ -468,7 +472,8 @@ export function AgentOutcome({ outcome, clients, sandbox, busy, refresh, dismiss
   </div>;
 }
 
-export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitch, reveal, sandbox }: {
+export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitch, reveal, sandbox, sync, refresh }: {
+  sync?: AgentAPI['sync']; refresh?: () => void;
   reveal?: AgentAPI['revealBackup']; sandbox?: boolean;
   agent: AgentInfo; close: () => void; disabled: boolean; start: (action: Action, fullRestore?: boolean) => void;
   manual: () => void; ccSwitch: () => void;
@@ -476,6 +481,17 @@ export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitc
   const lang = useLang();
   const zh = lang === 'zh';
   const [missing, setMissing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<'syncing' | 'done' | AgentIssue>();
+  async function synchronize() {
+    if (!sync || syncStatus === 'syncing') return;
+    setSyncStatus('syncing');
+    try {
+      const [result] = await sync(a.id);
+      setSyncStatus(result?.id === a.id && result.ok ? 'done' : result?.issue ?? 'failed');
+    } catch { setSyncStatus('failed'); }
+    finally { refresh?.(); }
+  }
+  disabled = disabled || syncStatus === 'syncing';
   const automatic = canManageDefault(a);
   const assisted = a.state === 'assisted' || (!a.actions.length && a.state === 'off');
   const hint = clientHint(a, lang);
@@ -486,16 +502,24 @@ export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitc
     if (action === 'restore' && a.restoreToAdded) return zh ? '关闭接管，保留添加' : 'Stop managing and keep the model';
     if (action === 'takeover' && a.state === 'added') return zh ? '接管默认连接' : 'Take over the default';
     if (active(a) && writing(action)) return a.allSlots
-      ? (zh ? '同步列表并重签' : 'Sync list and reissue key')
+      ? (zh ? '更改默认项并重签' : 'Change selection and reissue key')
       : (zh ? '接入全部槽位' : 'Connect all slots');
     return actionTitle(action, zh, a.state === 'added');
   }
   return <Prompt title={a.name} close={close}>
     <div className="agent-dialog" data-agent="info">
       <strong>{agentStatus(a, zh)}{a.model && ' · ' + a.model}</strong>
-      {a.allSlots && <p data-agent="catalog">{zh
-        ? '网关开放全部槽位，新增槽位自动可用。客户端若仍显示旧列表，请同步后重新打开。'
-        : 'The gateway includes all current and future slots. If the client caches its model list, sync and reopen it.'}</p>}
+      {a.allSlots && <p data-agent="catalog">{a.id === 'codex'
+        ? (zh ? '网关目录自动更新，重新打开模型列表即可。' : 'Reopen the picker to fetch the latest gateway catalog.')
+        : (zh ? '新增槽位立即可用。Mirage 自动同步本地列表。若列表仍未更新，请退出客户端后再同步。'
+          : 'New slots are available immediately. Mirage syncs local lists automatically. If the list is stale, quit the client and sync again.')}</p>}
+      {syncStatus && syncStatus !== 'syncing' && <p role="status" data-agent="sync-result">{syncStatus === 'done'
+        ? (zh ? '列表已同步，密钥未变。重新打开客户端查看。' : 'Synced with the same key. Reopen the client.')
+        : syncStatus === 'unsupported'
+          ? (zh ? '请重新确认接入并重签密钥，以启用列表同步。' : 'Review the connection and reissue its key to enable syncing.')
+          : syncStatus === 'busy'
+            ? (zh ? '请先退出客户端，等待在途请求结束后重试。' : 'Quit the client and wait for active requests to finish before retrying.')
+            : issueLabel(syncStatus, zh)}</p>}
       {a.allSlots === false && active(a) && <p className="agent-caution">{zh
         ? '旧版密钥仅限原槽位。接入全部槽位后，原密钥将失效。'
         : 'Your previous key is limited to its original slot. Connecting all slots replaces it.'}</p>}
@@ -529,9 +553,12 @@ export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitc
       <div className="agent-actions">
         {assisted && a.id !== 'antigravity' && <>
           <button className="secondary-button" onClick={manual}>{zh ? '手动接入' : 'Manual setup'}</button>
-          {!['qoder', 'qoder-cn', 'codebuddy'].includes(a.id) &&
+          {!a.id.startsWith('qoder') && a.id !== 'codebuddy' &&
             <button className="secondary-button" onClick={ccSwitch}>CC Switch</button>}
         </>}
+        {sync && a.allSlots && a.id !== 'codex' && !a.issue && active(a) && a.catalogChanged && syncStatus !== 'done' &&
+          <button className="secondary-button" data-agent="sync" disabled={disabled} onClick={() => void synchronize()}>
+            {zh ? '同步列表' : 'Sync list'}</button>}
         {actions.map(action => <button key={action} className="secondary-button" data-agent={action} disabled={disabled}
           onClick={() => start(action)}>{description(action)}…</button>)}
         {a.restoreToAdded && actions.includes('restore') &&
@@ -572,7 +599,8 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
     : returnToAdded ? (zh ? '关闭接管' : 'Stop managing') : actionTitle(action, zh, undo);
   const catalog = agentModels(routes);
   const slotCount = discoverableSlots(routes.slots).groups.length;
-  const options = catalog.filter(o => !desktop || supportsClaudeDesktopModel(o.id));
+  const overLimit = desktop && catalog.length > CLAUDE_DESKTOP_LIMIT;
+  const options = overLimit ? [] : catalog;
   const current = targets.length === 1 && targets[0]?.model;
   const [model, setModel] = useState(() => options.find(o => o.id === current)?.id ??
     options.find(o => o.preferred)?.id ?? options[0]?.id ?? '');
@@ -618,8 +646,8 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
             : 'Switch back to your original model first. Restoring revokes this client’s Mirage key.'}</p>}
         {needsModel ? <>
           {desktop && <p className="agent-info">{zh
-            ? '请先退出 Claude Desktop。接管会启用第三方模式，模型 ID 须以 claude-sonnet-、claude-opus-、claude-haiku- 或 claude-fable- 开头，可带 anthropic/ 前缀。'
-            : 'Quit Claude Desktop before switching to third-party mode. IDs must start with claude-sonnet-, claude-opus-, claude-haiku- or claude-fable-, optionally prefixed with anthropic/.'}</p>}
+            ? '请先退出 Claude Desktop。接管启用第三方模式，菜单显示槽位名称和思考档位。网关别名只用于转发，实际模型由 Mirage 决定。'
+            : 'Quit Claude Desktop first. In third-party mode, the picker shows slot names and effort tiers. Gateway aliases route to your Mirage models.'}</p>}
           <div className="agent-terms">
             <p>{action === 'add'
               ? (zh ? '保留当前默认模型，按需选择 Mirage。可在列表中撤销添加。' : 'Add Mirage and keep the current default. Undo the addition from the list.')
@@ -643,24 +671,22 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
           <details className="agent-catalog" open={!options.length || undefined}>
             <summary>{zh ? '全部 ' + slotCount + ' 个槽位 · ' + catalog.length + ' 个模型 ID' :
               'All slots (' + slotCount + ') · Model IDs (' + catalog.length + ')'}</summary>
-            {desktop && options.length < catalog.length && <p>{zh ? 'Claude Desktop 选择器仅列出兼容 ID。' :
-              'Claude Desktop only lists compatible IDs.'}</p>}
             <div className="agent-catalog-list">
-            {catalog.map(o => <code key={o.id}>{o.id}</code>)}
+            {catalog.map(o => <code key={o.id}>{desktop ? o.displayName : o.id}</code>)}
             </div>
-            <small>{zh ? '可按 Model ID 调用。客户端内的列表受其支持范围限制。'
+            <small>{desktop ? (zh ? '档位分别显示，默认项排在最前。' : 'Effort levels appear separately, with the default first.') : zh ? '可按 Model ID 调用。客户端内的列表受其支持范围限制。'
               : 'Request these IDs directly. The native picker may show a subset.'}</small>
           <label className="agent-model">{action === 'add' ? (zh ? '首选模型（保留原默认）' : 'Preferred model (keeps current default)') :
             (zh ? '默认模型' : 'Default model')}
             <select data-agent="model" value={valid ? model : ''} disabled={!options.length} onChange={event => setModel(event.target.value)}>
               {!valid && <option value="">{zh ? '请选择有效模型' : 'Select a valid slot'}</option>}
-              {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+              {options.map(o => <option key={o.id} value={o.id}>{desktop ? o.displayName : o.label}</option>)}
             </select>
           </label>
           </details>
-          {!options.length && <p role="alert" className="agent-caution">{desktop
-            ? (zh ? '没有兼容的槽位。请在「模型编排」添加符合要求的 Claude 模型，仅修改显示名称无效。'
-              : 'No compatible slots. Add a supported Claude model in Model orchestration. Renaming a slot will not change its ID.')
+          {!options.length && <p role="alert" className="agent-caution">{overLimit
+            ? (zh ? 'Claude Desktop 最多写入 ' + CLAUDE_DESKTOP_LIMIT + ' 个模型 ID，请减少槽位或思考档位。'
+              : 'Claude Desktop supports up to ' + CLAUDE_DESKTOP_LIMIT + ' model IDs. Reduce the number of slots or tiers.')
             : (zh ? '请先在「模型编排」添加可用槽位。' : 'Add a slot in Model orchestration first.')}</p>}
         </> : action === 'forget' ? <p className="agent-caution" role="alert">{zh
           ? '此操作不可撤销。将吊销独立密钥并删除原配置备份，当前文件保持不变。客户端可能继续指向失效的密钥，需要手动修复。'

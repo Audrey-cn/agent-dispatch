@@ -12,7 +12,7 @@
 
 以 CC Switch [客户端注册表](https://github.com/farion1231/cc-switch/blob/72972818bf2567c6894a78ddfe64b6714ab1938d/src/config/appSpecs.ts) 和 [导入解析器](https://github.com/farion1231/cc-switch/blob/72972818bf2567c6894a78ddfe64b6714ab1938d/src-tauri/src/deeplink/parser.rs#L89-L111) 为基准。注册表有 19 类客户端，其中 6 类标记为 routeMode，5 类标记为 localProxy。两个标志描述的是 CC Switch 内部能力，不能拿它们和 Mirage 的可写配置数量直接比较。v1 导入的 17 个目标仅使用占位密钥，禁用自动切换，CodeBuddy 与 Qoder 不发导入链接。导入后仍应检查客户端选项和默认设置。
 
-Mirage 将 Copilot 的 CLI 与 VS Code、WorkBuddy 的两个地区版、Qoder 的两个地区版分行，合计 22 个入口。每项操作都由适配器、检测结果和当前文件决定。下表列能力上限，实际适用性以本机预览为准。
+Mirage 将 Copilot 的 CLI 与 VS Code、WorkBuddy 的两个地区版、Qoder 桌面端和 CLI 的两个地区版分行，合计 24 个入口。每项操作都由适配器、检测结果和当前文件决定。下表列能力上限，实际适用性以本机预览为准。
 
 | 方式 | 客户端 | 用户操作 |
 | --- | --- | --- |
@@ -20,7 +20,8 @@ Mirage 将 Copilot 的 CLI 与 VS Code、WorkBuddy 的两个地区版、Qoder �
 | 可接管默认路由，另 5 项 | [OpenClaw](https://docs.openclaw.ai/gateway/config-tools/custom-providers)、[Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md)、[Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/models.md)、[Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference)、[CodeBuddy Code](https://www.codebuddy.ai/docs/cli/models) | 关闭目标客户端，选槽位并预览。仅支持默认配置。OpenClaw 的多文件配置、旧版 Kimi 与旧版 OMP 需先处理。 |
 | 可接管默认路由，新增 2 项 | [MiniMax Code](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/examples.md)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md) | MiniMax Code 切换默认配置的主模型并保留轻量模型。DeepSeek Harness 通过用户级环境文件和配置补丁设置 Web、Desktop、Headless 和 ACP 的默认值。已有推理强度冲突时，先预览手动添加。 |
 | 仅添加，4 项 | [Copilot VS Code](https://code.visualstudio.com/docs/agent-customization/model-providers)、[WorkBuddy 国区](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model)、[WorkBuddy 国际版](https://www.workbuddy.ai/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model-Configuration)、[ZCode](https://zcode.z.ai/en/docs/configuration) | 添加后在客户端选模型。恢复前先切回原模型。VS Code 只处理稳定版默认用户配置。 |
-| 原生向导，新增 2 项 | [Qoder 国际版](https://docs.qoder.com/cli/custom-models)、[Qoder 国区](https://docs.qoder.cn/cli/custom-models) | 进入 /model 的 Custom 向导。受账号和目录限制，能否添加任意网关需现场确认。Mirage 不改它的文件，也不报告已接管。 |
+| 桌面原生向导，2 项 | [Qoder 国际版](https://docs.qoder.com/qoder/custom-models)、[Qoder 国区](https://docs.qoder.cn/qoder/custom-models) | 在自定义供应商中逐项填写 ID 和名称，手动移除。见 [ADR 0030](0030-native-catalog-sync.md)。 |
+| CLI 原生向导，2 项 | [Qoder 国际版](https://docs.qoder.com/cli/custom-models)、[Qoder 国区](https://docs.qoder.cn/cli/custom-models) | 进入 /model 的 Custom 向导。受账号和目录限制，能否添加任意网关需现场确认。Mirage 不改它的文件，也不报告已接管。 |
 | 单独桥接 1 项 | Antigravity | 全槽位同步和独立授权，始终排除在批量操作外。 |
 
 搜索期间隐藏批量操作。仅添加和冲突项不参与批量恢复。接管前后校验文件状态，发现无法合并的第三方更新或锁文件时停止对应操作。每个适配器独立授权、独立回滚。批量操作可能部分成功，逐条展示结果。恢复时撤销专用密钥。备份可能包含已有凭据，仅保留在设备上。首次成功请求才会显示请求已验证，验证依据为独立密钥的网关活动。

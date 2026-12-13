@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [ADR 0030](decisions/0030-native-catalog-sync.md) | 客户端显示名称、别名、自动同步与原生验收 |
 | [ADR 0029](decisions/0029-client-catalog.md) | 共享槽位、默认模型、旧授权迁移和原生目录验证 |
 | [ADR 0028](decisions/0028-gateway-takeover.md) | 本机 API 网关、接管的适用范围和新增客户端验收条件 |
 | [ADR 0027](decisions/0027-workspace-review.md) | 工作区的多视角评审、功能边界、备份恢复与后续验证 |

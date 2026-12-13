@@ -30,7 +30,7 @@ function parseComments(text: string) {
 }
 
 it("uses independent, fixed user-level model files and never targets account storage", () => {
-  expect(desktopAdapters).toHaveLength(8);
+  expect(desktopAdapters).toHaveLength(10);
   const files = desktopAdapters.flatMap(a => a.files);
   expect(files).toHaveLength(8);
   expect(new Set(files).size).toBe(files.length);
@@ -174,8 +174,20 @@ it.each(["qoder", "qoder-cn"] as const)("limits %s to account catalog guidance w
   expect(client.markers).toEqual(["." + id]);
   expect(client.files).toEqual([]);
   expect(client.edit).toBeUndefined();
-  expect(client.hint?.zh).toMatch(/\/model.*Custom.*OpenCode/);
-  expect(client.hint?.en).toMatch(/\/model.*Custom.*OpenCode/);
+  expect(client.hint?.zh).toMatch(/\/model.*Custom.*账号目录.*勿向供应商/);
+  expect(client.hint?.en).toMatch(/\/model.*Custom.*account.*Never send/);
+});
+
+it.each(["qoder-desktop", "qoder-desktop-cn"] as const)("keeps %s independent from the CLI and user settings", id => {
+  const client = agent(id);
+  expect(client.kind).toBe("desktop");
+  expect(client.markers?.[0]?.endsWith(id === "qoder-desktop" ? "/Qoder" : "/Qoder CN")).toBe(true);
+  expect(client.markers?.some(p=>p.endsWith("/com.qoder.app.stable"))).toBe(id === "qoder-desktop");
+  expect(client.files).toEqual([]);
+  expect(client.edit).toBeUndefined();
+  expect(client.hint?.zh).toMatch(/添加模型.*添加 Model ID.*显示名称/);
+  expect(client.hint?.en).toMatch(/Add model.*Add Model ID.*display names/);
+  expect(client.hint?.en).not.toContain("/model");
 });
 
 it("keeps editions separate through add and restore, refuses locked writes and leaves assisted clients alone", () => {
@@ -199,7 +211,8 @@ it("keeps editions separate through add and restore, refuses locked writes and l
     const keys = new ClientKeyStore(dataDir);
     const ids = desktopAdapters.map(a => a.id);
     const plan = mgr.preview({ ids, action: "add", model: "main" });
-    expect(plan.items.filter(item => !item.ok).map(item => item.id)).toEqual(["zcode", "qoder", "qoder-cn"]);
+    expect(plan.items.filter(item => !item.ok).map(item => item.id))
+      .toEqual(["zcode", "qoder", "qoder-cn", "qoder-desktop", "qoder-desktop-cn"]);
     expect(plan.items.find(row => row.id === "zcode")?.issue).toBe("busy");
     expect(JSON.stringify(plan)).not.toMatch(/private-note|mrg_/);
     expect(keys.list()).toEqual([]);

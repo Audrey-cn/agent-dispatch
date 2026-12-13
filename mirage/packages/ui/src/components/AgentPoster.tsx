@@ -1,13 +1,13 @@
 import { memo, useId, type ReactNode } from 'react';
 import type { AgentId } from '../api/client';
 
-type Brand = Exclude<AgentId, 'claude-desktop' | 'copilot-vscode' | 'workbuddy-global' | 'qoder-cn'>;
+type Brand = Exclude<AgentId, 'claude-desktop' | 'copilot-vscode' | 'workbuddy-global' | `qoder-${string}`>;
 export function brand(id: AgentId): Brand {
   switch (id) {
     case 'claude-desktop': return 'claude';
     case 'copilot-vscode': return 'copilot';
     case 'workbuddy-global': return 'workbuddy';
-    case 'qoder-cn': return 'qoder';
+    case 'qoder-cn': case 'qoder-desktop': case 'qoder-desktop-cn': return 'qoder';
     default: return id;
   }
 }
@@ -232,6 +232,19 @@ const art: Record<AgentId, Plate> = {
     <path d="M73 66H178L223 9H316L254 67H348L337 85H178L241 30H210L160 91H73Z" fill={light} opacity=".67"/>
     <path d="M107 60H177L211 19H288L218 78H286L317 41H391" fill="none" stroke="#fc74ed" strokeWidth="8"/>
     <path d="M107 60H177L211 19H288L218 78H286L317 41H391" fill="none" stroke="#fceeff" strokeWidth="2.5"/>
+  </>],
+  'qoder-desktop': ['#074942','#12cc84','#baf4b8',({ink,light,sun}) => <>
+    <path fill={ink} d="M0 0H480V96H0Z"/>
+    <circle cx="251" cy="48" r="89" fill={sun}/>
+    {repeat(6,i=><path d={`M${112+i*19} 96L${170+i*30} 0M${368-i*19} 96L${310-i*30} 0`} stroke="#dbffc2" opacity=".36"/>)}
+    <rect x="183" y="14" width="114" height="68" rx="9" fill="#093734" stroke={light} strokeWidth="3"/>
+    <path d="M202 31h25v34h-25zM238 31h38v8h-38zM238 46h38v19h-38z" fill={light}/>
+  </>],
+  'qoder-desktop-cn': ['#103738','#159869','#ffe684',({ink,light}) => <>
+    <path fill={ink} d="M0 0H480V96H0Z"/>
+    <circle cx="267" cy="36" r="24" fill="#ffe684"/>
+    {repeat(9,i=><path d={`M${138+i*11} 93Q${224+i*4} ${4+i*5} ${361-i*7} 86`} fill="none" stroke={light} strokeWidth="2.5"/>)}
+    <path d="M115 83h248m-190 6h142M192 48v35m94-32v32" stroke="#a2f7bc" strokeWidth="2"/>
   </>],
   qoder: ['#063b28','#16da79','#eaff89',({light}) => <>
     {repeat(10,i=><g transform={'translate(241 48) rotate('+(i*8-30)+') scale('+Math.pow(.82,i)+')'}>

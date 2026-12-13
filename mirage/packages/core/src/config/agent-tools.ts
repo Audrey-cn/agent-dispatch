@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import JSON5 from "json5";
 import { parse as parseToml, stringify as writeToml } from "smol-toml";
 import { isAlias, isMap, isNode, isPair, isScalar, isSeq, parseDocument, stringify, visit } from "yaml";
-import { agentModels, type AgentAdapter, type AgentEdit, type AgentModel } from "./agent-adapter.js";
+import { agentModelLabel, agentModels, type AgentAdapter, type AgentEdit, type AgentModel } from "./agent-adapter.js";
 
 type Fields = Record<string, unknown>;
 type Edit = NonNullable<AgentAdapter["edit"]>;
@@ -43,7 +43,7 @@ function allowed(patterns: unknown, refs: string[]) {
   if (patterns.length && !patterns.some(p => refs.some(ref => p === ref || (p.endsWith("*") && ref.startsWith(p.slice(0, -1)))))) stop("conflict");
 }
 function model(ctx: AgentModel) {
-  return { id: ctx.model, name: ctx.model, ...(ctx.maxTokens && { contextWindow: ctx.maxTokens }),
+  return { id: ctx.model, name: agentModelLabel(ctx), ...(ctx.maxTokens && { contextWindow: ctx.maxTokens }),
     ...(ctx.maxOutputTokens && { maxTokens: ctx.maxOutputTokens }) };
 }
 function newline(source: string) { return source.includes("\r\n") ? "\r\n" : "\n"; }
@@ -275,7 +275,7 @@ function mcode(ctx: AgentEdit, catalog: Catalog) {
   if (config.custom_provider !== null) free(config.custom_provider);
   const models = Object.fromEntries(catalog.map(m => {
     const limit = m.maxTokens && m.maxOutputTokens ? { context: m.maxTokens, output: m.maxOutputTokens } : undefined;
-    return [m.model, { name: m.model, ...(limit && { limit }) }];
+    return [m.model, { name: agentModelLabel(m), ...(limit && { limit }) }];
   }));
   const entry = {
     name: "Mirage", kind: "custom", enabled: true, api,

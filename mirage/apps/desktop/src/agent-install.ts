@@ -7,6 +7,7 @@ type Inspect = (path: string) => Pick<Stats, "isDirectory" | "isFile" | "mode"> 
 
 const macApps: Partial<Record<AgentId, string>> = {
   codex: "Codex", "claude-desktop": "Claude", hermes: "Hermes", dsh: "DeepSeek Harness", zcode: "ZCode",
+  "qoder-desktop": "Qoder", "qoder-desktop-cn": "Qoder CN",
 };
 
 // Omit the home directory in sandbox mode. Never consult PATH, enumerate directories or run a client.

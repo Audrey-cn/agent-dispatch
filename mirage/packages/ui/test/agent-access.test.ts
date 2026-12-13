@@ -242,7 +242,7 @@ it.each(['zh', 'en'] as const)('offers a status refresh after an unknown or fail
 it('gives each client a different composition even after removing its colors and unique IDs', () => {
   const ids = ['antigravity','claude','claude-desktop','codex','gemini','opencode','pi','hermes','grokbuild',
     'openclaw','kimi','omp','dsh','mcode','copilot','copilot-vscode','workbuddy','workbuddy-global',
-    'codebuddy','zcode','qoder','qoder-cn'] as const;
+    'codebuddy','zcode','qoder','qoder-cn','qoder-desktop','qoder-desktop-cn'] as const;
   const compositions = ids.map(id => {
     const svg = view(h(AgentPoster,{id}), 'zh');
     expect(svg).toContain('data-agent-art="'+id+'"');
@@ -273,25 +273,23 @@ it.each(['zh','en'] as const)('keeps Antigravity review available with no routes
   expect(toggle).not.toHaveBeenCalled();
 });
 
-it.each(['zh','en'] as const)('filters Claude Desktop slots by public ID and keeps earlier registration reversible (%s)', lang => {
+it.each(['zh','en'] as const)('includes custom named Claude Desktop slots and keeps earlier registration reversible (%s)', lang => {
   const zh = lang === 'zh';
   const client: AgentInfo = { ...base, id: 'claude-desktop', kind: 'desktop', name: 'Claude Desktop', actions: ['takeover', 'add'] };
   const props = { api: api(), apply: vi.fn(), cancel: vi.fn() };
   const supported = { ...slot, slotId: 'claude-sonnet-4', displayName: 'Writing' };
   {
     const operation = { action: 'takeover' as const, targets: [client] };
-    const blocked = view(h(AgentPreview, { ...props, operation, routes }), lang);
-    expect(blocked).toContain(zh ? '没有兼容的槽位' : 'No compatible slots');
+    const many = Array.from({length:201}, (_,i)=>({...slot,slotId:'custom-'+i}));
+    const blocked = view(h(AgentPreview, { ...props, operation, routes: {...routes,slots:many} }), lang);
+    expect(blocked).toContain('200');
     expect(blocked).toMatch(/data-agent="confirm" disabled/);
-    const configure = view(h(AgentPreview, { ...props, operation, routes, openRoutes: vi.fn() }), lang);
-    expect(configure).toContain('data-agent="configure-slots"');
-    expect(configure).not.toContain('data-agent="confirm"');
     const preview = view(h(AgentPreview, { ...props, operation, routes: { ...routes, slots: [slot, supported] } }), lang);
     expect(preview).not.toContain('data-agent="mode"');
     expect(preview).not.toContain(zh ? '仅添加' : 'Add only');
     expect(preview).toContain(zh ? '第三方模式' : 'third-party mode');
     expect(preview).toContain('value="claude-sonnet-4"');
-    expect(preview).not.toContain('value="daily"');
+    expect(preview).toContain('value="daily"');
   }
   const added: AgentInfo = { ...client, state: 'added', actions: ['restore','add'] };
   const undo = view(h(AgentPreview, { ...props, routes, operation: { action: 'restore', targets: [added] } }), lang);

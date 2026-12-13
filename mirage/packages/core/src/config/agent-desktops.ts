@@ -1,6 +1,6 @@
 // User-level model registries only. Never inspect sign-in state, extension storage or project files.
 import { applyEdits, findNodeAtLocation, getNodeValue, modify, parseTree, type Node, type ParseError } from "jsonc-parser";
-import { agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
+import { agentModelLabel, agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
 import { createHash } from "node:crypto";
 
 type Fields = Record<string, unknown>;
@@ -122,12 +122,13 @@ function editCopilot(ctx: AgentEdit) {
     name: "mirage", type: "openai", wireApi: "completions", baseUrl: ctx.root + "/v1", apiKey: ctx.key,
   });
   const references = new Set<string>();
-  doc.append(["models"], catalog.map(({model, maxTokens, maxOutputTokens}) => {
+  doc.append(["models"], catalog.map(entry => {
+    const {model, maxTokens, maxOutputTokens} = entry;
     const id = model === ctx.model ? "primary" : "slot-" + createHash("sha256").update(model).digest("hex").slice(0, 16);
     if (references.has("mirage/" + id)) throw Error("conflict");
     references.add("mirage/" + id);
     return {
-      id, provider: "mirage", modelId: model, wireModel: model, name: "Mirage · " + model,
+      id, provider: "mirage", modelId: model, wireModel: model, name: "Mirage · " + agentModelLabel(entry),
       maxContextWindowTokens: maxTokens, maxOutputTokens,
     };
   }));
@@ -146,10 +147,10 @@ function editVsCode(ctx: AgentEdit) {
   if (array(doc.data).map(object).some(group => reserved(group.name))) throw Error("conflict");
   doc.set([-1], {
     vendor: "customendpoint", name: "Mirage",
-    models: catalog.map(({model, maxTokens, maxOutputTokens}) => ({
-      id: model, name: "Mirage · " + model, apiType: "chat-completions",
+    models: catalog.map(entry => ({
+      id: entry.model, name: "Mirage · " + agentModelLabel(entry), apiType: "chat-completions",
       url: ctx.root + "/v1/chat/completions", requestHeaders: { Authorization: "Bearer " + ctx.key },
-      contextWindow: maxTokens, maxOutputTokens, toolCalling: true, vision: false,
+      contextWindow: entry.maxTokens, maxOutputTokens: entry.maxOutputTokens, toolCalling: true, vision: false,
     })),
   });
   return doc.changes();
@@ -172,10 +173,11 @@ function editBuddy(ctx: AgentEdit, path: string, settings?: string) {
   // Empty/missing lists show all models. Creating a new list would hide the rest.
   if (visible.size) doc.append(["availableModels"], catalog.map(m => m.model).filter(id => !visible.has(id)));
   const references = new Set(catalog.flatMap(({model}) => [model, "custom-local:" + model]));
-  doc.append(["models"], catalog.map(({model, maxTokens, maxOutputTokens}) => ({
-    id: model, name: catalog.length > 1 ? "Mirage · " + model : "Mirage", vendor: "Mirage", apiKey: ctx.key,
+  doc.append(["models"], catalog.map(entry => ({
+    id: entry.model, name: entry.displayName || catalog.length > 1 ? "Mirage · " + agentModelLabel(entry) : "Mirage",
+    vendor: "Mirage", apiKey: ctx.key,
     url: ctx.root + "/v1/chat/completions", supportsToolCall: true,
-    maxInputTokens: maxTokens, maxOutputTokens,
+    maxInputTokens: entry.maxTokens, maxOutputTokens: entry.maxOutputTokens,
   })));
   return { ...doc.changes(), ...(settings && selectDefault(ctx, settings, "custom-local:" + ctx.model, references)) };
 }
@@ -236,14 +238,29 @@ function workBuddy(global: boolean): AgentAdapter {
   };
 }
 
-function qoder(cn: boolean): AgentAdapter {
-  // Both official catalogs require the account's interactive BYOK wizard.
+function qoderCli(cn: boolean): AgentAdapter {
+  // The CLI explicitly requires the account's BYOK wizard, not settings.json.
   return {
     id: cn ? "qoder-cn" : "qoder", name: cn ? "Qoder CLI (CN)" : "Qoder CLI (Global)",
     kind: "cli", files: [], markers: [cn ? ".qoder-cn" : ".qoder"], command: cn ? "qoderclicn" : "qodercli",
     hint: {
-      zh: "Qoder 要求从账号目录选模型。请打开 /model → Custom。仅当向导允许自定义本地地址和模型时，填写 Mirage 的 /v1 地址及专用令牌。否则请用 OpenCode 连接 Mirage。",
-      en: "Qoder requires its account catalog. Open /model → Custom. Only if the wizard accepts a local endpoint and model, enter Mirage’s /v1 URL and a dedicated key. Otherwise use OpenCode with Mirage.",
+      zh: "个人版请打开 /model → Custom → Add custom model。仅当账号目录允许填写本机地址和模型 ID 时才能接入。若只列出指定供应商，请改用 Qoder 桌面端，勿向供应商提交 Mirage 密钥。",
+      en: "On the Individual plan, open /model → Custom → Add custom model. Continue only if your account allows a local URL and a custom model ID. If only preset providers appear, use Qoder Desktop. Never send a Mirage key to a preset provider.",
+    },
+  };
+}
+
+function qoderDesktop(cn: boolean): AgentAdapter {
+  // Desktop exposes custom connections in Settings. The dot directories are
+  // shared with the CLI, so they cannot identify a desktop installation.
+  const base = process.platform === "darwin" ? "Library/Application Support"
+    : process.platform === "win32" ? "AppData/Roaming" : ".config";
+  return {
+    id: cn ? "qoder-desktop-cn" : "qoder-desktop", name: cn ? "Qoder Desktop (CN)" : "Qoder Desktop (Global)",
+    kind: "desktop", files: [], markers: [base + (cn ? "/Qoder CN" : "/Qoder"), ...(!cn ? [base + "/com.qoder.app.stable"] : [])],
+    hint: {
+      zh: "登录后，在「设置 → 模型 → 添加模型 → 供应商 → 自定义」选择本地直连，用「添加 Model ID」逐项添加。填写显示名称后校验并添加，再在对话中选择模型。",
+      en: "After signing in, go to Settings → Models → Add model → Provider → Custom and use a direct connection. Use Add Model ID for each additional model. Set display names, validate and add, then choose a model in chat.",
     },
   };
 }
@@ -284,5 +301,5 @@ export const desktopAdapters: AgentAdapter[] = [
       en: "Quit ZCode first. Only a personal provider is added. ZCode manages the active selection in encrypted storage. Restart and select Mirage in Model settings.",
     },
   },
-  qoder(false), qoder(true),
+  qoderCli(false), qoderCli(true), qoderDesktop(false), qoderDesktop(true),
 ];

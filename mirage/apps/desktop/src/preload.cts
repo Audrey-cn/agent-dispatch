@@ -62,6 +62,7 @@ const api: MirageDesktopBridge = {
     agents: {
       sandbox: !process.argv.includes("--mirage-local-clients"),
       list: () => ipcRenderer.invoke("mirage:agents", "list"),
+      sync: (id: string) => ipcRenderer.invoke("mirage:agents", "sync", id),
       revealBackup: (id: string) => ipcRenderer.invoke("mirage:agents", "reveal", id),
       preview: (request: Parameters<AgentAPI["preview"]>[0]) => ipcRenderer.invoke("mirage:agents", "preview", request),
       apply: (id: string) => ipcRenderer.invoke("mirage:agents", "apply", id),

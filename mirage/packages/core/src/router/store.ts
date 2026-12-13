@@ -304,6 +304,7 @@ export class BridgeStore {
   private routes: RoutesConfig = { version: 1, defaultSlotId: "", slots: [] };
   private upstreams: UpstreamsConfig = { version: 1, upstreams: [] };
   private watcher?: FSWatcher;
+  private readonly routeListeners = new Set<(publish: boolean) => void>();
 
   constructor(private readonly options: BridgeStoreOptions = {}) {
     this.dataDir = options.dataDir ?? DEFAULT_DATA_DIR;
@@ -313,6 +314,18 @@ export class BridgeStore {
   }
 
   getRoutes(): RoutesConfig { return structuredClone(this.routes); }
+  /** Only notify after validation and commit. Local-only undo cancels queued publications. */
+  onRoutesChanged(listener: (publish: boolean) => void) {
+    this.routeListeners.add(listener);
+    return () => { this.routeListeners.delete(listener); };
+  }
+
+  private notifyRoutes(publish: boolean) {
+    for (const listener of this.routeListeners) {
+      try { listener(publish); } catch { /* Observers cannot undo an accepted route change. */ }
+    }
+  }
+
   getUpstreams(): UpstreamsConfig { return structuredClone(this.upstreams); }
   getUpstream(id: string) { return structuredClone(this.upstreams.upstreams.find(profile => profile.id === id)); }
 
@@ -383,10 +396,10 @@ export class BridgeStore {
   // Derive before writing so the UI, tray and import paths share the same validation.
   // Local undo never writes to the external client. Include the two companion files in crash recovery.
   restoreLocal(next: UpstreamsConfig, routing: RoutesConfig, extensions:unknown, prefs:unknown) {
-    this.commit(next,routing,()=>{},{"capability-sidecars.json":jsonText(extensions),"desktop-prefs.json":jsonText(prefs)});
+    this.commit(next,routing,()=>{},{"capability-sidecars.json":jsonText(extensions),"desktop-prefs.json":jsonText(prefs)}, false);
   }
 
-  private commit(next: UpstreamsConfig, routing: RoutesConfig, sync = this.options.syncRoutes, companions:Record<string,string>={}): void {
+  private commit(next: UpstreamsConfig, routing: RoutesConfig, sync = this.options.syncRoutes, companions:Record<string,string>={}, publish = true): void {
     let writeRoutes = routing !== this.routes;
     if (!writeRoutes) routing = structuredClone(routing);
     if (deriveContexts(routing, next)) writeRoutes = true;
@@ -418,6 +431,7 @@ export class BridgeStore {
       this.recoverImport();
       throw error;
     }
+    this.notifyRoutes(publish);
     if (previous !== next) this.options.afterChange?.(previous,next);
   }
 
@@ -455,7 +469,11 @@ export class BridgeStore {
         const raw = JSON.parse(readFileSync(join(this.dataDir, "routes.json"), "utf8"));
         // Load legacy names for repair. Ambiguous requests are rejected by the gateway.
         const ids = new Set<string>(Array.isArray(raw?.slots) ? raw.slots.map((s: ModelSlot) => s.slotId) : []);
-        this.routes = validateRoutes(raw, ids);
+        const next = validateRoutes(raw, ids);
+        // fs.watch also reports our own writes, including a local-only undo.
+        const changed = !isDeepStrictEqual(this.routes, next);
+        this.routes = next;
+        if (changed) this.notifyRoutes(true);
       } catch (error) {
         if (!isMissing(error)) throw error;
       }

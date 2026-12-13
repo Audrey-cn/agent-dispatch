@@ -30,7 +30,7 @@ const endpoints = {
   opencode:"chat-base", pi:"chat-base", hermes:"chat-base", grokbuild:"chat-base", openclaw:"chat-base",
   mcode:"chat-base", kimi:"chat-base", dsh:"chat-base", omp:"chat-base", copilot:"chat-base", zcode:"chat-base",
   "copilot-vscode":"chat-full", workbuddy:"chat-full", "workbuddy-global":"chat-full", codebuddy:"chat-full",
-  qoder:"wizard", "qoder-cn":"wizard",
+  qoder:"wizard", "qoder-cn":"wizard", "qoder-desktop":"wizard", "qoder-desktop-cn":"wizard",
 } satisfies Record<AgentId, Endpoint>;
 
 function request(id: AgentId, selected = model) {

@@ -1186,13 +1186,16 @@ async function smoke() {
     await capture('agent-focus');
     await click('[data-agent-row=claude-desktop] [data-agent=toggle]');
     assert.equal(await evaluate("!!document.querySelector('[data-agent=mode]')"),false);
-    await wait('[data-agent=model]:disabled');
-    await wait('[data-agent=configure-slots]');
+    await wait('[data-agent-plan=claude-desktop][data-eligible=true]');
+    await click('.agent-catalog summary');
+    await wait('.agent-catalog[open] [data-agent=model]:enabled');
+    assert.equal(await evaluate("document.querySelectorAll('.agent-catalog-list code').length"),3);
     await capture('claude-setup');
-    await click('[data-agent=configure-slots]');
-    await wait('.ordered-list .new-route');
-    await click('.rail [data-page=ecosystem]');
-    await wait('[data-agent-row=claude] [data-agent=toggle]:enabled');
+    await click('[data-agent=cancel]');
+    // Now simulate a managed policy for the partial-batch and rollback checks.
+    const protectedDesktop = support + '/Claude/claude_desktop_config.json';
+    examples[protectedDesktop] = '{"deploymentMode":"1p","managedConfig":true}';
+    writeFileSync(join(agentHome,protectedDesktop),examples[protectedDesktop]);
     await click(one + ' [data-agent=toggle]');
     await wait('[data-agent-plan=claude][data-eligible=true]');
     assert.match(await visibleText('[data-agent=confirm]'), /^接管$|^Take over$/i);
@@ -1310,7 +1313,8 @@ async function smoke() {
     }
     assert.equal(hits,5);
     const vs = process.platform === 'win32' ? 'AppData/Roaming' : support;
-    for (const dir of ['.copilot','.codebuddy','.workbuddy','.workbuddy-ai','.zcode/v2','.qoder','.qoder-cn',vs+'/Code/User']) {
+    for (const dir of ['.copilot','.codebuddy','.workbuddy','.workbuddy-ai','.zcode/v2',
+        '.qoder','.qoder-cn',vs+'/Qoder',vs+'/Qoder CN',vs+'/Code/User']) {
       require('node:fs').mkdirSync(join(agentHome,dir), {recursive:true});
     }
     const added = {'.openclaw/openclaw.json':'{}','.kimi-code/config.toml':'','.omp/agent/models.yml':'providers: {}',
@@ -1326,7 +1330,7 @@ async function smoke() {
     };
     await expandManual();
     const inventory = await listAgents();
-    assert.equal(inventory.filter(a=>a.detected).length,21);
+    assert.equal(inventory.filter(a=>a.detected).length,23);
     assert.equal(inventory.filter(a=>a.actions.includes('takeover')).length,15);
     await checkPortrait();
     await scrollClientsToTop();
@@ -1336,15 +1340,47 @@ async function smoke() {
       return box.width ? box.left + box.width / 2 : null;
     }).filter(x=>x!==null)`);
     assert.ok(centers.length >= 20 && Math.max(...centers) - Math.min(...centers) < 1, 'Client actions aligned');
+    const inputValue = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').value');
+    const chooseValue = (selector,value) => evaluate('(() => { const el=document.querySelector('+JSON.stringify(selector)+');el.value='+JSON.stringify(value)+';el.dispatchEvent(new Event("change",{bubbles:true})); })()');
     await setField('[data-agent=search]','qoder','HTMLInputElement');
     await wait('[data-agent-row=qoder-cn]');
-    assert.equal(await evaluate("document.querySelectorAll('[data-agent-row]').length"),2);
+    assert.equal(await evaluate("document.querySelectorAll('[data-agent-row][data-state=assisted]').length"),4);
     assert.equal(await evaluate("!!document.querySelector('[data-agent=batch-menu]')"),false);
+    assert.equal(await evaluate("!!document.querySelector('[data-agent-row] [role=switch]')"),false);
     await click('[data-agent-row=qoder] [data-agent=setup]');
-    await wait('[data-agent=info]');
+    await wait('[data-qoder-local]');
+    assert.equal(await evaluate("!!document.querySelector('[data-key-scope]')"),false);
     await capture('qoder');
-    await click('[data-agent=close]');
-    await setField('[data-agent=search]','','HTMLInputElement');
+    await click('[data-qoder-local]');
+    await wait('[data-key-scope]');
+    assert.equal(await inputValue('.client-guide input[type=text]'),'Qoder CLI (Global)');
+    await click('dialog:has(.client-guide) .routing-heading button');
+    await click('[data-agent-row=qoder-desktop] [data-agent=setup]');
+    await wait('[data-qoder=qoder-desktop]');
+    assert.equal(await inputValue('.client-guide input[type=text]'),'Qoder Desktop (Global)');
+    assert.equal(await inputValue('[data-key-scope]'),'all');
+    assert.equal(await evaluate("document.querySelectorAll('[data-qoder-model]').length"),3);
+    assert.equal(await visibleText('[data-qoder-copy=url-chat]'),baseUrl+'/v1');
+    await capture('qoder-desktop');
+    await chooseValue('[data-qoder-protocol]','responses');
+    await wait('[data-qoder-copy=url-responses]');
+    assert.equal(await visibleText('[data-qoder-copy=url-responses]'),baseUrl+'/v1');
+    await chooseValue('[data-qoder-protocol]','messages');
+    await wait('[data-qoder-copy=url-messages]');
+    assert.equal(await visibleText('[data-qoder-copy=url-messages]'),baseUrl);
+    await chooseValue('[data-key-scope]','selected');
+    await wait('.client-slot-options');
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-qoder-model]'),el=>el.dataset.qoderModel)"),['chat']);
+    await click('.client-guide .client-actions .primary-button');
+    await wait('.client-guide .client-success');
+    assert.equal(await evaluate("document.querySelector('.client-guide').textContent.includes('mrg_')"),false);
+    assert.equal(await evaluate("document.querySelectorAll('[data-qoder-model]').length"),1);
+    assert.equal((await listAgents()).find(a=>a.id==='qoder-desktop').state,'assisted');
+    await click('[data-qoder-keys]');
+    await click('.client-key-row button[aria-label$="Qoder Desktop (Global)"]');
+    await click('dialog .client-remove');
+    await wait('.client-keys:not(:has(dialog)):not(:has(button[aria-label$="Qoder Desktop (Global)"]))');
+    await click('.client-switch [data-agent=overview]');
     await wait('[data-agent=batch-menu]');
     await expandManual();
     await click('[data-agent-row=zcode] [data-agent=setup]');
@@ -1433,8 +1469,6 @@ async function smoke() {
     await capture('slot-new');
     const singleName = '.modal-card .slot-display-name input';
     const groupName = '.group-editor .group-fields label:first-child input';
-    const inputValue = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').value');
-    const chooseValue = (selector,value) => evaluate('(() => { const el=document.querySelector('+JSON.stringify(selector)+');el.value='+JSON.stringify(value)+';el.dispatchEvent(new Event("change",{bubbles:true})); })()');
     await click('.slot-chooser [data-type=single]');
     await wait(singleName);
     await setField(singleName,'日常对话','HTMLInputElement');

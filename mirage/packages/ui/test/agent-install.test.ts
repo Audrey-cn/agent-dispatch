@@ -31,6 +31,14 @@ it('detects only known desktop bundle names under system and user Applications o
   expect(createAgentInstallProbe(home, 'darwin', () => file)({ id: 'claude-desktop' })).toBe(false);
 });
 
+it.each(['Qoder', 'Qoder CN'])('detects the %s macOS bundle independently of the other edition and CLI', name => {
+  const installed = createAgentInstallProbe(home, 'darwin', file => file === '/Applications/' + name + '.app' ? bundle : undefined);
+  expect(installed({ id: 'qoder-desktop' })).toBe(name === 'Qoder');
+  expect(installed({ id: 'qoder-desktop-cn' })).toBe(name === 'Qoder CN');
+  expect(installed({ id: 'qoder', command: 'qodercli' })).toBe(false);
+  expect(installed({ id: 'qoder-cn', command: 'qoderclicn' })).toBe(false);
+});
+
 it.each([
   ['darwin', '/opt/homebrew/bin'], ['darwin', home + '/Library/pnpm'], ['darwin', home + '/Library/pnpm/bin'],
   ['linux', home + '/.local/share/pnpm/bin'], ['linux', home + '/.local/bin'], ['linux', home + '/.npm-global/bin'],

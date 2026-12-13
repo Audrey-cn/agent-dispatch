@@ -4,7 +4,7 @@ import {
   type Edit, type Node, type ParseError,
 } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
-import { agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
+import { agentModelLabel, agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
 
 const claudeSettings = ".claude/settings.json";
 const codexConfig = ".codex/config.toml";
@@ -145,7 +145,7 @@ function claude({ files, action, model, key, root, maxTokens, maxOutputTokens, c
     if (!Array.isArray(rows) || picker.options === null) throw Error("conflict");
     const existing = new Set(rows.map(row => object(row).model));
     const options = catalog.filter(entry=>!existing.has(entry.model))
-      .map(entry=>({model:entry.model, label:entry.model, description:"Mirage"}));
+      .map(entry=>({model:entry.model, label:agentModelLabel(entry), description:"Mirage"}));
     // On a clean picker the built-in family aliases would all repeat the
     // default. Keep any existing user lineup and its replacement policy intact.
     const modelPicker = {options, ...(doc.modelPicker === undefined && {replaceBuiltInOptions:true})};

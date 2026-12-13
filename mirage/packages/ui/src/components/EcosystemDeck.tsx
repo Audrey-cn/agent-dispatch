@@ -259,7 +259,13 @@ export default function EcosystemDeck({
 
   const showManual = () => { setSetup(null); if (openManual) openManual(); else setImporting(false); };
   if (agents && !importing && !manual) return (
-    <AgentAccess onConnected={onConnected} openRoutes={openRoutes} configure={configure} hasProviders={hasProviders} api={agents} routes={routes} bridge={bridge} manual={showManual} ccSwitch={() => setImporting(true)} />
+    <>
+      <AgentAccess onConnected={onConnected} openRoutes={openRoutes} configure={configure} hasProviders={hasProviders}
+        api={agents} routes={routes} bridge={bridge} manual={showManual} ccSwitch={() => setImporting(true)}
+        setupQoder={client && status ? qoder => setSetup({ mode: 'create', started: Date.now(), qoder }) : undefined}/>
+      {client && setup?.qoder && <ClientAccess client={client} routes={routes} root={rootUrl} setup={setup}
+        setSetup={setSetup} manual={showManual}/>}
+    </>
   );
   return (
     <div className="eco-page">

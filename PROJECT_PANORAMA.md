@@ -1,5 +1,11 @@
 # 项目全景与对话交接
 
+## 2026-12-13 · 客户端名称和自动同步（本地候选）
+
+[决策与实机复验](docs/decisions/0030-native-catalog-sync.md) · [桌面操作](docs/58-mirage.md)
+
+Claude Desktop 支持独立路由别名和自定义名称。受管静态列表可保留密钥自动同步。24 个入口包含 16 个默认接管、4 个手动选择、4 个 Qoder 向导。国际版 Qoder 桌面端的实测止于登录界面。
+
 ## 2026-12-13 · 客户端共享模型目录（本地候选）
 
 [共享目录决策与复验](docs/decisions/0029-client-catalog.md) · [桌面操作](docs/58-mirage.md)

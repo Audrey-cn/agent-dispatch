@@ -1,3 +1,4 @@
+import { desktopCatalog, desktopRoute } from "../src/config/desktop-catalog.js";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -6,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { createMirageServer, DEFAULT_SANITIZER_FLAGS, type ModelSlot } from "../src/index.js";
 import { ccSwitchImportUrl, CC_SWITCH_TARGETS } from "../src/config/cc-switch-link.js";
+import { desktopAdapters } from "../src/config/agent-desktops.js";
 import { ClientKeyStore, type ClientKey } from "../src/config/client-keys.js";
 
 const cleanup: Array<() => unknown> = [];
@@ -173,6 +175,36 @@ it("records first successful inference across all protocols and revokes one clie
   expect(JSON.stringify(report.rows)).not.toContain(a.key);
 });
 
+// Simulate the native form's requests against a loopback fixture. A successful
+// request here says nothing about an account's access to the Qoder wizard.
+it("keeps Qoder grants independent across both editions and all three protocol choices", async () => {
+  const { gateway, request, issue, admin, list, verify, upstreamAuth } = await setup();
+  const clients = desktopAdapters.filter(a => a.id.startsWith("qoder"));
+  const grants = [];
+  for (const { id, name, kind } of clients) {
+    expect(() => ccSwitchImportUrl(id, "studio", 31080, slots)).toThrow();
+    const grant = kind === "desktop"
+      ? await (await request("/admin/client-keys/catalog", gateway.adminToken, { name, scope: "current-and-future" })).json()
+      : await issue(name, "studio");
+    grants.push(grant);
+    expect((await verify(grant.key)).models).toEqual(kind === "desktop"
+      ? ["studio", "polaris@effort-high", "polaris@effort-max"] : ["studio"]);
+  }
+  expect(new Set(grants.map(g => g.client.id)).size).toBe(4);
+  expect((await list()).every(k => !k.lastSuccessAt)).toBe(true);
+  for (const { key, client } of grants) {
+    const model = client.allSlots ? "polaris@effort-high" : "studio";
+    expect((await request("/v1/chat/completions", key, { model, ...body })).status).toBe(200);
+    expect((await request("/v1/responses", key, { model, input: "hello" })).status).toBe(200);
+    expect((await request("/v1/messages", "", { model, ...body }, { "x-api-key": key })).status).toBe(200);
+    expect((await list()).find(c => c.id === client.id)).toMatchObject({ name: client.name, lastModel: model });
+    expect((await admin({ id: client.id }, "DELETE")).status).toBe(200);
+    expect((await request("/v1/chat/completions", key, { model, ...body })).status).toBe(401);
+  }
+  expect(await list()).toEqual([]);
+  expect(upstreamAuth).toEqual(Array(12).fill("Bearer upstream-fixture"));
+});
+
 it("only opens allowlisted import targets with a local endpoint, an inactive placeholder and a known model when required", () => {
   expect(CC_SWITCH_TARGETS).toHaveLength(17);
   for (const target of CC_SWITCH_TARGETS) {
@@ -257,4 +289,45 @@ it("keeps a shared directory complete past 100 IDs and forwards the final varian
   expect(upstreamAuth).toHaveLength(0);
   expect((await request("/v1/chat/completions",key,{model:ids.at(-1),...body})).status).toBe(200);
   expect(upstreamAuth).toHaveLength(1);
+});
+
+it("resolves Desktop aliases only under an issued Desktop key, including effort and removal", async () => {
+  const {gateway, dataDir, request, upstreamAuth} = await setup();
+  const store = new ClientKeyStore(dataDir);
+  const key = store.createForCatalog("Desktop", slots, undefined, {claudeDesktop:true}).key;
+  const forged = await request("/admin/client-keys/catalog",gateway.adminToken,
+    {name:"Desktop",scope:"current-and-future",claudeDesktop:true});
+  const ordinary = (await forged.json()).key;
+  expect(store.authenticate(ordinary)?.claudeDesktop).toBeUndefined();
+  const model = desktopRoute("polaris@effort-max");
+  const ask = (k:string,id:string) => request("/v1/messages",k,{model:id,max_tokens:256,...body});
+  expect((await ask(ordinary,model)).status).toBe(403);
+  expect((await ask(key,model)).status).toBe(200);
+  expect(store.list().find(k=>k.claudeDesktop)?.lastModel).toBe("polaris@effort-max");
+  expect((await request("/v1/models/"+model, key)).status).toBe(200);
+  expect((await request("/v1/messages/count_tokens",key,{model,...body})).status).toBe(200);
+  expect((await ask(key,desktopRoute("studio"))).status).toBe(200);
+  expect((await ask(key,"studio")).status).toBe(200);
+  const calls=upstreamAuth.length;
+  gateway.store.setRoutes({version:1,slots:[slot],defaultSlotId:"studio"});
+  expect((await ask(key,model)).status).toBe(403);
+  expect((await request("/v1/models/"+model,key)).status).toBe(404);
+  expect(upstreamAuth).toHaveLength(calls);
+});
+
+it("keeps Desktop names distinct from stable IDs, rejects collisions and never truncates lists", () => {
+  const ids=["chat","claude-opus-5","工作组@effort-high"];
+  const entries=ids.map((model,i)=>({model, displayName:["日常助手","写作","编排组 (High)"][i]}));
+  const actual=desktopCatalog(entries,ids[2]!);
+  expect(actual).toEqual([
+    {name:desktopRoute(ids[2]!),labelOverride:"编排组 (High)"},
+    {name:desktopRoute("chat"),labelOverride:"日常助手"},
+    {name:"claude-opus-5",labelOverride:"写作"},
+  ]);
+  expect(desktopCatalog([{model:"chat",displayName:"新名字"}],"chat")[0])
+    .toEqual({name:desktopRoute("chat"),labelOverride:"新名字"});
+  expect(()=>desktopCatalog([...entries,{model:desktopRoute("chat"),displayName:"duplicate"}],"chat")).toThrow("conflict");
+  const many=Array.from({length:201},(_,i)=>({model:"m"+i,displayName:"Label "+i}));
+  expect(desktopCatalog(many.slice(0,200),"m0")).toHaveLength(200);
+  expect(()=>desktopCatalog(many,"m0")).toThrow("unsupported");
 });

@@ -18,8 +18,8 @@
 | Anthropic Messages | 带 `anthropic-version` 的同一路径返回 Anthropic 列表和首尾 ID。Claude Code 同时使用网关发现和自定义选择器，保留用户已有选择器。 |
 | Gemini / Antigravity | `GET /v1beta/models` 返回 `models/<id>`。Antigravity 保留独立的桥接和还原流程。 |
 | Codex | 供应商配置中的 `model_catalog_url` 指向 `/v1/codex/models`。初选只影响优先级，重新取目录不要求重签。 |
-| 保存本地列表的客户端 | 在支持的配置中写入公开 ID。客户端缓存有变化时按提示同步并重新打开。同步会重签并撤销旧密钥。 |
-| 只接受特定 ID 或仅有向导的客户端 | Claude Desktop 只写入兼容项，缺少兼容项时停止。Qoder 两版由用户在原生向导操作。保留客户端本身的限制。 |
+| 保存本地列表的客户端 | [ADR 0030](0030-native-catalog-sync.md) 补充了自动同步，普通列表同步保留原密钥。 |
+| 特殊选择器或向导 | Claude Desktop 使用网关别名，Qoder 桌面端和 CLI 通过各自界面接入。 |
 
 网关保证获准的 ID 可查询和选路。选择器是否显示、是否刷新及某个模型能否处理工具或图像请求，仍需逐客户端验证。参考 [Claude Code 网关发现](https://code.claude.com/docs/en/llm-gateway-protocol#model-discovery) 和 [选择器配置](https://code.claude.com/docs/en/settings-reference#modelpicker)。
 

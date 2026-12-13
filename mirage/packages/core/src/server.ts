@@ -1390,7 +1390,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       const dispatch = async (model: string, operation: string, body: GenAIRequestBody, format: InboundFormat) => {
         inference = operation !== "countTokens";
         const allowed = checkModel(model);
-        await runModel(req, res, signal, model, operation, body, format, grant, finishSample);
+        await runModel(req, res, signal, grant?.claudeDesktop ? allowed : model, operation, body, format, grant, finishSample);
         if (grant && !signal.aborted) clientKeys.note(grant.id, inference ? res.statusCode : undefined, allowed);
       };
       if (req.method === "POST" && path === "/v1/chat/completions") {

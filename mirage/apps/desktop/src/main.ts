@@ -1,6 +1,7 @@
 import { readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import { createAgentInstallProbe } from "./agent-install.js";
+import { syncBlocked, watchAgentCatalogs } from "./agent-sync.js";
 import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './mac-update.js';
 import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
 import { createDockVisibility } from './dock-visibility.js';
@@ -20,6 +21,7 @@ import {
   AgentManager,
   ccSwitchImportUrl,
   createMirageServer,
+  type AgentId,
   type InspectorRecord,
 } from "@agy-mirage/core";
 
@@ -730,6 +732,7 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     if (installing || isQuitting || quitPromptOpen || !agents) throw Error("busy");
     try {
       if (op === "list") return agents.list();
+      if (op === "sync" && typeof input === "string") return agents.syncCatalogs(input as AgentId);
       if (op === "reveal") {
         const path = agents.backupPath(input);
         if (!path) return false;
@@ -987,11 +990,19 @@ if (!hasSingleInstanceLock) {
     const gateway = mirage;
     agents = new AgentManager({
       clientBusy: gateway.clientBusy,
+      syncBlocked: localClients ? syncBlocked : undefined,
       port: gateway.port, dataDir: DATA_DIR, slots: () => gateway.store.getRoutes().slots,
       home: localClients ? homedir() : join(DATA_DIR, "agent-sandbox"),
       // Device-only snapshots must never be exported in a gateway backup.
       stateDir: join(app.getPath("userData"), "agent-snapshots", localClients ? "local" : "sandbox-" + scope),
       installed: createAgentInstallProbe(localClients ? homedir() : undefined),
+    });
+    const catalogSync = watchAgentCatalogs(gateway.store, agents,
+      () => installing || isQuitting || quitPromptOpen, broadcastRefresh);
+    app.on("browser-window-focus", catalogSync.focus);
+    app.once("will-quit", () => {
+      app.off("browser-window-focus", catalogSync.focus);
+      catalogSync.close();
     });
     attachInspectorNotifications(mirage);
 
