@@ -117,9 +117,15 @@ def _launch(payload: bytes) -> None:
     if sys.platform == "win32":
         env["SystemRoot"] = os.environ["SystemRoot"]
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+    # A packaged desktop MCP is its own launcher, not a Python interpreter.
+    # The same bounded packet and post-claim handshake apply to both paths.
+    args = [sys.executable, "-I", "-B", "-m", "agent_dispatch.background"]
+    if getattr(sys, "frozen", False):
+        args = [sys.executable, "--background"]
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     try:
         p = subprocess.Popen(
-            [sys.executable, "-I", "-B", "-m", "agent_dispatch.background"],
+            args,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

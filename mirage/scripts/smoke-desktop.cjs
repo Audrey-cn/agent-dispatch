@@ -512,9 +512,19 @@ async function smoke() {
   })()`),true,'Panel actions must align icons with their labels');
   await capture('home-empty');
   await click('[data-home-action=help]');
-  await wait('[data-connect=claude][aria-pressed=true]');
+  await wait('[data-project=choose]');
+  assert.equal(await evaluate('document.querySelector("#dispatch-connect-guide .dp-targets")'),null);
   const snippet = () => evaluate("document.querySelector('[data-setup-snippet]').textContent");
   const copied = () => evaluate("window.dispatchPrompt");
+  await capture('connect-projects');
+  await click('[data-project=personal]');
+  await wait('[data-copy-setup]');
+  await click('[data-copy-setup]');
+  assert.match(await copied(),/ --init-project$/);
+  await capture('connect-wizard');
+  await click('[data-project=dismiss]');
+  await click('[data-project=local]');
+  await wait('[data-connect=claude][aria-pressed=true]');
   await capture('connect-claude');
   await click('[data-setup-preview]');
   await wait('[data-setup-snippet]:not([hidden])');
@@ -530,11 +540,7 @@ async function smoke() {
   await wait('[data-setup-snippet]:not([hidden])');
   await wait('#dispatch-connect-guide [role=status]');
   await evaluate("navigator.clipboard.writeText=window.rememberCopy;delete window.rememberCopy;true");
-  await click('[data-connect=cli]');
-  await click('[data-copy-setup]');
-  assert.match(await copied(), /^uv tool install .+file:\/\/.+\.whl'/);
-  await capture('connect-cli');
-  await click('[data-connect=json]');
+  await click('[data-connect=other]');
   await click('[data-copy-setup]');
   const server = JSON.parse(await copied()).mcpServers['mirage-dispatch'];
   assert.equal(await evaluate('window.mirageDesktop.dispatch.verification().then(v=>!!v.pending || !!v.last)'),false);
@@ -547,16 +553,87 @@ async function smoke() {
   await require('./check-mcp.cjs')(server, mcpCode);
   await wait('[data-verified=mcp]');
   await capture('connect-verified');
+  // Only the native picker can supply a directory. Test its return with an isolated fixture.
+  const folder = join(process.env.MIRAGE_DATA_DIR, '..', 'Sample Project');
+  const configDir = join(folder,'.agent-dispatch');
+  require('node:fs').mkdirSync(configDir,{recursive:true,mode:0o700});
+  writeFileSync(join(configDir,'agent.json'),JSON.stringify({
+    schema:'agent-dispatch.project/v1', generation:'d'.repeat(32), registry_sha256:null, grants:{}, adaptive:false,
+  }),{mode:0o600});
+  const sheet = require('electron').dialog;
+  const originalPicker = sheet.showOpenDialog;
+  await click('.dp-status [data-home-action=help]');
+  try {
+    sheet.showOpenDialog = async () => ({canceled:false,filePaths:[folder]});
+    await click('[data-project=choose]');
+    await wait('[data-project-scope]');
+  } finally { sheet.showOpenDialog = originalPicker; }
+  assert.match(await visibleText('.dp-grant'),/Sample Project/);
+  await capture('connect-selected');
+  await click('[data-connect=other]');
+  await wait('[data-connect-check=cli]');
+  await capture('connect-chat');
+  await click('[data-connect=json]');
+  await click('[data-copy-setup]');
+  const [service,config] = Object.entries(JSON.parse(await copied()).mcpServers)[0];
+  assert.match(service,/^mirage-[a-f0-9]{12}$/);
+  assert.ok(!require('node:fs').existsSync(join(configDir,'jobs.sqlite3')));
+  await click('[data-connect=chat]');
+  await click('[data-connect-check=cli]');
+  await wait('[data-verify=pending]');
+  const chatCheck=await evaluate('window.mirageDesktop.dispatch.verification().then(v=>v.pending)');
+  assert.equal(chatCheck.project,config.args[4]);
+  const message = await copied();
+  assert.ok(message.includes(' --call --project ') && message.includes(chatCheck.code));
+  assert.doesNotMatch(message,/uv tool|agent-dispatch verify/);
+  const runBound = (name, args) => {
+    const input = JSON.stringify({name, arguments:args});
+    const dir = process.env.MIRAGE_DATA_DIR;
+    const output = require('node:child_process').execFileSync(config.command, ['--call', ...config.args.slice(1)], {
+      encoding:'utf8', input, cwd:dir, timeout:15000,
+      env:{HOME:dir,USERPROFILE:dir,MIRAGE_DATA_DIR:dir,SYSTEMROOT:process.env.SYSTEMROOT,TEMP:process.env.TEMP,TMP:process.env.TMP,TMPDIR:process.env.TMPDIR},
+    });
+    return JSON.parse(output);
+  };
+  assert.equal(runBound('dispatch_verify',{code:chatCheck.code}).project, chatCheck.project);
+  await wait('[data-verified=cli]');
+  await capture('chat-verified');
+  const shared = runBound('submit_task',{key:'smoke-1',capability:'unique-lines',text:'one\ntwo\none'});
+  assert.equal(shared.state,'pending');
+  await click('[data-home-action=more]');
+  await click('[data-home-action=help]');
+  try {
+    sheet.showOpenDialog = async () => ({canceled:false,filePaths:[folder]});
+    await click('[data-project=choose]');
+    await wait('[data-project-scope]');
+  } finally { sheet.showOpenDialog = originalPicker; }
+  await click('[data-connect-check=mcp]');
+  await wait('[data-verify=pending]');
+  const projectCheck=await evaluate('window.mirageDesktop.dispatch.verification().then(v=>v.pending)');
+  assert.equal(projectCheck.project, config.args[4]);
+  assert.ok((await copied()).includes(service));
+  const executed = await require('./check-mcp.cjs')(config,projectCheck.code);
+  assert.equal(executed, shared.task_id);
+  assert.equal(runBound('inspect_task',{task_id:shared.task_id,include_artifact:true}).untrusted_artifact,'one\ntwo');
+  await wait('[data-verified=mcp]');
+  assert.ok(require('node:fs').existsSync(join(configDir,'jobs.sqlite3')));
+  assert.match(await visibleText('[data-verified=mcp]'), /Sample Project/);
+  assert.ok((await evaluate("document.querySelector('[data-verified=mcp]').title")).includes(service));
+  await capture('project-verified');
   await click('[data-verify=again]');
   await wait('[data-verify=pending]');
   await capture('dispatch-waiting');
   await click('[data-home-action=more]');
   await click('[data-home-action=help]');
   await wait('#dispatch-connect-guide');
+  await click('[data-project=local]');
   await wait('[data-setup-preview]');
   assert.doesNotMatch(await evaluate("document.querySelector('#dispatch-connect-guide').textContent"),/源码|source checkout|\.\[mcp\]/);
   await capture('dispatch-guide');
-  await click('[data-dp-back]');
+  // A new local check supersedes the project challenge. After reopening the panel
+  // the generic prompt also supports clients already using the independent CLI.
+  await click('[data-connect-check=mcp]');
+  await wait('[data-verify=pending]');
   await click('[data-dp-close]');
   await checkHeader(previousPage);
   await openFlyout();
@@ -577,6 +654,7 @@ async function smoke() {
     assert.equal(cli('init').saved,true);
     assert.equal(cli('access-status').configured,false);
     const ticket=await evaluate('window.mirageDesktop.dispatch.verification().then(v=>v.pending)');
+    await click('[data-verify=copy]');
     assert.equal(await evaluate('window.dispatchPrompt.includes("agent-dispatch verify "+' + JSON.stringify(ticket.code) + ')'),true);
     assert.equal(cli('verify',ticket.code,'--agent','claude').verified,true);
     await wait('[data-verified=cli]');
@@ -1047,6 +1125,11 @@ async function smoke() {
     await checkWidth();
     await capture('tools');
     await wait('details[open] [data-dispatch=cli]');
+    await wait('[data-install-cli]');
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.dispatchPrompt=value}}});true");
+    await click('[data-install-cli]');
+    assert.match(await copied(), /^uv tool install .+file:\/\/.+\.whl'/);
+    await evaluate("delete navigator.clipboard;delete window.dispatchPrompt;true");
     await wait('[data-command=ask]');
     await capture('commands');
     await click('[data-section-page=dispatch]');

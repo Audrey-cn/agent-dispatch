@@ -47,11 +47,11 @@ export type DispatchStats = Record<
 >;
 export type HeadlessControl = "enabled" | "api" | "agents";
 export type HeadlessAccess = { version: 1; configured: boolean } & Record<HeadlessControl, boolean>;
-export interface DispatchChallenge { code: string; expiresAt: number }
+export interface DispatchChallenge { code: string; expiresAt: number; project?: string }
 export interface DispatchVerification {
   pending?: DispatchChallenge;
   /** Transport is observed. A nonempty client label is self-reported, never an authorization. */
-  last?: { source: "cli" | "mcp"; agent: string; verifiedAt: number; stale: boolean };
+  last?: { source: "cli" | "mcp"; agent: string; verifiedAt: number; stale: boolean; project?: string };
 }
 /** Read-only setup snippets from the installed desktop, never a shell execution API. */
 export interface DispatchSetup {
@@ -59,10 +59,16 @@ export interface DispatchSetup {
   temporary: boolean;
   mcp?: { claude: string; codex: string; json: string };
   cli?: string;
+  /** Pinned executable for agents that can run commands but cannot register tools. */
+  call?: string;
+  wizard?: string;
+  project?: { name: string; pin: string; capabilities: string[]; external: string[] };
+  personal?: boolean;
 }
 export interface DispatchAPI {
   connectionSetup?(): Promise<DispatchSetup>;
-  beginVerification?(): Promise<DispatchChallenge>;
+  projectSetup?(choice: "personal" | "choose"): Promise<DispatchSetup | null>;
+  beginVerification?(project?: string): Promise<DispatchChallenge>;
   verification?(): Promise<DispatchVerification>;
   cancelVerification?(code: string): Promise<void>;
   headlessAccess?(): Promise<HeadlessAccess>;

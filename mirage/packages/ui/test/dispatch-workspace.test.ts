@@ -119,6 +119,8 @@ it('explains where to paste, distinguishes dismissal from pausing and lets users
   expect(scope).not.toContain('disabled=""');
   const day=panel({receipt:{last}});
   expect(day).toContain('Claude Code');
-  expect(day).toContain('CLI');
+  expect(day).toContain('本机连接');
+  expect(day).not.toMatch(/MCP|CLI/);
+  expect(first).not.toMatch(/MCP|CLI/);
   expect(day).toContain('自报');
 });

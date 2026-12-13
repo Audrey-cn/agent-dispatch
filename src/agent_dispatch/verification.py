@@ -1,4 +1,4 @@
-"""Complete a user-initiated local Mirage check. No project or executor is involved."""
+"""Complete a user-initiated local Mirage check without running any tasks."""
 
 import hashlib
 import json
@@ -66,7 +66,15 @@ def _pending(root: Path, code: str) -> dict[str, object]:
     data = json.loads(raw.decode("utf-8"))
     if (
         not isinstance(data, dict)
-        or data.keys() != {"code", "createdAt", "scope"}
+        or data.keys()
+        not in ({"code", "createdAt", "scope"}, {"code", "createdAt", "scope", "project"})
+        or (
+            "project" in data
+            and (
+                not isinstance(data["project"], str)
+                or not re.fullmatch("[0-9a-f]{64}", data["project"])
+            )
+        )
         or data["code"] != code
         or type(data["createdAt"]) is not int
         or not isinstance(data["scope"], str)
@@ -77,7 +85,11 @@ def _pending(root: Path, code: str) -> dict[str, object]:
 
 
 def verify(
-    code: str, agent: str = "", *, source: Literal["cli", "mcp"] = "cli"
+    code: str,
+    agent: str = "",
+    *,
+    source: Literal["cli", "mcp"] = "cli",
+    project_pin: str | None = None,
 ) -> dict[str, object]:
     if not isinstance(code, str) or not re.fullmatch("[0-9a-f]{24}", code):
         raise ValueError(_INVALID)
@@ -86,6 +98,10 @@ def verify(
     root = access.directory()
     try:
         pending = _pending(root, code)
+        # A generic local check cannot attest to a particular operator-approved project.
+        requested = pending.get("project")
+        if requested is not None and (source not in ("mcp", "cli") or requested != project_pin):
+            raise ValueError(_INVALID)
         policy = access.status()
         scope, created = pending["scope"], pending["createdAt"]
         assert isinstance(scope, str) and isinstance(created, int)
@@ -96,6 +112,8 @@ def verify(
             raise ValueError(_INVALID)
         challenge = hashlib.sha256(code.encode()).hexdigest()
         result = dict(source=source, agent=agent, verifiedAt=now, version=__version__)
+        if requested is not None:
+            result["project"] = requested
         # Prepare privately and publish a complete response with no overwrite.
         # The code-specific path also isolates late returns after replacement.
         staged = root / f".dispatch-verified-{secrets.token_hex(12)}.tmp"

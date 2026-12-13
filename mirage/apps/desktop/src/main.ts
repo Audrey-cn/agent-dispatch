@@ -1,5 +1,5 @@
 import { beginVerification, cancelVerification, readVerification, readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
-import { dispatchSetup } from "./dispatch-setup.js";
+import { dispatchSetup, projectSetup } from "./dispatch-setup.js";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import { createAgentInstallProbe } from "./agent-install.js";
 import { syncBlocked, watchAgentCatalogs } from "./agent-sync.js";
@@ -756,7 +756,17 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     if (installing || isQuitting || quitPromptOpen || !dispatch) throw Error("Dispatch unavailable");
     switch (op) {
       case "connection-setup": return dispatchSetup(bundleDir);
-      case "begin-verification": return beginVerification(DATA_DIR);
+      case "project-setup": {
+        if (args[0] === "personal") return projectSetup(bundleDir, join(DATA_DIR, "dispatch-project"), true);
+        if (args[0] !== "choose") throw Error("Invalid project selection");
+        const parent = requireLocalDeck(event);
+        return dialog.showOpenDialog(parent, {properties: ["openDirectory"]}).then(choice => {
+          if (choice.canceled || !choice.filePaths[0]) return null;
+          requireLocalDeck(event);
+          return projectSetup(bundleDir, choice.filePaths[0]);
+        });
+      }
+      case "begin-verification": return beginVerification(DATA_DIR, args[0]);
       case "verification": return readVerification(DATA_DIR);
       case "cancel-verification": return cancelVerification(DATA_DIR, args[0]);
       case "headless-access": return readHeadlessAccess(DATA_DIR);

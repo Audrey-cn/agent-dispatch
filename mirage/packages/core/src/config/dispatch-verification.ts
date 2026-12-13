@@ -57,20 +57,27 @@ function read(dir: string, file: string) {
   } catch { throw invalid(); }
 }
 
-interface Check { challenge: string; scope: string; createdAt: number }
+interface Check { challenge: string; scope: string; createdAt: number; project?: string }
+
+function binding(record: Record<string, unknown>) {
+  if (!Object.hasOwn(record, "project")) return {};
+  if (!digest(record.project)) throw invalid();
+  return {project: record.project};
+}
 
 function receipt(dir: string, check: Check, current: string, now: number): DispatchVerification["last"] {
   const data = read(dir, receiptFile(check.challenge));
   if (!data) return;
   const {source, agent, version, verifiedAt} = data;
-  if (Object.keys(data).length !== 7 || data.challenge !== check.challenge ||
+  if (Object.keys(data).length !== (check.project ? 8 : 7) || data.project !== check.project ||
+      data.challenge !== check.challenge ||
       data.scope !== check.scope || data.createdAt !== check.createdAt ||
       (source !== "cli" && source !== "mcp") || typeof agent !== "string" ||
       (agent && !agentIds.some(id => id === agent)) ||
       typeof version !== "string" || !/^\d{1,3}\.\d{1,3}\.\d{1,3}(?:rc\d{1,3})?$/.test(version) ||
       !time(verifiedAt) || verifiedAt > now || verifiedAt < check.createdAt ||
       verifiedAt >= check.createdAt + ttl) throw invalid();
-  return {source, agent, verifiedAt, stale:check.scope !== current || now - verifiedAt >= maxAge};
+  return {source, agent, verifiedAt, ...binding(data), stale:check.scope !== current || now - verifiedAt >= maxAge};
 }
 
 export function readVerification(dir: string): DispatchVerification {
@@ -83,15 +90,17 @@ export function readVerification(dir: string): DispatchVerification {
   const result: DispatchVerification = {};
   if (previous) {
     const {challenge, createdAt, scope} = previous;
-    if (Object.keys(previous).length !== 3 || !digest(challenge) || !time(createdAt) || !validScope(scope)) throw invalid();
-    const last = receipt(dir, {challenge, createdAt, scope}, current, now);
+    const bound = binding(previous);
+    if (Object.keys(previous).length !== (bound.project ? 4 : 3) || !digest(challenge) || !time(createdAt) || !validScope(scope)) throw invalid();
+    const last = receipt(dir, {challenge, createdAt, scope, ...bound}, current, now);
     if (last) result.last = last;
     else previous = undefined; // No evidence remains. A new check may replace the index.
   }
   if (pending) {
     const {code, createdAt, scope} = pending;
-    if (Object.keys(pending).length !== 3 || !validCode(code) || !time(createdAt) || !validScope(scope)) throw invalid();
-    const check = {challenge:hash(code), createdAt, scope};
+    const bound = binding(pending);
+    if (Object.keys(pending).length !== (bound.project ? 4 : 3) || !validCode(code) || !time(createdAt) || !validScope(scope)) throw invalid();
+    const check = {challenge:hash(code), createdAt, scope, ...bound};
     const last = receipt(dir, check, current, now);
     if (last) {
       // Keep the exclusive response as the replay guard. Discard the raw
@@ -102,7 +111,7 @@ export function readVerification(dir: string): DispatchVerification {
         unlinkSync(join(dir, receiptFile(String(previous.challenge))));
       }
     } else if (current === scope && createdAt <= now && now < createdAt + ttl) {
-      result.pending = {code, expiresAt:createdAt + ttl};
+      result.pending = {code, expiresAt:createdAt + ttl, ...bound};
       return result;
     }
     unlinkSync(join(dir, pendingFile));
@@ -110,14 +119,16 @@ export function readVerification(dir: string): DispatchVerification {
   return result;
 }
 
-export function beginVerification(dir: string): DispatchChallenge {
+export function beginVerification(dir: string, project?: unknown): DispatchChallenge {
+  const bound = project === undefined ? {} : binding({project});
   if (!isAbsolute(dir)) throw invalid();
   mkdirSync(dir, {recursive:true, mode:0o700});
   readVerification(dir);
   const code = randomBytes(12).toString("hex");
   const createdAt = Date.now();
-  atomicWrite(join(dir, pendingFile), JSON.stringify({code, createdAt, scope:scope(dir)}));
-  return {code, expiresAt:createdAt + ttl};
+  // Python validates the exact bytes using encode_json(sort_keys=True).
+  atomicWrite(join(dir, pendingFile), JSON.stringify({code, createdAt, ...bound, scope:scope(dir)}));
+  return {code, expiresAt:createdAt + ttl, ...bound};
 }
 
 export function cancelVerification(dir: string, code: unknown): void {

@@ -1,4 +1,4 @@
-# Agent Dispatch 0.10.0rc3 命令速查
+# Agent Dispatch 0.10.0rc4 命令速查
 
 [回到首页](../README.md) · [安装与配置](18-agent.md) · [全部文档](README.md)
 

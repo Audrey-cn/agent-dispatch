@@ -17,9 +17,11 @@ export default function DispatchTools({api, navigate}: {api: DispatchAPI; naviga
   const [receipt, show] = useState<Awaited<ReturnType<Demo>> | null>();
   const [query, search] = useState('');
   const [tab, choose] = useState(0);
+  const [installer, setInstaller] = useState<string>();
   const [copied, mark] = useState('');
   useEffect(() => {
     let alive = true;
+    void api.connectionSetup?.().then(s => { if (alive) setInstaller(s.cli); }, () => {});
     void api.status().then(s => { if (alive) setStatus(s); }, () => {
       if (alive) setStatus({available:false, routes:[]});
     });
@@ -71,7 +73,16 @@ export default function DispatchTools({api, navigate}: {api: DispatchAPI; naviga
       </summary>
       <header><h2>{t('按用途查找','Browse by purpose')}</h2>
         <label><Search size={15}/><input type="search" placeholder={t('查找命令或用途','Find command')} aria-label={t('查找命令','Search commands')} value={query} onChange={e => search(e.target.value)}/></label></header>
-      <p>{t('需另装 agent-dispatch。终端使用独立的项目配置与队列，点击仅复制帮助命令。','Requires agent-dispatch. The CLI has its own project and queue. Buttons only copy help commands.')}</p>
+      <p>{t('仅在终端独立使用时需要安装。Agent 派工直接使用内置功能。', 'Only needed for standalone terminal use. Agents use the built-in dispatcher.')}</p>
+      {installer && <div className="tool-shortcuts">
+        <button type="button" data-install-cli onClick={async () => {
+          try { await navigator.clipboard.writeText(installer); mark('install-cli'); }
+          catch { mark('!install-cli'); }
+        }}>{copied === 'install-cli' ? <Check size={15}/> : <Copy size={15}/>}
+          {t('复制安装命令', 'Copy install command')}</button>
+        <small>{t('需要 uv，会安装或更新当前用户的命令行工具。','Requires uv. Installs or updates the CLI for the current user.')}</small>
+        {copied === '!install-cli' && <code role="alert">{installer}</code>}
+      </div>}
       <div className="tool-shortcuts">{groups.map((group, i) =>
         <button key={group.en} type="button" aria-pressed={!term && tab===i} onClick={() => {search('');choose(i);}}>{t(group.zh,group.en)}</button>)}</div>
       {!rows.length && <p role="status">{t('没有匹配的命令','No matching commands')}</p>}

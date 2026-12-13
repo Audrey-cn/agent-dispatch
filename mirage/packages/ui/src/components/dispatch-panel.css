@@ -187,7 +187,9 @@ dialog.dispatch-panel::backdrop {
   margin: 12px 0 0 4px;
   flex-wrap: wrap;
 }
+.dp-status > span { min-width: 0; overflow-wrap: anywhere; }
 .dp-status svg {
+  flex: none;
   color: var(--muted);
 }
 .dp-status [data-verified] svg {
@@ -311,3 +313,37 @@ dialog.dispatch-panel::backdrop {
 }
 .dp-steps > div > .text-button { margin: 5px 0 -4px -6px; }
 #dispatch-connect-guide .dp-note:last-child { margin-bottom: 0; }
+.dp-grant {
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+.dp-grant strong svg { flex: none; color: var(--accent); }
+.dp-grant strong .text-button { margin-left: auto; min-height: 22px; padding: 0; }
+.dp-grant [role='alert'] { color: var(--warn); }
+.dp-removal { margin: 10px 3px 0; }
+.dp-removal summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.dp-removal pre { user-select: all; overflow-wrap: anywhere; white-space: pre-wrap; margin-top: 6px; }
+.dp-status .dp-example { display: block; flex-basis: 100%; user-select: text; }
+.dp-project-actions { margin: 9px -8px -4px; }
+.dp-project-actions button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 11px 10px;
+  text-align: left;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 550;
+}
+.dp-project-actions button:hover, .dp-project-actions button:focus-visible { background: var(--soft); }
+.dp-project-actions button > svg:first-child { color: var(--accent); flex: none; }
+.dp-project-actions button > svg:last-child { color: var(--muted); margin-left: auto; flex: none; }
+.dp-project-actions small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; font-weight: 400; }
+.dp-steps > .dp-alternate { padding: 5px 15px; }
+.dp-steps > .dp-alternate > .text-button { margin: 0 0 0 -6px; }

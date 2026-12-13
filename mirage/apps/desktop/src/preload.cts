@@ -69,7 +69,8 @@ const api: MirageDesktopBridge = {
     },
     dispatch: {
       connectionSetup: () => ipcRenderer.invoke("mirage:dispatch", "connection-setup"),
-      beginVerification: () => ipcRenderer.invoke("mirage:dispatch", "begin-verification"),
+      projectSetup: (choice: "personal" | "choose") => ipcRenderer.invoke("mirage:dispatch", "project-setup", choice),
+      beginVerification: (project?: string) => ipcRenderer.invoke("mirage:dispatch", "begin-verification", project),
       verification: () => ipcRenderer.invoke("mirage:dispatch", "verification"),
       cancelVerification: (code: string) => ipcRenderer.invoke("mirage:dispatch", "cancel-verification", code),
       headlessAccess: () => ipcRenderer.invoke("mirage:dispatch", "headless-access"),

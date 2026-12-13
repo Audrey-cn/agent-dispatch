@@ -1,4 +1,4 @@
-"""Desktop bridge, or an independent local-only stdio server with --mcp.
+"""Desktop bridge, local MCP, and MCP or one-shot calls for a pinned Dispatch project.
 
 Only Mirage supplies the desktop DB, loopback binding and CLI path.
 
@@ -7,21 +7,26 @@ user profile or executor registration is consulted. The queue holds input and
 artifacts, so the desktop must provision a dedicated private directory.
 """
 
+import hashlib
 import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 from contextlib import redirect_stdout
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agent_dispatch.demo import run_demo
 from agent_dispatch.queue import TRANSIENT_GATES, Job, Queue, _event, digest
 from agent_dispatch.receipt import receipt
 from agent_dispatch.token_usage import validated_executor_usage
 from agent_dispatch.worker import LOCAL_PROFILE, Binding, parse_binding, prepare_text, run_job
+
+if TYPE_CHECKING:
+    from agent_dispatch.project import Project
 
 _MAX_FRAME = 128 * 1024
 _TOKEN = "MIRAGE_DISPATCH_TOKEN"
@@ -83,6 +88,23 @@ _ERRORS = {
     "unsupported_db_version",
     "invalid_api_endpoint",
     "invalid_api_config",
+}
+_CALL_ERRORS = _ERRORS | {
+    "invalid_call",
+    "invalid_wait",
+    "invalid_job_identifier",
+    "invalid_brief",
+    "invalid_context",
+    "invalid_delegation_policy",
+    "invalid_delegation_estimate",
+    "task_type_not_authorized",
+    "dispatch_verification_invalid",
+    "dispatch_verification_agent_invalid",
+    "dispatch_access_invalid",
+    "dispatch_disabled",
+    "dispatch_api_disabled",
+    "dispatch_agents_disabled",
+    "no_eligible_route",
 }
 
 
@@ -479,9 +501,84 @@ def _dispatch(data: Any) -> object:
         return _task(db, task)
 
 
-def _serve_mcp() -> None:
-    # FastMCP reads .env from cwd. Never load the host project's settings or grants.
-    os.chdir(Path(__file__).resolve().parent)
+def _trusted_path(path: Path, *, directory: bool = False) -> None:
+    meta = path.lstat()
+    if (
+        not (stat.S_ISDIR if directory else stat.S_ISREG)(meta.st_mode)
+        or getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        or (os.name == "posix" and (meta.st_uid != os.geteuid() or meta.st_mode & 0o022))
+        or (not directory and meta.st_nlink != 1)
+    ):
+        raise ValueError("invalid_project")
+
+
+def _bound_project(value: str, pin: str | None) -> tuple["Project", tuple[str, ...], str]:
+    """Resolve an explicit operator selection. Inspection must not open or migrate a DB."""
+    from agent_dispatch.private_files import encode_json, read_regular
+    from agent_dispatch.project import load_project
+    from agent_dispatch.project_bridge import exposed
+
+    root = Path(value)
+    if not root.is_absolute() or ".." in root.parts or value.startswith(("//", "\\")):
+        raise ValueError("invalid_project")
+    # A working folder may contain unrelated files named agent.json. Prefer its private
+    # directory. Registration passes the canonical directory back, never the caller cwd.
+    if pin is None:
+        if root.is_symlink():
+            raise ValueError("invalid_project")
+        nested = root / ".agent-dispatch"
+        if nested.exists() or nested.is_symlink():
+            root = nested
+    _trusted_path(root, directory=True)
+    canonical = root.resolve(strict=True)
+    if pin is not None and root != canonical:
+        raise ValueError("invalid_project")
+    root = canonical
+    config = root / "agent.json"
+    _trusted_path(config)
+    raw = read_regular(config, 256 * 1024, "invalid_project")
+    data = json.loads(raw.decode(), object_pairs_hook=_unique)
+    if not isinstance(data, dict) or not re.fullmatch("[a-f0-9]{32}", str(data.get("generation"))):
+        raise ValueError("invalid_project")
+    # Two copies can have identical grants but distinct queues, results and budgets.
+    fingerprint = hashlib.sha256(encode_json([str(root), data])).hexdigest()
+    if pin is not None and pin != fingerprint:
+        raise ValueError("project_changed")
+    if data.get("registry_sha256") is not None:
+        generation = root / data["generation"]
+        _trusted_path(generation, directory=True)
+        _trusted_path(generation / "resources.local.json")
+    project = load_project(root)
+    allowed = exposed(project, [])
+    if project.registry:
+        for name, ref in project.registry.entries.items():
+            row = project.registry.routes[name]
+            if (
+                ref.scope == "brief"
+                and row["enabled"]
+                and any(task in allowed for task in row["capabilities"])
+            ):
+                _trusted_path(ref.path)
+                project.registry.resolve(name)
+    if raw != read_regular(config, 256 * 1024, "invalid_project"):
+        raise ValueError("project_changed")
+    return project, allowed, fingerprint
+
+
+def _inspect_project(value: str) -> None:
+    from agent_dispatch.local_tools import LOCAL_TYPES
+
+    project, allowed, pin = _bound_project(value, None)
+    summary = {
+        "root": str(project.root),
+        "pin": pin,
+        "capabilities": allowed,
+        "external": [name for name in allowed if name not in LOCAL_TYPES],
+    }
+    sys.stdout.buffer.write(json.dumps(summary, separators=(",", ":")).encode())
+
+
+def _serve_local_mcp() -> None:
     from mcp.server.fastmcp import FastMCP
 
     from agent_dispatch import access
@@ -529,24 +626,151 @@ def _serve_mcp() -> None:
         """Cancel a pending local task and return its receipt."""
         return authorized(queue.get_job(task_id).capability).cancel_task(task_id)
 
-    # The frozen executable has no detached Python interpreter. Local work is bounded.
+    # Keep the original unbound mode limited to synchronous local tools.
     server = FastMCP("agent-dispatch", log_level="WARNING", instructions=HOST_INSTRUCTIONS)
     for tool in (dispatch_info, dispatch_verify, submit_task, run_task, inspect_task, cancel_task):
         server.add_tool(tool, structured_output=True)
-    # The SDK wraps stdout.buffer and may close it on EOF. PyInstaller flushes the
-    # original stream again on exit, so let the transport own only a duplicate.
-    with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as output:
-        with redirect_stdout(output):
-            server.run(transport="stdio")
+    server.run(transport="stdio")
+
+
+def _project_call(value: str, pin: str) -> dict[str, Any]:
+    """A single stdin request. Never resolve an attribute or command supplied by the host."""
+    import asyncio
+    import inspect
+    from collections.abc import Callable
+
+    from agent_dispatch.private_files import encode_json
+    from agent_dispatch.project_bridge import ProjectTools
+    from agent_dispatch.research import project_queue
+    from agent_dispatch.verification import verify
+
+    # Read before binding so a pipe opened before a project change cannot use an old grant.
+    raw = b"" if sys.stdin.isatty() else sys.stdin.buffer.read(_MAX_FRAME + 1)
+    if len(raw) > _MAX_FRAME:
+        raise ValueError("invalid_call")
+    project, allowed, _ = _bound_project(value, pin)
+    methods: dict[str, Callable[..., Any]] = {
+        method.__name__: method
+        for method in (
+            ProjectTools.dispatch_info,
+            ProjectTools.check_delegation,
+            ProjectTools.submit_task,
+            ProjectTools.run_task,
+            ProjectTools.start_task,
+            ProjectTools.wait_tasks,
+            ProjectTools.inspect_task,
+            ProjectTools.cancel_task,
+        )
+    }
+    if not raw.strip():
+        # Let a terminal-only agent discover argument names without the MCP SDK.
+        parameters = {
+            name: [
+                arg.name + ("?" if arg.default is not inspect.Parameter.empty else "")
+                for arg in inspect.signature(method).parameters.values()
+                if arg.name != "self"
+            ]
+            for name, method in methods.items()
+        }
+        parameters["dispatch_verify"] = ["code", "agent?"]
+        return {
+            "tools": list(parameters),
+            "parameters": parameters,
+            "example": {"name": "dispatch_info", "arguments": {}},
+        }
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+        encode_json(data)  # Also reject non-finite numbers and unpaired surrogates.
+        if (
+            not isinstance(data, dict)
+            or data.keys() != {"name", "arguments"}
+            or not isinstance(data["name"], str)
+            or not isinstance(data["arguments"], dict)
+        ):
+            raise ValueError
+        name, arguments = data["name"], data["arguments"]
+        if name == "dispatch_verify":
+            if arguments.keys() not in ({"code"}, {"code", "agent"}):
+                raise ValueError
+        else:
+            method = methods[name]
+            bound = inspect.signature(method).bind(None, **arguments)
+            for key, item in arguments.items():
+                if key in ("after", "policy", "timeout_seconds"):
+                    continue  # Validated by decide and wait_for_changes.
+                if item is None and bound.signature.parameters[key].default is None:
+                    continue
+                if type(item) is not (bool if key == "include_artifact" else str):
+                    raise ValueError
+    except (KeyError, TypeError, ValueError, RecursionError):
+        raise ValueError("invalid_call") from None
+    if name == "dispatch_verify":
+        project.require_current()
+        return verify(arguments["code"], arguments.get("agent", ""), source="cli", project_pin=pin)
+
+    queue = project_queue(project.root, project.root / "jobs.sqlite3")
+    result = method(ProjectTools(project, queue, allowed), **arguments)
+    if inspect.iscoroutine(result):
+        result = asyncio.run(result)
+    assert isinstance(result, dict)
+    return result
+
+
+def _stdio(args: list[str]) -> None:
+    # FastMCP reads .env from cwd. Do not load settings from the agent's workspace.
+    os.chdir(Path(__file__).resolve().parent)
+    if args == ["--mcp"]:
+        _serve_local_mcp()
+        return
+    if args == ["--background"] and getattr(sys, "frozen", False):
+        from agent_dispatch.background import _worker
+
+        raise SystemExit(_worker())
+    if len(args) == 5 and args[:2] == ["--call", "--project"] and args[3] == "--pin":
+        from agent_dispatch.private_files import encode_json
+
+        sys.stdout.buffer.write(encode_json(_project_call(args[2], args[4])) + b"\n")
+        return
+    if len(args) == 5 and args[:2] == ["--mcp", "--project"] and args[3] == "--pin":
+        from agent_dispatch.project_bridge import serve_project
+        from agent_dispatch.research import project_queue
+
+        project, allowed, _ = _bound_project(args[2], args[4])
+        queue = project_queue(project.root, project.root / "jobs.sqlite3")
+        serve_project(project, queue, allowed, project_pin=args[4])
+        return
+    raise SystemExit(
+        "Usage: mirage-dispatch [--mcp [--project DIR --pin SHA] | --call --project DIR --pin SHA "
+        "| --inspect-project DIR | --init-project]"
+    )
 
 
 def main() -> None:
     os.umask(0o077)
-    if sys.argv[1:] == ["--mcp"]:
-        _serve_mcp()
+    args = sys.argv[1:]
+    if args == ["--init-project"]:
+        from agent_dispatch.mirage_setup import initialize_here
+
+        initialize_here()
         return
-    if sys.argv[1:]:
-        raise SystemExit("Usage: mirage-dispatch [--mcp]")
+    if args:
+        try:
+            if len(args) == 2 and args[0] == "--inspect-project":
+                _inspect_project(args[1])
+                return
+            # The MCP SDK and detached worker close stdout. PyInstaller flushes the
+            # original stream again on exit, so let them own only a duplicate.
+            with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as output:
+                with redirect_stdout(output):
+                    _stdio(args)
+        except Exception as exc:
+            # Do not echo project paths, credentials, or arbitrary config errors.
+            if isinstance(exc, ValueError) and str(exc) == "project_changed":
+                raise SystemExit("project_changed") from None
+            if args[0] == "--call" and isinstance(exc, ValueError) and str(exc) in _CALL_ERRORS:
+                raise SystemExit(str(exc)) from None
+            raise SystemExit("dispatch_unavailable") from None
+        return
     try:
         raw = sys.stdin.buffer.read(_MAX_FRAME + 1)
         if len(raw) > _MAX_FRAME:

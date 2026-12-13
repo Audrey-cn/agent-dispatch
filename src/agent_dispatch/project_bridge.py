@@ -20,7 +20,8 @@ from .private_files import encode_json
 from .project import Project
 from .queue import Queue, digest
 from .routing import identifier
-from .verification import dispatch_verify
+from .verification import dispatch_verify as verify_local
+from .verification import verify
 from .waiting import wait_for_changes
 from .worker import LOCAL_PROFILE
 from .workflow_bridge import FixedWorkflow
@@ -334,6 +335,8 @@ def serve_project(
     queue: Queue,
     types: tuple[str, ...],
     pin: FixedBatch | FixedCascade | FixedWorkflow | None = None,
+    *,
+    project_pin: str | None = None,
 ) -> None:
     if isinstance(pin, (FixedCascade, FixedWorkflow)):
         asyncio.run(_serve_fixed(pin))
@@ -357,9 +360,15 @@ def serve_project(
             server.add_tool(batch_tool, structured_output=True)
     else:
         tools = ProjectTools(project, queue, types)
+
+        def dispatch_verify(code: str, agent: str = "") -> dict[str, object]:
+            """Verify a local Mirage challenge for this project. Never submit or run tasks."""
+            project.require_current()
+            return verify(code, agent, source="mcp", project_pin=project_pin)
+
         for entry in (
             tools.dispatch_info,
-            dispatch_verify,
+            dispatch_verify if project_pin else verify_local,
             tools.check_delegation,
             tools.submit_task,
             tools.run_task,

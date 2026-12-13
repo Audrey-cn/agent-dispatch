@@ -117,6 +117,212 @@ def gateway():
             thread.join()
 
 
+def _project_worker(*args, raw=b""):
+    return subprocess.run(
+        [sys.executable, "-I", "-B", str(SCRIPT), *args],
+        input=raw,
+        capture_output=True,
+        timeout=12,
+    )
+
+
+def test_inspect_project_pins_configuration_without_opening_queue(tmp_path, monkeypatch):
+    from agent_dispatch.cli import _parser
+    from agent_dispatch.private_files import encode_json
+    from agent_dispatch.project import initialize_project
+
+    monkeypatch.setenv("TEST_MODEL_KEY", "fixture-secret")
+    root = tmp_path / "project 空格"
+    config = root / ".agent-dispatch"
+    args = [
+        "--project",
+        str(config),
+        "init",
+        "--provider",
+        "deepseek",
+        "--pool",
+        "fixture",
+        "--model",
+        "test-model",
+        "--key-env",
+        "TEST_MODEL_KEY",
+        "--type",
+        "summarize",
+        "--type",
+        "vision",
+    ]
+    initialize_project(_parser().parse_args(args))
+    before = set(tmp_path.rglob("*"))
+    manifest = json.loads((config / "agent.json").read_bytes())
+    pin = hashlib.sha256(encode_json([str(config.resolve()), manifest])).hexdigest()
+    for directory in (root, config):
+        proc = _project_worker("--inspect-project", directory)
+        assert proc.returncode == 0 and not proc.stderr, proc.stderr
+        assert json.loads(proc.stdout) == {
+            "root": str(config.resolve()),
+            "pin": pin,
+            "capabilities": ["count", "sha256", "json", "unique-lines", "summarize"],
+            "external": ["summarize"],
+        }
+        assert b"fixture-secret" not in proc.stdout and b"TEST_MODEL_KEY" not in proc.stdout
+    for flags in [
+        ("--inspect-project", "."),
+        ("--inspect-project", tmp_path),
+        ("--mcp", "--project", config),
+        ("--mcp", "--project", config, "--pin", "a" * 64),
+        ("--mcp", "--project", config, "--pin", "invalid"),
+        ("--mcp", "--project", config, "--pin", pin, "--type", "vision"),
+    ]:
+        failed = _project_worker(*flags)
+        assert failed.returncode != 0 and not failed.stdout
+        assert str(root).encode() not in failed.stderr
+    assert before == set(tmp_path.rglob("*"))
+    moved = root.with_name("renamed")
+    root.rename(moved)
+    try:
+        relocated = moved / ".agent-dispatch"
+        assert json.loads(_project_worker("--inspect-project", relocated).stdout)["pin"] != pin
+        assert _project_worker("--mcp", "--project", relocated, "--pin", pin).returncode != 0
+        assert not (relocated / "jobs.sqlite3").exists()
+    finally:
+        moved.rename(root)
+    if os.name != "nt":
+        generation = config / manifest["generation"]
+        for path in (
+            config / "agent.json",
+            generation / "resources.local.json",
+            generation / "resource-01.json",
+            generation,
+            config,
+        ):
+            other = path.with_name("elsewhere")
+            path.rename(other)
+            path.symlink_to(other)
+            try:
+                assert _project_worker("--inspect-project", root).returncode != 0
+                assert _project_worker("--mcp", "--project", config, "--pin", pin).returncode != 0
+            finally:
+                path.unlink()
+                other.rename(path)
+    initialize_project(
+        _parser().parse_args(["--project", str(config), "init", "--add", "--adaptive"])
+    )
+    assert _project_worker("--mcp", "--project", config, "--pin", pin).returncode != 0
+    assert not (config / "jobs.sqlite3").exists()
+
+
+def _call_args(root):
+    from agent_dispatch.cli import _parser
+    from agent_dispatch.project import initialize_project
+
+    config = root / ".agent-dispatch"
+    initialize_project(_parser().parse_args(["--project", str(config), "init"]))
+    meta = json.loads(_project_worker("--inspect-project", root).stdout)
+    return ("--call", "--project", meta["root"], "--pin", meta["pin"])
+
+
+def _call(args, name, *, error=None, **arguments):
+    raw = json.dumps(dict(name=name, arguments=arguments)).encode()
+    proc = _project_worker(*args, raw=raw)
+    if error:
+        assert proc.returncode and not proc.stdout and proc.stderr.strip() == error.encode()
+        return
+    assert not proc.returncode and not proc.stderr, proc.stderr
+    return json.loads(proc.stdout)
+
+
+def test_project_call_uses_project_queue_and_permissions(tmp_path):
+    from agent_dispatch import access
+    from agent_dispatch.private_files import write_new
+
+    args = _call_args(tmp_path)
+    help_info = json.loads(_project_worker(*args).stdout)
+    assert help_info["parameters"]["submit_task"] == ["capability", "key", "text", "context?"]
+    assert set(help_info["tools"]) == {
+        "dispatch_info",
+        "check_delegation",
+        "submit_task",
+        "run_task",
+        "start_task",
+        "inspect_task",
+        "wait_tasks",
+        "cancel_task",
+        "dispatch_verify",
+    }
+    assert _call(args, "dispatch_info") == {
+        "capabilities": ["count", "sha256", "json", "unique-lines"]
+    }
+    task = dict(capability="count", text="一\n\n二", key="example")
+    _call(args, "submit_task", **{**task, "capability": "review"}, error="task_type_not_authorized")
+    task_id = _call(args, "submit_task", **task)["task_id"]
+    assert _call(args, "run_task", task_id=task_id)["state"] == "accepted"
+    assert _call(args, "wait_tasks", after={task_id: 0}, timeout_seconds=0)["changed"]
+    result = _call(args, "inspect_task", task_id=task_id, include_artifact=True)
+    assert result["untrusted_artifact"] == "2"
+    access.directory().mkdir(mode=0o700)
+    write_new(
+        access.directory() / "dispatch-access.json",
+        dict(version=1, enabled=False, api=True, agents=True),
+    )
+    _call(args, "submit_task", **{**task, "key": "paused"}, error="dispatch_disabled")
+
+
+def test_project_call_excludes_unbound_or_ambiguous_requests(tmp_path):
+    args = _call_args(tmp_path)
+    for name in ("approve", "review", "_tool", "__getattribute__", "init"):
+        _call(args, name, error="invalid_call")
+    _call(args, "dispatch_info", command="private", error="invalid_call")
+    _call(args, "inspect_task", task_id="private", include_artifact="false", error="invalid_call")
+    _call(args, "dispatch_verify", code="a" * 24, source="mcp", error="invalid_call")
+    _call((*args[:-1], "a" * 64), "dispatch_info", error="project_changed")
+    for raw in (
+        b'{"name":"dispatch_info","name":"dispatch_info","arguments":{}}',
+        b"{}{}",
+        b" " * 131073,
+    ):
+        proc = _project_worker(*args, raw=raw)
+        assert proc.returncode and not proc.stdout and proc.stderr.strip() == b"invalid_call"
+    assert not (Path(args[2]) / "jobs.sqlite3").exists()
+
+
+def test_project_call_verifies_only_its_own_binding(tmp_path):
+    import time
+
+    from agent_dispatch import access, verification
+    from agent_dispatch.private_files import write_new
+
+    args = _call_args(tmp_path / "selected")
+    other = _call_args(tmp_path / "other")
+    root = access.directory()
+    root.mkdir(mode=0o700)
+    policy = access.status()
+    scope = verification._fingerprint(str(root.resolve()), "", policy)
+    if os.name == "nt":
+        scope = verification._windows_scope(str(root), None, policy) + ":" + "a" * 64
+    code = "a" * 24
+    write_new(
+        root / "dispatch-verification.json",
+        dict(code=code, createdAt=time.time_ns() // 1_000_000, scope=scope, project=args[-1]),
+    )
+    with pytest.raises(ValueError, match="dispatch_verification_invalid"):
+        verification.verify(code)
+    _call(other, "dispatch_verify", code=code, error="dispatch_verification_invalid")
+    result = _call(args, "dispatch_verify", code=code, agent="codex")
+    assert result["verified"] and result["source"] == "cli" and result["agent"] == "codex"
+    assert result["project"] == args[-1]
+    _call(args, "dispatch_verify", code=code, error="dispatch_verification_invalid")
+    assert not list(tmp_path.rglob("jobs.sqlite3"))
+
+
+def test_project_wizard_needs_user_terminal(tmp_path, monkeypatch):
+    target = tmp_path / "data"
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(target))
+    result = _project_worker("--init-project")
+    assert result.returncode and not result.stdout
+    assert b"interactive terminal" in result.stderr
+    assert not target.exists()
+
+
 def test_bundled_mcp_stdio(tmp_path):
     pytest.importorskip("mcp")
     smoke = SCRIPT.parents[1] / "mirage/scripts/dispatch-build/smoke_mcp.py"
@@ -170,7 +376,7 @@ def test_demo_never_creates_a_job(db):
 
 
 def test_local_history_and_conflicts(db):
-    assert success(db, op="status") == {"version": "0.10.0rc3", "protocol": 2}
+    assert success(db, op="status") == {"version": "0.10.0rc4", "protocol": 2}
     assert not db.exists()
     request = run("count", "  \n甲\n\t\n乙")
     task = success(db, **request)

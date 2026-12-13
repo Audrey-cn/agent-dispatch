@@ -131,3 +131,25 @@ it("uses Python's portable Windows scope while retaining an independent desktop 
   expect(changed.split(":")[0]).toBe(scope.split(":")[0]);
   expect(changed).not.toBe(scope);
 });
+
+it.each(["mcp","cli"])("writes canonical Python-compatible %s project challenges and preserves the binding on reread", source => {
+  for (const value of ["", "A".repeat(64), "ab", {}, null]) {
+    expect(() => beginVerification(dir, value)).toThrow();
+  }
+  const project = "b".repeat(64);
+  const pending = beginVerification(dir, project);
+  expect(readVerification(dir)).toEqual({pending});
+  const bytes = readFileSync(path, "utf8");
+  const data = JSON.parse(bytes);
+  expect(bytes).toBe(JSON.stringify(data, Object.keys(data).sort()));
+  receipt(pending.code, {source, project});
+  const last = {source, agent:"", verifiedAt:now, stale:false, project};
+  expect(readVerification(dir)).toEqual({last});
+  expect(readVerification(dir)).toEqual({last});
+});
+
+it.each([{source:"mcp"}, {source:"mcp", project:"c".repeat(64)}, {source:"cli", project:"c".repeat(64)}])(
+  "rejects missing or unrelated project evidence %#", extra => {
+    receipt(beginVerification(dir, "b".repeat(64)).code, extra);
+    expect(() => readVerification(dir)).toThrow();
+  });

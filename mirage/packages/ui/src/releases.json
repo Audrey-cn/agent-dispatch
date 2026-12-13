@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.5.15",
+    "zh": [
+      "在「接入 Agent」中选择项目和常用的 Agent，即可在对话中派工、跟踪进度和取回结果，无需另装工具。",
+      "选择已有项目或用内置向导配置个人项目。接入检查会核对本次选择的项目授权。"
+    ],
+    "en": [
+      "Choose a project and an agent in Connect an agent. Delegate work, track progress and retrieve results in chat without installing extra tools.",
+      "Choose an existing project or set up a personal one with the bundled wizard. Verification checks the selected project grant."
+    ]
+  },
+  {
     "version": "0.5.14",
     "zh": [
       "从侧栏打开「Agent 调度」，直接复制 Claude Code 或 Codex 的接入命令。其他客户端可复制 MCP 配置。",

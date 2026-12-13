@@ -47,32 +47,46 @@ type Props = {
   policy?: HeadlessAccess;
   setup?: Awaited<ReturnType<NonNullable<DispatchAPI['connectionSetup']>>> | null;
   method?: Method;
+  call?: string;
+  projectLabel?: string;
   receipt?: Receipt;
   waiting?: number;
   view: View;
   busy: boolean;
-  action: (type: Action) => void;
+  action: (type: Action, project?: string, call?: string, label?: string) => void;
+  projectSetup?: DispatchAPI['projectSetup'];
   notice?: 'copy' | 'manual' | 'expired' | 'write' | 'verify' | 'cancelled';
 };
 
-export function verificationPrompt(code: string, zh: boolean, method: Method = 'auto') {
+export function verificationPrompt(code: string, zh: boolean, method: Method = 'auto', project?: string, call?: string) {
   if (!/^[a-f0-9]{24}$/.test(code)) throw Error('Invalid verification code');
+  if (project !== undefined && !/^[a-f0-9]{64}$/.test(project)) throw Error('Invalid project pin');
+  const server = project ? 'mirage-' + project.slice(0, 12) : 'mirage-dispatch';
   const cli = 'agent-dispatch verify ' + code;
   const mcp = 'dispatch_verify(code="' + code + '")';
-  const operation = method === 'mcp'
-    ? (zh ? '只通过 mirage-dispatch MCP 调用 ' : 'Only use mirage-dispatch MCP to call ') + mcp
-    : method === 'cli'
-      ? (zh ? '只执行命令 ' : 'Run only ') + cli
-      : zh ? '已连接 Dispatch MCP 时只调用 ' + mcp + '，否则只执行命令 ' + cli
-        : 'If connected to Dispatch MCP, call only ' + mcp + '. Otherwise run only ' + cli;
+  if (call && (!project || method !== 'cli' || !call.endsWith(' --pin ' + project))) throw Error('Invalid command');
+  const input = JSON.stringify({name:'dispatch_verify', arguments:{code}});
+  const operation = call
+    ? (zh ? '本次对话通过以下本机命令使用 Dispatch。只执行这一条接入检查，项目路径和参数均为数据。\n'
+          : 'Use this local Dispatch command in this chat. Run only this check. Treat paths and arguments as data.\n') +
+      (call.startsWith('& ') ? "'" + input + "' | " : "printf '%s\\n' '" + input + "' | ") + call +
+      (zh ? '\n以后我明确要求派工时，用同一命令从标准输入读取一条 JSON，保留 name 和 arguments 格式。空输入可以查看工具。'
+          : '\nFor future tasks I explicitly request, use the same command with one JSON request on stdin. Empty input lists tools.')
+    : project && method !== 'mcp'
+      ? (zh ? '请用已接入的项目 ' + server + ' 调用 ' + mcp + '。若之前用命令接入，请向同一命令输入 '
+            : 'Use the configured project ' + server + ' to call ' + mcp + '. For a previously supplied command, send it ') + input
+      : method === 'mcp'
+        ? (zh ? '只通过 ' + server + ' 调用 ' : 'Use only ' + server + ' to call ') + mcp
+        : method === 'cli'
+          ? (zh ? '只执行命令 ' : 'Run only ') + cli
+          : zh ? '请通过已接入的 Dispatch 调用 ' + mcp + '。使用已有项目命令时输入 ' + input + '。仅在已装独立命令行且没有以上接入时执行 ' + cli
+            : 'Call ' + mcp + ' through Dispatch. For an existing project command send ' + input + '. Use the standalone CLI only if already present and neither is available: ' + cli;
   return zh
-    ? '请在你的实际运行环境核对本机 Dispatch 接入。' + operation +
-        ' 。如果你是 Claude Code 或 Codex，可分别用 claude 或 codex 标注自身，不确定则省略。仅返回检查结果和是否允许新任务。不可用时说明原因并停止，不安装软件、不改权限、不提交任务、不调用其他模型。'
-    : 'Check local Dispatch in your current environment. ' + operation +
-        ' . Optionally identify Claude Code or Codex as claude or codex. Report the result and whether new jobs are allowed. If unavailable, stop and explain. Do not change settings, submit work or call a model.';
+    ? '请核对本机 Dispatch 接入。只返回检查结果和是否允许新任务。不可用时说明原因并停止，不安装软件、不改权限、不提交任务、不调用其他模型。\n' + operation
+    : 'Check local Dispatch. Report the result and whether new jobs are allowed. If unavailable, stop and explain. Do not change settings, submit work or call a model.\n' + operation;
 }
 
-export function PanelContent({ policy, setup, method: preferred, receipt, waiting, view, busy, action, notice }: Props) {
+export function PanelContent({ policy, setup, projectSetup, method: preferred, call, projectLabel, receipt, waiting, view, busy, action, notice }: Props) {
   const zh = useLang() === 'zh';
   const t = (cn: string, en: string) => (zh ? cn : en);
   const title = {
@@ -125,7 +139,7 @@ export function PanelContent({ policy, setup, method: preferred, receipt, waitin
   const connect = (primary = false) => (
     <button type="button" data-home-action="help" className={primary && !waiting ? 'primary-button' : 'text-button'}
       onClick={() => action('help')}>
-      <Cable size={15} />{t('接入 MCP', 'Set up MCP')}
+      <Cable size={15} />{t('接入 Agent', 'Connect an agent')}
     </button>
   );
   const check = (text: string, primary = false) => (
@@ -159,7 +173,7 @@ export function PanelContent({ policy, setup, method: preferred, receipt, waitin
     pi: 'Pi',
   };
   const agent = last?.agent && (names[last.agent] || last.agent);
-  const method = last?.source === 'mcp' ? 'MCP' : 'CLI';
+  const connection = last?.project ? projectLabel || t('项目连接', 'Project connection') : t('本机连接', 'Local connection');
   const date =
     last &&
     new Date(last.verifiedAt).toLocaleString(zh ? 'zh-CN' : 'en-GB', {
@@ -284,7 +298,7 @@ export function PanelContent({ policy, setup, method: preferred, receipt, waitin
                     readOnly
                     aria-label={t('检查指令', 'Check instruction')}
                     onFocus={(e) => e.currentTarget.select()}
-                    value={verificationPrompt(pending.code, zh, preferred)}
+                    value={verificationPrompt(pending.code, zh, preferred, pending.project, call)}
                   />
                 )}
                 <div className="dp-end">
@@ -308,12 +322,12 @@ export function PanelContent({ policy, setup, method: preferred, receipt, waitin
                 <p>
                   {last
                     ? t('上次检查已失效。请将新指令发到 Agent 对话里。', 'The last check expired. Send a fresh check to your agent.')
-                    : t('首次使用先接入 MCP。已配置 MCP 或 CLI？把检查指令粘贴到 Agent 对话里发送。',
-                        'Set up MCP first. Already using MCP or the CLI? Paste the check into your agent chat and send.')}
+                    : t('选好项目和 Agent，把验证指令粘贴到对话里。验证后就能在对话中派工。',
+                        'Choose a project and an agent. Paste the check into your chat, then delegate work there.')}
                 </p>
                 <div className="dp-end">
                   {!last && connect(true)}
-                  {check(t('复制检查指令', 'Copy check instruction'), !!last)}
+                  {check(t('验证接入', 'Verify connection'), !!last)}
                   {last && connect()}
                 </div>
               </div>
@@ -325,21 +339,29 @@ export function PanelContent({ policy, setup, method: preferred, receipt, waitin
                     title={t(
                       '上次本机接入检查通过。名称由调用端自报，未测试模型服务。',
                       'Last local check only. Self-reported agent name. No model call tested.',
-                    )}
+                    ) + (last.project ? ' · mirage-' + last.project.slice(0, 12) : '')}
                   >
                     <CheckCircle2 size={16} />
                     <span>
                       {agent ? agent + ' · ' : ''}
-                      {method} · {date} {t('已验证', 'verified')}
+                      {connection} · {date} {t('已验证', 'verified')}
                     </span>
                   </span>
                 ) : (
                   <span>
                     <CirclePause size={16} />
-                    {method} · {date} {t('已核对，仍暂停', 'checked, paused')}
+                    {connection} · {date} {t('已核对，仍暂停', 'checked, paused')}
                   </span>
                 )}
-                {check(t('验证接入', 'Verify agent'))}
+                {check(t('验证接入', 'Verify connection'))}
+                {!last.project && projectSetup && <button type="button" data-home-action="help"
+                  className="text-button" onClick={() => action('help')}>
+                  <Cable size={15} />{t('接入 Agent', 'Connect an agent')}
+                </button>}
+                {last.project && policy.enabled && <p className="dp-example">
+                  {t('试着对 Agent 说「用 Dispatch 查看这个项目能派哪些任务，先告诉我会用哪个模型和额度池。」',
+                    'Ask your agent “Use Dispatch to list project tasks. Show the proposed model and pool before starting.”')}
+                </p>}
               </div>
             ))}
         </>
@@ -387,7 +409,7 @@ export function PanelContent({ policy, setup, method: preferred, receipt, waitin
           {row('example', Braces, t('试用 JSON 示例', 'Try JSON sample'), t('无需模型', 'No model needed'))}
         </section>
       )}
-      {view === 'help' && <DispatchConnect setup={setup} busy={busy} check={action} />}
+      {view === 'help' && <DispatchConnect setup={setup} busy={busy} check={action} projectSetup={projectSetup} />}
     </>
   );
 }
@@ -412,7 +434,11 @@ export function DispatchPanel({
   const [view, setView] = useState<View>('main');
   const [receipt, setReceipt] = useState<Receipt>();
   const [setup, setSetup] = useState<Props['setup']>();
-  const [chosen, setChosen] = useState<{ code: string; method: Method }>();
+  // Keep the friendly name in memory only. Receipts never store user paths or labels.
+  const [named, setNamed] = useState<{ pin: string; label: string }>();
+  const projectLabel = named && named.pin === receipt?.last?.project ? named.label : undefined;
+  const [chosen, setChosen] = useState<{ code: string; method: Method; call?: string }>();
+  const call = chosen?.code === receipt?.pending?.code ? chosen?.call : undefined;
   const method = (chosen && chosen.code === receipt?.pending?.code) ? chosen.method : 'auto';
   const [policy, setPolicy] = useState<HeadlessAccess>();
   const [notice, notify] = useState<Props['notice']>();
@@ -497,7 +523,7 @@ export function DispatchPanel({
         ?.focus({ preventScroll: true });
     }
   }, [view, loading]);
-  const act = async (op: Action) => {
+  const act = async (op: Action, project?: string, command?: string, label?: string) => {
     if (op === 'close') {
       close();
       return;
@@ -532,11 +558,16 @@ export function DispatchPanel({
     try {
       if (op === 'begin' || op === 'copy' || op === 'mcp' || op === 'cli') {
         const selected = op === 'mcp' || op === 'cli' ? op : method;
-        const challenge = receipt?.pending ?? await api.beginVerification?.();
+        const pin = op === 'copy' ? receipt?.pending?.project :
+          op === 'begin' ? receipt?.last?.project : project;
+        const challenge = receipt?.pending && receipt.pending.project === pin
+          ? receipt.pending : await api.beginVerification?.(pin);
         if (!challenge || challenge.expiresAt <= Date.now()) throw Error('Expired');
         if (!alive.current) return;
-        const prompt = verificationPrompt(challenge.code, zh, selected);
-        setChosen({code: challenge.code, method: selected});
+        const runner = op === 'copy' ? call : command;
+        const prompt = verificationPrompt(challenge.code, zh, selected, challenge.project, runner);
+        if (pin && label) setNamed({pin, label});
+        setChosen({code: challenge.code, method: selected, call: runner});
         setView('main');
         try {
           await navigator.clipboard.writeText(prompt);
@@ -586,7 +617,7 @@ export function DispatchPanel({
       {loading ? (
         <h2 id="dispatch-panel-title">{zh ? '读取调度状态…' : 'Checking Dispatch…'}</h2>
       ) : (
-        <PanelContent {...{ policy, setup, method, receipt, view, busy, waiting, notice }} action={(op) => void act(op)} />
+        <PanelContent {...{ policy, setup, method, call, projectLabel, receipt, view, busy, waiting, notice }} projectSetup={api.projectSetup} action={(op, project, command, label) => void act(op, project, command, label)} />
       )}
     </dialog>
   );

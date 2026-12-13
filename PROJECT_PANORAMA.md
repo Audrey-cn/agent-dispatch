@@ -1,5 +1,9 @@
 # 项目全景与对话交接
 
+## 2026-12-13 · Mirage 0.5.15 与 Dispatch 0.10.0rc4（本地候选）
+
+「接入 Agent」先选项目和客户端，支持已有授权和个人项目。内置服务和对话命令可共用项目队列，提交、执行与读取能跨入口完成。验证回执绑定本次选择的项目。无项目的旧服务继续只提供本地工具。独立命令行安装入口已移至调度工具。[接入步骤](docs/58-mirage.md) · [设计与验证](docs/decisions/0031-dispatch-panel.md)
+
 ## 2026-12-13 · Mirage 0.5.14 内置 Dispatch MCP（本地候选）
 
 侧栏可直接复制 Claude Code 或 Codex 的接入命令、mcpServers 配置或独立 CLI 的安装命令。内置服务只开放检查与本地计数、JSON 任务。项目能力仍由独立 Dispatch 管理。网关状态保留地址与密钥入口。[接入步骤](docs/58-mirage.md) · [打包和回归](docs/decisions/0031-dispatch-panel.md)
