@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.14",
+    "zh": [
+      "从侧栏打开「Agent 调度」，直接复制 Claude Code 或 Codex 的接入命令。其他客户端可复制 MCP 配置。",
+      "用内置 MCP 检查接入、计数或处理 JSON，无需下载源码。项目派工可直接安装配套 CLI。",
+      "左下角只显示网关状态，点击可查看地址与密钥。"
+    ],
+    "en": [
+      "Open Agent Dispatch in the sidebar to copy a setup command for Claude Code or Codex, or an MCP configuration for other clients.",
+      "Verify access, count lines or process JSON with built-in MCP. Install the bundled CLI for project jobs.",
+      "The sidebar shows gateway status. Click it for endpoints and keys."
+    ]
+  },
+  {
     "version": "0.5.13",
     "zh": [
       "在侧栏点「Agent 调度」即可查看接入状态和暂停新任务，原来的工作页面会保留。",

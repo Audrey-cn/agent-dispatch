@@ -147,7 +147,7 @@ export function Workspace({
   const action = zh ? '操作' : 'Action';
   const items = (): JumpItem[] => {
     const terms = {
-      home: 'overview dashboard 总览 工作台 无头 调度 开关 接入权限 验证 headless dispatch verify',
+      home: 'overview dashboard 总览 工作台 无头 调度 开关 接入权限 验证 headless dispatch verify MCP 安装',
       queue: 'execution history queue jobs 审批 验收 运行 取消 队列 任务历史',
       routing: 'route mapping 路由 模型路由 全部槽位 model routing all slots',
       upstreams: 'api 服务商 provider endpoint 渠道 密钥 key',
@@ -317,7 +317,6 @@ export function Workspace({
           onClick={() => setPage('client-manual')}>
           <i className={'signal ' + (!port ? 'inactive' : '')} aria-hidden="true" />
           <span>{port ? (zh ? '网关在线' : 'Online') : zh ? '网关未连接' : 'Disconnected'}</span>
-          {port && <small>:{port}</small>}
         </button>
       </aside>
       <div className="workspace-body">

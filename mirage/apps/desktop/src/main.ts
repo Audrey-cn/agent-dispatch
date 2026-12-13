@@ -1,4 +1,5 @@
 import { beginVerification, cancelVerification, readVerification, readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
+import { dispatchSetup } from "./dispatch-setup.js";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import { createAgentInstallProbe } from "./agent-install.js";
 import { syncBlocked, watchAgentCatalogs } from "./agent-sync.js";
@@ -746,11 +747,15 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     }
     throw Error("invalid");
   });
+  // The dev deck can exercise the last native build, never publish a Python source path.
+  const bundleDir = app.isPackaged ? join(process.resourcesPath, "dispatch")
+    : join(__dirname, "../../../output/dispatch-build/dist/mirage-dispatch");
   // Only the installed local deck can operate the private queue.
   ipcMain.handle("mirage:dispatch", (event, op: unknown, ...args: unknown[]) => {
     requireLocalDeck(event);
     if (installing || isQuitting || quitPromptOpen || !dispatch) throw Error("Dispatch unavailable");
     switch (op) {
+      case "connection-setup": return dispatchSetup(bundleDir);
       case "begin-verification": return beginVerification(DATA_DIR);
       case "verification": return readVerification(DATA_DIR);
       case "cancel-verification": return cancelVerification(DATA_DIR, args[0]);

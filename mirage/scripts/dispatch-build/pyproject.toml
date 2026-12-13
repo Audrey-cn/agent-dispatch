@@ -2,10 +2,14 @@
 name = "mirage-dispatch-build"
 version = "0.1.0"
 requires-python = ">=3.11,<3.12"
-dependencies = ["pyinstaller>=6.16,<7", "agent-dispatch"]
+dependencies = ["pyinstaller>=6.16,<7", "agent-dispatch[mcp]"]
 
 [tool.uv]
 package = false
+# Keep the Intel macOS worker on an available binary wheel, without a Rust build.
+constraint-dependencies = [
+    "cryptography==48.0.1; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
 
 [tool.uv.sources]
 agent-dispatch = { path = "../../.." }

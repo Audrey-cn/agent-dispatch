@@ -95,6 +95,10 @@ it.each(['zh','en'] as const)('routes client actions to a single destination in 
     page:'routing', slotCount: 3, setPage:noop, port:18765, issue:false, lang,
     diagnose:noop, mac:true, notice:null, children: null,
   }));
+  const status = html.match(/<button [^>]*data-gateway="access".*?<\/button>/)?.[0] ?? '';
+  expect(status).toContain(lang === 'zh' ? '网关在线' : 'Online');
+  expect(status).toContain(lang === 'zh' ? '查看地址与密钥' : 'View endpoints and keys');
+  expect(status).not.toMatch(/18765|<small/);
   const toolbar = html.slice(html.indexOf('route-toolbar'), html.indexOf('<main'));
   expect(toolbar).toContain(lang === 'zh' ? '接入客户端' : 'Connect clients');
   expect(toolbar).toContain('<span>3</span>');

@@ -117,6 +117,30 @@ def gateway():
             thread.join()
 
 
+def test_bundled_mcp_stdio(tmp_path):
+    pytest.importorskip("mcp")
+    smoke = SCRIPT.parents[1] / "mirage/scripts/dispatch-build/smoke_mcp.py"
+    subprocess.run(
+        [sys.executable, "-I", str(smoke), sys.executable, "-I", str(SCRIPT)],
+        cwd=tmp_path,
+        check=True,
+        timeout=45,
+    )
+
+
+@pytest.mark.parametrize("args", [["--mcp", "--db", "other"], ["--unknown"]])
+def test_worker_rejects_extra_arguments(tmp_path, args):
+    proc = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), *args],
+        cwd=tmp_path,
+        input=b"",
+        capture_output=True,
+        timeout=10,
+    )
+    assert proc.returncode != 0 and b"Usage:" in proc.stderr
+    assert not proc.stdout and not (tmp_path / ".agy-mirage").exists()
+
+
 def test_desktop_command_directory_matches_cli():
     from agent_dispatch.cli import _parser
 

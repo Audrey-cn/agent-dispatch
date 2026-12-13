@@ -248,3 +248,66 @@ dialog.dispatch-panel::backdrop {
 .dispatch-panel .dp-note[role='alert'] {
   color: var(--warn);
 }
+
+.dp-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  margin-bottom: 10px;
+  background: var(--canvas);
+}
+.dp-targets button {
+  flex: 1 0 auto;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.dp-targets button:hover { color: var(--text); }
+.dp-targets button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--soft);
+  border-color: var(--line);
+  font-weight: 600;
+}
+.dp-steps { padding: 0; }
+.dp-steps > div { padding: 14px 15px; }
+.dp-steps > div + div { border-top: 1px solid var(--line); }
+.dp-steps strong span {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 12px;
+  background: var(--soft);
+  color: var(--accent);
+}
+.dp-steps pre {
+  max-height: 9.3em;
+  overflow: auto;
+  border: 1px solid var(--line);
+  user-select: all;
+}
+.dp-copy-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.dp-copy-actions [aria-expanded='true'] svg { transform: rotate(180deg); }
+.dp-steps .primary-button {
+  min-width: max-content;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+}
+.dp-steps > div > .text-button { margin: 5px 0 -4px -6px; }
+#dispatch-connect-guide .dp-note:last-child { margin-bottom: 0; }

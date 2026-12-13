@@ -4,6 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [内置接入](mirage/packages/ui/src/components/DispatchConnect.tsx) · [接入命令](mirage/apps/desktop/src/dispatch-setup.ts) · [MCP 服务](integrations/mirage_worker.py) · [打包测试](mirage/scripts/dispatch-build/smoke_mcp.py) | 本机 MCP 注册、独立 CLI 安装包和接入验证。 |
 | [调度面板](docs/decisions/0031-dispatch-panel.md) · [界面](mirage/packages/ui/src/components/DispatchPanel.tsx) · [桌面核对](mirage/packages/core/src/config/dispatch-verification.ts) · [调用端](src/agent_dispatch/verification.py) | 本机 CLI 与 MCP 一次性检查、权限和桌面任务入口。 |
 | [同步设计](docs/decisions/0030-native-catalog-sync.md) · [桌面别名](mirage/packages/core/src/config/desktop-catalog.ts) · [同步时机](mirage/apps/desktop/src/agent-sync.ts) · [Qoder 向导](mirage/packages/ui/src/components/QoderSetup.tsx) | 保留原授权和恢复点，按客户端能力维护本地显示名称与模型列表。 |
 | [共享目录](docs/decisions/0029-client-catalog.md) · [密钥范围](mirage/packages/core/src/config/client-keys.ts) · [原生目录检查](mirage/scripts/smoke-codex-catalog.mjs) | 全部槽位授权、模型发现、原生选择器与旧授权兼容。 |

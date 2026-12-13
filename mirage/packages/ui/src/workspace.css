@@ -219,7 +219,6 @@ body,
 .rail nav button svg,
 .deskbar > span,
 .deskbar > svg,
-.rail-status small,
 .workspace small,
 .gripper,
 .work-note,
@@ -256,7 +255,6 @@ body,
   padding: 16px 7px 5px;
   border-top: 1px solid var(--line);
 }
-.rail-status small,
 .gateway-info small,
 .work-name small,
 .route-detail small,

@@ -6,6 +6,8 @@ const { once } = require('node:events');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
+// Full-resolution captures and Intel cold starts can outlast the fast smoke run.
+const smokeTimeout = process.env.MIRAGE_SMOKE_CAPTURE ? 180000 : 100000;
 async function eventually(predicate, description) {
   for (let i = 0; i < 100; i++) {
     if (predicate()) return;
@@ -79,7 +81,7 @@ async function launch() {
       ] : args,
       {
         stdio: 'inherit',
-        timeout: 100000,
+        timeout: smokeTimeout + 15000,
         killSignal: 'SIGKILL',
         env: { ...process.env, ...env },
       },
@@ -240,6 +242,7 @@ async function smoke() {
   await checkHeader('ecosystem');
   await wait('[data-agent=access][aria-busy=false]');
   await capture('start');
+  assert.doesNotMatch(await evaluate("document.querySelector('[data-gateway=access]').textContent"), /[:：0-9]/);
   await click('[data-gateway=access]');
   await wait('.client-manual:not([hidden])');
   await capture('manual-access');
@@ -508,13 +511,50 @@ async function smoke() {
     return Math.abs(icon.top+icon.height/2-label.top-label.height/2)<2;
   })()`),true,'Panel actions must align icons with their labels');
   await capture('home-empty');
-  await click('[data-verify=begin]');
+  await click('[data-home-action=help]');
+  await wait('[data-connect=claude][aria-pressed=true]');
+  const snippet = () => evaluate("document.querySelector('[data-setup-snippet]').textContent");
+  const copied = () => evaluate("window.dispatchPrompt");
+  await capture('connect-claude');
+  await click('[data-setup-preview]');
+  await wait('[data-setup-snippet]:not([hidden])');
+  await click('[data-copy-setup]');
+  assert.equal(await copied(),await snippet());
+  assert.match(await copied(), /^claude mcp add -s user mirage-dispatch -- .+ --mcp$/);
+  await click('[data-connect=codex]');
+  await click('[data-copy-setup]');
+  assert.match(await copied(), /^codex mcp add mirage-dispatch -- .+ --mcp$/);
+  await capture('connect-codex');
+  await evaluate("window.rememberCopy=navigator.clipboard.writeText;navigator.clipboard.writeText=async()=>{throw Error('unavailable')};true");
+  await click('[data-copy-setup]');
+  await wait('[data-setup-snippet]:not([hidden])');
+  await wait('#dispatch-connect-guide [role=status]');
+  await evaluate("navigator.clipboard.writeText=window.rememberCopy;delete window.rememberCopy;true");
+  await click('[data-connect=cli]');
+  await click('[data-copy-setup]');
+  assert.match(await copied(), /^uv tool install .+file:\/\/.+\.whl'/);
+  await capture('connect-cli');
+  await click('[data-connect=json]');
+  await click('[data-copy-setup]');
+  const server = JSON.parse(await copied()).mcpServers['mirage-dispatch'];
+  assert.equal(await evaluate('window.mirageDesktop.dispatch.verification().then(v=>!!v.pending || !!v.last)'),false);
+  await capture('connect-json');
+  await click('[data-connect-check=mcp]');
+  await wait('[data-verify=pending]');
+  const mcpCode = await evaluate('window.mirageDesktop.dispatch.verification().then(v=>v.pending.code)');
+  assert.ok((await copied()).includes('dispatch_verify(code="'+mcpCode+'")'));
+  assert.doesNotMatch(await copied(),/agent-dispatch verify/);
+  await require('./check-mcp.cjs')(server, mcpCode);
+  await wait('[data-verified=mcp]');
+  await capture('connect-verified');
+  await click('[data-verify=again]');
   await wait('[data-verify=pending]');
   await capture('dispatch-waiting');
   await click('[data-home-action=more]');
   await click('[data-home-action=help]');
   await wait('#dispatch-connect-guide');
-  assert.match(await evaluate("document.querySelector('#dispatch-connect-guide').textContent"),/agent-dispatch mcp-config --type count --type json/);
+  await wait('[data-setup-preview]');
+  assert.doesNotMatch(await evaluate("document.querySelector('#dispatch-connect-guide').textContent"),/源码|source checkout|\.\[mcp\]/);
   await capture('dispatch-guide');
   await click('[data-dp-back]');
   await click('[data-dp-close]');
@@ -1677,7 +1717,11 @@ async function smoke() {
 }
 
 if (process.versions.electron) {
-  setTimeout(() => require('electron').app.exit(1), 85000);
+  setTimeout(() => {
+    if (process.env.MIRAGE_DATA_DIR)
+      writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'failure'), 'Desktop smoke timed out after ' + smokeTimeout + 'ms');
+    require('electron').app.exit(1);
+  }, smokeTimeout).unref();
   smoke().catch((error) => {
     console.error(error);
     if (process.env.MIRAGE_DATA_DIR)

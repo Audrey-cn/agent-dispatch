@@ -13,7 +13,6 @@ import {
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
-  Terminal,
   Workflow,
   Wrench,
   X,
@@ -21,9 +20,11 @@ import {
 } from 'lucide-react';
 import type { DispatchAPI, HeadlessAccess, HeadlessControl } from '../api/client';
 import { useLang } from '../i18n';
+import { DispatchConnect } from './DispatchConnect';
 import './dispatch-panel.css';
 
 type Receipt = Awaited<ReturnType<NonNullable<DispatchAPI['verification']>>>;
+type Method = 'mcp' | 'cli' | 'auto';
 type View = 'main' | 'more' | 'scope' | 'help';
 type Action =
   | 'problems'
@@ -36,12 +37,16 @@ type Action =
   | 'create'
   | 'tools'
   | 'example'
+  | 'mcp'
+  | 'cli'
   | 'begin'
   | 'copy'
   | 'cancel'
   | 'retry';
 type Props = {
   policy?: HeadlessAccess;
+  setup?: Awaited<ReturnType<NonNullable<DispatchAPI['connectionSetup']>>> | null;
+  method?: Method;
   receipt?: Receipt;
   waiting?: number;
   view: View;
@@ -50,31 +55,31 @@ type Props = {
   notice?: 'copy' | 'manual' | 'expired' | 'write' | 'verify' | 'cancelled';
 };
 
-export function verificationPrompt(code: string, zh: boolean) {
+export function verificationPrompt(code: string, zh: boolean, method: Method = 'auto') {
   if (!/^[a-f0-9]{24}$/.test(code)) throw Error('Invalid verification code');
   const cli = 'agent-dispatch verify ' + code;
   const mcp = 'dispatch_verify(code="' + code + '")';
+  const operation = method === 'mcp'
+    ? (zh ? '只通过 mirage-dispatch MCP 调用 ' : 'Only use mirage-dispatch MCP to call ') + mcp
+    : method === 'cli'
+      ? (zh ? '只执行命令 ' : 'Run only ') + cli
+      : zh ? '已连接 Dispatch MCP 时只调用 ' + mcp + '，否则只执行命令 ' + cli
+        : 'If connected to Dispatch MCP, call only ' + mcp + '. Otherwise run only ' + cli;
   return zh
-    ? '请在你的实际运行环境核对本机 Dispatch 接入。已连接 Dispatch MCP 时只调用 ' +
-        mcp +
-        '，否则只执行命令 ' +
-        cli +
-        ' 。两者选一。如果你是 Claude Code 或 Codex，可分别用 claude 或 codex 标注自身（MCP 的 agent 参数或 CLI 的 --agent 参数），不确定则省略。仅返回检查结果和是否允许新任务。命令不可用时请告知原因并停止，不安装软件、不改权限、不提交任务、不调用其他模型。'
-    : 'Check local Dispatch in your current environment. If connected to Dispatch MCP, call only ' +
-        mcp +
-        '. Otherwise run only ' +
-        cli +
-        ' . Use one method. Optionally identify Claude Code or Codex as claude or codex using the MCP agent argument or CLI --agent. Report the result and whether new jobs are allowed. If unavailable, stop and explain. Do not change settings, submit work or call a model.';
+    ? '请在你的实际运行环境核对本机 Dispatch 接入。' + operation +
+        ' 。如果你是 Claude Code 或 Codex，可分别用 claude 或 codex 标注自身，不确定则省略。仅返回检查结果和是否允许新任务。不可用时说明原因并停止，不安装软件、不改权限、不提交任务、不调用其他模型。'
+    : 'Check local Dispatch in your current environment. ' + operation +
+        ' . Optionally identify Claude Code or Codex as claude or codex. Report the result and whether new jobs are allowed. If unavailable, stop and explain. Do not change settings, submit work or call a model.';
 }
 
-export function PanelContent({ policy, receipt, waiting, view, busy, action, notice }: Props) {
+export function PanelContent({ policy, setup, method: preferred, receipt, waiting, view, busy, action, notice }: Props) {
   const zh = useLang() === 'zh';
   const t = (cn: string, en: string) => (zh ? cn : en);
   const title = {
     main: t('Agent 调度', 'Agent Dispatch'),
     scope: t('调用范围', 'Allowed tools'),
     more: t('更多', 'More'),
-    help: t('接入帮助', 'Connection help'),
+    help: t('接入 Agent', 'Connect an agent'),
   }[view];
   const { pending, last } = receipt ?? {};
   const toggle = (key: HeadlessControl, label: string, note: string) =>
@@ -117,16 +122,17 @@ export function PanelContent({ policy, receipt, waiting, view, busy, action, not
       {t('重试', 'Retry')}
     </button>
   );
-  const help = (
-    <button className="text-button" onClick={() => action('help')}>
-      {t('接入帮助', 'Help')}
+  const connect = (primary = false) => (
+    <button type="button" data-home-action="help" className={primary && !waiting ? 'primary-button' : 'text-button'}
+      onClick={() => action('help')}>
+      <Cable size={15} />{t('接入 MCP', 'Set up MCP')}
     </button>
   );
   const check = (text: string, primary = false) => (
     <button
       type="button"
       className={primary && !waiting ? 'primary-button' : 'text-button'}
-      data-verify={pending ? 'copy' : primary ? 'begin' : 'again'}
+      data-verify={pending ? 'copy' : !last || last.stale ? 'begin' : 'again'}
       disabled={busy}
       onClick={() => action(pending ? 'copy' : 'begin')}
     >
@@ -278,12 +284,12 @@ export function PanelContent({ policy, receipt, waiting, view, busy, action, not
                     readOnly
                     aria-label={t('检查指令', 'Check instruction')}
                     onFocus={(e) => e.currentTarget.select()}
-                    value={verificationPrompt(pending.code, zh)}
+                    value={verificationPrompt(pending.code, zh, preferred)}
                   />
                 )}
                 <div className="dp-end">
                   {check(t('重新复制', 'Copy again'))}
-                  {help}
+                  {connect()}
                   <button
                     className="text-button"
                     disabled={busy}
@@ -300,15 +306,15 @@ export function PanelContent({ policy, receipt, waiting, view, busy, action, not
                   {last ? t('需要重新验证', 'Verify again') : t('连接你常用的 Agent', 'Connect your agent')}
                 </strong>
                 <p>
-                  {last ? t('上次检查已失效。', 'The last check expired. ') : ''}
-                  {t(
-                    '将指令粘贴到 Agent 对话里发送，只检查接入，不会派发任务。',
-                    'Paste the instruction into your agent chat and send it. No jobs are submitted.',
-                  )}
+                  {last
+                    ? t('上次检查已失效。请将新指令发到 Agent 对话里。', 'The last check expired. Send a fresh check to your agent.')
+                    : t('首次使用先接入 MCP。已配置 MCP 或 CLI？把检查指令粘贴到 Agent 对话里发送。',
+                        'Set up MCP first. Already using MCP or the CLI? Paste the check into your agent chat and send.')}
                 </p>
                 <div className="dp-end">
-                  {check(t('复制检查指令', 'Copy check instruction'), true)}
-                  {help}
+                  {!last && connect(true)}
+                  {check(t('复制检查指令', 'Copy check instruction'), !!last)}
+                  {last && connect()}
                 </div>
               </div>
             ) : (
@@ -375,60 +381,13 @@ export function PanelContent({ policy, receipt, waiting, view, busy, action, not
         <section className="dp-box">
           {row('queue', FileClock, t('任务与验收', 'Tasks & review'))}
           {row('problems', AlertCircle, t('异常与取消', 'Problems & cancelled'))}
-          {row('help', Cable, t('接入帮助', 'Connection help'))}
+          {row('help', Cable, t('接入 Agent', 'Connect an agent'))}
           {row('create', SlidersHorizontal, t('手动调试', 'Manual test'))}
           {row('tools', Wrench, t('调度工具与演练', 'Tools & demos'))}
           {row('example', Braces, t('试用 JSON 示例', 'Try JSON sample'), t('无需模型', 'No model needed'))}
         </section>
       )}
-      {view === 'help' && (
-        <section className="dp-box dp-guide" id="dispatch-connect-guide">
-          <strong>
-            <Terminal size={16} />
-            {t('在调用端检查', 'Check in the calling environment')}
-          </strong>
-          <p>
-            {t(
-              '使用 Agent Dispatch 0.10.0rc3 或更高版本。命令行和 Mirage 应使用同一个本机数据目录。',
-              'Use Agent Dispatch 0.10.0rc3+ and the same local data directory as Mirage.',
-            )}
-          </p>
-          <pre>agent-dispatch --version{'\n'}agent-dispatch access-status</pre>
-          {pending && (
-            <>
-              <p>{t('返回 Agent 执行这条一次性指令。', 'Run this one-time check in your agent.')}</p>
-              <pre>agent-dispatch verify {pending.code}</pre>
-            </>
-          )}
-          <details>
-            <summary>{t('找不到命令或版本过旧', 'Missing or outdated command')}</summary>
-            <p>
-              {t(
-                '桌面内置执行器仅供 Mirage 使用。在可信的 Dispatch 源码根目录安装或升级独立命令行。',
-                'The bundled worker is for Mirage only. Install or update the CLI from a trusted Dispatch source checkout.',
-              )}
-            </p>
-            <pre>uv tool install --force ".[mcp]"</pre>
-            <p>
-              {t(
-                '重启调用端后重新检查。仅新项目需要初始化。',
-                'Restart your agent and recheck. Initialize only new projects.',
-              )}
-            </p>
-            <pre>agent-dispatch init</pre>
-          </details>
-          <details>
-            <summary>{t('使用 MCP 接入', 'Using MCP')}</summary>
-            <p>
-              {t(
-                '将命令生成的配置加入宿主并重连，使用 dispatch_verify 核对接入。',
-                'Add the generated configuration to your host, reconnect, then run dispatch_verify.',
-              )}
-            </p>
-            <pre>agent-dispatch mcp-config --type count --type json</pre>
-          </details>
-        </section>
-      )}
+      {view === 'help' && <DispatchConnect setup={setup} busy={busy} check={action} />}
     </>
   );
 }
@@ -451,8 +410,11 @@ export function DispatchPanel({
   const zh = useLang() === 'zh';
   const dialog = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<View>('main');
-  const [policy, setPolicy] = useState<HeadlessAccess>();
   const [receipt, setReceipt] = useState<Receipt>();
+  const [setup, setSetup] = useState<Props['setup']>();
+  const [chosen, setChosen] = useState<{ code: string; method: Method }>();
+  const method = (chosen && chosen.code === receipt?.pending?.code) ? chosen.method : 'auto';
+  const [policy, setPolicy] = useState<HeadlessAccess>();
   const [notice, notify] = useState<Props['notice']>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -478,6 +440,19 @@ export function DispatchPanel({
     if (access.status !== 'fulfilled' || !access.value) setView('main');
     setLoading(false);
   };
+  useEffect(() => {
+    if (view !== 'help') return;
+    let active = true;
+    void (async () => {
+      try {
+        const result = await api.connectionSetup?.();
+        if (active) setSetup(result ?? null);
+      } catch {
+        if (active) setSetup(null);
+      }
+    })();
+    return () => { active = false; };
+  }, [api, view]);
   useEffect(() => {
     alive.current = true;
     void refresh();
@@ -555,11 +530,14 @@ export function DispatchPanel({
     setBusy(true);
     notify(undefined);
     try {
-      if (op === 'begin' || op === 'copy') {
-        const challenge = op === 'copy' ? receipt?.pending : await api.beginVerification?.();
+      if (op === 'begin' || op === 'copy' || op === 'mcp' || op === 'cli') {
+        const selected = op === 'mcp' || op === 'cli' ? op : method;
+        const challenge = receipt?.pending ?? await api.beginVerification?.();
         if (!challenge || challenge.expiresAt <= Date.now()) throw Error('Expired');
-        const prompt = verificationPrompt(challenge.code, zh);
         if (!alive.current) return;
+        const prompt = verificationPrompt(challenge.code, zh, selected);
+        setChosen({code: challenge.code, method: selected});
+        setView('main');
         try {
           await navigator.clipboard.writeText(prompt);
           notify('copy');
@@ -608,7 +586,7 @@ export function DispatchPanel({
       {loading ? (
         <h2 id="dispatch-panel-title">{zh ? '读取调度状态…' : 'Checking Dispatch…'}</h2>
       ) : (
-        <PanelContent {...{ policy, receipt, view, busy, waiting, notice }} action={(op) => void act(op)} />
+        <PanelContent {...{ policy, setup, method, receipt, view, busy, waiting, notice }} action={(op) => void act(op)} />
       )}
     </dialog>
   );

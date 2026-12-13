@@ -14,6 +14,7 @@ execFileSync("uv", ["sync", "--locked", "--project", project, "--python", "3.11"
   "--refresh-package", "agent-dispatch", "--reinstall-package", "agent-dispatch"], options);
 execFileSync(py, ["-I", "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
   "--paths", resolve(root, "../src"), "--name", "mirage-dispatch", "--copy-metadata", "agent-dispatch", "--specpath", out,
+  "--copy-metadata", "mcp", "--hidden-import", "anyio._backends._asyncio",
   "--distpath", join(out, "dist"), "--workpath", join(out, "work"),
   resolve(root, "../integrations/mirage_worker.py")], options);
 // uv's direct_url.json points back to the developer checkout. importlib.metadata
@@ -29,3 +30,14 @@ const license = execFileSync(py, ["-I","-c",
 ], {encoding: "utf8"}).trim();
 if (!license || !existsSync(license)) throw Error("Python license not found");
 copyFileSync(license, join(out, "dist", "mirage-dispatch", "PYTHON-LICENSE.txt"));
+
+// Exercise the frozen transport with the locked SDK before distributing it.
+const worker = join(out, "dist", "mirage-dispatch", process.platform === "win32" ? "mirage-dispatch.exe" : "mirage-dispatch");
+execFileSync(py, ["-I", join(project, "smoke_mcp.py"), worker], options);
+
+// Ship the matching independent CLI as a wheel, so an install never needs a source checkout.
+// Build outside the installed tree and only stage the wheel matching the worker's metadata.
+const wheelDir = join(out, "wheels");
+execFileSync("uv", ["build", "--wheel", "--python", "3.11", "--out-dir", wheelDir, resolve(root, "..")], options);
+const wheel = info.replace(/\.dist-info$/, "-py3-none-any.whl");
+copyFileSync(join(wheelDir, wheel), join(out, "dist", "mirage-dispatch", wheel));

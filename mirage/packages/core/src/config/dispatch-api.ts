@@ -53,7 +53,15 @@ export interface DispatchVerification {
   /** Transport is observed. A nonempty client label is self-reported, never an authorization. */
   last?: { source: "cli" | "mcp"; agent: string; verifiedAt: number; stale: boolean };
 }
+/** Read-only setup snippets from the installed desktop, never a shell execution API. */
+export interface DispatchSetup {
+  terminal: "shell" | "powershell";
+  temporary: boolean;
+  mcp?: { claude: string; codex: string; json: string };
+  cli?: string;
+}
 export interface DispatchAPI {
+  connectionSetup?(): Promise<DispatchSetup>;
   beginVerification?(): Promise<DispatchChallenge>;
   verification?(): Promise<DispatchVerification>;
   cancelVerification?(code: string): Promise<void>;
