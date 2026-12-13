@@ -58,8 +58,8 @@ it('names the verified action and count, including empty plans and English singu
   expect(confirmLabel('restore',false,2)).toBe('Restore 2 clients');
   expect(confirmLabel('takeover',false,1)).toBe('Connect 1 client');
   expect(confirmLabel('takeover',true,0)).toBe('无可应用项');
-  expect(confirmLabel('restore',true)).toBe('恢复原配置');
-  expect(confirmLabel('add',true)).toBe('仅添加模型');
+  expect(confirmLabel('restore',true)).toBe('还原配置');
+  expect(confirmLabel('add',true)).toBe('仅添加');
   expect(confirmLabel('forget',true)).toBe('确认忘记');
 });
 
@@ -121,7 +121,7 @@ it.each(['zh', 'en'] as const)('makes native setup the desktop default while pre
 it.each(['zh', 'en'] as const)('separates configuration, observed traffic and revoked keys (%s)', lang => {
   const zh = lang === 'zh';
   expect(agentStatus(managed, zh)).toBe(zh ? '请求已验证' : 'Request verified');
-  expect(agentStatus({ ...managed, verified: false }, zh)).toBe(zh ? '已配置' : 'Configured');
+  expect(agentStatus({ ...managed, verified: false }, zh)).toBe(zh ? '已接管' : 'Managed');
   expect(agentStatus({ ...managed, issue: 'revoked' }, zh)).toBe(zh ? '密钥已撤销' : 'Key revoked');
   const info = (agent: AgentInfo) => view(h(AgentDetails, {
     agent, disabled: false, start: vi.fn(), close: vi.fn(), manual: vi.fn(), ccSwitch: vi.fn(),
@@ -146,7 +146,7 @@ it.each(['zh', 'en'] as const)('guards native mutations with preview, skipped co
   const add = view(h(AgentPreview, { ...props, operation: { action: 'add', targets: [managed], skipped: [conflict] } }), lang);
   expect(add).not.toContain('data-agent="mode"');
   for (const text of ['daily', 'Gemini CLI', lang === 'zh' ? '可能产生费用' : 'Charges may apply',
-    lang === 'zh' ? '保留当前默认路由' : 'keep the current default']) expect(add).toContain(text);
+    lang === 'zh' ? '保留当前默认模型' : 'keep the current default']) expect(add).toContain(text);
   expect(add).not.toContain('do-not-display-key-id');
   expect(add).toMatch(/data-agent="confirm" disabled/);
   const forget = view(h(AgentPreview, { ...props, operation: { action: 'forget', targets: [conflict] } }), lang);
@@ -243,7 +243,7 @@ it.each(['zh','en'] as const)('offers setup directly when the route list is empt
   const props = {agents:api(),status:null,routes:{...routes,slots:[]},getKey:vi.fn(),importing:false,
     setImporting:vi.fn(),configure:vi.fn(),hasProviders:false};
   expect(view(h(EcosystemDeck,props),lang)).toContain(lang==='zh' ? '添加供应商' : 'Add provider');
-  expect(view(h(EcosystemDeck,{...props,hasProviders:true}),lang)).toContain(lang==='zh' ? '配置路由' : 'Configure routes');
+  expect(view(h(EcosystemDeck,{...props,hasProviders:true}),lang)).toContain(lang==='zh' ? '配置槽位' : 'Configure slots');
   expect(view(h(EcosystemDeck,{...props,routes,hasProviders:true}),lang)).not.toContain('data-agent="configure"');
 });
 
@@ -258,4 +258,29 @@ it.each(['zh','en'] as const)('keeps Antigravity review available with no routes
   expect(page).not.toMatch(/data-agent="review"[^>]*disabled/);
   expect(page).toContain(lang==='zh'?'待核对':'Review needed');
   expect(toggle).not.toHaveBeenCalled();
+});
+
+it.each(['zh','en'] as const)('filters both Claude Desktop modes by public ID and keeps undo available (%s)', lang => {
+  const zh = lang === 'zh';
+  const client: AgentInfo = { ...base, id: 'claude-desktop', kind: 'desktop', name: 'Claude Desktop', actions: ['takeover', 'add'] };
+  const props = { api: api(), apply: vi.fn(), cancel: vi.fn() };
+  const supported = { ...slot, slotId: 'claude-sonnet-4', displayName: 'Writing' };
+  for (const action of ['takeover','add'] as const) {
+    const operation = { action, targets: [client] };
+    const blocked = view(h(AgentPreview, { ...props, operation, routes }), lang);
+    expect(blocked).toContain(zh ? '没有兼容的槽位' : 'No compatible slots');
+    expect(blocked).toMatch(/data-agent="confirm" disabled/);
+    const configure = view(h(AgentPreview, { ...props, operation, routes, openRoutes: vi.fn() }), lang);
+    expect(configure).toContain('data-agent="configure-slots"');
+    expect(configure).not.toContain('data-agent="confirm"');
+    const preview = view(h(AgentPreview, { ...props, operation, routes: { ...routes, slots: [slot, supported] } }), lang);
+    expect(preview).toContain(zh ? '当前连接不变' : 'without switching');
+    expect(preview).toContain(zh ? '第三方模式' : 'third-party mode');
+    expect(preview).toContain('value="claude-sonnet-4"');
+    expect(preview).not.toContain('value="daily"');
+  }
+  const added: AgentInfo = { ...client, state: 'added', actions: ['restore','add'] };
+  const undo = view(h(AgentPreview, { ...props, routes, operation: { action: 'restore', targets: [added] } }), lang);
+  expect(undo).toContain(zh ? '撤销添加' : 'Undo addition');
+  expect(undo).not.toContain('data-agent="model"');
 });

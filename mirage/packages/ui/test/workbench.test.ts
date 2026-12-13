@@ -37,10 +37,6 @@ it.each(['en', 'zh'] as const)('keeps routing, health and recovery visible in %s
   const header = h(RouteHeader, {
     state: { configInvalid: true } as Takeover,
     openBackups: noop,
-    routes: { version: 1, slots: [], defaultSlotId: '' },
-    groups: true,
-    change: noop,
-    create: noop,
   });
   const html = renderToStaticMarkup(
     h(
@@ -48,6 +44,7 @@ it.each(['en', 'zh'] as const)('keeps routing, health and recovery visible in %s
       { value: lang },
       h(Workspace, {
         page: 'orchestrator',
+        modelControls: { routes: { version: 1, slots: [], defaultSlotId: '' }, hasProviders: true, create: noop },
         setPage: noop,
         port: 1234,
         lang,
@@ -67,14 +64,15 @@ it.each(['en', 'zh'] as const)('keeps routing, health and recovery visible in %s
   // Section navigation has its own segmented control above the routing workspace.
   const main = html.slice(html.indexOf('<main'));
   expect(main).toContain('gateway-panel');
-  expect(main).toContain('new-route');
-  expect(main.indexOf('gateway-panel')).toBeLessThan(main.indexOf('route-tabs'));
-  expect(main.indexOf('route-tabs')).toBeLessThan(main.indexOf('new-route'));
+  expect(main).not.toContain('route-tabs');
+  expect(html.match(/data-section-page="[^"]+"/g)).toEqual(['data-section-page="routing"', 'data-section-page="capabilities"']);
+  expect(html.slice(0,html.indexOf('</aside>'))).toContain('data-page="upstreams"');
+  expect(html.indexOf('route-tabs')).toBeLessThan(html.indexOf('new-route'));
   expect(html).toContain('bridge-action"');
   expect(html).toContain(lang === 'zh' ? '查看备份' : 'View backups');
   for (const name of lang === 'zh'
-    ? ['体检', '配置文件损坏', '全部槽位', '协同编排']
-    : ['Health', 'Invalid configuration', 'All slots', 'Orchestration'])
+    ? ['体检', '配置文件损坏', '模型编排', '全部槽位', '扩展能力']
+    : ['Health', 'Invalid configuration', 'Model orchestration', 'All slots', 'Capabilities'])
     expect(html).toContain(name);
 });
 
@@ -120,7 +118,7 @@ it.each(['zh', 'en'] as const)('shows a compact bridge only when Antigravity is 
           mac: true,
           bridge: data,
           notice: null,
-          children: h(RouteHeader, { ...data, groups: false, change: noop, create: noop }),
+          children: h(RouteHeader, { state: data.state }),
         }),
       ),
     );
@@ -154,7 +152,7 @@ it.each(['en', 'zh'] as const)('keeps the portrait and global actions separate f
     expect(bar).not.toContain('class="diag-trigger"');
     expect(html.slice(0,html.indexOf('</aside>'))).toContain('class="diag-trigger"');
     expect(bar).not.toContain('data-section-page');
-    if (['home', 'dispatch', 'queue', 'dispatch-tools', 'routing', 'upstreams', 'capabilities'].includes(page)) {
+    if (['home', 'dispatch', 'queue', 'dispatch-tools', 'routing', 'capabilities'].includes(page)) {
       expect(html.slice(html.indexOf('</header>'), html.indexOf('<main'))).toContain('data-section-page="' + page + '"');
     }
   }

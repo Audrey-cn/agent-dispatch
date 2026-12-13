@@ -165,6 +165,7 @@ describe("Claude Desktop", () => {
     const added = edit("claude-desktop",files,"add");
     expect(Object.keys(added).sort()).toEqual([meta,profile].sort());
     expect(JSON.parse(added[meta]!).appliedId).toBe("old");
+    expect(JSON.parse(added[profile]!)).toMatchObject({ inferenceProvider: "gateway", inferenceModels: [model] });
     const result = edit("claude-desktop",files);
     expect(JSON.parse(result[normal]!)).toEqual({deploymentMode:"3p",mcpServers:{old:{}}});
     expect(JSON.parse(result[third]!)).toEqual({theme:"dark",deploymentMode:"3p"});
@@ -179,6 +180,7 @@ describe("Claude Desktop", () => {
   it("rejects unsupported routes, managed settings and pre-existing Mirage profiles", () => {
     for (const name of ["general", "claude-sonnet-", "claude-opus-4[1m]", "claude-opus-4@high"]) {
       expect(() => edit("claude-desktop",files,"takeover",name)).toThrow("unsupported");
+      expect(() => edit("claude-desktop",files,"add",name)).toThrow("unsupported");
     }
     for (const input of [{[normal]:'{"enterpriseConfig":{"inferenceProvider":"gateway"}}'},
       {[third]:'{"managedSettings":{}}'},{[profile]:"{}"},{[meta]:'{"entries":[{"name":"Mirage"}]}'}]) {

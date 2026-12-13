@@ -104,8 +104,8 @@ function ClientModels({
       {conflicts.length > 0 && (
         <p role="alert" className="error">
           {zh
-            ? '以下槽位使用了保留的档位后缀，请在模型路由中重命名'
-            : 'Rename slots with reserved effort suffixes in Model routing'}{' '}
+            ? '以下槽位使用了保留的档位后缀，请在模型编排中重命名'
+            : 'Rename slots with reserved effort suffixes in Model orchestration'}{' '}
           · {conflicts.map((s) => s.slotId).join(', ')}
         </p>
       )}
@@ -113,8 +113,8 @@ function ClientModels({
         {!count && !conflicts.length ? (
           <p>
             {zh
-              ? '在「模型路由」中新建路由后，模型 ID 会显示在这里。'
-              : 'Create a route in Model routing to see its model ID here.'}
+              ? '在「模型编排」中新建槽位后，模型 ID 会显示在这里。'
+              : 'Create a slot in Model orchestration to see its model ID here.'}
           </p>
         ) : (
           <>
@@ -356,8 +356,8 @@ export default function EcosystemDeck({
           {!models.groups.length ? (
             <p>
               {L(
-                '需要模型 ID，请先在「模型路由」中新建路由。',
-                'A model ID is required. Create a route in Model routing first.',
+                '需要模型 ID，请先在「模型编排」中新建槽位。',
+                'A model ID is required. Create a slot in Model orchestration first.',
               )}
             </p>
           ) : (

@@ -68,7 +68,6 @@ export function RouteWorkbench({
   inspect,
   selectedSlot,
   selectSlot,
-  groups,
   probeGroup,
 }: {
   routes: Routes;
@@ -84,7 +83,6 @@ export function RouteWorkbench({
   testing: boolean;
   inspect: (r: RecordEntry) => void;
   selectedSlot: string;
-  groups: boolean;
   probeGroup: (s: Slot) => void;
   selectSlot: (id: string) => void;
 }) {
@@ -96,7 +94,7 @@ export function RouteWorkbench({
     [over, hover] = useState('');
   const [question, ask] = useState<'test' | 'group' | 'remove' | null>(null),
     [saving, setSaving] = useState(false);
-  const slots = groups ? routes.slots.filter(isGroup) : routes.slots,
+  const slots = routes.slots,
     s = slots.find((v) => v.slotId === id) ?? slots[0];
   const providers = useMemo(() => new Map(upstreams.map((u) => [u.id, u])), [upstreams]);
   const provider = (key?: string) => (key ? providers.get(key) : undefined);
@@ -118,11 +116,6 @@ export function RouteWorkbench({
     return () => onSortingChange?.(false);
   }, [sorting, onSortingChange]);
   useEffect(() => {
-    setSorting(false);
-    start('');
-    hover('');
-  }, [groups]);
-  useEffect(() => {
     ask(null);
     setMore('');
   }, [s?.slotId]);
@@ -130,19 +123,11 @@ export function RouteWorkbench({
     return (
       <div className="empty-work">
         <Layers size={32} />
-        <h2>{groups ? t.orchestrator.createFirst : zh ? '创建第一条路由' : 'Create your first route'}</h2>
+        <h2>{zh ? '创建第一个槽位' : 'Create your first slot'}</h2>
         <p>
           {upstreams.length
-            ? zh
-              ? groups
-                ? '选择主模型，再按需添加视觉、执行或自定义角色。'
-                : '给槽位取一个名字，再选择供应商和模型。'
-              : groups
-                ? 'Choose a primary model and add vision, executor or custom roles.'
-                : 'Name a slot and choose a provider and model.'
-            : zh
-              ? '先连接一个供应商，再选择模型。'
-              : 'Connect a provider before choosing a model.'}
+            ? zh ? '点击「新建槽位」，选择单个模型或模型编排组。' : 'Choose New slot, then select a single model or a model group.'
+            : zh ? '先添加供应商，再把模型分配给槽位。' : 'Add a provider before assigning models to a slot.'}
         </p>
       </div>
     );
@@ -187,16 +172,7 @@ export function RouteWorkbench({
         }}
       >
         <div className="work-label">
-          <span>
-            {groups
-              ? zh
-                ? '每个编排占一个模型槽位'
-                : 'Each group uses one model slot'
-              : zh
-                ? 'Antigravity 显示顺序'
-                : 'Antigravity display order'}
-          </span>
-          {!groups && (
+          <span>{zh ? 'Antigravity 显示顺序' : 'Antigravity display order'}</span>
             <div>
               {sorting && [-1, 1].map((v) => (
                 <button
@@ -214,7 +190,6 @@ export function RouteWorkbench({
                 {sorting ? (zh ? '完成' : 'Done') : (zh ? '排序' : 'Sort')}
               </button>
             </div>
-          )}
         </div>
         {slots.map((v, i) => {
           const a = v.targets[0],
@@ -251,18 +226,18 @@ export function RouteWorkbench({
               }}
               title={label + ' · ' + resolvedModel}
               onDragStart={(e) => {
-                if (!sorting || groups) return;
+                if (!sorting) return;
                 start(v.slotId);
                 e.dataTransfer.setData('text/plain', v.slotId);
               }}
               onDragOver={(e) => {
-                if (!drag || !sorting || groups) return;
+                if (!drag || !sorting) return;
                 e.preventDefault();
                 hover(v.slotId);
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (drag && sorting && !groups && drag !== v.slotId) {
+                if (drag && sorting && drag !== v.slotId) {
                   pick(drag);
                   reorder(drag, v.slotId);
                 }
@@ -273,7 +248,7 @@ export function RouteWorkbench({
                 hover('');
               }}
             >
-              {!groups && sorting && (
+              {sorting && (
                 <span draggable className="gripper">
                   <GripVertical size={15} />
                 </span>
@@ -284,23 +259,12 @@ export function RouteWorkbench({
               <span className="work-name">
                 <span className="slot-title">
                   <strong>{label}</strong>
+                  {isGroup(v) && <em className="group-badge">{zh ? '编排组' : 'Group'}</em>}
                   {routes.defaultSlotId === v.slotId && <em><Check size={12} />{zh ? '默认' : 'Default'}</em>}
                 </span>
                 <small>
                   {resolvedModel} · {source?.name || t.routing.noUpstream}
                 </small>
-                {groups && auxiliaryRoles(v).length > 0 && (
-                  <small className="role-summary">
-                    {auxiliaryRoles(v)
-                      .map(
-                        (r) =>
-                          (r.label || t.v23.roleKinds[r.kind]) +
-                          ' · ' +
-                          (r.target.model || provider(r.target.upstreamId)?.name || '—'),
-                      )
-                      .join('　')}
-                  </small>
-                )}
               </span>
               {hasLatency && <span className="latency">{ms === null ? '—' : ms + ' ms'}</span>}
             </button>
@@ -317,7 +281,7 @@ export function RouteWorkbench({
         <div className="slot-key">
           <div className="identity">
             <h2 title={name}>{name}</h2>
-            <small>{isGroup(s) ? (zh ? '协同编排' : 'Orchestration') : (zh ? '单个模型' : 'Single model')}</small>
+            <small>{isGroup(s) ? (zh ? '模型编排组' : 'Model group') : (zh ? '单个模型' : 'Single model')}</small>
           </div>
           <button className="secondary-button edit-route" onClick={() => edit(s)}>
             <Pencil size={15} />

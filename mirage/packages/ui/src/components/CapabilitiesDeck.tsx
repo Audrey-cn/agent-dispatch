@@ -1224,7 +1224,7 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
               <div className="empty compact">
                 {probeableSlots.length
                   ? (zh ? '实测后会在这里显示模型支持的视觉、工具、思考和缓存能力。' : 'Run a probe to record vision, tools, thinking and cache support.')
-                  : (zh ? '请先在「模型路由」配置可用的槽位。' : 'Configure a slot in Model routing to run a probe.')}
+                  : (zh ? '请先在「模型编排」配置可用的槽位。' : 'Configure a slot in Model orchestration to run a probe.')}
               </div>
             ) : (
               <div style={{ display: 'grid', gap: 6 }}>

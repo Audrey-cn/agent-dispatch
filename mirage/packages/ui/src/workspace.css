@@ -1083,8 +1083,12 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 .role-map .work-label small {max-width:46%}
 .route-detail .fallback {display:block;text-align:right}
 .route-detail .fallback svg {display:inline;vertical-align:middle;margin-right:6px}
-.type-picker {align-self:flex-start;margin:14px 18px 0}
-.group-editor .type-picker {margin:0}
+.modal-card:has(.slot-kind) {width:min(730px,100%)}
+.slot-kind {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;flex:none;padding:13px 18px;background:var(--surface)}
+.slot-kind .type-picker {margin:0;flex:none}
+.slot-kind .type-picker button {display:inline-flex;align-items:center;gap:6px}
+.slot-kind small {flex:1 1 210px;color:var(--muted);line-height:1.4;font-size:12px}
+.group-editor .slot-kind {border-bottom:1px solid var(--line)}
 .group-editor {width:min(730px,calc(100vw - 40px));max-width:none;max-height:calc(100dvh - 40px);margin:auto;padding:0;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--text);box-shadow:0 24px 70px #0004;overflow:hidden}
 .group-editor[open] {display:flex;flex-direction:column}
 .group-editor::backdrop {background:#10152466;backdrop-filter:blur(5px)}

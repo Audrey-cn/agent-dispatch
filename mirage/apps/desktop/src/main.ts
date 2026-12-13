@@ -1,5 +1,6 @@
 import { readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
+import { createAgentInstallProbe } from "./agent-install.js";
 import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './mac-update.js';
 import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
 import { createDockVisibility } from './dock-visibility.js';
@@ -537,7 +538,7 @@ function setupTray(): void {
               broadcastRefresh();
             } catch (err) {
               broadcastRefresh();
-              dialog.showErrorBox(L("默认模型同步失败","Default model sync failed"),L("请在模型路由中核对默认槽位和接管状态。","Review the default slot and bridge status in Model routing."));
+              dialog.showErrorBox(L("默认模型同步失败","Default model sync failed"),L("请在模型编排中核对默认槽位和接管状态。","Review the default slot and bridge status in Model orchestration."));
             }
           },
         }))
@@ -985,20 +986,7 @@ if (!hasSingleInstanceLock) {
       home: localClients ? homedir() : join(DATA_DIR, "agent-sandbox"),
       // Device-only snapshots must never be exported in a gateway backup.
       stateDir: join(app.getPath("userData"), "agent-snapshots", localClients ? "local" : "sandbox-" + scope),
-      installed: ({ command, id }) => {
-        if (!localClients) return false;
-        const apps: Partial<Record<typeof id, string>> = {
-          codex: "Codex", "claude-desktop": "Claude", hermes: "Hermes", dsh: "DeepSeek Harness", zcode: "ZCode",
-        };
-        const appName = apps[id];
-        if (appName && process.platform === "darwin" && existsSync("/Applications/" + appName + ".app")) return true;
-        if (!command) return false;
-        const dirs = process.platform === "win32"
-          ? [join(homedir(), "AppData/Roaming/npm"), join(homedir(), ".local/bin")]
-          : [join(homedir(), ".local/bin"), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"];
-        return dirs.some(dir => (process.platform === "win32" ? [".exe", ".cmd"] : [""])
-          .some(ext => existsSync(join(dir, command + ext))));
-      },
+      installed: createAgentInstallProbe(localClients ? homedir() : undefined),
     });
     attachInspectorNotifications(mirage);
 

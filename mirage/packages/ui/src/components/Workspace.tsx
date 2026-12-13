@@ -34,7 +34,7 @@ import type { Takeover, Routes } from '../api/client';
 
 const navigation = [
   ['ecosystem', Cable, '客户端接入', 'Clients'],
-  ['routing', Route, '模型路由', 'Model routing'],
+  ['routing', Route, '模型编排', 'Model orchestration'],
   ['upstreams', Server, '供应商', 'Providers'],
   ['capabilities', Puzzle, '扩展能力', 'Capabilities'],
   ['inspector', FileClock, '请求与用量', 'Usage & logs'],
@@ -54,6 +54,7 @@ type BridgeControl = {
 
 export function Workspace({
   bridge,
+  modelControls,
   page,
   setPage,
   port,
@@ -69,6 +70,7 @@ export function Workspace({
   shortcuts,
 }: {
   bridge?: BridgeControl;
+  modelControls?: {routes: Routes; hasProviders: boolean; create: () => void};
   page: Page;
   setPage: (p: Page) => void;
   port?: number;
@@ -92,9 +94,10 @@ export function Workspace({
   const zh = lang === 'zh',
     current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' || page === 'client-manual' ? 'ecosystem' : page;
   const group = ['dispatch','queue','dispatch-tools'].includes(current) ? 'home' :
-    ['upstreams','capabilities'].includes(current) ? 'routing' : current;
+    current === 'capabilities' ? 'routing' : current;
   const childrenOf: Page[] = group === 'home' ? ['home','queue','dispatch-tools'] :
-    group === 'routing' ? ['routing','upstreams','capabilities'] : [];
+    group === 'routing' ? ['routing','capabilities'] : [];
+  const models = modelControls?.routes ?? bridge?.routes;
   const item = navigation.find((x) => x[0] === group)!;
   const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue', 'dispatch-tools'].includes(id) || desktop || page === id;
   const [searching, showSearch] = useState(false);
@@ -126,7 +129,7 @@ export function Workspace({
     const terms = {
       home: 'overview dashboard 总览 工作台 无头 调度 开关 headless dispatch',
       queue: 'execution history queue jobs 审批 验收 运行 取消 队列 任务历史',
-      routing: 'route mapping 路由',
+      routing: 'route mapping 路由 模型路由 全部槽位 model routing all slots',
       upstreams: 'api 服务商 provider endpoint 渠道 密钥 key',
       inspector: 'inspector 日志 logs history latency 费用 统计 请求记录 tokens 耗时 错误',
       'dispatch-tools': 'demo doctor supervisor 演练 委派 终端 命令 工具 CLI 重试 预算 恢复',
@@ -143,14 +146,6 @@ export function Workspace({
       keywords: [cn, en, terms[key]].join(' '),
       run: () => setPage(key),
     }));
-    links.splice(links.findIndex(item => item.key === 'routing') + 1, 0, {
-      key: 'orchestrator',
-      icon: Layers,
-      label: zh ? '协同编排' : 'Orchestration',
-      detail: pages,
-      keywords: 'orchestrator group 多模型 协同编排',
-      run: () => setPage('orchestrator'),
-    });
     links.push({
       key: 'cc-switch',
       icon: Cable,
@@ -176,7 +171,7 @@ export function Workspace({
           icon: Plus,
           label: zh ? '新建槽位' : 'New slot',
           detail: action,
-          keywords: '新增 添加 槽位 新建路由 new route new create slot',
+          keywords: '新增 添加 槽位 新建路由 new route new create slot orchestrator group 多模型 协同编排 模型编排组',
           run: create,
         },
         {
@@ -276,6 +271,7 @@ export function Workspace({
           <small>{zh ? '工作区' : 'Workspace'}</small>
           {button('ecosystem')}
           {button('routing')}
+          {button('upstreams')}
           {button('inspector')}
           {desktop && button('home')}
           <div className="rail-space" />
@@ -334,15 +330,17 @@ export function Workspace({
           </div>
         </header>
         {childrenOf.length > 0 && (
-          <div className="desk-context">
+          <div className={group === 'routing' ? 'desk-context route-toolbar' : 'desk-context'}>
             <div className="desk-sections route-tabs" role="group" aria-label={zh ? item[2] : item[3]}>
               {childrenOf.map(id => {
                 const [, Icon, cn, en] = navigation.find(([key]) => key === id)!;
+                const count = id === 'routing' ? models?.slots.length : undefined;
                 return (
                   <button key={id} type="button" data-section-page={id} data-page={id === group ? undefined : id}
                     aria-current={id === current ? 'page' : undefined} onClick={() => setPage(id)}>
                     <Icon size={15} />
-                    {id === 'home' ? (zh ? '调度概览' : 'Overview') : id === 'routing' ? (zh ? '路由配置' : 'Routes') : (zh ? cn : en)}
+                    {id === 'home' ? (zh ? '调度概览' : 'Overview') : id === 'routing' ? (zh ? '全部槽位' : 'All slots') : (zh ? cn : en)}
+                    {count !== undefined && <span>{count}</span>}
                   </button>
                 );
               })}
@@ -352,6 +350,7 @@ export function Workspace({
               aria-current={current === 'dispatch' ? 'page' : undefined} onClick={() => setPage('dispatch')}>
               <SlidersHorizontal size={14}/>{zh ? '手动调试' : 'Manual test'}
             </button>}
+            {group === 'routing' && <div className="model-actions">
             {bridge && !bridge.state.configInvalid && (bridge.state.status === 'missing' || bridge.state.status === 'unmanaged') &&
               <button className="bridge-review bridge-action" type="button" data-bridge="off"
                 disabled={bridge.busy} onClick={bridge.toggle} aria-haspopup="dialog"
@@ -366,6 +365,12 @@ export function Workspace({
             {bridge?.state.status === 'bridged' && !bridge.state.configInvalid && (
               <BridgeMenu bridge={bridge} zh={zh} />
             )}
+            {modelControls && page !== 'capabilities' && <button className="primary-button new-route" onClick={modelControls.create}>
+              <Plus size={16}/>
+              {!modelControls.hasProviders ? (zh ? '添加供应商' : 'Add provider')
+                : (zh ? '新建槽位' : 'New slot')}
+            </button>}
+            </div>}
           </div>
         )}
         <div className="workspace-feedback">{feedback}</div>
@@ -448,28 +453,13 @@ function BridgeMenu({ bridge, zh }: { bridge: BridgeControl; zh: boolean }) {
   );
 }
 
-export function RouteHeader({
-  state,
-  openBackups,
-  routes,
-  groups,
-  hasProviders = true,
-  change,
-  create,
-}: {
+export function RouteHeader({ state, openBackups }: {
   state: Takeover | null;
   openBackups?: () => void;
-  routes: Routes;
-  groups: boolean;
-  hasProviders?: boolean;
-  change: (v: boolean) => void;
-  create: () => void;
 }) {
   const zh = useI18n().lang === 'zh';
-  const count = routes.slots.filter((s) => s.kind === 'orchestrator' || s.synergy?.enabled).length;
+  if (!state?.configInvalid) return null;
   return (
-    <>
-      {state?.configInvalid && (
         <div className="gateway-panel" data-bridge="attention" role="alert">
           <div className="gateway-info" data-attention>
             <h2 className="gateway-title">
@@ -481,32 +471,6 @@ export function RouteHeader({
             {zh ? '查看备份' : 'View backups'}
           </button>}
         </div>
-      )}
-      <div className="route-toolbar">
-        <div className="route-tabs" role="group" aria-label={zh ? '路由视图' : 'Route views'}>
-          <button aria-pressed={!groups} onClick={() => change(false)}>
-            {zh ? '全部槽位' : 'All slots'} <span>{routes.slots.length}</span>
-          </button>
-          <button aria-pressed={groups} onClick={() => change(true)}>
-            {zh ? '协同编排' : 'Orchestration'} <span>{count}</span>
-          </button>
-        </div>
-        <button className="primary-button new-route" onClick={create}>
-          <Plus size={16} />
-          {!hasProviders
-            ? zh
-              ? '添加供应商'
-              : 'Add provider'
-            : groups
-              ? zh
-                ? '新建编排'
-                : 'New group'
-              : zh
-                ? '新建槽位'
-                : 'New slot'}
-        </button>
-      </div>
-    </>
   );
 }
 

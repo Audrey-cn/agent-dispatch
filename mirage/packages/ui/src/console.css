@@ -442,3 +442,22 @@
 .workspace:has(.agent-restart) .deskbar .pending {display:none}
 .agent-row button.agent-restart {background:color-mix(in srgb,var(--warn) 9%,transparent)}
 .agent-row button.agent-restart:after {content:'›';font-size:16px;line-height:1}
+
+/* All slots and capabilities share a single navigation row. */
+.workspace .desk-context.route-toolbar {margin:0 auto;flex-wrap:wrap;height:auto;row-gap:9px}
+.model-actions {display:flex;align-items:center;margin-inline-start:auto;gap:10px}
+.model-actions:empty {display:none}
+.model-actions .new-route {white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.route-toolbar .desk-sections [aria-current] span {color:var(--accent)}
+@media (max-width:1080px) {
+  .workspace .route-toolbar .desk-sections button {padding-inline:8px;gap:5px}
+  .route-toolbar .desk-sections svg {display:none}
+  .model-actions {gap:6px}
+}
+@media (max-width:980px) {
+  .model-actions .new-route {font-size:12px;padding-inline:9px}
+  .workspace .route-toolbar .desk-sections button {font-size:12px;padding-inline:7px}
+  .workspace .model-actions .connection-chip {gap:4px;padding-inline:4px}
+}
+
+.work-name .slot-title .group-badge {font-size:11px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}

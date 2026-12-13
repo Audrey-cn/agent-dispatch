@@ -196,7 +196,7 @@ function SlotEditor({ report, save, busy }: EditorProps) {
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
   const [id, setId] = useState('');
   const slot = report.slots.find((s) => s.slotId === id) ?? report.slots[0];
-  if (!slot) return <p>{L('请先在模型路由添加槽位。', 'Add a model slot to configure a budget.')}</p>;
+  if (!slot) return <p>{L('请先在模型编排添加槽位。', 'Add a model slot to configure a budget.')}</p>;
   const { slotId } = slot;
   const today = report.today.find((s) => s.slotId === slotId);
   const saved = report.policy.slots.find((s) => s.slotId === slotId);

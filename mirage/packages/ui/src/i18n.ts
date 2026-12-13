@@ -35,7 +35,7 @@ const zh={
   bridged:'已接管 Antigravity',unbridged:'未接管 Antigravity'
  },
  routing:{
-  slots:'模型槽位',addSlot:'添加槽位',deleteSlot:'删除槽位',newSlot:'新模型槽位',
+  slots:'模型槽位',addSlot:'添加槽位',deleteSlot:'删除槽位',newSlot:'新建槽位',
   emptySlot:'点击配置槽位 {n}',addExtraSlot:'添加额外槽位',
   empty:'添加槽位以开始配置路由。',
   detailDesc:'定义模型能力，编排请求到上游的路径。',
@@ -196,7 +196,7 @@ const en:Dict={
   bridged:'Antigravity taken over',unbridged:'Antigravity not taken over'
  },
  routing:{
-  slots:'Model slots',addSlot:'Add slot',deleteSlot:'Delete slot',newSlot:'New model slot',
+  slots:'Model slots',addSlot:'Add slot',deleteSlot:'Delete slot',newSlot:'New slot',
   emptySlot:'+ Click to configure slot {n}',addExtraSlot:'+ Add extra slot',
   empty:'Add a slot to start configuring routing.',
   detailDesc:'Define model capabilities and compose the path from client to upstream.',

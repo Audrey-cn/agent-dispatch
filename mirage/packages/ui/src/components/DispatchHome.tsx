@@ -68,8 +68,8 @@ function HeadlessPermissions({api}: {api?: DispatchAPI}) {
       aria-label={name} aria-checked={policy[key]} onClick={() => void change(key)} />;
   const title = t('允许无头调用','Allow headless jobs');
   const executors = [
-    {key:'api', icon:Cloud, name:t('模型 API 直调','Direct model API'), note:t('使用项目配置的模型与密钥。','Use the project’s model and credentials.')},
-    {key:'agents', icon:Terminal, name:t('本机 Agent','Local agents'), note:t('调用本机命令行工具，可能消耗其额度。','Run local CLIs, which may use their own quota.')},
+    {key:'api', icon:Cloud, name:t('模型 API 直调','Direct model API'), note:t('在项目授权的额度池内选模型，使用项目密钥。','Use the project’s credentials and authorized model pool.')},
+    {key:'agents', icon:Terminal, name:t('本机 Agent','Local agents'), note:t('按项目配置调用本机命令行，可能消耗其额度。','Run project-approved local CLIs, which may use their own quota.')},
   ] as const;
   return <section className="job-panel dispatch-access" data-headless-state={policy ? (policy.enabled ? 'on':'off') : 'unknown'}>
     <header><h3>{title}</h3>{toggle('enabled',title)}
@@ -77,7 +77,7 @@ function HeadlessPermissions({api}: {api?: DispatchAPI}) {
     </header>
     {error === 'read' ? <p role="alert">{t('无法读取无头权限，请检查 dispatch-access.json。','Cannot read access settings. Check dispatch-access.json.')}</p> :
       <p>{policy ? policy.enabled
-        ? t('按项目原有授权派工。关停任一通路后，该通路不再接收或启动任务，正在运行的任务不受影响。','Project permissions still apply. Disabled paths reject new submissions and starts. Running jobs continue.')
+        ? t('关闭任一通路后，该通路停止接收和启动新任务，运行中的任务不受影响。','Disabling a path blocks new submissions and starts on that path. Running jobs continue.')
         : t('已暂停接收和启动新任务。正在运行的任务不受影响，重新开启后沿用下方设置。','Submissions and starts paused. Running jobs continue. Reopening keeps the settings below.')
         : t('正在读取权限…','Loading permissions…')}</p>}
     {error === 'write' && <p role="alert">{t('未能保存，已重新读取当前权限。','Save failed. Current permissions reloaded.')}</p>}
@@ -88,6 +88,10 @@ function HeadlessPermissions({api}: {api?: DispatchAPI}) {
         {toggle(key,name)}
       </div>)}
     </div>}
+    <p className="dispatch-usage-note">
+      {t('直连供应商的用量不计入网关统计，同一账号仍可能共用额度。若项目或 Agent 通过 Mirage 网关调用模型，槽位的协同或备援规则可能增加调用次数。',
+         'Direct provider calls bypass gateway tracking but may share the same account quota. If a project or agent uses the Mirage gateway, slot orchestration or failover can add model calls.')}
+    </p>
   </section>;
 }
 
@@ -107,11 +111,11 @@ export function HomeView({ api, snapshot, loading, reload, compose, showQueue, n
   const canRun = !!today;
   const executors = [
     {key:'dispatchAPI', icon:Cloud, name:t('模型 API','Model API'), note:routeCount
-      ? t('提交前确认模型与路由。','Review models and rates before sending via Mirage.')
-      : t('配置模型路由后可用。','Configure a model route to use this.')},
+      ? t(number(routeCount) + ' 条固定路由，提交前确认模型与单价。',number(routeCount) + ' pinned ' + (routeCount === 1 ? 'route' : 'routes') + '. Review models and rates before sending.')
+      : t('请先在「模型编排」中配置直连槽位。','Set up a direct slot in Model orchestration first.')},
     {key:'dispatchClaude', icon:Terminal, name:'Claude Code', note:!runtime?.claudeAvailable
       ? t('未检测到可用的本机命令行工具。','No compatible local CLI detected.')
-      : t('允许调用本机命令行执行任务。','Run approved tasks via the local Claude Code CLI.')},
+      : t('使用本机 Claude Code 执行单轮任务。','Run a single turn with the local Claude Code CLI.')},
   ] as const;
   return (
     <div className="dispatch-home" data-home={loading ? 'loading' : 'ready'}>
@@ -119,7 +123,8 @@ export function HomeView({ api, snapshot, loading, reload, compose, showQueue, n
         <div className="headless-copy">
           <span className="dispatch-wordmark" lang="en"><i aria-hidden="true"/>AGENT DISPATCH</span>
           <h2>{t('从 Agent 或终端发起任务','Start from an agent or terminal')}</h2>
-          <p>{t('这里管理共用本机数据目录的 CLI、MCP 和后台服务。退出 Mirage 后设置仍生效。','Manage CLI, MCP and server jobs sharing this data directory. Settings apply even when Mirage is closed.')}</p>
+          <p>{t('普通客户端请求仍按「模型编排」使用所选槽位，不会自动转成任务。调用 Dispatch 时，系统按项目授权选模型，不会自动切换额度池。','Ordinary client requests follow the selected slot in Model orchestration and never become jobs automatically. Dispatch chooses models within each task’s authorized pool.')}</p>
+          <p>{t('权限适用于共用本机数据目录的 CLI、MCP 和后台服务。退出 Mirage 后仍生效。','Permissions apply to CLI, MCP and server jobs sharing this data directory, even when Mirage is closed.')}</p>
         </div>
         <div className="headless-actions">
           <button className="dispatch-command" type="button" aria-label={t('复制权限核对命令','Copy permission check command')}
@@ -136,13 +141,15 @@ export function HomeView({ api, snapshot, loading, reload, compose, showQueue, n
       </section>
       <HeadlessPermissions api={api}/>
       <details className="job-panel dispatch-access manual-permissions">
-        <summary data-home-action="manual-access">{t('手动调试权限','Manual test permissions')}</summary>
+        <summary data-home-action="manual-access">{t('手动调试权限','Manual test permissions')}
+          <small>{t('直连槽位 · 共用网关预算','Direct slots · Shared gateway budget')}</small>
+        </summary>
         <header>
           <h3>{t('桌面端执行权限','Desktop executors')}</h3>
           <button type="button" onClick={() => navigate('routing')}><Route size={14}/>
-            {routeCount ? t(number(routeCount) + ' 条模型路由', number(routeCount) + ' routes') : t('配置路由','Configure routes')}</button>
+            {t('模型编排','Model orchestration')}</button>
         </header>
-        <p>{t('只影响从本窗口新建的任务。关闭后不影响正在执行的任务或外部调用。','Applies to new desktop tasks only. Running jobs and external requests are unaffected.')}</p>
+        <p>{t('仅管理本窗口新建的调试任务。两种方式都使用所选直连槽位的主模型，计入网关用量。','These controls apply only to new manual tests. Both methods use the direct slot’s primary model and count toward gateway usage.')}</p>
         <div className="executor-grid">
           {executors.map(({key,icon:Icon,name,note}) => <div key={key}>
             <span className="job-symbol"><Icon size={16}/></span>

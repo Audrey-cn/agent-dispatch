@@ -89,8 +89,8 @@ export default function WelcomeModal({
       {mode !== 'modal' && <h1>{count === 3 ? L('配置完成', 'All set') : L('配置你的 Mirage', 'Set up Mirage')}</h1>}
       <p>
         {L(
-          '先配置供应商和模型路由，再选择需要接入的客户端。',
-          'Set up a provider and route, then choose which clients to connect.',
+          '先添加供应商，再建一个槽位。每个槽位可使用单个模型或模型编排组。',
+          'Add a provider and create a slot for one model or a model group.',
         )}
       </p>
       <div className="steps">
@@ -125,7 +125,6 @@ export default function WelcomeModal({
       {mode === 'modal' && newSetup && count === 0 && <Research surface="welcome" />}
       <div className="guide-links">
         <button onClick={() => go('capabilities')}>{L('扩展能力', 'Capabilities')}</button>
-        <button onClick={() => go('orchestrator')}>{L('协同编排', 'Orchestration')}</button>
         <button onClick={onDismissForever}>
           {count === 3 ? L('进入工作区', 'Open workspace') : L('跳过引导', 'Skip setup')}
         </button>

@@ -176,6 +176,7 @@
 .dispatch-headless { padding:6px 1px 4px; gap:22px }
 .dispatch-headless h2 { margin:6px 0; font-size:clamp(20px,2.45cqi,26px); font-weight:630; letter-spacing:-.025em; line-height:1.35 }
 .dispatch-headless p, .dispatch-access > p { margin:0; font-size:13px; color:var(--muted); line-height:1.6 }
+.headless-copy p + p { margin-top:4px; font-size:12px }
 .headless-actions { flex:none; min-width:244px }
 .headless-actions .dispatch-command {
   width:100%; padding:10px 12px; border-radius:9px; background:var(--surface);
@@ -188,6 +189,7 @@
   font-size:12px; color:var(--accent); padding:3px 0; gap:5px; background:transparent;
 }
 .dispatch-access > p { padding:0 17px 12px; font-size:12px }
+.dispatch-access > .dispatch-usage-note { border-top:1px solid var(--line); padding-block:10px }
 .dispatch-access > p[role=alert] { color:var(--warn) }
 .executor-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border-top:1px solid var(--line) }
 .executor-grid > div { padding:16px 17px; gap:12px }
@@ -216,5 +218,6 @@
 .dispatch-access > header .executor-switch {min-height:21px}
 .dispatch-access .executor-switch:disabled {opacity:.52;cursor:default}
 .manual-permissions > summary {padding:11px 17px;cursor:pointer;font-size:13px;color:var(--muted)}
+.manual-permissions > summary small {display:inline-block;margin-inline-start:12px;font-size:12px}
 .manual-permissions > summary:hover,.manual-permissions[open] > summary {color:var(--text)}
 .manual-permissions[open] > summary {border-bottom:1px solid var(--line)}

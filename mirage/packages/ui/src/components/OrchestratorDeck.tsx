@@ -1,3 +1,4 @@
+import { SlotTypePicker } from './SlotTypePicker';
 import {CircleCheck as Positive, CircleX as Negative} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Layers, Plus, Shield, Trash2, X } from 'lucide-react';
@@ -22,6 +23,7 @@ import { Prompt } from './Workspace';
 const kinds = ['executor', 'vision', 'frontend', 'custom'] as const;
 const efforts: Effort[] = ['low', 'medium', 'high', 'max'];
 const effortOrder: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+export type GroupInput = { slot: Slot; keywords: Record<string, string> };
 interface Props {
   initial: Slot | null;
   routes: Routes;
@@ -29,7 +31,8 @@ interface Props {
   save: (routes: Routes) => Promise<boolean>;
   close: () => void;
   selected: (id: string) => void;
-  switchToSingle?: () => void;
+  resume?: GroupInput;
+  switchToSingle?: (input: GroupInput) => void;
 }
 
 export default function OrchestratorDeck({
@@ -40,13 +43,14 @@ export default function OrchestratorDeck({
   close,
   selected,
   switchToSingle,
+  resume,
 }: Props) {
   const { t, lang } = useI18n();
   const zh = lang === 'zh';
   const L = (cn: string, en: string) => (zh ? cn : en);
   const [draft, setDraft] = useState<Slot>(
     () =>
-      initial ?? {
+      initial ?? resume?.slot ?? {
         slotId: 'orchestrator-' + Date.now().toString(36),
         displayName: '',
         kind: 'orchestrator',
@@ -58,7 +62,7 @@ export default function OrchestratorDeck({
         synergy: { enabled: true, auxiliaryRoles: [] },
       },
   );
-  const [keywords, setKeywords] = useState<Record<string, string>>({});
+  const [keywords, setKeywords] = useState<Record<string, string>>(resume?.keywords ?? {});
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -106,7 +110,7 @@ export default function OrchestratorDeck({
     missing ||
     !primary?.upstreamId ||
     roles.some((r) => !r.target.upstreamId);
-  const suggested = primary?.model ? t.orchestrator.namePrefix + primary.model : L('新协同编排', 'New group');
+  const suggested = primary?.model ? t.orchestrator.namePrefix + primary.model : L('新编排组', 'New group');
   function add(kind: AuxiliaryRoleKind) {
     const upstreamId = upstreams.find((u) => u.enabled)?.id ?? upstreams[0]?.id ?? '';
     const model = inferDefaultModelForUpstream(
@@ -216,21 +220,15 @@ export default function OrchestratorDeck({
       <div className="modal-header">
         <Layers size={18} />
         <h3 id="group-title">
-          {initial ? L('编辑协同编排', 'Edit orchestration') : L('新建协同编排', 'New orchestration')}
+          {initial ? L('编辑模型编排组', 'Edit model group') : L('新建槽位', 'New slot')}
         </h3>
         <button className="icon-button" aria-label={t.modal.close} disabled={saving} onClick={close}>
           <X size={16} />
         </button>
       </div>
+      {switchToSingle && <SlotTypePicker group disabled={saving}
+        switchType={() => switchToSingle({ slot: draft, keywords })}/>}
       <div className="modal-body" ref={body}>
-        {switchToSingle && (
-          <div className="segmented type-picker">
-            <button onClick={switchToSingle}>{L('单个模型', 'Single model')}</button>
-            <button className="on" aria-pressed="true">
-              {L('协同编排组', 'Orchestrator group')}
-            </button>
-          </div>
-        )}
         <div className="group-fields">
           <label>
             {t.routing.displayNameHint}

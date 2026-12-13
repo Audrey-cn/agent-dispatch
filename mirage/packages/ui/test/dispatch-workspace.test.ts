@@ -26,7 +26,7 @@ it('does not expose desktop commands in the browser', () => {
   }));
   const sidebar = view(true).match(/<nav .*?<\/nav>/)?.[0] ?? '';
   expect([...sidebar.matchAll(/data-page="([^"]+)"/g)].map(match => match[1]))
-    .toEqual(['ecosystem','routing','inspector','home','settings']);
+    .toEqual(['ecosystem','routing','upstreams','inspector','home','settings']);
   expect(view(false)).not.toMatch(/data-page="(?:home|dispatch|queue|dispatch-tools)"/);
   expect(view(true)).not.toContain('data-page="queue"');
   expect(view(true,'queue')).toContain('data-page="dispatch-tools"');
@@ -89,4 +89,18 @@ it('separates headless CLI access from the desktop controls and never runs a job
   expect(panel).toMatch(/data-access="dispatchClaude"[^>]*aria-checked="true"/);
   expect(panel).not.toContain('data-dispatch="input"');
   expect(compose).not.toHaveBeenCalled();
+});
+
+it.each(['zh','en'] as const)('explains client requests, project pools and gateway use before opening manual tests in %s', lang => {
+  const view = render(h(HomeView, {loading:false,compose:vi.fn(),showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn(),
+    snapshot:{tasks:[],waiting:0,routeCount:1}}), lang);
+  const [visible, manual] = view.split('<details');
+  expect(visible).toContain(lang === 'zh' ? '不会自动转成任务' : 'never become jobs automatically');
+  expect(visible).toContain(lang === 'zh' ? '不会自动切换额度池' : 'within each task’s authorized pool');
+  expect(visible).toContain(lang === 'zh' ? '不计入网关统计' : 'bypass gateway tracking');
+  expect(visible).toContain(lang === 'zh' ? '可能共用额度' : 'may share the same account quota');
+  expect(visible).toContain(lang === 'zh' ? '协同或备援规则可能增加调用次数' : 'orchestration or failover can add model calls');
+  expect(manual.split('</summary>')[0]).toContain(lang === 'zh' ? '共用网关预算' : 'Shared gateway budget');
+  expect(manual).toContain(lang === 'zh' ? '模型编排' : 'Model orchestration');
+  expect(manual).toContain(lang === 'zh' ? '1 条固定路由' : '1 pinned route.');
 });

@@ -319,10 +319,10 @@ function DispatchWorkspace({ api, configure, hasProviders, showStats, showQueue,
                   if (selected && ready && !locked) updatePlan({ type: 'routes', chosen: [selected] });
                 }} />
               {runtime?.available && !routes.length && <p className="dispatch-warning" role="status">
-                {zh ? '没有可用的固定路由。请检查本机网关和模型路由，或使用本地工具。'
-                  : 'No pinned route available. Check the gateway and model routes, or use a local tool.'}
+                {zh ? '没有可用的固定路由。请检查本机网关和「模型编排」中的直连槽位，或使用本地工具。'
+                  : 'No pinned route available. Check the gateway and direct slots in Model orchestration, or use a local tool.'}
                 {configure && <button className="text-button" type="button" onClick={configure} data-dispatch="configure">
-                  {hasProviders === false ? (zh ? '添加供应商' : 'Add provider') : (zh ? '配置路由' : 'Configure routes')}
+                  {hasProviders === false ? (zh ? '添加供应商' : 'Add provider') : (zh ? '模型编排' : 'Model orchestration')}
                 </button>}
               </p>}
               <CheckEditor reference={reference} valid={validCheck} disabled={locked} change={setReference}/>
@@ -401,8 +401,8 @@ export function ExecutorPicker({ value, runtime, disabled, choose }: {
   const restricted = value === 'api' ? runtime?.dispatchAPI === false : runtime?.dispatchClaude === false;
   const note = !runtime ? (zh ? '正在检测执行方式…' : 'Checking executors…')
     : !runtime.available ? (zh ? '请在调度服务恢复后刷新。' : 'Refresh when dispatch is available.')
-    : restricted ? (zh ? '此执行方式已关闭。可在「调度概览」中开启。' : 'This executor is off. Enable it in Overview.')
-    : runtime.dispatchClaude === false ? (zh ? 'Claude Code 已在「调度概览」中关闭。' : 'Claude Code is off in Overview.')
+    : restricted ? (zh ? '此执行方式已关闭。可在「调度概览」的「手动调试权限」中开启。' : 'This executor is off. Enable it under Manual test permissions in Overview.')
+    : runtime.dispatchClaude === false ? (zh ? 'Claude Code 已在「手动调试权限」中关闭。' : 'Claude Code is off under Manual test permissions.')
     : !claude ? (zh ? '未检测到可受管的 Claude Code。安装后请刷新。'
       : 'No compatible Claude Code installation found. Refresh after installing it.')
     : value === 'claude' ? sessionNote(zh)
@@ -449,6 +449,9 @@ export function RoutePicker({ routes, chosen, choose, busy }: {
         <button type="button" data-dispatch="add-route" className="text-button" disabled={!add || busy}
           onClick={() => choose([...chosen, undefined])}><Plus size={14} />{zh ? '添加路由' : 'Add route'}</button>
       </div>
+      {!!routes.length && <p>{zh
+        ? '每条路由只调用直连槽位的主模型，最多一次。共用网关预算，不触发协同或备援。'
+        : 'Each route calls the direct slot’s primary model at most once. Tests share the gateway budget and skip orchestration and failover.'}</p>}
       {chosen.map((route, i) => (
         <div className="dispatch-route" key={i}>
           <span aria-hidden="true">{i + 1}</span>

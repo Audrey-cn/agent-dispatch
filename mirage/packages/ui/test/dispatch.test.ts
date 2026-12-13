@@ -140,6 +140,8 @@ it.each(['zh', 'en'] as const)('shows execution choices, recipient, blocked rout
   expect(local).not.toContain('data-dispatch="route"');
   const routes = [route, { ...other, blocked: 'exhausted' as const }, { ...third, blocked: 'budget' as const }];
   const picker = screen(h(RoutePicker, { routes, chosen: [route], busy: false, choose: vi.fn() }), lang);
+  expect(picker).toContain(zh ? '只调用直连槽位的主模型' : 'direct slot’s primary model at most once');
+  expect(picker).toContain(zh ? '共用网关预算，不触发协同或备援' : 'share the gateway budget and skip orchestration and failover');
   expect(picker).toMatch(/data-dispatch="add-route"[^>]*disabled/);
   expect(picker).toMatch(/value="second-id" disabled/);
   expect(picker).toContain(zh ? '额度已用尽' : 'Quota exhausted');

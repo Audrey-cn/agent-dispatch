@@ -316,7 +316,7 @@ export default function App() {
           'settings',
         ].includes(p)
       )
-        setPage(p as Page);
+        setPage(p === 'orchestrator' ? 'routing' : p as Page);
     });
     const u2 = d.onOpenDiagnostics?.(() => {
       setOnboardMode('hidden');
@@ -448,7 +448,7 @@ export default function App() {
       void window.mirageDesktop?.routesChanged?.();
       const latest=await syncState();
       if (client.changedAntigravity(saved)) markRestartNeeded('routes');
-      else notify(syncMessage(latest, L('路由已保存，下次请求生效', 'Routes saved for the next request')));
+      else notify(syncMessage(latest, L('槽位已保存，下次请求生效', 'Slots saved for the next request')));
     } catch (e) {
       await saveError(e);
       return false;
@@ -468,7 +468,7 @@ export default function App() {
       const latest=await syncState();
       if (updated) setRoutes(updated);
       if (client.changedAntigravity(saved)) markRestartNeeded('routes');
-      else if (!updated) warn(L('供应商已保存，请刷新路由', 'Providers saved. Refresh routes.'));
+      else if (!updated) warn(L('供应商已保存，请刷新槽位', 'Providers saved. Refresh slots.'));
       else notify(syncMessage(latest, L('供应商已保存', 'Providers saved')));
       void window.mirageDesktop?.routesChanged?.();
     } catch (e) {
@@ -788,6 +788,7 @@ export default function App() {
     <I18nContext.Provider value={lang}>
       <Workspace
         desktop={!!desk}
+        modelControls={client && status ? {routes, hasProviders: upstreams.length > 0, create: newItem} : undefined}
         bridge={routePage && takeover && client && status ? { state: takeover, toggle: requestBridge, busy: switching || saving || offline, routes } : undefined}
         page={page}
         setPage={(p) => {
@@ -1047,15 +1048,7 @@ export default function App() {
                 {routePage && (
                   <RouteHeader
                     state={takeover}
-                    hasProviders={upstreams.length > 0}
-                    routes={routes}
                     openBackups={() => { requestSettings('backups'); setPage('settings'); }}
-                    groups={page === 'orchestrator'}
-                    change={(g) => {
-                      setEditor(null);
-                      setPage(g ? 'orchestrator' : 'routing');
-                    }}
-                    create={newItem}
                   />
                 )}
                 {routePage ? (
@@ -1067,7 +1060,6 @@ export default function App() {
                     choose={selectPrimary}
                     editor={editor}
                     clearEditor={() => setEditor(null)}
-                    groups={page === 'orchestrator'}
                     probeSynergy={(id) => client.probeSynergy(id)}
                     routes={routes}
                     upstreams={upstreams}
@@ -1079,7 +1071,7 @@ export default function App() {
                       } catch {
                         warn(
                           L(
-                            '路由已保存，能力档案更新失败，请重新测试。',
+                            '槽位已保存，能力档案更新失败，请重新测试。',
                             'Route saved, but capability profile update failed. Retest the model.',
                           ),
                         );
@@ -1406,7 +1398,7 @@ export default function App() {
                     setPage('routing');
                   }}
                 >
-                  {L('配置路由', 'Set up routes')}
+                  {L('配置槽位', 'Configure slots')}
                 </button>
               )}
               </div>

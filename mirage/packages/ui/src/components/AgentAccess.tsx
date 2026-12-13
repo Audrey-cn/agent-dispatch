@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ArrowUpRight, ChevronDown, CircleAlert, Ellipsis, Search, Layers, LayoutGrid, LoaderCircle,
+  ArrowUpRight, ChevronDown, CircleAlert, Ellipsis, Search, Layers, LayoutGrid, LoaderCircle,
   RefreshCw, Route, RotateCcw, ShieldCheck, Terminal,
 } from 'lucide-react';
+import { supportsClaudeDesktopModel } from '../../../core/src/config/agent-models';
 import { discoverableSlots } from '../../../core/src/sanitizer/effort';
 import type {
   AgentAPI, AgentId, AgentInfo, AgentIssue, AgentPlan, AgentRequest, AgentResult, Routes, Takeover,
 } from '../api/client';
 import { useLang } from '../i18n';
 import { Prompt } from './Workspace';
+import { AgentList, isRowSurface } from './AgentList';
 import { AgentLogo, AgentPoster } from './AgentPoster';
 import './agent-access.css';
 
@@ -45,7 +47,7 @@ export function agentStatus(a: AgentInfo, zh: boolean) {
   if (active(a)) {
     if (a.verified) return zh ? '请求已验证' : 'Request verified';
     if (a.state === 'added') return zh ? '已添加' : 'Added';
-    return zh ? '已配置' : 'Configured';
+    return zh ? '已接管' : 'Managed';
   }
   if (a.state === 'assisted') return zh ? '辅助接入' : 'Assisted';
   if (!a.detected) return zh ? '未检测到' : 'Not detected';
@@ -85,11 +87,12 @@ function primaryAction(a: AgentInfo): Action | undefined {
   return a.actions.includes('takeover') ? 'takeover' : a.actions.includes('add') ? 'add' : undefined;
 }
 
-function actionTitle(action: Action, zh: boolean) {
+function actionTitle(action: Action, zh: boolean, undo = false) {
+  if (undo && action === 'restore') return zh ? '撤销添加' : 'Undo addition';
   switch (action) {
-    case 'add': return zh ? '仅添加模型' : 'Add model only';
-    case 'takeover': return zh ? '接管默认路由' : 'Manage default route';
-    case 'restore': return zh ? '恢复原配置' : 'Restore original';
+    case 'add': return zh ? '仅添加' : 'Add only';
+    case 'takeover': return zh ? '接管' : 'Take over';
+    case 'restore': return zh ? '还原配置' : 'Restore settings';
     case 'forget': return zh ? '忘记管理' : 'Forget client';
   }
 }
@@ -163,20 +166,15 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
   const needsSetup = !!configure && (!agentModels(routes).length || hasProviders === false);
   const all = [...(bridge ? [bridgeInfo(bridge.state, api.sandbox)] : []), ...(items ?? [])];
   const filter = search.trim().toLowerCase();
-  const visible = all.filter(a => filter ? (a.name + ' ' + a.id).toLowerCase().includes(filter) : a.detected || active(a) || a.state === 'conflict' || a.id === 'antigravity');
-  const others = filter ? [] : all.filter(a => !visible.includes(a));
-  const selected = all.find(a => a.id === focused);
   const off = batchTargets(all, 'takeover');
   const on = batchTargets(all, 'restore');
   const begin = (a: AgentInfo, action: Action) => {
     setDetails(undefined);
-    focus(a.id);
     setOperation({ action, targets: [a] });
   };
   const batch = (restore: boolean) => {
     const targets = restore ? on : off;
     if (busy || failed || filter || !targets.length) return;
-    focus(undefined);
     setOperation({ action: restore ? 'restore' : 'takeover', targets,
       skipped: all.filter(a => a.id !== 'antigravity' && !targets.includes(a)) });
   };
@@ -207,7 +205,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
       }
     }
   };
-  const row = (a: AgentInfo) => {
+  const row = (a: AgentInfo, pin?: React.ReactNode) => {
     const primary = primaryAction(a);
     const antigravity = a.id === 'antigravity';
     const review = antigravity && bridge?.state.status === 'external_drift' && !bridge.state.configInvalid;
@@ -219,10 +217,16 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
       : a.state === 'added' ? (zh ? '默认不变' : 'Default unchanged') : undefined;
     const label = antigravity ? (zh ? '管理网关接入' : 'Manage bridge')
       : primary ? actionTitle(primary, zh) : agentStatus(a, zh);
-    return <div key={a.id} className="agent-row" data-agent-row={a.id} data-selected={focused === a.id} data-state={a.state}>
+    const expanded = focused === a.id;
+    const toggleHint = () => focus(expanded ? undefined : a.id);
+    const undo = a.state === 'added' && primary === 'restore';
+    const setup = primary === 'add' || primary === 'restore';
+    const hintId = 'agent-hint-' + a.id;
+    return <div key={a.id} className="agent-row" data-agent-row={a.id} data-selected={expanded} data-state={a.state}
+      onClick={event => { if (isRowSurface(event)) toggleHint(); }}>
       <AgentPoster id={a.id}/>
-      <button data-agent="focus" aria-expanded={focused === a.id} className="agent-focus"
-        onClick={() => focus(focused === a.id ? undefined : a.id)}>
+      <button type="button" data-agent="focus" aria-expanded={expanded} className="agent-focus"
+        aria-controls={expanded ? hintId : undefined} onClick={toggleHint}>
         <AgentLogo id={a.id}/>
         <span title={[a.name,kind,note,a.model].filter(Boolean).join(' · ')}><strong>{a.name}</strong><small>{[kind, note, a.model].filter(Boolean).join(' · ')}</small>
         </span>
@@ -233,41 +237,42 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
           {zh ? '待重启' : 'Restart pending'}
         </button>
         : <span className="agent-status" data-tone={warns ? 'warn' : active(a) ? a.verified ? 'ok' : 'set' : ''}>
-        {review ? (zh ? '待核对' : 'Review needed') : agentStatus(a, zh)}
+        {review ? (zh ? '待核对' : 'Review needed')
+          : !a.detected && a.state === 'assisted' ? (zh ? '未检测到' : 'Not detected') : agentStatus(a, zh)}
+        {pin}
       </span>}
       <button className="icon-button" data-agent="details" aria-haspopup="dialog"
         aria-label={a.name + (zh ? ' · 详情和操作' : ' · Details and actions')} disabled={busy}
-        onClick={() => { focus(a.id); setDetails(a); }}><Ellipsis size={17}/></button>
+        onClick={() => setDetails(a)}><Ellipsis size={17}/></button>
       {review ? <button type="button" data-agent="review" className="agent-setup"
         disabled={busy || bridge.busy || api.sandbox} aria-haspopup="dialog" onClick={bridge.toggle}
         aria-label={zh ? '核对 Antigravity 配置' : 'Review Antigravity configuration'}>
         {zh ? '核对' : 'Review'}
       </button> : !antigravity && (a.state === 'assisted' || a.state === 'added' || !primary || primary === 'add') ?
-        <button data-agent="setup" className="agent-setup" disabled={busy || (primary === 'add' && needsSetup)} aria-haspopup="dialog"
+        <button type="button" data-agent="setup" data-agent-action={undo ? 'undo' : primary ?? 'info'} className="agent-setup"
+          disabled={busy || (setup && failed) || (primary === 'add' && needsSetup)} aria-haspopup="dialog"
+          aria-label={undo ? (zh ? '撤销添加 ' : 'Undo addition of ') + a.name : setup ? a.name + ' · ' + label : undefined}
           onClick={() => {
-            focus(a.id);
-            if ((primary === 'add' || primary === 'restore') && !failed) begin(a, primary);
+            if (primary === 'add' || primary === 'restore') begin(a, primary);
             else setDetails(a);
           }}>
           {a.state === 'assisted' ? (zh ? '向导' : 'Guide') :
-           primary === 'add' ? (zh ? '添加' : 'Add') : primary === 'restore' ? (zh ? '恢复' : 'Restore') : (zh ? '查看' : 'View')}
+           primary === 'add' ? (zh ? '添加' : 'Add') : undo ? (zh ? '撤销' : 'Undo') : (zh ? '查看' : 'View')}
         </button> :
       <button className="agent-switch" data-agent="toggle" role="switch" aria-checked={a.state === 'managed'}
         aria-label={a.name + ' · ' + label} title={disabled ? a.hint?.[zh ? 'zh' : 'en'] ?? agentStatus(a, zh) : label}
         aria-haspopup="dialog" disabled={disabled} onClick={() => {
-          focus(a.id);
           if (antigravity) bridge?.toggle();
           else if (primary) begin(a, primary);
         }}/>}
-      {focused === a.id && <small className="agent-row-hint">{a.name} · {a.hint?.[zh ? 'zh' : 'en'] ?? agentStatus(a,zh)}</small>}
+      {expanded && <small id={hintId} className="agent-row-hint">{a.name} · {a.hint?.[zh ? 'zh' : 'en'] ?? agentStatus(a,zh)}</small>}
     </div>;
   };
   return <div className="agent-access" data-agent="access" aria-busy={loading || saving}>
     <div className="client-switch">
       <div className="route-tabs" role="group" aria-label={zh ? '接入方式' : 'Connection method'}>
-        <button data-agent="overview" aria-pressed={!selected} onClick={() => focus(undefined)}>
-          {selected ? <ArrowLeft size={15}/> : <LayoutGrid size={15}/>}
-          {selected ? (zh ? '收起说明' : 'Hide details') : (zh ? '客户端列表' : 'Clients')}
+        <button data-agent="overview" aria-pressed={true} onClick={() => focus(undefined)}>
+          <LayoutGrid size={15}/>{zh ? '客户端列表' : 'Clients'}
         </button>
         <button data-agent="manual" aria-pressed={false} onClick={manual}>
           <Terminal size={15}/>{zh ? '手动接入与密钥' : 'Setup & keys'}
@@ -275,11 +280,13 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
       </div>
       <div className="agent-tools">
         {openRoutes && <button type="button" className="text-button agent-routes" data-agent="routes" onClick={openRoutes}>
-          <Route size={15}/>{zh ? '模型路由' : 'Routes'}<ArrowUpRight size={13}/>
+          <Route size={15}/>{zh ? '模型编排' : 'Models'}<ArrowUpRight size={13}/>
         </button>}
-        <button className="icon-button" data-agent="refresh" aria-label={zh ? '刷新接入状态' : 'Refresh client status'}
+        <button type="button" className="text-button agent-rescan" data-agent="refresh"
+          title={api.sandbox ? (zh ? '仅检查隔离目录' : 'Check sandbox only') :
+            (zh ? '检查默认配置、常见安装位置和本机管理记录' : 'Check default settings, common install locations and local management records')}
           disabled={busy} onClick={() => { setApplied(undefined); void refresh(); bridge?.refresh(); }}>
-          <RefreshCw size={15} className={loading ? 'agent-spin' : ''}/>
+          <RefreshCw size={15} className={loading ? 'agent-spin' : ''}/>{zh ? '重新检测' : 'Rescan'}
         </button>
         <label className="agent-search"><Search size={14}/>
           <input data-agent="search" type="search" value={search} placeholder={zh ? '查找客户端' : 'Find a client'}
@@ -293,26 +300,17 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
     {failed && <p role="alert" className="agent-caution">{zh ? '暂时无法读取客户端状态，请刷新后重试。'
       : 'Unable to read client status. Refresh to retry.'}</p>}
     {needsSetup && <div className="agent-prerequisite" role="status">
-      <span>{zh ? '接入前需要可用的模型路由。已有备份仍可恢复。' : 'Clients need a route. Existing backups can still be restored.'}</span>
+      <span>{zh ? '先配置一个可用槽位。已有备份仍可还原。' : 'Clients need a slot. Existing backups can still be restored.'}</span>
       <button type="button" className="secondary-button" onClick={configure} data-agent="configure">
-        {hasProviders === false ? (zh ? '添加供应商' : 'Add provider') : (zh ? '配置路由' : 'Configure routes')}
+        {hasProviders === false ? (zh ? '添加供应商' : 'Add provider') : (zh ? '配置槽位' : 'Configure slots')}
       </button>
     </div>}
     {saving && <p role="status" className="agent-info">{zh ? '正在应用变更…' : 'Applying changes…'}</p>}
     {applied && <AgentOutcome outcome={applied} clients={items ?? []} sandbox={api.sandbox}
       busy={busy} refresh={refresh} dismiss={() => setApplied(undefined)}/>}
-    <section className="agent-panel">
-      {filter && <div className="agent-filter" role="status">
-        {zh ? '匹配客户端' : 'Matching clients'} · {visible.length}
-        <button type="button" onClick={() => setSearch('')}>{zh ? '清除筛选' : 'Clear filter'}</button>
-      </div>}
-      {loading && !items && <div className="agent-filter" role="status">{zh ? '正在检测客户端…' : 'Detecting clients…'}</div>}
-      {visible.map(row)}
-      {!!others.length && <details className="agent-others" open={selected && others.includes(selected) ? true : undefined}>
-        <summary><ChevronDown size={14}/>{zh ? '其他客户端' : 'Other clients'} · {others.length}</summary>
-        {others.map(row)}
-      </details>}
-    </section>
+    <AgentList key={String(api.sandbox)} clients={all} filter={filter} loading={!items && !failed} failed={failed}
+      sandbox={api.sandbox} restart={!!bridge?.restart} manual={manual} row={row}
+      clear={() => { setSearch(''); focus(undefined); }}/>
     <div className="agent-footer">
       <span><ShieldCheck size={15}/>{zh ? '已配置后，首个成功请求才算验证通过。' : 'Verification requires a successful request after setup.'}</span>
       {!filter && !!(on.length || off.length) && <details className="agent-bulk">
@@ -329,7 +327,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
         if (needsSetup && writing(action)) {setDetails(undefined); configure?.();}
         else begin(details, action);
       }} manual={manual} ccSwitch={ccSwitch}/>}
-    {operation && <AgentPreview operation={operation} api={api} routes={routes}
+    {operation && <AgentPreview operation={operation} api={api} routes={routes} openRoutes={openRoutes}
       cancel={() => setOperation(undefined)} apply={(id, action) => void apply(id, action)}/>}
   </div>;
 }
@@ -442,7 +440,7 @@ export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitc
         {actions.map(action => <button key={action} className="secondary-button" data-agent={action} disabled={disabled}
           onClick={() => start(action)}>{active(a) && writing(action)
             ? (zh ? '更换槽位 / 重签 · ' : 'Change slot or reissue · ') + actionTitle(action, zh)
-            : actionTitle(action, zh)}…</button>)}
+            : actionTitle(action, zh, a.state === 'added')}…</button>)}
         <button className="secondary-button" data-agent="close" onClick={close}>{zh ? '关闭' : 'Close'}</button>
       </div>
     </div>
@@ -456,14 +454,18 @@ export function matchesPlan(plan: AgentPlan, request: AgentRequest) {
     same(plan.request.ids) && same(plan.items.map(item => item.id));
 }
 
-export function AgentPreview({ operation, api, routes, cancel, apply }: {
+export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes }: {
+  openRoutes?: () => void;
   operation: Operation; api: AgentAPI; routes: Routes; cancel: () => void; apply: (id: string, action: Action) => void;
 }) {
   const lang = useLang();
   const zh = lang === 'zh';
   const { targets, skipped } = operation;
   const [action, setAction] = useState(operation.action);
-  const options = agentModels(routes);
+  const desktop = !skipped && targets[0]?.id === 'claude-desktop';
+  const undo = !skipped && action === 'restore' && targets[0]?.state === 'added';
+  const chooseMode = !skipped && targets[0]?.actions.includes('add') && targets[0].actions.includes('takeover');
+  const options = agentModels(routes).filter(o => !desktop || supportsClaudeDesktopModel(o.id));
   const current = targets.length === 1 && targets[0]?.model;
   const [model, setModel] = useState(() => options.find(o => o.id === current)?.id ??
     options.find(o => o.preferred)?.id ?? options[0]?.id ?? '');
@@ -494,7 +496,7 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
   const allow = valid && eligible > 0 && (action !== 'forget' || risk);
   const title = skipped
     ? action === 'restore' ? (zh ? '预览批量恢复' : 'Preview batch restore') : (zh ? '预览批量接管' : 'Preview batch setup')
-    : actionTitle(action, zh) + ' · ' + targets[0]?.name;
+    : (needsModel ? (zh ? '接入' : 'Set up') : actionTitle(action, zh, undo)) + ' · ' + targets[0]?.name;
   return <Prompt title={title} close={cancel}>
     <div className="agent-dialog" data-agent="preview" data-batch={!!skipped}>
       <div className="agent-preview-body">
@@ -503,17 +505,28 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
           <p className="agent-caution">{zh ? '若已手动选用 Mirage，请先切回原模型。恢复后该客户端的 Mirage 密钥会失效。'
             : 'Switch back to your original model first. Restoring revokes this client’s Mirage key.'}</p>}
         {needsModel ? <>
-          {!skipped && targets[0]?.actions.includes('add') && targets[0].actions.includes('takeover') &&
-            <label className="agent-model">{zh ? '接入方式' : 'Setup mode'}
-              <select data-agent="mode" value={action} onChange={e => setAction(e.target.value === 'add' ? 'add' : 'takeover')}>
-                <option value="takeover">{actionTitle('takeover', zh)}</option>
-                <option value="add">{actionTitle('add', zh)}</option>
-              </select>
-            </label>}
+          {chooseMode && <fieldset data-agent="mode" className="agent-modes">
+            <legend>{zh ? '接入方式' : 'Setup mode'}</legend>
+            {(['takeover', 'add'] as const).map(mode => (
+              <label key={mode}>
+                <input type="radio" name="agent-mode" value={mode} checked={action === mode} onChange={() => setAction(mode)}/>
+                <strong>{actionTitle(mode, zh)}</strong>
+                <small>{mode === 'takeover'
+                  ? desktop ? (zh ? '切换到第三方模式，启用 Mirage 配置。' : 'Activate Mirage in third-party mode.')
+                    : (zh ? '默认使用 Mirage，关闭接管可还原。' : 'Use Mirage by default. Switch off to restore.')
+                  : desktop ? (zh ? '保存 Mirage 配置，当前连接不变。' : 'Save the Mirage profile without switching.')
+                    : (zh ? '保留原默认模型，需要时再选 Mirage。' : 'Keep your default and select Mirage when needed.')}</small>
+              </label>
+            ))}
+          </fieldset>}
+          {desktop && <p className="agent-info">{zh
+            ? '请先退出 Claude Desktop。两种方式都经 Mirage 网关，支持以 claude-sonnet-、claude-opus-、claude-haiku- 或 claude-fable- 开头的模型 ID，可带 anthropic/ 前缀。'
+            : 'Quit Claude Desktop first. Both modes use the Mirage gateway. IDs must start with claude-sonnet-, claude-opus-, claude-haiku- or claude-fable-, optionally prefixed with anthropic/.'}</p>}
           <div className="agent-terms">
-            <p>{action === 'add' ? (zh ? '添加 Mirage 服务商，保留当前默认路由。' : 'Add Mirage as a provider and keep the current default.')
-              : (zh ? '将默认路由切换到 Mirage。' : 'Make Mirage the default route.')}
-              {zh ? '每个客户端会写入独立密钥。' : 'Each client gets its own key.'}</p>
+            {!chooseMode && <p>{action === 'add'
+              ? (zh ? '保留当前默认模型，按需选择 Mirage。可在列表中撤销添加。' : 'Add Mirage and keep the current default. Undo the addition from the list.')
+              : (zh ? '默认使用 Mirage。关闭接管时还原原配置。' : 'Use Mirage by default. Switch off to restore the original settings.')}</p>}
+            <small>{zh ? '每个客户端使用独立密钥。' : 'Each client uses a separate key.'}</small>
             <small>{zh ? '原配置仅备份在本机，可能含已有凭据。账号与订阅仍由原客户端管理。'
               : 'Original settings are backed up on this device and may contain credentials. Accounts and subscriptions stay with the client.'}</small>
             <small>{zh ? '后续请求经本机网关转发给所选槽位的上游，可能产生费用。'
@@ -527,7 +540,10 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
               {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           </label>
-          {!options.length && <p role="alert" className="agent-caution">{zh ? '请先在模型路由中配置可用槽位。' : 'Create an available slot in Model routing first.'}</p>}
+          {!options.length && <p role="alert" className="agent-caution">{desktop
+            ? (zh ? '没有兼容的槽位。请在「模型编排」添加符合要求的 Claude 模型，仅修改显示名称无效。'
+              : 'No compatible slots. Add a supported Claude model in Model orchestration. Renaming a slot will not change its ID.')
+            : (zh ? '请先在「模型编排」添加可用槽位。' : 'Add a slot in Model orchestration first.')}</p>}
         </> : action === 'forget' ? <p className="agent-caution" role="alert">{zh
           ? '此操作不可撤销。将吊销独立密钥并删除原配置备份，当前文件保持不变。客户端可能继续指向失效的密钥，需要手动修复。'
           : 'This cannot be undone. Forgetting revokes the key and deletes the original backup. Current files stay unchanged and may still reference a revoked key. Manual repair may be necessary.'}</p>
@@ -541,7 +557,7 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
           {[...blocked, ...ready].map(item => {
             const target = targets.find(a => a.id === item.id)!;
             const files = item.files.map(file => <code key={file}>{file}</code>);
-            const hint = needsModel && target.hint && <small>{target.hint[lang]}</small>;
+            const hint = needsModel && !desktop && target.hint && <small>{target.hint[lang]}</small>;
             if (skipped) return <details key={item.id} data-agent-plan={item.id} data-eligible={item.ok} open={!item.ok}>
               <summary>
                 <ChevronDown size={14}/><strong>{target.name}</strong>
@@ -575,10 +591,14 @@ export function AgentPreview({ operation, api, routes, cancel, apply }: {
           {zh ? '可应用 ' + eligible + ' · 跳过 ' + missed : eligible + ' eligible · ' + missed + ' skipped'}
         </span>}
         <button data-agent="cancel" className="secondary-button" onClick={cancel}>{zh ? '取消' : 'Cancel'}</button>
-        <button data-agent="confirm" disabled={!allow} className="primary-button" data-danger={action === 'forget'}
-          onClick={() => { if (allow && plan) apply(plan.id, action); }}>
-          {confirmLabel(action, zh, skipped && plan ? eligible : undefined)}
-        </button>
+        {needsModel && !options.length && openRoutes
+          ? <button data-agent="configure-slots" className="primary-button" onClick={() => { cancel(); openRoutes(); }}>
+              {zh ? '前往模型编排' : 'Open model orchestration'}<ArrowUpRight size={14}/>
+            </button>
+          : <button data-agent="confirm" disabled={!allow} className="primary-button" data-danger={action === 'forget'}
+              onClick={() => { if (allow && plan) apply(plan.id, action); }}>
+              {undo ? actionTitle(action, zh, true) : confirmLabel(action, zh, skipped && plan ? eligible : undefined)}
+            </button>}
       </div>
     </div>
   </Prompt>;

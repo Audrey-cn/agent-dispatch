@@ -219,7 +219,7 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
                 onChange={event => setName(event.target.value)} />
             </label>
             <p>{groups.length ? L('允许使用的槽位，包含其公开的思考档位', 'Allowed slots and their published effort levels')
-              : L('请先在「模型路由」中新建槽位。', 'Create a slot in Model routing first.')}</p>
+              : L('请先在「模型编排」中新建槽位。', 'Create a slot in Model orchestration first.')}</p>
             <div className="client-slot-options">
               {groups.map(({ slot, ids }) => (
                 <label key={slot.slotId}>

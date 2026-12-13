@@ -83,11 +83,10 @@ it.each(['zh', 'en'] as const)('keeps the complete orchestration editor in %s', 
   expect(html).toContain('css, layout');
   expect(html).toContain('diagram');
 });
-it.each([true, false])('keeps group and route probes available in either view (groups=%s)', (groups) => {
+it('lists groups and single models together and keeps both probes on groups', () => {
   const html = renderToStaticMarkup(
     h(RouteWorkbench, {
       routes,
-      groups,
       upstreams: [],
       records: [],
       edit: noop,
@@ -103,7 +102,8 @@ it.each([true, false])('keeps group and route probes available in either view (g
       probeGroup: noop,
     }),
   );
-  expect(html.includes('data-slot="single"')).toBe(!groups);
+  expect(html).toContain('data-slot="single"');
+  expect(html).toContain('group-badge');
   expect(html).toContain('data-slot="group"');
   expect(html).toContain('test-group');
   expect(html).toContain('test-route');

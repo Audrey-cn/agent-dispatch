@@ -1,3 +1,4 @@
+import { supportsClaudeDesktopModel } from "./agent-models.js";
 // Pure configuration patches. No path expansion, processes, network or credentials from the host.
 import { isDeepStrictEqual } from "node:util";
 import { applyEdits, getNodeValue, modify, parseTree, type Node } from "jsonc-parser";
@@ -240,7 +241,7 @@ const profile = library + profileId + ".json";
 const metadata = library + "_meta.json";
 function editDesktop(ctx: AgentEdit) {
   // The desktop validates the entire allowlist. Do not alias unrelated slots to a Claude name.
-  if (!/^(?:anthropic\/)?claude-(?:opus|sonnet|haiku|fable)-[a-z0-9][a-z0-9.-]*$/.test(ctx.model)) reject("unsupported");
+  if (!supportsClaudeDesktopModel(ctx.model)) reject("unsupported");
   const deployment = [normal, thirdParty].map(path => jsonFile(ctx, path, true));
   for (const {data} of deployment) {
     if (data.deploymentMode !== undefined && !["1p","3p"].includes(String(data.deploymentMode))) reject("conflict");
@@ -308,8 +309,8 @@ export const extraAdapters: AgentAdapter[] = [
     files: [normal, thirdParty, metadata, profile], markers: [support + "/Claude", support + "/Claude-3p"],
     canAdd: true, edit: editDesktop,
     hint: {
-      zh: "请先完全退出。仅支持 claude-sonnet-、claude-opus-、claude-haiku- 或 claude-fable- 开头的槽位，可带 anthropic/ 前缀。接管会切换到第三方模式。",
-      en: "Quit the app first. Use a slot starting with claude-sonnet-, claude-opus-, claude-haiku- or claude-fable-, optionally prefixed by anthropic/. Takeover switches to third-party mode.",
+      zh: "请先退出 Claude Desktop。接管会切换到 Mirage 的第三方网关配置。仅添加会保存同一份配置，当前连接不变。两种方式都要求兼容的 Claude 模型 ID。",
+      en: "Quit Claude Desktop first. Takeover activates Mirage in third-party mode. Add only saves the same gateway profile without switching. Both require a compatible Claude model ID.",
     },
   },
 ];

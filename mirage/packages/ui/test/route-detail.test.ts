@@ -18,7 +18,7 @@ function view(selected: Slot, upstreams: Upstream[] = [], records: RecordEntry[]
   const noop = vi.fn();
   const markup = h(RouteWorkbench, {
     routes: { version: 1, defaultSlotId: selected.slotId, slots: [selected] },
-    upstreams, records, groups: false, testing: false, selectedSlot: selected.slotId,
+    upstreams, records, testing: false, selectedSlot: selected.slotId,
     selectSlot: noop, inspect: noop, edit: noop, remove: noop, reorder: noop, run: noop,
     choose: noop, setDefault: noop, probeGroup: noop,
   });

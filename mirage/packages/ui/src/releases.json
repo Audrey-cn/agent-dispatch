@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.10",
+    "zh": [
+      "在「模型编排」的同一张列表里管理所有槽位。新建时选择单个模型或模型编排组，供应商可从侧栏直接打开。",
+      "点击客户端行查看说明。未检测到的客户端可重新检测或固定。接管可还原，单独添加的配置可撤销。",
+      "Agent 调度页说明了日常请求与单独委派任务如何选择模型。"
+    ],
+    "en": [
+      "Manage all slots in Model orchestration. Choose a single model or a model group when creating a slot. Providers now have a sidebar entry.",
+      "Click a client row for details. Rescan or pin missing clients, undo additions and restore previous settings.",
+      "Agent dispatch explains how regular requests and delegated tasks select models."
+    ]
+  },
+  {
     "version": "0.5.9",
     "zh": [
       "接管、恢复或更新模型后，若需要重启，当前页面会直接提示下一步。选择稍后，可在 Antigravity 行继续。",
