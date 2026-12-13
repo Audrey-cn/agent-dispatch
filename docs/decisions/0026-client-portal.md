@@ -1,6 +1,6 @@
 # 0026 · 客户端接入、任务书和验收
 
-2026-12-12 · Mirage 0.5.1 本地预览
+2026-12-12 · Mirage 0.5.1 本地预览。客户端矩阵更新至 0.5.11，其余历史设计见[后续交互审查](0027-workspace-review.md)。
 
 ## 入口
 
@@ -17,12 +17,13 @@ Mirage 将 Copilot 的 CLI 与 VS Code、WorkBuddy 的两个地区版、Qoder �
 | 方式 | 客户端 | 用户操作 |
 | --- | --- | --- |
 | 可接管默认路由，原有 8 项 | Claude Code、Claude Desktop、Codex CLI / Desktop、Gemini CLI、Grok Build、OpenCode、Hermes、Pi | 核对模型名、槽位和文件。Claude Desktop 对型号和部署模式有限制。详见[原接入矩阵](0025-client-takeover.md)。 |
-| 可接管或仅添加，新增 5 项 | [OpenClaw](https://docs.openclaw.ai/gateway/config-tools/custom-providers)、[Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md)、[Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/models.md)、[Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference)、[CodeBuddy Code](https://www.codebuddy.ai/docs/cli/models) | 关闭目标客户端，选槽位并预览。仅支持默认配置。OpenClaw 的多文件配置、旧版 Kimi 与旧版 OMP 需先处理。 |
-| 仅添加，新增 6 项 | [MiniMax Code](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/examples.md)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md)、[Copilot VS Code](https://code.visualstudio.com/docs/agent-customization/model-providers)、[WorkBuddy 国区](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model)、[WorkBuddy 国际版](https://www.workbuddy.ai/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model-Configuration)、[ZCode](https://zcode.z.ai/en/docs/configuration) | 添加后在客户端选模型。恢复前先切回原模型。VS Code 只处理稳定版默认用户配置。DSH 使用用户级环境文件与配置补丁，不改登录文件。 |
+| 可接管默认路由，另 5 项 | [OpenClaw](https://docs.openclaw.ai/gateway/config-tools/custom-providers)、[Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/configuration/config-files.md)、[Oh My Pi](https://github.com/can1357/oh-my-pi/blob/main/docs/models.md)、[Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference)、[CodeBuddy Code](https://www.codebuddy.ai/docs/cli/models) | 关闭目标客户端，选槽位并预览。仅支持默认配置。OpenClaw 的多文件配置、旧版 Kimi 与旧版 OMP 需先处理。 |
+| 可接管默认路由，新增 2 项 | [MiniMax Code](https://github.com/MiniMax-AI/minimax-code/blob/main/docs/examples.md)、[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md) | MiniMax Code 切换默认配置的主模型并保留轻量模型。DeepSeek Harness 通过用户级环境文件和配置补丁设置 Web、Desktop、Headless 和 ACP 的默认值。已有推理强度冲突时，先预览手动添加。 |
+| 仅添加，4 项 | [Copilot VS Code](https://code.visualstudio.com/docs/agent-customization/model-providers)、[WorkBuddy 国区](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model)、[WorkBuddy 国际版](https://www.workbuddy.ai/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Model-Configuration)、[ZCode](https://zcode.z.ai/en/docs/configuration) | 添加后在客户端选模型。恢复前先切回原模型。VS Code 只处理稳定版默认用户配置。 |
 | 原生向导，新增 2 项 | [Qoder 国际版](https://docs.qoder.com/cli/custom-models)、[Qoder 国区](https://docs.qoder.cn/cli/custom-models) | 进入 /model 的 Custom 向导。受账号和目录限制，能否添加任意网关需现场确认。Mirage 不改它的文件，也不报告已接管。 |
 | 单独桥接 1 项 | Antigravity | 全槽位同步和独立授权，始终排除在批量操作外。 |
 
-搜索期间隐藏总开关。仅添加和冲突项不参与批量恢复。接管前后校验文件状态，发现第三方更新或锁文件即停止对应操作。每个适配器独立授权、独立回滚。批量操作可能部分成功，逐条展示结果。恢复时撤销专用密钥。备份可能包含已有凭据，仅保留在设备上。首次成功请求才会显示请求已验证，验证依据为独立密钥的网关活动。
+搜索期间隐藏批量操作。仅添加和冲突项不参与批量恢复。接管前后校验文件状态，发现无法合并的第三方更新或锁文件时停止对应操作。每个适配器独立授权、独立回滚。批量操作可能部分成功，逐条展示结果。恢复时撤销专用密钥。备份可能包含已有凭据，仅保留在设备上。首次成功请求才会显示请求已验证，验证依据为独立密钥的网关活动。
 
 ## 桌面与独立派工的分界
 

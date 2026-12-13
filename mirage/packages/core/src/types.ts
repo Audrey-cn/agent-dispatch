@@ -488,6 +488,9 @@ export interface ConfigBackupEntry {
 }
 
 export interface TakeoverStateReport {
+  canRestorePreservingEdits?: boolean;
+  unownedBridge?: boolean;
+  preserveOnRestore?: boolean;
   status: TakeoverStatus;
   configPath: string;
   configExists: boolean;

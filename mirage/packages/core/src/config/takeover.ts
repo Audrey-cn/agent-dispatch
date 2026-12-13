@@ -1,6 +1,8 @@
+import { BridgeJournal, TakeoverConflict, bridgeDocument, patchBridge, restorable, type BridgeSession } from "./bridge-session.js";
+export { TakeoverConflict } from "./bridge-session.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_DATA_DIR, validateRoutes } from "../router/store.js";
@@ -19,6 +21,7 @@ export interface ConfigTakeoverOptions {
   ccSwitchLiveStatePath?: string;
   bridgeUrl: string;
   onConfigChanged?: () => void;
+  beforeBridgeOff?: () => void;
 }
 
 function readOptional(path: string): string | undefined {
@@ -54,9 +57,6 @@ function gatewayView(gateway: Record<string, unknown>) {
   };
 }
 
-export class TakeoverConflict extends Error {
-  constructor() { super("External configuration changed"); }
-}
 
 export class ConfigTakeoverManager {
   readonly configPath?: string;
@@ -64,6 +64,7 @@ export class ConfigTakeoverManager {
   private readonly ccSwitchLiveStatePath: string;
   private bridgeUrl: string;
 
+  private readonly beforeBridgeOff?: () => void;
   private readonly onConfigChanged?: () => void;
   private reportChange(before?: string, after?: string) {
     if (!this.onConfigChanged || before === after) return;
@@ -76,11 +77,25 @@ export class ConfigTakeoverManager {
   }
 
   constructor(options: ConfigTakeoverOptions) {
+    this.beforeBridgeOff = options.beforeBridgeOff;
     this.onConfigChanged = options.onConfigChanged;
     this.configPath = options.configPath === undefined ? undefined : resolve(options.configPath);
     this.dataDir = options.dataDir ?? DEFAULT_DATA_DIR;
     this.ccSwitchLiveStatePath = options.ccSwitchLiveStatePath ?? join(homedir(), ".cc-switch", "live-state.json");
     this.bridgeUrl = options.bridgeUrl.replace(/\/+$/, "");
+  }
+
+  private journal() { return new BridgeJournal(this.dataDir, this.configForWrite()); }
+
+  private isLocal(config: Record<string,unknown>) {
+    const gw=gatewayView(child(config.gateway));
+    return gw.enabled && gw.url===this.bridgeUrl && gw.wireProtocol==="genai";
+  }
+
+  private connectionBefore(session?: BridgeSession) {
+    const original = this.readSnapshot("previous", session?.original);
+    if (this.isLocal(this.parseConfig(original))) throw new TakeoverConflict();
+    return original;
   }
 
   setBridgeUrl(url: string): void { this.bridgeUrl = url.replace(/\/+$/, ""); }
@@ -91,7 +106,12 @@ export class ConfigTakeoverManager {
     let configInvalid = false;
     let gateway: ReturnType<typeof gatewayView> = { url: undefined, enabled: false, wireProtocol: undefined };
     if (raw !== undefined) {
-      try { gateway = gatewayView(child(object(JSON.parse(raw)).gateway)); } catch { configInvalid = true; }
+      try { gateway = gatewayView(child(this.parseConfig(raw).gateway)); } catch { configInvalid = true; }
+    }
+    let session: BridgeSession | undefined;
+    let needsReview = false;
+    if (this.configPath) {
+      try { session = this.journal().session(raw); } catch { needsReview = true; }
     }
     const managedHash = readOptional(this.statePath)?.trim();
     const ccSwitch = readOptional(this.ccSwitchLiveStatePath);
@@ -103,10 +123,19 @@ export class ConfigTakeoverManager {
       } catch { /* Detection is read-only, even when live-state is malformed. */ }
     }
     const pointedAtBridge = gateway.enabled && gateway.url === this.bridgeUrl && gateway.wireProtocol === "genai";
-    const status = raw === undefined ? "missing"
+    const unownedBridge = pointedAtBridge && (!managedHash || needsReview);
+    const status = needsReview || unownedBridge || (session && session.written !== managedHash) ? "external_drift"
       : managedHash ? (hash === managedHash && pointedAtBridge ? "bridged" : "external_drift")
-      : pointedAtBridge ? "bridged" : "unmanaged";
+      : raw === undefined ? "missing" : "unmanaged";
+    let preserve = false;
+    if (status === "external_drift" && session && raw && !needsReview && session.written === managedHash) {
+      try { preserve = restorable(session,this.parseConfig(raw),this.parseConfig(this.connectionBefore(session))); }
+      catch { /* Ambiguous ownership or a missing snapshot requires manual review. */ }
+    }
     return {
+      ...(unownedBridge && {unownedBridge:true}),
+      ...(preserve && {canRestorePreservingEdits:true}),
+      ...(session?.keepExternal && {preserveOnRestore:true}),
       status, configPath: this.configPath ?? "", configExists: raw !== undefined,
       configInvalid, gatewayEnabled: gateway.enabled, currentSha256: hash, currentGatewayUrl: gateway.url, currentWireProtocol: gateway.wireProtocol,
       bridgeUrl: this.bridgeUrl, ccSwitchDetected: ccSwitch !== undefined, ccSwitchAgyMode,
@@ -146,7 +175,7 @@ export class ConfigTakeoverManager {
       },
     };
     if (source) {
-      const raw = this.readSnapshot(source);
+      const raw = source === "previous" ? this.connectionBefore(this.journal().session(this.readConfig())) : this.readSnapshot(source);
       const snap = this.parseConfig(raw);
       const snapModels = child(snap.models);
       const snapList = Array.isArray(snapModels.list) ? snapModels.list : [];
@@ -169,41 +198,44 @@ export class ConfigTakeoverManager {
     };
   }
 
-  takeover(routes: RoutesConfig, bridgeToken: string): TakeoverStateReport {
-    const path = this.configForWrite();
-    const raw = this.readConfig();
-    const next = jsonText(this.bridgedConfig(this.parseConfig(raw), routes, bridgeToken));
-    this.saveBaseline(raw ?? "{}\n");
-    // A missing file is a session-specific state, even when a baseline
-    // containing settings from an earlier session still exists.
-    const previous = raw === undefined ? ABSENT : this.backup(raw);
-    if (this.status().status !== "bridged") {
-      atomicWrite(join(this.backupDir, "previous.ref"), previous);
-    }
-    // Do not replace a file created by the client while preparing the
-    // missing-file snapshot. Its contents were never captured by Mirage.
-    atomicWrite(path, next, raw === undefined);
-    atomicWrite(this.statePath, sha256(next) + "\n");
-    this.reportChange(raw, next);
-    return this.status();
+  takeover(routes: RoutesConfig, bridgeToken: string, expected?: string): TakeoverStateReport {
+    return this.applyBridge(routes,bridgeToken,false,expected);
   }
 
-  /**
-   * Silently refreshes models.list[] & defaultModelId in config.json when already bridged,
-   * without generating noisy backup files on every route edit.
-   */
   syncBridgedModels(routes: RoutesConfig, bridgeToken: string): TakeoverStateReport | undefined {
-    if (!this.configPath) return undefined;
+    if (!this.configPath) return;
     const report = this.status();
-    if (report.status !== "bridged") return undefined;
+    if (report.status !== "bridged") return;
+    return this.applyBridge(routes,bridgeToken,true,report.currentSha256);
+  }
+
+  private applyBridge(routes: RoutesConfig, bridgeToken: string, sync: boolean, expected?: string) {
     const path = this.configForWrite();
     const raw = this.readConfig();
     const current = this.parseConfig(raw);
-    const next = jsonText(this.bridgedConfig(current, routes, bridgeToken));
-    if (next === raw) return report;
-    atomicWrite(path, next);
-    try { atomicWrite(this.statePath, sha256(next) + "\n"); }
-    catch (error) { if (raw !== undefined) atomicWrite(path, raw); throw error; }
+    const stamp = raw === undefined ? "missing" : sha256(raw);
+    if (expected !== undefined && stamp !== expected) throw new TakeoverConflict();
+    const journal = this.journal();
+    const session = journal.session(raw);
+    const marker = readOptional(this.statePath)?.trim();
+    if ((session && marker !== session.written) || (!marker && this.isLocal(current)) ||
+        (marker && raw === undefined) || (sync && (stamp !== marker || !this.isLocal(current)))) throw new TakeoverConflict();
+    // Old versions saved a pointer but no field hashes. Only a known, non-Mirage
+    // original can be adopted, and external changes must survive the migration.
+    const legacyRef = marker && !session ? readOptional(join(this.backupDir, "previous.ref")) : undefined;
+    if (marker && !session && !legacyRef) throw new TakeoverConflict();
+    if (marker) this.connectionBefore(session);
+    const mode = session?.mode ?? (marker || raw === undefined ? 0o600 : lstatSync(path).mode & 0o777);
+    const next = patchBridge(raw, this.bridgedConfig(current, routes, bridgeToken));
+    if (sync && raw === next) return this.status();
+    this.saveBaseline(raw ?? "{}\n");
+    const snapshot = raw === undefined ? ABSENT : sync ? undefined : this.backup(raw);
+    const original = session?.original ?? legacyRef ?? snapshot;
+    if (!original) throw new TakeoverConflict();
+    const keepExternal = !!session?.keepExternal || (!!marker && stamp !== marker);
+    journal.publish(raw, next, journal.next(next, original, mode, keepExternal), () => {
+      if (this.readConfig() !== raw) throw new TakeoverConflict();
+    });
     this.reportChange(raw, next);
     return this.status();
   }
@@ -211,59 +243,49 @@ export class ConfigTakeoverManager {
   restore(source: string, expected?: string): TakeoverStateReport {
     const path = this.configForWrite();
     const current = this.readConfig();
-    if (expected !== undefined && expected !== (current === undefined ? "missing" : sha256(current))) {
-      throw new TakeoverConflict();
-    }
-    const unchanged = () => {
-      if (this.readConfig() !== current) throw new TakeoverConflict();
-    };
+    const stamp = current === undefined ? "missing" : sha256(current);
+    if (expected !== undefined && expected !== stamp) throw new TakeoverConflict();
+    const journal = this.journal();
+    const session = journal.session(current);
+    const marker = readOptional(this.statePath)?.trim();
+    const off = source === "previous" || source === "preserve";
     let restored: string | undefined;
     if (source === "official") {
-      const config = this.parseConfig(current);
-      delete config.gateway;
-      delete config.models;
-      restored = jsonText(config);
+      restored = patchBridge(current, {});
+    } else if (off) {
+      if (source === "previous" && !marker && current === undefined && this.readSnapshot("previous") === undefined) return this.status();
+      if (!marker || current === undefined || (session && session.written !== marker)) throw new TakeoverConflict();
+      const original = this.connectionBefore(session);
+      if (source === "preserve" || session?.keepExternal) {
+        if (!session || (source === "preserve" ? !expected : marker !== stamp)) throw new TakeoverConflict();
+        const before = this.parseConfig(original);
+        if (!restorable(session, this.parseConfig(current), before)) throw new TakeoverConflict();
+        restored = patchBridge(current, before);
+      } else {
+        if (stamp !== marker) throw new TakeoverConflict();
+        restored = original;
+      }
     } else {
       restored = this.readSnapshot(source);
       this.parseConfig(restored);
     }
-    if (restored === undefined) {
-      // Only remove an intact file created by this takeover. A stale reference
-      // must never allow a subsequent user-created file to be removed.
-      if (current !== undefined) {
-        if (readOptional(this.statePath)?.trim() !== sha256(current)) throw new TakeoverConflict();
-        this.backup(current);
-        unchanged();
-        unlinkSync(path);
-      }
-      rmSync(this.statePath, { force: true });
-      this.reportChange(current, undefined);
-      return this.status();
-    }
-    if (source === "previous") {
-      const expected = readOptional(this.statePath)?.trim();
-      if (expected && (current === undefined || sha256(current) !== expected)) {
-        throw new TakeoverConflict();
-      }
-    }
     if (current !== undefined) this.backup(current);
-    // Opening the dialog does not lock Antigravity. Check again after the
-    // backup and temporary write, immediately before publishing the restore.
-    atomicWrite(path, restored, current === undefined, unchanged);
-    const gateway = gatewayView(child(this.parseConfig(restored).gateway));
-    if (gateway.enabled && gateway.url === this.bridgeUrl && gateway.wireProtocol === "genai") {
-      atomicWrite(this.statePath, sha256(restored) + "\n");
-    } else {
-      rmSync(this.statePath, { force: true });
-    }
+    // Disable auto-bridge only after validating the user's chosen restore
+    // point. A stale confirmation must leave the launch preference alone.
+    if (off) this.beforeBridgeOff?.();
+    // An explicit historical snapshot may itself reference this bridge. Do
+    // not turn that into an owned connection with a fabricated restore point.
+    journal.publish(current, restored, null, () => {
+      if (this.readConfig() !== current) throw new TakeoverConflict();
+    }, off ? session?.mode : undefined);
     this.reportChange(current, restored);
     return this.status();
   }
 
-  private readSnapshot(source: string): string | undefined {
+  private readSnapshot(source: string, original?: string): string | undefined {
     let filename = source === "baseline" ? BASELINE : source;
     if (source === "previous") {
-      const ref = readOptional(join(this.backupDir, "previous.ref"));
+      const ref = original ?? readOptional(join(this.backupDir, "previous.ref"));
       // Older builds explicitly wrote BASELINE only when no file existed.
       // An installation with no session reference still uses the legacy fallback.
       if (ref === ABSENT || ref === BASELINE) return;
@@ -307,7 +329,10 @@ export class ConfigTakeoverManager {
     try {
       const file = lstatSync(path);
       if (!file.isFile() || file.nlink > 1) throw new Error("Config must be a regular file without aliases");
-      return readFileSync(path, "utf8");
+      const bytes = readFileSync(path);
+      const text = bytes.toString("utf8");
+      if (!bytes.equals(Buffer.from(text))) throw new Error("Config must be UTF-8");
+      return text;
     } catch (error) {
       if (isMissing(error)) return undefined;
       throw error;
@@ -315,7 +340,7 @@ export class ConfigTakeoverManager {
   }
 
   private parseConfig(raw: string | undefined): Record<string, unknown> {
-    return raw === undefined ? {} : object(JSON.parse(raw));
+    return bridgeDocument(raw);
   }
 
   private bridgedConfig(current: Record<string, unknown>, routes: RoutesConfig, token: string) {

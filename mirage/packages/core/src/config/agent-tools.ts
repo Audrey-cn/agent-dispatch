@@ -246,7 +246,6 @@ function template(raw: string | undefined, empty = "{}") {
 
 const mcodePath = ".minimax/config.yaml";
 function mcode(ctx: AgentEdit) {
-  if (ctx.action !== "add") stop("unsupported");
   const text = template(ctx.files[mcodePath]);
   const config = object(yaml(text).toJS());
   if (config.custom_provider !== null) free(config.custom_provider);
@@ -256,9 +255,23 @@ function mcode(ctx: AgentEdit) {
     options: { baseURL: ctx.root + "/v1", apiKey: ctx.key },
     models: { [ctx.model]: { name: ctx.model, ...(limit && { limit }) } },
   };
-  const output = config.custom_provider === null
+  let output = config.custom_provider === null
     ? yamlSet(text, ["custom_provider"], { [id]: entry })
     : yamlSet(text, ["custom_provider", id], entry);
+  if (ctx.action === "takeover") {
+    // mcode provider add --use selects this native ref. Never carry an
+    // override for the old model into the new route, or change the light model.
+    output = yamlSet(output, ["defaultModel"], "custom_provider:" + id + "/" + ctx.model);
+    if (config.defaultModelContextWindow != null) {
+      const window = yaml(output).get("defaultModelContextWindow", true);
+      if (!isScalar(window) || !window.range || !Number.isSafeInteger(window.value) ||
+          !ctx.maxTokens || !Number.isSafeInteger(ctx.maxTokens) || ctx.maxTokens < 1) stop("conflict");
+      const expected = object(yaml(output).toJS());
+      expected.defaultModelContextWindow = ctx.maxTokens;
+      output = replace(output, window.range[0], window.range[1], String(ctx.maxTokens));
+      if (!isDeepStrictEqual(yaml(output).toJS(), expected)) stop("unsupported");
+    }
+  }
   return { [mcodePath]: output };
 }
 
@@ -297,10 +310,40 @@ function omp(ctx: AgentEdit) {
 
 const dshHome = ".dsh/cordis.patch.yml";
 const dshEnv = ".dsh/.env";
-const profiles = ["web", "desktop", "headless", "acp"].map(name => ".dsh/profiles/" + name + "/cordis.patch.yml");
-const dshPatches = [dshHome, ...profiles];
+const profile = (name: string) => ".dsh/profiles/" + name + "/cordis.patch.yml";
+const headlessPatch = profile("headless"), acpPatch = profile("acp");
+const dshPatches = [dshHome, profile("web"), profile("desktop"), headlessPatch, acpPatch];
+const dshDefault = "agent-default-model";
+function dshEntry(entries: unknown[], plugin: string, home: boolean) {
+  const matches = entries.map((row, n) => object(row).id === plugin ? n : -1).filter(n => n >= 0);
+  if (matches.length > 1) stop("conflict");
+  const index = matches[0];
+  const row = index === undefined ? undefined : object(entries[index]);
+  // The global Cordis patch is applied after all per-profile overrides.
+  if (row?.disabled || (home && row?.config !== undefined)) stop("conflict");
+  return { index, config: row?.config === undefined ? undefined : object(row.config) };
+}
+
+function dshSelect(text: string, plugin: string, selected: string) {
+  // Re-read after adding llm-pi-ai: a new plugin is inserted at the front.
+  const doc = yaml(text, true);
+  const entries = doc.toJS();
+  const { index, config } = dshEntry(entries, plugin, false);
+  if (index === undefined) {
+    return yamlSet(text, [entries.length], { id: plugin, config: {provider: id, model: selected} });
+  }
+  // !!js belongs to the client. Do not rewrite computed route selectors.
+  const entry = doc.getIn([index], true);
+  if (!isMap(entry)) stop("conflict");
+  visit(entry, (_, node) => { if (isNode(node) && node.tag) stop("unsupported"); });
+  // An effort saved for a different provider can make a newly routed
+  // request fail with UNSUPPORTED_REASONING_EFFORT before reaching Mirage.
+  if (config?.reasoningEffort !== undefined) stop("conflict");
+  const updated = yamlSet(text, [index, "config", "provider"], id);
+  return yamlSet(updated, [index, "config", "model"], selected);
+}
+
 function dsh(ctx: AgentEdit) {
-  if (ctx.action !== "add") stop("unsupported");
   const env = ctx.files[dshEnv] ?? "";
   // Bind the reference to this grant, not to an existing environment variable.
   // A new variable is prepended so a trailing multiline value cannot capture it.
@@ -312,22 +355,31 @@ function dsh(ctx: AgentEdit) {
   const output: Record<string, string> = { [dshEnv]: bom + ref + "=" + ctx.key + newline(env) + env.slice(bom.length) };
   const provider = { displayName: "Mirage", api, apiKeyEnv: ref, baseURL: ctx.root + "/v1", models: [model(ctx)] };
   const plugin = "llm-pi-ai";
-  for (const [i, path] of dshPatches.entries()) {
-    // Prepare web and desktop. Don't initialize optional headless or ACP profiles.
-    if ((i === 0 || i > 2) && ctx.files[path] === undefined) continue;
+  for (const path of dshPatches) {
+    // First launch retains existing patches. Take over all four profiles,
+    // preserving the original add-only footprint for previous installations.
+    if (ctx.files[path] === undefined &&
+        (path === dshHome || (ctx.action === "add" && (path === headlessPatch || path === acpPatch)))) continue;
     const text = template(ctx.files[path], "[]");
     const entries = yaml(text, true).toJS();
     if (!Array.isArray(entries)) stop("invalid");
-    const matches = entries.map((row, n) => object(row).id === plugin ? n : -1).filter(n => n >= 0);
-    if (matches.length > 1 || text.includes(prefix)) stop("conflict");
-    const index = matches[0];
-    const current = index === undefined ? undefined : object(entries[index]);
-    if (current?.disabled || (path === dshHome && current?.config !== undefined)) stop("conflict");
-    if (path === dshHome) continue;
-    if (current?.config !== undefined) free(object(current.config).providers);
-    output[path] = index === undefined
+    if (text.includes(prefix)) stop("conflict");
+    const { index, config } = dshEntry(entries, plugin, path === dshHome);
+    if (path === dshHome) {
+      if (ctx.action === "takeover") {
+        dshEntry(entries, dshDefault, true);
+        dshEntry(entries, "acp", true);
+      }
+      continue;
+    }
+    free(config?.providers);
+    const patched = index === undefined
       ? yamlSet(text, [entries.length], { id: plugin, config: { providers: { [id]: provider } } })
       : yamlSet(text, [index, "config", "providers", id], provider);
+    // The automation bundle has its own acp.config route, independent of
+    // agent-default-model even though both plugins are present.
+    const selector = path === acpPatch ? "acp" : dshDefault;
+    output[path] = ctx.action === "takeover" ? dshSelect(patched, selector, ctx.model) : patched;
   }
   return output;
 }
@@ -343,10 +395,10 @@ export const toolAdapters: AgentAdapter[] = [
   },
   {
     id: "mcode", name: "MiniMax Code", kind: "shared", command: "mcode", restart: true,
-    files: [mcodePath], locks: [mcodePath + ".lock"], addOnly: true, edit: safe(mcode),
+    files: [mcodePath], locks: [mcodePath + ".lock"], canAdd: true, edit: safe(mcode),
     hint: {
-      zh: "退出终端和桌面端后再添加。仅写入默认配置的自定义供应商，重启后在 /model 中选择 Mirage。",
-      en: "Quit the CLI and desktop first. Adds a custom provider in the default profile only. Restart and select Mirage in /model.",
+      zh: "请先退出终端和桌面端。接管仅调整默认配置的主模型及其上下文上限，保留轻量模型。仅添加后可用 /model 选择。",
+      en: "Quit the CLI and desktop first. Takeover sets the default profile’s main model and context limit, preserving the light model. For add only, select it in /model.",
     },
   },
   {
@@ -359,10 +411,10 @@ export const toolAdapters: AgentAdapter[] = [
   },
   {
     id: "dsh", name: "DeepSeek Harness", kind: "shared", command: "dsh", restart: true,
-    files: [...dshPatches, dshEnv], locks: dshPatches.map(path => path + ".lock"), addOnly: true, edit: safe(dsh),
+    files: [...dshPatches, dshEnv], locks: dshPatches.map(path => path + ".lock"), canAdd: true, edit: safe(dsh),
     hint: {
-      zh: "退出 DSH 后添加。密钥写入用户 .env，备份可能含原有密钥。重启后在设置的模型页选择 Mirage，保留登录与默认模型。",
-      en: "Quit DSH first. The key goes in the home .env and backups may include existing keys. Restart and choose Mirage in Settings → Models. Login and defaults stay intact.",
+      zh: "退出 DSH 后操作。密钥写入用户 .env，备份可能含原有密钥。接管影响网页、桌面、headless 和 ACP 的新会话。已指定推理强度时请仅添加。",
+      en: "Quit DSH first. The key goes in the home .env and backups may contain existing keys. Takeover covers new web, desktop, headless and ACP sessions. With a saved reasoning effort, use Add only.",
     },
   },
   {

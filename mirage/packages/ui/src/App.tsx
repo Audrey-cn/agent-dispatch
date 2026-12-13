@@ -486,7 +486,7 @@ export default function App() {
       if (!original) return;
       const result = await client.restore(source, original.currentSha256 ?? 'missing');
       let prefsFailed = false;
-      if (source === 'official' && disableAuto) {
+      if (source === 'official' ? disableAuto : !['previous', 'preserve'].includes(source) && result.status !== 'bridged') {
         try {
           const prefs = await window.mirageDesktop?.setPrefs?.({autoTakeoverOnLaunch:false});
           prefsFailed = prefs?.autoTakeoverOnLaunch !== false;
@@ -501,6 +501,10 @@ export default function App() {
       else if (warning) warn(warning);
       else notify(L('配置已是最新', 'Settings are already up to date'));
     } catch (e) {
+      if (e instanceof Error && e.message === '423') {
+        warn(L('Antigravity 正在请求模型，请等当前请求结束后再试。','Wait for the active Antigravity request to finish, then try again.'));
+        return;
+      }
       if (e instanceof Error && e.message === '409') {
         await refresh();
         warn(L('配置又有变化，未恢复。请重新核对。','The file changed again. Review it before restoring.'));
@@ -523,6 +527,10 @@ export default function App() {
       if (client.changedAntigravity(result)) markRestartNeeded('apply');
       else notify(L('配置已是最新', 'Settings are already up to date'));
     } catch (e) {
+      if (e instanceof Error && e.message === '423') {
+        warn(L('Antigravity 正在请求模型，请等当前请求结束后再试。','Wait for the active Antigravity request to finish, then try again.'));
+        return;
+      }
       if(e instanceof Error&&e.message==='409'){
         await refresh();
         warn(L('外部配置再次变化，请核对后重试。','Configuration changed again. Review it and retry.'));
@@ -1331,25 +1339,23 @@ export default function App() {
         <Prompt
           title={
             decision === 'restore'
-              ? L('恢复哪份配置？', 'Choose a configuration')
+              ? L('关闭 Antigravity 接管？', 'Turn off the Antigravity bridge?')
               : drift ? L('核对 Antigravity 配置', 'Review Antigravity changes') : L('接管 Antigravity', 'Enable the Antigravity bridge')
           }
           close={() => setDecision(null)}
         >
           {decision === 'restore' ? (
             <>
-              <p>
-                {L(
-                  '写入前会自动备份。请确认恢复后请求发往哪里，重启客户端后生效。',
-                  'A backup will be made before saving. Verify the destination, then restart the client.',
-                )}
-              </p>
+              <p>{review?.snapshot.preserveOnRestore
+                ? L('恢复接管前的连接和模型，保留其他设置。', 'Restore the original connection and models, keeping other changes.')
+                : L('先备份当前设置，再恢复接管前的配置。', 'Back up the current settings and restore the original configuration.')}
+                {L('关闭后不再自动接管，重启 Antigravity 后生效。', ' Automatic bridging will turn off. Restart Antigravity to apply.')}</p>
               <button
-                className="secondary-button previous"
+                className="primary-button previous"
                 disabled={!prior}
                 onClick={() => void confirmMode('previous')}
               >
-                {L('接管前配置', 'Previous configuration')} · {prior || L('暂不可用', 'Unavailable')}
+                {L('关闭并还原', 'Turn off and restore')} · {prior || L('暂不可用', 'Unavailable')}
               </button>
               <RestoreDirectEntry open={() => setDecision('official')}/>
               <button
@@ -1371,7 +1377,8 @@ export default function App() {
                   <div><span>{L('接管后','After connecting')}</span><code>{takeover.bridgeUrl}</code></div>
                 </>}
               </div> : <p>{gatewayLabel(takeover, lang)} {gatewayHost(takeover)} → {takeover?.bridgeUrl}</p>}
-              {routes.slots.length > 0 && <p>
+              {review?.snapshot.unownedBridge && <p>{L('未找到可靠的接管记录。请从备份恢复或改用官方直连。','No verified restore point. Choose a backup or switch to a direct connection.')}</p>}
+              {!review?.snapshot.unownedBridge && routes.slots.length > 0 && <p>
                 {L(
                   drift ? '重新接管会先备份，再写入 Mirage 的网关和模型。重启 Antigravity 后生效。' : '先备份当前配置，再写入本机网关和模型列表。重启 Antigravity 后生效。',
                   'Back up the current configuration and write the local gateway and model list. Restart Antigravity to apply.',
@@ -1382,11 +1389,15 @@ export default function App() {
                   <summary>{L('核对模型列表','Compare model lists')}</summary>
                   <p>{L('当前模型','Current models')} · {((preview?.before as {models?:{modelIds?:string[]}})?.models?.modelIds||[]).join(' · ')||'—'}<br/>{L('将写入','Proposed')} · {routes.slots.map(s=>s.displayName).join(' · ')||'—'}</p>
                 </details>}
+              {review?.snapshot.canRestorePreservingEdits && <button type="button" className="secondary-button" data-bridge="preserve"
+                onClick={() => void confirmMode('preserve')}>{L('还原原连接与模型，保留其他设置','Restore original connection and models, keep other edits')}</button>}
               {drift && !takeover.configInvalid && <RestoreDirectEntry open={() => setDecision('official')}/>}
               <div className="bridge-choices">
               {(drift || takeover?.modelsOutOfSync) && <button className="secondary-button" data-bridge="keep"
                 onClick={()=>setDecision(null)}>{L('保留现状','Keep current')}</button>}
-              {routes.slots.length ? (
+              {review?.snapshot.unownedBridge ? (
+                <button className="primary-button" onClick={openBackups}>{L('查看备份','View backups')}</button>
+              ) : routes.slots.length ? (
                 <button className="primary-button apply-bridge" onClick={() => void confirmMode()}>
                   {drift ? L('重新接管','Reconnect') : L('备份并写入', 'Back up and apply')}
                 </button>

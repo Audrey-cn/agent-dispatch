@@ -2,6 +2,20 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fchmodSync, fsyncSync, linkSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
+// Windows editors and scanners can hold a file briefly. A retry is a new
+// publication attempt, so a caller's precondition must run again each time.
+export function retryFileOperation(operation: () => void, beforeAttempt?: () => void): void {
+  for (let i = 0; ; i++) {
+    beforeAttempt?.();
+    try { operation(); return; }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (process.platform !== "win32" || i >= 3 || !["EPERM", "EACCES", "EBUSY"].includes(code ?? "")) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (i + 1));
+    }
+  }
+}
+
 export function atomicWrite(path: string, content: string, exclusive = false, beforePublish?: () => void, mode = 0o600): void {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -15,28 +29,11 @@ export function atomicWrite(path: string, content: string, exclusive = false, be
     } finally {
       closeSync(fd);
     }
-    beforePublish?.();
     if (exclusive) {
+      beforePublish?.();
       linkSync(tmp, path);
     } else {
-      let lastError: unknown;
-      const attempts = process.platform === "win32" ? 4 : 1;
-      for (let i = 0; i < attempts; i++) {
-        try {
-          renameSync(tmp, path);
-          lastError = undefined;
-          break;
-        } catch (error) {
-          lastError = error;
-          const code = (error as NodeJS.ErrnoException | undefined)?.code;
-          if (process.platform === "win32" && i < attempts - 1 && (code === "EPERM" || code === "EACCES" || code === "EBUSY")) {
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (i + 1));
-            continue;
-          }
-          break;
-        }
-      }
-      if (lastError) throw lastError;
+      retryFileOperation(() => renameSync(tmp, path), beforePublish);
     }
   } finally {
     rmSync(tmp, { force: true });

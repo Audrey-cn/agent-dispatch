@@ -223,6 +223,7 @@ function applyTakeover(server: MirageServer): void {
 }
 
 function restoreTakeover(server: MirageServer, source = "previous"): void {
+  if (server.clientBusy("antigravity")) throw Error(L("请等当前请求结束后再还原。","Wait for the active request to finish."));
   server.takeover.restore(source);
   broadcastRefresh();
 }
@@ -972,6 +973,9 @@ if (!hasSingleInstanceLock) {
     app.once("will-quit", () => { clearInterval(expireResearch); link.close(); research.close(); study.close(); });
     mirage = createMirageServer({
       beginStreamSample: UI_DEV_URL ? undefined : () => research.begin(),
+      beforeBridgeOff: () => {
+        if (readDesktopPrefs().autoTakeoverOnLaunch) updateDesktopPrefs({autoTakeoverOnLaunch:false});
+      },
       onWorkChange: active=>updates?.work(active + (dispatch?.active ?? 0)),
       port: PORT,
       watch: true,
@@ -982,6 +986,7 @@ if (!hasSingleInstanceLock) {
     await mirage.start();
     const gateway = mirage;
     agents = new AgentManager({
+      clientBusy: gateway.clientBusy,
       port: gateway.port, dataDir: DATA_DIR, slots: () => gateway.store.getRoutes().slots,
       home: localClients ? homedir() : join(DATA_DIR, "agent-sandbox"),
       // Device-only snapshots must never be exported in a gateway backup.

@@ -117,6 +117,25 @@ it("adds only a MiniMax custom provider alongside account providers and both nat
   expect(parse(edit("mcode", {[mcode]:"custom_provider:\n"})[mcode]!).custom_provider.mirage.kind).toBe("custom");
 });
 
+it("sets MiniMax's native default ref, retiring the stale context without changing light or login", () => {
+  const source = "defaultModel: old/x # main\r\ndefaultLightModel: old/y\r\n" +
+    "defaultModelContextWindow: 120000 # cap\r\ncustom_provider:\r\n  old: {kind: account} # old\r\n";
+  const managed = edit("mcode", {[mcode]:source}, "takeover")[mcode]!;
+  expect(managed).toContain("64000 # cap\r\n");
+  expect(managed).toContain("  old: {kind: account} # old\r\n");
+  expect(parse(managed)).toMatchObject({
+    defaultModel: "custom_provider:mirage/" + model, defaultLightModel: "old/y",
+    defaultModelContextWindow: 64000, custom_provider: {mirage: {api, options:{baseURL:root + "/v1",apiKey:key}}},
+  });
+  expect(parse(edit("mcode", {[mcode]:source})[mcode]!).defaultModelContextWindow).toBe(120000);
+  const fresh = parse(edit("mcode", {}, "takeover")[mcode]!);
+  expect(fresh.defaultModel).toBe("custom_provider:mirage/" + model);
+  expect(fresh.defaultModelContextWindow).toBeUndefined();
+  for (const bad of ["defaultModel: {}", "custom_provider: {mirage: {}}", "defaultModelContextWindow: auto"]) {
+    expect(() => edit("mcode", {[mcode]:bad}, "takeover")).toThrow("conflict");
+  }
+});
+
 it("shares a unique DSH reference across web, desktop and existing optional profiles only", () => {
   const source = "- id: llm-pi-ai\n  config:\n    retryPolicy: {mode: normal}\n    providers:\n      old: {apiKeyEnv: EXISTING} # keep\n";
   const vars = "# original\r\nEXISTING=fixture\r\n";
@@ -141,6 +160,51 @@ it("shares a unique DSH reference across web, desktop and existing optional prof
     {[homePatch]:source}, {[desktop]:source.replace("old:", "mirage:")}, {[web]:source + source},
     {[env]:output[env]}, {[web]:"- id: llm-pi-ai\n  disabled: true"},
   ]) expect(() => edit("dsh", files)).toThrow("conflict");
+});
+
+it("sets DSH defaults for fresh sessions without changing unrelated profile overrides", () => {
+  const headless = ".dsh/profiles/headless/cordis.patch.yml";
+  const defaults = "- id: agent-default-model\n  config:\n    provider: old # keep\n    model: legacy\n";
+  const routes = "- id: llm-pi-ai\n  config:\n    providers: {old: {apiKeyEnv: ORIGINAL}}\n";
+  const files = {[web]:defaults, [desktop]:routes + defaults, [acp]:routes};
+  const added = edit("dsh", files);
+  expect(added[web]).toContain(defaults);
+  expect(added[headless]).toBeUndefined();
+  const managed = edit("dsh", files, "takeover");
+  expect(managed[web]).toContain("# keep");
+  expect(managed[desktop]).toContain("old: {apiKeyEnv: ORIGINAL}");
+  expect(edit("dsh", {})[acp]).toBeUndefined();
+  expect(parse(edit("dsh", {}, "takeover")[acp]!)).toContainEqual({id:"acp", config:{provider:"mirage", model}});
+  for (const path of [web, desktop, headless, acp]) {
+    const rows = parse(managed[path]!);
+    expect(rows).toHaveLength(2);
+    expect(rows).toContainEqual({id:path === acp ? "acp" : "agent-default-model", config:{provider:"mirage", model}});
+    expect(rows).toContainEqual(expect.objectContaining({id:"llm-pi-ai"}));
+    expect(managed[path]).not.toContain(key);
+  }
+  for (const conflicts of [
+    {[homePatch]:defaults}, {[web]:defaults + defaults}, {[desktop]:defaults + "  disabled: true\n"},
+    {[homePatch]:defaults.replace("agent-default-model", "acp"), [acp]:"[]"},
+    {[web]:defaults + "    reasoningEffort: high\n"}, {[headless]:routes.replace("old:", "mirage:")},
+  ]) expect(() => edit("dsh", conflicts, "takeover")).toThrow("conflict");
+  expect(() => edit("dsh", {[web]:defaults.replace("legacy","!!js x")}, "takeover")).toThrow("unsupported");
+});
+
+it("removes newly created empty DSH profiles on full restore", () => {
+  const dir = mkdtempSync(join(tmpdir(),"dsh-profiles-"));
+  try {
+    const home = join(dir,"home");
+    mkdirSync(home);
+    const manager = new AgentManager({home, dataDir:join(dir,"data"), stateDir:join(dir,"state"),
+      port:39001, installed:a => a.id === "dsh", slots:()=>[{slotId:"work", displayName:"Work",
+        targets:[{upstreamId:"test",model:"x"}], supportsImages:false, maxTokens:64000,maxOutputTokens:8192}]});
+    const take = manager.preview({ids:["dsh"],action:"takeover",model:"work"});
+    expect(manager.apply(take.id)[0]?.ok).toBe(true);
+    expect(existsSync(join(home,".dsh/profiles/headless/cordis.patch.yml"))).toBe(true);
+    expect(existsSync(join(home,acp))).toBe(true);
+    expect(manager.apply(manager.preview({ids:["dsh"],action:"restore"}).id)[0]?.ok).toBe(true);
+    expect(existsSync(join(home,".dsh"))).toBe(false);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
 it("uses the native OMP extension, preserves other roles and observes model scopes", () => {
@@ -205,6 +269,13 @@ it("checks native locks, persists scoped keys and restores every original byte u
       const issued = active.files.flatMap(name => readFileSync(join(home,name),"utf8").match(/mrg_[a-zA-Z0-9_-]+/g) ?? []);
       expect(issued).toHaveLength(1);
       expect(keys.authenticate(issued[0])).toMatchObject({id:active.keyId,slotIds:["work.v2"]});
+      if (adapter.canAdd) {
+        const undo = manager.preview({ids, action:"restore"});
+        expect(undo.items[0]?.restoreToAdded).toBe(true);
+        expect(manager.apply(undo.id)[0]?.ok).toBe(true);
+        expect(manager.list().find(a => a.id === adapter.id)?.state).toBe("added");
+        expect(keys.list()).toHaveLength(1);
+      }
       expect(manager.apply(manager.preview({ids, action:"restore"}).id)[0]?.ok).toBe(true);
       expect(keys.list()).toHaveLength(0);
       expect(keys.authenticate(issued[0])).toBeUndefined();

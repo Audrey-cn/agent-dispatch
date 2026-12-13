@@ -80,6 +80,14 @@ export class ClientKeyStore {
     } catch { return {}; }
   }
 
+  // Isolate status lookups from other grants, which may be unreadable or damaged.
+  get(id: string): ClientKey | undefined {
+    const record = this.read(id);
+    if (!record) return;
+    const { hash: _hash, ...grant } = record;
+    return { ...grant, ...this.activity(id) };
+  }
+
   list(): ClientKey[] {
     let files: string[];
     try { files = readdirSync(this.directory); }
@@ -87,10 +95,8 @@ export class ClientKeyStore {
     const keys: ClientKey[] = [];
     for (const file of files) {
       if (!/^[0-9a-f]{24}\.json$/.test(file)) continue;
-      const record = this.read(file.slice(0, -5));
-      if (!record) continue;
-      const { hash: _hash, ...grant } = record;
-      keys.push({ ...grant, ...this.activity(grant.id) });
+      const key = this.get(file.slice(0, -5));
+      if (key) keys.push(key);
     }
     return keys.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }

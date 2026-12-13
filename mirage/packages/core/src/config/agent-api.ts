@@ -9,6 +9,10 @@ export interface AgentInfo {
   name: string;
   kind: "desktop" | "cli" | "shared";
   detected: boolean;
+  defaultCapable?: boolean;
+  /** A normal restore will undo the switch, keeping the previously added provider. */
+  restoreToAdded?: boolean;
+  preserveEdits?: boolean;
   state: "off" | "added" | "managed" | "conflict" | "assisted";
   actions: AgentAction[];
   issue?: AgentIssue;
@@ -20,8 +24,21 @@ export interface AgentInfo {
   files: string[];
   hint?: { zh: string; en: string };
 }
-export interface AgentRequest { ids: AgentId[]; action: AgentAction; model?: string }
-export interface AgentResult { id: AgentId; ok: boolean; issue?: AgentIssue; files: string[] }
+export interface AgentRequest {
+  ids: AgentId[];
+  action: AgentAction;
+  model?: string;
+  /** Explicit opt-in for a single upgraded client, bypassing its previous add-only stage. */
+  fullRestore?: boolean;
+}
+export interface AgentResult {
+  id: AgentId;
+  ok: boolean;
+  issue?: AgentIssue;
+  files: string[];
+  restoreToAdded?: boolean;
+  preserveEdits?: boolean;
+}
 export interface AgentPlan {
   id: string;
   request: AgentRequest;

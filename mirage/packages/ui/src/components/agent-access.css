@@ -275,16 +275,13 @@ SOFTWARE.
 .agent-row button.agent-restart {justify-self:start;min-height:28px;padding:0 3px 0 0;text-align:start;gap:7px;border:0;background:transparent;cursor:pointer;border-radius:6px}
 .agent-row button.agent-restart:hover {background:color-mix(in srgb,var(--warn) 10%,transparent);text-decoration:underline}
 
-.agent-modes {
-  min-width:0; margin:0; padding:0; border:0; display:grid; grid-template-columns:1fr 1fr; gap:9px;
+.agent-state-text { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere }
+.agent-row .agent-inline {
+  justify-self:start; min-height:22px; padding:1px 0; border-radius:4px;
+  color:var(--accent); font-size:12px; line-height:1.3; text-align:start;
 }
-.agent-modes legend { font-size:13px; margin-bottom:7px; padding:0 }
-.agent-modes label {
-  cursor:pointer; padding:10px 12px; display:grid; align-content:start; align-items:center; gap:5px 8px;
-  grid-template-columns:15px 1fr; border:1px solid var(--line); border-radius:10px; background:var(--soft);
-}
-.agent-modes label:is(:hover,:has(:checked)) { border-color:var(--accent) }
-.agent-modes label:has(:checked) { background:var(--hero) }
-.agent-modes label:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px }
-.agent-modes label input { margin:0; width:15px; height:15px; accent-color:var(--accent) }
-.agent-modes small { grid-column:2; line-height:1.45 }
+.agent-row .agent-inline:hover { text-decoration:underline }
+.agent-manual summary small { font-size:12px; color:var(--accent) }
+.agent-manual summary small.agent-issue { color:var(--warn) }
+.agent-manual summary { flex-wrap:wrap }
+.agent-setup[data-agent-action=undo] { padding-inline:2px }

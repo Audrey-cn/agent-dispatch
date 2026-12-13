@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.11",
+    "zh": [
+      "客户端接入使用统一开关。开启后，新会话默认经本机网关转发。仅能手动选用的客户端单独列出。",
+      "关闭接管时恢复原连接。若检测到外部修改，可先核对，保留不冲突的改动。",
+      "已接管表示默认连接已设置。独立密钥成功转发请求后才显示已验证。"
+    ],
+    "en": [
+      "Use one switch to route new sessions through the local gateway. Clients that need manual selection are listed separately.",
+      "Switch off to restore the prior connection. Review external edits and keep changes that do not conflict.",
+      "Takeover reflects the configured default. Verification requires a successful request with the client key."
+    ]
+  },
+  {
     "version": "0.5.10",
     "zh": [
       "在「模型编排」的同一张列表里管理所有槽位。新建时选择单个模型或模型编排组，供应商可从侧栏直接打开。",

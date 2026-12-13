@@ -121,6 +121,7 @@ export interface MirageServerOptions {
   maxTransientRetries?: number;
   circuitBreaker?: CircuitBreakerOptions;
   onWorkChange?: (active: number) => void;
+  beforeBridgeOff?: () => void;
   // Capture permission before reading the body. The desktop receives only one bit,
   // never an inspector record or a reference to the request.
   beginStreamSample?: () => ((hit: boolean) => void) | undefined;
@@ -272,7 +273,15 @@ export function createMirageServer(options: MirageServerOptions = {}) {
     if (record) usageStats.markUnconfirmed(record);
   });
   const sidecars = new CapabilitySidecarStore(store.dataDir);
+  // Track only authenticated, pending model traffic, independently of the
+  // admin call requesting a configuration change. Never retain client tokens.
+  const clientRequests = new Map<AbortController, string>();
+  const clientBusy = (id: string) => {
+    for (const activeId of clientRequests.values()) if (activeId === id) return true;
+    return false;
+  };
   const takeover = new ConfigTakeoverManager({
+    beforeBridgeOff: options.beforeBridgeOff,
     onConfigChanged: () => {
       const write = adminWrite.getStore();
       if (write) write.changed = true;
@@ -1059,16 +1068,21 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         return json(res, 200, takeover.previewTakeoverDiff(store.getRoutes(), "", source));
       }
       case "POST /admin/takeover/apply": {
+        if (clientBusy("antigravity")) throw new UpstreamError(423, "Bridge request in progress");
         const expected=url.searchParams.get("expected");
         if (expected!==null && expected!==(takeover.status().currentSha256??"missing"))throw new UpstreamError(409,"External configuration changed");
-        const report = takeover.takeover(store.getRoutes(), bridgeToken);
-        return json(res, 200, report);
+        try { return json(res, 200, takeover.takeover(store.getRoutes(), bridgeToken, expected ?? undefined)); }
+        catch (error) {
+          if (error instanceof TakeoverConflict) throw new UpstreamError(409, error.message);
+          throw error;
+        }
       }
       case "POST /admin/takeover/restore": {
         const { source = "baseline", expected } = object(await readBody(req));
         if (typeof source !== "string" || (expected !== undefined && typeof expected !== "string")) {
           throw new UpstreamError(400, "Invalid restore request");
         }
+        if (clientBusy("antigravity")) throw new UpstreamError(423, "Bridge request in progress");
         try {
           return json(res, 200, takeover.restore(source, expected));
         } catch (error) {
@@ -1224,6 +1238,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
     req.once("close", () => { if (!req.complete) controller.abort(); });
     res.once("close", () => {
       active.delete(controller);
+      clientRequests.delete(controller);
       if (blocksRestart) {
         pendingWork--;
         options.onWorkChange?.(pendingWork);
@@ -1285,6 +1300,9 @@ export function createMirageServer(options: MirageServerOptions = {}) {
           throw new UpstreamError(401, "Local model access key required");
         }
         if (bridge === undefined) grant = clientAccess(client);
+        if (req.method === "POST" && (bridge !== undefined || grant)) {
+          clientRequests.set(controller, grant?.id ?? "antigravity");
+        }
         if (grant && Object.keys(req.headers).some(name => name.startsWith("x-upstream-"))) {
           throw new UpstreamError(403, "Client keys cannot override upstreams");
         }
@@ -1350,6 +1368,14 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         const { model, isStream, body } = openaiResponsesToGenAI(await readBody(req));
         return await dispatch(model, isStream ? "streamGenerateContent" : "generateContent", body, "openai-responses");
       }
+      if (req.method === "POST" && path === "/v1/responses/input_tokens") {
+        // The client may preflight here even when it uses Chat for generation.
+        // This is a local estimate, never an inference or a verification event.
+        const { model, body } = openaiResponsesToGenAI(await readBody(req));
+        checkModel(model);
+        if (grant) clientKeys.note(grant.id);
+        return json(res, 200, { object: "response.input_tokens", input_tokens: estimateGenAITokens(body) });
+      }
       if (req.method === "POST" && path === "/v1/messages/count_tokens") {
         const { model, body } = anthropicToGenAI(await readBody(req));
         checkModel(model);
@@ -1385,7 +1411,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
           : status === 429 ? "rate_limit_error"
           : "api_error";
         json(res, status, { type: "error", error: { type: errType, message } });
-      } else if (reqPath === "/v1/chat/completions" || reqPath === "/v1/responses") {
+      } else if (reqPath === "/v1/chat/completions" || reqPath === "/v1/responses" || reqPath === "/v1/responses/input_tokens") {
         const errType = status === 400 ? "invalid_request_error"
           : status === 401 ? "authentication_error"
           : status === 429 ? "rate_limit_error"
@@ -1406,6 +1432,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       if (!server.listening || restarting) throw new Error("Mirage is unavailable");
       return dispatchGateway.open(routeId, listeningPort(), executor);
     },
+    clientBusy,
     get activeRequests() { return pendingWork; },
     // Close admission atomically with the final idle check, before launching the installer.
     beginRestart() {

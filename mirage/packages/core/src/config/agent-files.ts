@@ -1,8 +1,9 @@
 import { sameOpenedFile } from "./file-identity.js";
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, unlinkSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWrite, isMissing } from "./atomic.js";
+import { isMissing } from "./atomic.js";
+import { checkProtectedFile, protectedRemove, protectedWrite } from "./protected-file.js";
 
 export interface Snapshot { text: string; mode: number }
 export type FileImage = Snapshot | null;
@@ -23,6 +24,9 @@ export function readImage(root: string, name: string, max = limit): FileImage {
       if (!lstatSync(path).isDirectory()) throw Error("unsafe");
     }
     path = join(root, name);
+    // The larger read-only management journal is not a client publication
+    // target. It must remain locatable even if client writes are blocked.
+    if (max === limit) checkProtectedFile(path);
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > max ||
         (process.getuid && stat.uid !== process.getuid())) throw Error("unsafe");
@@ -48,10 +52,10 @@ export function writeImage(root: string, name: string, expected: FileImage, desi
   check();
   if (digest(expected) === digest(desired)) return;
   const path = join(root, name);
-  if (!desired) unlinkSync(path);
-  else {
+  if (!desired && expected) protectedRemove(path, expected.text, check);
+  else if (desired) {
     if (Buffer.byteLength(desired.text) > limit || desired.text.includes("\0")) throw Error("invalid");
-    atomicWrite(path, desired.text, !expected, check, desired.mode);
+    protectedWrite(path, expected?.text, desired.text, check, desired.mode);
   }
   if (digest(readImage(root, name)) !== digest(desired)) throw Error("changed");
 }

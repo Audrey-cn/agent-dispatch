@@ -7,6 +7,8 @@ import type { AgentAction, AgentId, AgentInfo, AgentIssue, AgentPlan, AgentReque
 import type { AgentAdapter } from "./agent-adapter.js";
 import { digest, privateFile, readImage, writeImage, type Images } from "./agent-files.js";
 import { atomicWrite, jsonText } from "./atomic.js";
+import { ensureParents, removeCreatedParents, type CreatedDirectory } from "./agent-directories.js";
+import { restoreExternalEdits, sameSettings } from "./agent-merge.js";
 import { ClientKeyStore } from "./client-keys.js";
 import { standardAdapters } from "./agent-standard.js";
 import { toolAdapters } from "./agent-tools.js";
@@ -21,6 +23,7 @@ interface Options {
   slots(): ModelSlot[];
   installed?(agent: AgentAdapter): boolean;
   now?(): number;
+  clientBusy?(id: string): boolean;
 }
 
 interface Journal {
@@ -30,6 +33,10 @@ interface Journal {
   action: "takeover" | "add";
   keyId: string;
   oldKeyId?: string;
+  // An explicit add → takeover remembers the prior selection, never its key.
+  addedModel?: string;
+  limits?: Pick<ModelSlot, "maxTokens" | "maxOutputTokens">;
+  created?: CreatedDirectory[];
   original: Images;
   after: Record<string, string>;
   // A pending transaction can contain any mix of the two known file images.
@@ -39,6 +46,7 @@ interface Context {
   agent: AgentAdapter;
   journal?: Journal;
   current: Images;
+  baseline?: Images;
   info: AgentInfo;
 }
 interface PlanRow { item: AgentResult; hash?: string }
@@ -80,6 +88,10 @@ export class AgentManager {
     const j = JSON.parse(stored.text) as Journal;
     if (j.version !== 1 || !safeModel(j.model) || !keyId.test(j.keyId) ||
         (j.oldKeyId !== undefined && !keyId.test(j.oldKeyId)) ||
+        (j.addedModel !== undefined && (j.action !== "takeover" || !safeModel(j.addedModel))) ||
+        (j.created !== undefined && (!Array.isArray(j.created) || j.created.some(dir =>
+          typeof dir?.name !== "string" || typeof dir.identity !== "string" ||
+          !agent.files.some(file => file.startsWith(dir.name + "/"))))) ||
         !["takeover", "add"].includes(j.action) || !Object.keys(j.original).length) throw Error("invalid");
     for (const [name, value] of Object.entries(j.original)) {
       if (!agent.files.includes(name) || typeof j.after[name] !== "string" ||
@@ -93,12 +105,53 @@ export class AgentManager {
     if (agent.locks?.some(p => existsSync(join(this.options.home, p)))) throw Error("busy");
   }
 
+  // Reconstruct the published image using the adapter and the credential still
+  // present in the live files. The journal stores only its ID and fingerprints.
+  // Never presume a changed template, replaced key or missing file is mergeable.
+  private reconcile(agent: AgentAdapter, journal: Journal, current: Images): Images {
+    if (journal.pending || !agent.edit) throw Error("changed");
+    const keys = new Set<string>();
+    const pattern = new RegExp("mrg_" + journal.keyId + "_[A-Za-z0-9_-]{43}", "g");
+    for (const path of Object.keys(journal.original)) {
+      for (const key of current[path]?.text.match(pattern) ?? []) keys.add(key);
+    }
+    const [key] = keys;
+    if (keys.size !== 1 || !key) throw Error("changed");
+    const limits = journal.limits ?? this.slot(journal.model);
+    const render = (baseline: Images) => agent.edit!({
+      action: journal.action, model: journal.model, root: journal.origin, key,
+      maxTokens: limits?.maxTokens, maxOutputTokens: limits?.maxOutputTokens,
+      files: Object.fromEntries(Object.entries({ ...current, ...baseline }).map(([p, f]) => [p, f?.text])),
+    });
+    const generated = render(journal.original);
+    const baseline = { ...journal.original };
+    for (const [name, original] of Object.entries(journal.original)) {
+      if (digest(current[name]) === journal.after[name]) continue;
+      const text = generated[name];
+      if (!text) throw Error("changed");
+      const managed = privateFile(text);
+      if (digest(managed) !== journal.after[name]) throw Error("changed");
+      const restored = restoreExternalEdits(name, original, managed, current[name]!);
+      if (restored?.text.includes(key)) throw Error("changed");
+      baseline[name] = restored;
+    }
+    // Also enforce the adapter's own checks against ambiguous providers and
+    // incompatible auth settings before offering the result as a baseline.
+    for (const [name, value] of Object.entries(render(baseline))) {
+      const live = current[name];
+      if (!live || !sameSettings(name, value, live.text)) throw Error("changed");
+    }
+    return baseline;
+  }
+
   private inspect(agent: AgentAdapter, listing = false): Context {
     const { home, installed } = this.options;
     const { id, name, kind, files, restart, hint } = agent;
     const info: AgentInfo = { id, name, kind, files, restart, hint, detected: false, state: "off", actions: [] };
+    info.defaultCapable = !!agent.edit && !agent.addOnly;
     const current: Images = {};
     let journal: Journal | undefined;
+    let baseline: Images | undefined;
     try {
       journal = this.journal(agent);
       info.detected = !!journal || [...files, ...(agent.markers ?? [])].some(p => existsSync(join(home, p))) ||
@@ -122,10 +175,17 @@ export class AgentManager {
       if (agent.edit && (agent.canAdd || agent.addOnly)) actions.push("add");
       if (journal) {
         if (!matches(journal, current)) {
-          info.state = "conflict";
-          info.issue = "changed";
-          info.actions = ["forget"];
-        } else if (journal.pending) {
+          try {
+            baseline = this.reconcile(agent, journal, current);
+            info.preserveEdits = true;
+          } catch {
+            info.state = "conflict";
+            info.issue = "changed";
+            info.actions = ["forget"];
+            return { agent, journal, current, info };
+          }
+        }
+        if (journal.pending) {
           info.state = "conflict";
           info.issue = "interrupted";
           info.actions = ["restore"];
@@ -133,10 +193,17 @@ export class AgentManager {
           info.state = journal.action === "add" ? "added" : "managed";
           const { action, keyId } = journal;
           info.actions = ["restore", ...actions.filter(a => a === "takeover" || action === "add")];
-          const grant = this.keys.list().find(g => g.id === keyId);
-          if (!grant) info.issue = "revoked";
-          else if (journal.origin !== this.origin || !this.slot(journal.model)) info.issue = "unavailable";
-          info.verified = !info.issue && !!grant?.lastSuccessAt;
+          if (journal.addedModel) info.restoreToAdded = true;
+          try {
+            const grant = this.keys.get(keyId);
+            if (!grant) info.issue = "revoked";
+            else if (journal.origin !== this.origin || !this.slot(journal.model)) info.issue = "unavailable";
+            info.verified = !info.issue && !!grant?.lastSuccessAt;
+          } catch (e) {
+            // A damaged grant can still be removed by its validated ID.
+            info.issue = issue(e);
+            info.actions = ["restore"];
+          }
         }
       } else if (info.detected) info.actions = actions;
       else info.issue = "missing";
@@ -145,7 +212,7 @@ export class AgentManager {
       info.issue = issue(e);
       info.actions = [];
     }
-    return { agent, journal, current, info };
+    return { agent, journal, current, info, baseline: baseline ?? journal?.original };
   }
 
   private slot(model?: string) {
@@ -163,21 +230,37 @@ export class AgentManager {
     return this.adapters.map(agent => this.inspect(agent, true).info);
   }
 
+  private operation(ctx: Context, request: AgentRequest): AgentRequest {
+    if (request.fullRestore && !ctx.info.restoreToAdded) throw Error("unsupported");
+    if (request.action === "restore" && !request.fullRestore && ctx.info.restoreToAdded) {
+      return { ids: [ctx.agent.id], action: "add", model: ctx.journal!.addedModel };
+    }
+    return request;
+  }
+
   private targets(ctx: Context, request: AgentRequest, key = placeholder): Images {
     const { agent, current, journal } = ctx;
     const { action, model } = request;
-    if (action === "restore" && journal) return journal.original;
+    // Recheck here both at preview and at apply. An unrelated client's
+    // active request must not prevent this client from restoring its files.
+    if (journal && (this.options.clientBusy?.(journal.keyId) ||
+        (journal.oldKeyId && this.options.clientBusy?.(journal.oldKeyId)))) throw Error("busy");
+    if (action === "restore" && ctx.baseline) return ctx.baseline;
     if (action === "forget" && journal) return {};
     if (!agent.edit || (action !== "add" && action !== "takeover")) throw Error("unsupported");
     const slot = this.slot(model);
     if (!slot || !model) throw Error("unavailable");
-    const baseline = { ...current, ...journal?.original };
+    const baseline = { ...current, ...ctx.baseline };
     const edits = agent.edit({
       action, model, key, root: this.origin, maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens,
       files: Object.fromEntries(Object.entries(baseline).map(([p, image]) => [p, image?.text])),
     });
-    const output: Images = { ...journal?.original };
-    if (!Object.values(edits).some(value => value.includes(key))) throw Error("invalid");
+    const output: Images = { ...ctx.baseline };
+    // Multiple files are valid (one can contain the credential and another the URL).
+    // Require our exact loopback port, including for the final non-placeholder render.
+    const gateway = new RegExp("(^|[\\s\"'\\x60=])" + this.origin.replaceAll(".", "\\.") + "(?=$|[/\\s\"'\\x60#])");
+    const values = Object.values(edits);
+    if (!values.some(value => value.includes(key)) || !values.some(value => gateway.test(value))) throw Error("invalid");
     for (const [path, value] of Object.entries(edits)) {
       if (!agent.files.includes(path) || typeof value !== "string") throw Error("unsafe");
       output[path] = privateFile(value);
@@ -191,9 +274,13 @@ export class AgentManager {
     const ctx = this.inspect(agent);
     try {
       if (!ctx.info.actions.includes(request.action)) throw Error(ctx.info.issue ?? "unsupported");
-      const targets = this.targets(ctx, request);
-      const hash = digest([ctx.current, ctx.journal, targets, this.slot(request.model)]);
-      return { item: {id, ok: true, files: Object.keys(targets)}, hash };
+      const operation = this.operation(ctx, request);
+      const targets = this.targets(ctx, operation);
+      const hash = digest([ctx.current, ctx.journal, targets, this.slot(operation.model)]);
+      const item: AgentResult = { id, ok: true, files: Object.keys(targets) };
+      if (operation !== request) item.restoreToAdded = true;
+      if (ctx.info.preserveEdits) item.preserveEdits = true;
+      return { item, hash };
     } catch (e) {
       return { item: {id, ok: false, issue: issue(e), files: []} };
     }
@@ -205,6 +292,11 @@ export class AgentManager {
         new Set(input.ids).size !== input.ids.length || !["takeover", "add", "restore", "forget"].includes(input.action) ||
         (input.action === "forget" && input.ids.length !== 1)) throw Error("invalid");
     const request: AgentRequest = { ids: [...input.ids], action: input.action };
+    if (input.fullRestore !== undefined && typeof input.fullRestore !== "boolean") throw Error("invalid");
+    if (input.fullRestore) {
+      if (request.action !== "restore" || request.ids.length !== 1) throw Error("invalid");
+      request.fullRestore = true;
+    }
     if (request.action === "takeover" || request.action === "add") {
       if (!safeModel(input.model)) throw Error("invalid");
       request.model = input.model;
@@ -224,9 +316,10 @@ export class AgentManager {
       try {
         if (this.now() >= plan.expires) throw Error("expired");
         const ctx = this.inspect(this.adapters.find(a => a.id === item.id)!);
-        if (!ctx.info.actions.includes(plan.request.action) ||
-            digest([ctx.current, ctx.journal, this.targets(ctx, plan.request), this.slot(plan.request.model)]) !== hash) throw Error("changed");
-        this.commit(ctx, plan.request);
+        if (!ctx.info.actions.includes(plan.request.action)) throw Error("changed");
+        const operation = this.operation(ctx, plan.request);
+        if (digest([ctx.current, ctx.journal, this.targets(ctx, operation), this.slot(operation.model)]) !== hash) throw Error("changed");
+        this.commit(ctx, operation);
         return item;
       } catch (e) {
         return { ...item, ok: false, issue: issue(e) };
@@ -251,11 +344,12 @@ export class AgentManager {
     let next: Journal | undefined;
     let targets: Images = {};
     const attempted: string[] = [];
+    const created: CreatedDirectory[] = [];
     let published = false;
     try {
       if (restore && journal) {
-        targets = journal.original;
-        next = { ...journal, pending: fingerprints(current) };
+        targets = ctx.baseline!;
+        next = { ...journal, original: targets, pending: fingerprints(current) };
         save(next);
       } else if ((action === "takeover" || action === "add") && model) {
         const slot = this.slot(model);
@@ -264,13 +358,24 @@ export class AgentManager {
           targets = this.targets(ctx, request, key);
           const original = Object.fromEntries(Object.keys(targets).map(p => [p, current[p]!]));
           next = { version: 1, origin: this.origin, action, model, keyId: client.id, oldKeyId: journal?.keyId,
-            original: { ...original, ...journal?.original }, pending: fingerprints(current), after: fingerprints(targets) };
+            addedModel: action === "takeover" ? (journal?.action === "add" ? journal.model : journal?.addedModel) : undefined,
+            limits: { maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens },
+            created: journal?.created, original: { ...original, ...ctx.baseline },
+            pending: fingerprints(current), after: fingerprints(targets) };
           save(next);
         });
       }
       if (!next) throw Error("invalid");
       for (const [name, desired] of Object.entries(targets)) {
         this.ensureIdle(agent);
+        if (!current[name] && desired) {
+          const before = created.length;
+          ensureParents(home, name, created);
+          if (before !== created.length) {
+            next.created = [...(journal?.created ?? []), ...created];
+            save(next);
+          }
+        }
         // writeImage may throw during verification after replacing the file.
         attempted.push(name);
         writeImage(home, name, current[name]!, desired);
@@ -278,12 +383,23 @@ export class AgentManager {
       for (const name of attempted) {
         if (digest(readImage(home, name)) !== digest(targets[name])) throw Error("changed");
       }
-      published = true;
+      // A failed rekey must leave the previous grant and files in place.
+      // Once the old grant is actually gone it is unsafe to roll back to it.
       if (next.oldKeyId) this.keys.revoke(next.oldKeyId);
+      published = true;
       if (restore) {
         this.keys.revoke(next.keyId);
         unlinkSync(path);
+        removeCreatedParents(home, agent.files, next.created ?? []);
       } else {
+        // Returning to add-only may release a separate defaults file. The
+        // client can edit it freely without blocking removal of the provider.
+        for (const name of Object.keys(next.original)) {
+          if (next.after[name] === digest(next.original[name])) {
+            delete next.original[name];
+            delete next.after[name];
+          }
+        }
         save({ ...next, pending: undefined, oldKeyId: undefined });
       }
     } catch (e) {
@@ -291,15 +407,33 @@ export class AgentManager {
       // recovery if the files, key store or journal can no longer be reconciled.
       if (!next) throw e;
       if (published) throw Error("interrupted");
-      try {
-        if (!restore) this.keys.revoke(next.keyId);
-        for (const name of attempted.reverse()) {
+      let interrupted = false;
+      if (!restore) {
+        try { this.keys.revoke(next.keyId); } catch { interrupted = true; }
+      }
+      for (const name of attempted.reverse()) {
+        try {
           this.ensureIdle(agent);
           if (digest(readImage(home, name)) === digest(current[name])) continue;
-          // Only the exact published image is safe to roll back. Any unknown
-          // state (including a failed reread) leaves the pending snapshot intact.
+          // A concurrent edit in one file must not block safe rollback of the others.
           writeImage(home, name, targets[name]!, current[name]!);
-        }
+        } catch { interrupted = true; }
+      }
+      if (interrupted && restore && journal && !journal.pending) {
+        // If the only obstacle was a new, independent preference, the active
+        // managed images can still be proven against the previous journal.
+        // Reopen the old plan for a fresh preview, never reuse its stale result.
+        try {
+          this.ensureIdle(agent);
+          const latest = Object.fromEntries(agent.files.map(name => [name, readImage(home, name)]));
+          if (!matches(journal, latest)) this.reconcile(agent, journal, latest);
+          save(journal);
+        } catch { throw Error("interrupted"); }
+        throw Error("changed");
+      }
+      if (interrupted) throw Error("interrupted");
+      removeCreatedParents(home, agent.files, created);
+      try {
         if (journal) save(journal);
         else if (existsSync(path)) unlinkSync(path);
       } catch { throw Error("interrupted"); }

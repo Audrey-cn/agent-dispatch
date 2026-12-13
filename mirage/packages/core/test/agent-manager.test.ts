@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { standardAdapters } from "../src/config/agent-standard.js";
 import { AgentManager } from "../src/config/agent-manager.js";
 import type { AgentAction, AgentId } from "../src/config/agent-api.js";
 import { ClientKeyStore } from "../src/config/client-keys.js";
@@ -137,7 +138,10 @@ it("keeps independent batch outcomes, add mode, and no-clobber release", () => {
   expect(info("codex").state).toBe("managed");
   put(claude,'{"new":"from client"}');
   expect(info("claude").actions).toEqual(["forget"]);
-  expect(apply(["claude","codex"],"restore")).toMatchObject([{ok:false},{ok:true}]);
+  expect(apply(["claude","codex"],"restore")).toMatchObject([{ok:false},{ok:true,restoreToAdded:true}]);
+  expect(info("codex").state).toBe("added");
+  expect(keys.list()).toHaveLength(2);
+  expect(apply(["codex"],"restore")[0]?.ok).toBe(true);
   expect(keys.list()).toHaveLength(1);
   expect(read(codex)).toBe("model='edit'\n");
   expect(apply(["claude"],"forget")[0]?.ok).toBe(true);
@@ -287,7 +291,7 @@ it("can connect the original eight default profiles, then restore them after res
   const desk = new AgentManager(installed);
   const inventory = desk.list();
   expect(new Set(inventory.map(a=>a.id)).size).toBe(21);
-  expect(inventory.filter(a=>a.actions.includes("takeover"))).toHaveLength(13);
+  expect(inventory.filter(a=>a.actions.includes("takeover"))).toHaveLength(15);
   expect(inventory.filter(a=>a.state==="assisted").map(a=>a.id).sort()).toEqual(["qoder","qoder-cn"]);
   const ids = inventory.filter(a=>["claude","codex","gemini","opencode","pi","hermes","grokbuild","claude-desktop"].includes(a.id)).map(a=>a.id);
   expect(new Set(ids).size).toBe(8);
@@ -307,4 +311,331 @@ it("can connect the original eight default profiles, then restore them after res
   expect(clients.apply(clients.preview({ids,action:"restore"}).id).every(item=>item.ok)).toBe(true);
   expect(keys.list()).toEqual([]);
   for (const agent of active) for (const path of agent.files) expect(existsSync(join(home,path))).toBe(false);
+});
+
+it("retains independent Claude JSONC edits and first credentials across rekey, without publishing keys in the plan", () => {
+  const {mgr,put,read,apply,info,routes,keys} = setup();
+  put(claude, '\uFEFF{\r\n  // original comment\r\n  "env": { "ANTHROPIC_API_KEY": "fixture" },\r\n  "theme":"dark",\r\n}\r\n');
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const managed = read(claude);
+  put(claude, managed.replace('"theme":"dark"', '"theme":"light", "editor":{"font":15}'));
+  routes[0]!.maxTokens = 65536;
+  expect(info("claude")).toMatchObject({state:"managed",preserveEdits:true,defaultCapable:true});
+  const plan = mgr.preview({ids:["claude"],action:"restore"});
+  expect(plan.items[0]).toMatchObject({ok:true,preserveEdits:true});
+  expect(JSON.stringify(plan)).not.toMatch(/fixture|mrg_|"editor"/);
+  put(claude,read(claude).replace('"font":15','"font":16'));
+  expect(mgr.apply(plan.id)[0]?.issue).toBe("changed");
+  expect(apply(["claude"],"takeover","other@effort-high")[0]?.ok).toBe(true);
+  expect(readFileSync(mgr.backupPath("claude")!,"utf8")).not.toContain("mrg_");
+  expect(apply(["claude"],"restore")[0]?.ok).toBe(true);
+  const restored = read(claude);
+  expect(restored.startsWith("\uFEFF")).toBe(true);
+  for (const snippet of ["// original comment",'"font":16','"theme":"light"','"fixture"']) expect(restored).toContain(snippet);
+  expect(restored).not.toMatch(/mrg_|ANTHROPIC_BASE_URL/);
+  expect(keys.list()).toEqual([]);
+});
+
+it("undoes Codex takeover to the previous added slot, then restores the first profile with new projects", () => {
+  const {put,read,apply,info,mgr,options,keys} = setup();
+  put(codex,"# preferred\nmodel='previous'\nmodel_provider = 'openai'\n");
+  expect(apply(["codex"],"add","other@effort-high")[0]?.ok).toBe(true);
+  const addedKey = keys.list()[0]!.id;
+  expect(apply(["codex"])[0]?.ok).toBe(true);
+  expect(keys.active(addedKey)).toBe(false);
+  expect(apply(["codex"],"takeover",model)[0]?.ok).toBe(true);
+  put(codex,read(codex)+'\n[projects."sandbox"]\ntrust_level = "trusted"\n');
+  expect(info("codex")).toMatchObject({state:"managed",restoreToAdded:true,preserveEdits:true});
+  const reopened = new AgentManager(options);
+  const plan = reopened.preview({ids:["codex"],action:"restore"});
+  expect(plan.items[0]).toMatchObject({ok:true,restoreToAdded:true,preserveEdits:true});
+  expect(reopened.apply(plan.id)[0]?.ok).toBe(true);
+  expect(info("codex")).toMatchObject({state:"added",model:"other@effort-high"});
+  expect(info("codex").restoreToAdded).toBeUndefined();
+  expect(keys.list()).toHaveLength(1);
+  expect(keys.list()[0]!.slotIds).toEqual(["other"]);
+  expect(read(codex)).toContain("[model_providers.mirage]");
+  expect(read(codex)).toContain("model='previous'");
+  expect(mgr.backupPath("codex")).toBeDefined();
+  expect(apply(["codex"],"restore")[0]?.ok).toBe(true);
+  expect(read(codex)).toContain('trust_level = "trusted"');
+  expect(read(codex)).toContain('# preferred');
+  expect(read(codex)).not.toMatch(/mrg_|model_providers\.mirage/);
+  expect(keys.list()).toHaveLength(0);
+});
+
+it("allows full restore only for an explicit single upgraded profile, even after its original slot disappears", () => {
+  const {put,read,apply,info,mgr,routes,keys} = setup();
+  const raw = "model='old'\n";
+  put(codex,raw);
+  expect(apply(["codex"],"add","other@effort-high")[0]?.ok).toBe(true);
+  const full = () => mgr.preview({ids:["codex"],action:"restore",fullRestore:true});
+  expect(full().items[0]?.ok).toBe(false);
+  expect(() => mgr.preview({ids:["codex","claude"],action:"restore",fullRestore:true})).toThrow("invalid");
+  expect(() => mgr.preview({ids:["codex"],action:"takeover",model,fullRestore:true})).toThrow("invalid");
+  expect(apply(["codex"])[0]?.ok).toBe(true);
+  routes.pop();
+  expect(info("codex").restoreToAdded).toBe(true);
+  expect(apply(["codex"],"restore")[0]?.issue).toBe("unavailable");
+  expect(keys.list()).toHaveLength(1);
+  const plan = full();
+  expect(plan.request.fullRestore).toBe(true);
+  expect(plan.items[0]?.restoreToAdded).toBeUndefined();
+  expect(mgr.apply(plan.id)[0]?.ok).toBe(true);
+  expect(read(codex)).toBe(raw);
+  expect(keys.list()).toEqual([]);
+});
+
+it("keeps newly written Gemini settings and unrelated .env assignments, including on a missing original file", () => {
+  const {put,read,apply,info,keys} = setup();
+  const settings = ".gemini/settings.json";
+  put(gemini,'# existing\r\nGEMINI_API_KEY="fixture" # local\r\nOTHER=before\r\n');
+  expect(apply(["gemini"])[0]?.ok).toBe(true);
+  const config = JSON.parse(read(settings));
+  config.ui = {theme:"night"};
+  config.security.warn = true;
+  put(settings,JSON.stringify(config));
+  put(gemini,read(gemini).replace("OTHER=before","OTHER=after") + "EXTRA=true\r\n");
+  expect(info("gemini").preserveEdits).toBe(true);
+  expect(apply(["gemini"],"restore")[0]?.ok).toBe(true);
+  expect(JSON.parse(read(settings))).toEqual({ui:{theme:"night"},security:{warn:true}});
+  for (const text of ['GEMINI_API_KEY="fixture" # local',"OTHER=after","EXTRA=true"]) expect(read(gemini)).toContain(text);
+  expect(read(gemini)).not.toMatch(/mrg_|GOOGLE_GEMINI_BASE_URL/);
+  expect(keys.list()).toEqual([]);
+});
+
+it("does not drop comments from a separately edited OpenCode JSONC document", () => {
+  const {put,read,apply,info} = setup();
+  const config = ".config/opencode/opencode.jsonc";
+  put(config,'{\n  // keep preferences\n  "theme": "dark",\n}\n');
+  expect(apply(["opencode"],"add")[0]?.ok).toBe(true);
+  put(config,read(config).replace('"dark"','"light"'));
+  expect(info("opencode")).toMatchObject({state:"added",preserveEdits:true});
+  expect(apply(["opencode"],"restore")[0]?.ok).toBe(true);
+  expect(read(config)).toContain("// keep preferences");
+  expect(read(config)).toContain('"light"');
+  expect(read(config)).not.toMatch(/mrg_|providers/);
+});
+
+it.each([
+  ["claude", claude, "{}", (text:string)=>text.replace('"ANTHROPIC_BASE_URL": "', '"ANTHROPIC_BASE_URL": "elsewhere-')],
+  ["claude", claude, "{}", (text:string)=>text.replace("{", '{"extra":1,"extra":2,')],
+  ["codex", codex, "model='old'\n", (text:string)=>text.replace('model_provider = "mirage"', 'model_provider = "external"')],
+  ["gemini", gemini, "# local\n", (text:string)=>text.replace("GEMINI_MODEL=", "GEMINI_MODEL=external-")],
+] as const)("rejects conflicting or ambiguous edits for %s without replacing the live image", (id,name,raw,edit) => {
+  const {put,read,apply,info,mgr,keys} = setup();
+  put(name,raw);
+  expect(apply([id])[0]?.ok).toBe(true);
+  const edited = edit(read(name));
+  expect(edited !== read(name)).toBe(true);
+  put(name,edited);
+  expect(info(id)).toMatchObject({state:"conflict",issue:"changed",actions:["forget"]});
+  expect(apply([id],"restore")[0]?.ok).toBe(false);
+  expect(read(name) === edited).toBe(true);
+  expect(mgr.backupPath(id)).toBeDefined();
+  expect(keys.list()).toHaveLength(1);
+});
+
+it("reads only the target grant and restores independently of corrupt key records", () => {
+  const {put,apply,info,read,options,keys} = setup();
+  put(claude,original);put(codex,"model='local'\n");
+  expect(apply(["claude","codex"]).every(item => item.ok)).toBe(true);
+  writeFileSync(join(options.dataDir,"client-keys",info("codex").keyId+".json"),"{");
+  expect(info("claude")).toMatchObject({state:"managed",verified:false});
+  expect(apply(["claude"],"restore")[0]?.ok).toBe(true);
+  expect(read(claude)).toBe(original);
+  expect(info("codex").actions).toEqual(["restore"]);
+  expect(apply(["codex"],"restore")[0]?.ok).toBe(true);
+  expect(keys.list()).toEqual([]);
+});
+
+it("rolls back the previous files if revoking a replaced grant fails", () => {
+  const {put,apply,keys,info,read,mgr} = setup();
+  put(claude,original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const managed = read(claude), before = keys.list(), journal = readFileSync(mgr.backupPath("claude")!);
+  vi.spyOn(ClientKeyStore.prototype,"revoke").mockImplementationOnce(() => { throw Object.assign(Error("denied"),{code:"EACCES"}); });
+  expect(apply(["claude"],"takeover","other@effort-high")[0]).toMatchObject({ok:false,issue:"permission"});
+  expect(read(claude) === managed).toBe(true);
+  expect(info("claude").state).toBe("managed");
+  expect(keys.list()).toEqual(before);
+  expect(readFileSync(mgr.backupPath("claude")!).equals(journal)).toBe(true);
+});
+
+it("continues safe rollback when a different file gets a concurrent edit", () => {
+  const {put,apply,keys,info,read,mgr} = setup();
+  const settings = ".gemini/settings.json";
+  put(gemini,"# original\n");put(settings,original);
+  expect(apply(["gemini"])[0]?.ok).toBe(true);
+  const managed = read(settings), edited = read(gemini) + "# new setting\n";
+  const write = files.writeImage;
+  vi.spyOn(files,"writeImage").mockImplementationOnce((...args) => {
+    write(...args);
+    put(gemini,edited);
+  });
+  expect(apply(["gemini"],"restore")[0]).toMatchObject({ok:false,issue:"changed"});
+  expect(read(settings) === managed).toBe(true);
+  expect(read(gemini) === edited).toBe(true);
+  expect(mgr.backupPath("gemini")).toBeDefined();
+  expect(keys.list()).toHaveLength(1);
+  expect(info("gemini")).toMatchObject({state:"managed",preserveEdits:true});
+  expect(apply(["gemini"],"restore")[0]?.ok).toBe(true);
+  expect(read(settings)).toBe(original);
+  expect(read(gemini)).toContain("# new setting");
+  expect(keys.list()).toHaveLength(0);
+});
+
+it("cleans up only newly created empty directories, preserving pre-existing and populated folders", () => {
+  const {options,home,put,info} = setup();
+  mkdirSync(join(home,".codex"),{recursive:true});
+  const installed = new AgentManager({...options,installed:()=>true});
+  const ids: AgentId[] = ["codex","pi","opencode","hermes"];
+  const run = (action: AgentAction) => installed.apply(installed.preview({ids,action,model}).id);
+  expect(run("takeover").every(item => item.ok)).toBe(true);
+  put(".pi/agent/client-owned","keep");
+  expect(run("restore").every(item => item.ok)).toBe(true);
+  expect(existsSync(join(home,".codex"))).toBe(true);
+  expect(existsSync(join(home,".pi/agent/client-owned"))).toBe(true);
+  expect(info("opencode").detected).toBe(false);
+  expect(info("hermes").detected).toBe(false);
+});
+
+it("requires the selected gateway origin as well as the credential in each adapter render", () => {
+  const {mgr,put,read,apply,keys} = setup();
+  put(claude,original);
+  const adapter = standardAdapters.find(a => a.id === "claude")!;
+  const edit = vi.spyOn(adapter,"edit");
+  for (const url of ["https://example.invalid", "http://127.0.0.1:234560/v1", "http://127.0.0.1:23456.example.invalid"]) {
+    edit.mockImplementationOnce(ctx => ({[claude]:JSON.stringify({url, token:ctx.key})}));
+    expect(apply(["claude"])[0]).toMatchObject({ok:false,issue:"invalid"});
+  }
+  let renders = 0;
+  edit.mockImplementation(ctx => ({[claude]:JSON.stringify({url: ++renders < 3 ? ctx.root : "outside", token:ctx.key})}));
+  expect(apply(["claude"])[0]).toMatchObject({ok:false,issue:"invalid"});
+  expect(renders).toBe(3);
+  expect(mgr.backupPath("claude")).toBeUndefined();
+  expect(keys.list()).toEqual([]);
+  expect(read(claude)).toBe(original);
+});
+
+it("releases a separate defaults file on returning to an added provider", () => {
+  const {put,read,apply,info,home} = setup();
+  const settings = ".pi/agent/settings.json", models = ".pi/agent/models.json";
+  put(settings,original);
+  expect(apply(["pi"],"add")[0]?.ok).toBe(true);
+  expect(apply(["pi"],"takeover","other@effort-high")[0]?.ok).toBe(true);
+  expect(apply(["pi"],"restore")[0]?.restoreToAdded).toBe(true);
+  expect(read(settings)).toBe(original);
+  expect(info("pi").files).toEqual([models]);
+  const edited = '{"defaultProvider":"elsewhere"}';
+  put(settings,edited);
+  expect(apply(["pi"],"restore")[0]?.ok).toBe(true);
+  expect(read(settings)).toBe(edited);
+  expect(existsSync(join(home,models))).toBe(false);
+});
+
+it("restores all writable clients, including both stages of every upgrade", () => {
+  const {options,keys,home} = setup();
+  const installed = {...options,installed:()=>true};
+  const mgr = new AgentManager(installed);
+  const editable = mgr.list().filter(a => a.actions.length);
+  expect(editable).toHaveLength(19);
+  for (const a of editable) {
+    const run = (action: AgentAction) => {
+      const reopened = new AgentManager(installed);
+      return reopened.apply(reopened.preview({ids:[a.id],action,model}).id)[0]!;
+    };
+    const canAdd = a.actions.includes("add");
+    expect(a.defaultCapable).toBe(a.actions.includes("takeover"));
+    expect(run(canAdd ? "add" : "takeover"),a.id).toMatchObject({ok:true});
+    const first = keys.list()[0]!.id;
+    expect(run(a.defaultCapable ? "takeover" : "add"),a.id).toMatchObject({ok:true});
+    expect(keys.active(first)).toBe(false);
+    if (canAdd && a.defaultCapable) {
+      expect(run("restore"),a.id).toMatchObject({ok:true,restoreToAdded:true});
+      expect(mgr.list().find(row => row.id === a.id)?.state).toBe("added");
+    }
+    expect(keys.list()).toHaveLength(1);
+    expect(run("restore"),a.id).toMatchObject({ok:true});
+    expect(keys.list()).toHaveLength(0);
+    for (const name of a.files) expect(existsSync(join(home,name)),name).toBe(false);
+  }
+  expect(new AgentManager(options).list().filter(row => row.detected)).toEqual([]);
+}, 30000);
+
+it("offers a safe retry after restoring preferences when final credential revocation is denied", () => {
+  const {put,read,apply,keys,options,info} = setup();
+  put(claude,original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const live = JSON.parse(read(claude));
+  live.theme = "night";
+  put(claude,JSON.stringify(live));
+  vi.spyOn(ClientKeyStore.prototype,"revoke").mockImplementationOnce(() => { throw Error("permission"); });
+  expect(apply(["claude"],"restore")[0]).toMatchObject({ok:false,issue:"interrupted"});
+  expect(JSON.parse(read(claude))).toEqual({ ...JSON.parse(original), theme:"night" });
+  expect(keys.list()).toHaveLength(1);
+  expect(info("claude")).toMatchObject({issue:"interrupted",actions:["restore"]});
+  const reopened = new AgentManager(options);
+  expect(reopened.apply(reopened.preview({ids:["claude"],action:"restore"}).id)[0]?.ok).toBe(true);
+  expect(keys.list()).toHaveLength(0);
+  expect(JSON.parse(read(claude)).theme).toBe("night");
+});
+
+it("can reconcile a version-one snapshot without cached limits only if the exact publication can be proven", () => {
+  const {put,read,apply,mgr,info,routes} = setup();
+  put(claude,original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const path = mgr.backupPath("claude")!;
+  const record = JSON.parse(readFileSync(path,"utf8"));
+  delete record.limits;
+  writeFileSync(path,JSON.stringify(record));
+  put(claude,JSON.stringify({...JSON.parse(read(claude)),theme:"new"}));
+  expect(info("claude").preserveEdits).toBe(true);
+  routes[0]!.maxTokens += 1;
+  expect(info("claude")).toMatchObject({issue:"changed",actions:["forget"]});
+  routes[0]!.maxTokens -= 1;
+  expect(apply(["claude"],"restore")[0]?.ok).toBe(true);
+  expect(JSON.parse(read(claude)).theme).toBe("new");
+});
+
+it("refuses adoption of a changed field even when its original value already matched the managed choice", () => {
+  const {put,read,apply,info} = setup();
+  put(claude,JSON.stringify({model}));
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  put(claude,JSON.stringify({...JSON.parse(read(claude)),model:"external"}));
+  expect(info("claude")).toMatchObject({issue:"changed",actions:["forget"]});
+  expect(apply(["claude"],"restore")[0]?.ok).toBe(false);
+});
+
+it("never removes an empty replacement directory at the same path", () => {
+  const {options,home} = setup();
+  const installed = new AgentManager({...options,installed:()=>true});
+  const run = (action: AgentAction) => installed.apply(installed.preview({ids:["codex"],action,model}).id)[0];
+  expect(run("takeover")?.ok).toBe(true);
+  const profile = join(home,".codex"), moved = join(home,"previous");
+  renameSync(profile,moved);
+  mkdirSync(profile);
+  renameSync(join(moved,"config.toml"),join(home,codex));
+  expect(run("restore")?.ok).toBe(true);
+  expect(existsSync(join(home,codex))).toBe(false);
+  expect(existsSync(profile)).toBe(true);
+});
+
+it("defers restoration if this client starts a request after preview", () => {
+  const {options,put,apply,info,read,keys} = setup();
+  put(claude,original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  const managed = read(claude);
+  let active = "unrelated";
+  const manager = new AgentManager({...options, clientBusy:id => id===active});
+  const plan = manager.preview({ids:["claude"],action:"restore"});
+  expect(plan.items[0]?.ok).toBe(true);
+  active = info("claude").keyId!;
+  expect(manager.apply(plan.id)[0]).toMatchObject({ok:false,issue:"busy"});
+  expect(read(claude)).toBe(managed);
+  expect(keys.active(active)).toBe(true);
+  expect(manager.preview(plan.request).items[0]).toMatchObject({ok:false,issue:"busy"});
+  active = "";
+  expect(manager.apply(manager.preview(plan.request).id)[0]?.ok).toBe(true);
+  expect(read(claude)).toBe(original);
 });

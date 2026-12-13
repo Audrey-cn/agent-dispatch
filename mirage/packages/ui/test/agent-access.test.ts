@@ -26,6 +26,9 @@ it('scopes bulk changes to detected off agents and safe restores to managed defa
     { ...base, id: 'grokbuild', detected: false }, { ...base, id: 'hermes', actions: ['add'] },
     { ...conflict, id: 'opencode', issue: 'interrupted', actions: ['restore'] },
     { ...base, id: 'claude-desktop', state: 'assisted' },
+    { ...base, id: 'workbuddy', defaultCapable: false },
+    { ...managed, id: 'dsh', defaultCapable: false },
+    { ...managed, id: 'zcode', issue: 'revoked' },
   ];
   expect(batchTargets(agents, 'takeover')).toEqual([base]);
   expect(batchTargets(agents, 'restore')).toEqual([managed]);
@@ -120,7 +123,9 @@ it.each(['zh', 'en'] as const)('makes native setup the desktop default while pre
 
 it.each(['zh', 'en'] as const)('separates configuration, observed traffic and revoked keys (%s)', lang => {
   const zh = lang === 'zh';
-  expect(agentStatus(managed, zh)).toBe(zh ? '请求已验证' : 'Request verified');
+  expect(agentStatus(managed, zh)).toBe(zh ? '已接管 · 已验证' : 'Managed · Verified');
+  expect(agentStatus({ ...managed, state: 'added' }, zh)).toBe(zh ? '已添加 · 已验证' : 'Added · Verified');
+  expect(agentStatus(base, zh)).toBe(zh ? '未接管' : 'Not managed');
   expect(agentStatus({ ...managed, verified: false }, zh)).toBe(zh ? '已接管' : 'Managed');
   expect(agentStatus({ ...managed, issue: 'revoked' }, zh)).toBe(zh ? '密钥已撤销' : 'Key revoked');
   const info = (agent: AgentInfo) => view(h(AgentDetails, {
@@ -128,7 +133,8 @@ it.each(['zh', 'en'] as const)('separates configuration, observed traffic and re
   }), lang);
   const details = info(managed);
   expect(details).not.toContain(managed.keyId);
-  for (const action of ['takeover', 'add', 'restore']) expect(details).toContain('data-agent="' + action + '"');
+  expect(details).not.toContain('data-agent="add"');
+  for (const action of ['takeover', 'restore']) expect(details).toContain('data-agent="' + action + '"');
   const drift = info(conflict);
   expect(drift).toContain('data-agent="forget"');
   expect(drift).not.toContain('data-agent="restore"');
@@ -140,13 +146,17 @@ it.each(['zh', 'en'] as const)('guards native mutations with preview, skipped co
   const apply = vi.fn();
   const props = { api: agents, routes, apply, cancel: vi.fn() };
   const single = view(h(AgentPreview, { ...props, operation: { action: 'takeover', targets: [managed] } }), lang);
-  expect(single).toContain('data-agent="mode"');
-  expect(single).toContain('value="add"');
-  expect(single).toContain('value="takeover"');
+  expect(single).not.toContain('data-agent="mode"');
+  expect(single).not.toContain('value="add"');
+  expect(single).not.toContain('value="takeover"');
+  expect(single.match(/<select/g)).toHaveLength(1);
+  expect(single).toContain(lang === 'zh' ? '新会话的请求默认经 Mirage 本机网关转发' : 'New sessions default to the local Mirage gateway');
+  expect(single).toContain('data-agent="model"');
   const add = view(h(AgentPreview, { ...props, operation: { action: 'add', targets: [managed], skipped: [conflict] } }), lang);
   expect(add).not.toContain('data-agent="mode"');
   for (const text of ['daily', 'Gemini CLI', lang === 'zh' ? '可能产生费用' : 'Charges may apply',
     lang === 'zh' ? '保留当前默认模型' : 'keep the current default']) expect(add).toContain(text);
+  expect(add).toContain(lang === 'zh' ? '选用 Mirage 模型后，请求经 Mirage 本机网关转发' : 'Selecting the Mirage model routes requests through the local Mirage gateway');
   expect(add).not.toContain('do-not-display-key-id');
   expect(add).toMatch(/data-agent="confirm" disabled/);
   const forget = view(h(AgentPreview, { ...props, operation: { action: 'forget', targets: [conflict] } }), lang);
@@ -260,13 +270,13 @@ it.each(['zh','en'] as const)('keeps Antigravity review available with no routes
   expect(toggle).not.toHaveBeenCalled();
 });
 
-it.each(['zh','en'] as const)('filters both Claude Desktop modes by public ID and keeps undo available (%s)', lang => {
+it.each(['zh','en'] as const)('filters Claude Desktop slots by public ID and keeps earlier registration reversible (%s)', lang => {
   const zh = lang === 'zh';
   const client: AgentInfo = { ...base, id: 'claude-desktop', kind: 'desktop', name: 'Claude Desktop', actions: ['takeover', 'add'] };
   const props = { api: api(), apply: vi.fn(), cancel: vi.fn() };
   const supported = { ...slot, slotId: 'claude-sonnet-4', displayName: 'Writing' };
-  for (const action of ['takeover','add'] as const) {
-    const operation = { action, targets: [client] };
+  {
+    const operation = { action: 'takeover' as const, targets: [client] };
     const blocked = view(h(AgentPreview, { ...props, operation, routes }), lang);
     expect(blocked).toContain(zh ? '没有兼容的槽位' : 'No compatible slots');
     expect(blocked).toMatch(/data-agent="confirm" disabled/);
@@ -274,7 +284,8 @@ it.each(['zh','en'] as const)('filters both Claude Desktop modes by public ID an
     expect(configure).toContain('data-agent="configure-slots"');
     expect(configure).not.toContain('data-agent="confirm"');
     const preview = view(h(AgentPreview, { ...props, operation, routes: { ...routes, slots: [slot, supported] } }), lang);
-    expect(preview).toContain(zh ? '当前连接不变' : 'without switching');
+    expect(preview).not.toContain('data-agent="mode"');
+    expect(preview).not.toContain(zh ? '仅添加' : 'Add only');
     expect(preview).toContain(zh ? '第三方模式' : 'third-party mode');
     expect(preview).toContain('value="claude-sonnet-4"');
     expect(preview).not.toContain('value="daily"');
@@ -283,4 +294,55 @@ it.each(['zh','en'] as const)('filters both Claude Desktop modes by public ID an
   const undo = view(h(AgentPreview, { ...props, routes, operation: { action: 'restore', targets: [added] } }), lang);
   expect(undo).toContain(zh ? '撤销添加' : 'Undo addition');
   expect(undo).not.toContain('data-agent="model"');
+});
+
+
+it.each(['zh','en'] as const)('uses the previous slot, keeps the addition on switch-off and separates full restore (%s)', lang => {
+  const added: AgentInfo = { ...managed, state: 'added', defaultCapable: true, model: 'personal' };
+  const upgraded: AgentInfo = { ...managed, defaultCapable: true, restoreToAdded: true };
+  const options = { ...routes, slots: [slot, { ...slot, slotId: 'personal', displayName: 'Personal' }] };
+  const props = { api: api(), routes: options, apply: vi.fn(), cancel: vi.fn() };
+  const preview = view(h(AgentPreview, { ...props, operation: { action: 'takeover', targets: [added] } }), lang);
+  expect(preview).toContain('data-agent="upgrade-added"');
+  expect(preview).toMatch(/value="personal" selected/);
+  expect(preview).not.toMatch(/data-agent="mode"|type="radio"|value="daily" selected/);
+  const info = (agent: AgentInfo) => view(h(AgentDetails, {
+    agent, disabled: false, start: vi.fn(), close: vi.fn(), manual: vi.fn(), ccSwitch: vi.fn(),
+  }), lang);
+  expect(info(added)).not.toContain('data-agent="full-restore"');
+  expect(info(added)).not.toContain('data-agent="add"');
+  expect(info(added)).toContain('data-agent="takeover"');
+  expect(info(upgraded)).toContain('data-agent="full-restore"');
+  expect(info({ ...upgraded, preserveEdits: true })).toContain('data-agent="preserve-edits"');
+  const restore = { action: 'restore' as const, targets: [upgraded] };
+  const stage = view(h(AgentPreview, { ...props, operation: restore }), lang);
+  expect(stage).toContain('data-agent="restore-to-added"');
+  expect(stage).not.toMatch(/data-agent="restore-original"|<select/);
+  const all = view(h(AgentPreview, { ...props, operation: { ...restore, fullRestore: true } }), lang);
+  expect(all).toContain('data-agent="restore-original"');
+  expect(all).not.toContain('data-agent="restore-to-added"');
+  expect(all).toContain(lang === 'zh' ? '还原到添加前' : 'Restore pre-add settings');
+  const result = view(h(AgentOutcome, {
+    clients: [added], sandbox: false, busy: false, refresh: vi.fn(), dismiss: vi.fn(),
+    outcome: { action: 'restore', conflicts: [], results: [{ id: 'codex', ok: true, files: [], restoreToAdded: true }] },
+  }), lang);
+  expect(result).toContain('data-agent="restored-added"');
+  expect(result).not.toContain('data-agent="result-refresh"');
+  expect(props.apply).not.toHaveBeenCalled();
+});
+
+it('never accepts the other kind of restore under the same action and ID', () => {
+  const request: AgentRequest = { ids: ['codex'], action: 'restore' };
+  const full = { ...request, fullRestore: true };
+  const plan: AgentPlan = { id: 'restore', request, items: [{ id: 'codex', ok: true, files: [] }] };
+  expect(matchesPlan(plan, full)).toBe(false);
+  expect(matchesPlan({ ...plan, request: full }, request)).toBe(false);
+  expect(matchesPlan({ ...plan, request: full }, full)).toBe(true);
+  const client = { ...managed, restoreToAdded: true };
+  const partial = { ...plan, items: plan.items.map(item => ({ ...item, restoreToAdded: true })) };
+  expect(matchesPlan(plan, request, [client])).toBe(false);
+  expect(matchesPlan(partial, request, [managed])).toBe(false);
+  expect(matchesPlan(partial, request, [client])).toBe(true);
+  expect(matchesPlan({ ...partial, request: full }, full, [client])).toBe(false);
+  expect(matchesPlan({ ...plan, request: full }, full, [client])).toBe(true);
 });

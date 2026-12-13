@@ -26,13 +26,18 @@ it.each(['zh', 'en'] as const)('keeps active, detected and review rows visible, 
     { ...missing, id: 'pi', name: 'Pi', state: 'conflict', issue: 'changed' },
     { ...missing, id: 'qoder', name: 'Qoder', state: 'assisted', issue: undefined }];
   const page = directory(clients, lang);
-  const [visible, collapsed] = page.split('<details class="agent-others">');
-  for (const name of ['Claude', 'ZCode', 'Codex', 'Pi']) expect(visible).toContain(name);
-  for (const name of ['Qoder', 'Gemini CLI']) {
+  const [visible, collapsed] = page.split('<details class="agent-others agent-manual">');
+  for (const name of ['Claude', 'Codex', 'Pi']) expect(visible).toContain(name);
+  expect(collapsed).toContain('data-agent="manual-group"');
+  expect(collapsed).toContain('data-agent="undetected"');
+  for (const name of ['Qoder', 'ZCode', 'Gemini CLI']) {
     expect(visible).not.toContain(name);
     expect(collapsed).toContain(name);
   }
   expect(collapsed).toContain(lang === 'zh' ? '默认配置、常见安装位置和本机管理记录' : 'default settings, common install locations and local management records');
+  const manual = directory(clients, lang, 'qoder');
+  expect(manual).toContain('Qoder');
+  expect(manual).not.toMatch(/<details|ZCode|Gemini CLI|data-agent="pin"/);
   const found = directory(clients, lang, 'gemini');
   expect(found).toContain('Gemini CLI');
   expect(found).toContain('data-agent="pin"');
@@ -101,5 +106,54 @@ it.each(['zh', 'en'] as const)('keeps list navigation stable and provides indepe
   expect(undo).toContain(lang === 'zh' ? '撤销添加 ZCode' : 'Undo addition of ZCode');
   expect(undo).not.toContain('role="switch"');
   expect(restart).not.toHaveBeenCalled();
+  expect(api.apply).not.toHaveBeenCalled();
+});
+
+
+it('keeps manual setup clients in their own section regardless of detection, traffic and old pins', () => {
+  const manual: AgentInfo = { ...added, detected: true, verified: true, defaultCapable: false, actions: ['add','restore'] };
+  vi.stubGlobal('window', { localStorage: { getItem: () => '["zcode"]' } });
+  const page = directory([base, manual], 'zh');
+  expect(page.split('<details')[0]).not.toContain('ZCode');
+  expect(page).toContain('data-agent="manual-group"');
+  expect(page).toContain('已添加 1');
+  expect(page).not.toContain('data-agent="pin"');
+  expect(page).not.toContain('data-agent="undetected"');
+  expect(directory([manual], 'zh')).toContain('尚未检测到可接管的客户端');
+  expect(directory([manual], 'zh', 'zcode')).not.toContain('<details');
+  expect(list.canManageDefault({ ...base, defaultCapable: false })).toBe(false);
+  expect(list.canManageDefault({ ...base, state: 'assisted', defaultCapable: true })).toBe(false);
+  expect(list.canManageDefault({ ...base, actions: ['add'] })).toBe(false);
+  expect(list.canManageDefault({ ...added, actions: ['add','takeover','restore'] })).toBe(true);
+});
+
+it.each(['zh', 'en'] as const)('shows an off switch and a separate undo for an earlier optional model (%s)', lang => {
+  const optional: AgentInfo = { ...base, state: 'added', defaultCapable: true, actions: ['takeover', 'add', 'restore'], verified: true };
+  const api = { sandbox: false, list: vi.fn(), preview: vi.fn(), apply: vi.fn() };
+  const show = (client: AgentInfo) => {
+    vi.spyOn(list, 'AgentList').mockImplementation(({row}) => h('section', null, row(client)));
+    return render(h(AgentAccess, { api, routes: { version: 1, slots: [], defaultSlotId: '' }, manual: vi.fn(), ccSwitch: vi.fn() }), lang).split('</section>')[0]!;
+  };
+  const page = show(optional);
+  expect(page).toContain('data-agent-action="undo"');
+  expect(page).toContain('data-agent="toggle" role="switch" aria-checked="false"');
+  expect(page).toContain(lang === 'zh' ? '已添加 · 已验证' : 'Added · Verified');
+  expect(page).not.toContain(lang === 'zh' ? '已接管' : 'Managed');
+  expect(show({ ...optional, state: 'managed' })).toContain('role="switch" aria-checked="true"');
+  const manual = show({ ...optional, defaultCapable: false, verified: false });
+  expect(manual).toContain('data-agent="select"');
+  expect(manual).toContain('data-agent-action="undo"');
+  expect(manual).not.toContain('role="switch"');
+  for (const uncertain of [
+    { ...optional, state: 'conflict', issue: 'changed' },
+    { ...optional, state: 'managed', issue: 'revoked' },
+  ] as const) {
+    const review = show(uncertain);
+    expect(review).toContain('data-agent="review"');
+    expect(review).not.toContain('role="switch"');
+    expect(review).not.toContain('data-agent-action="undo"');
+    expect(review).not.toContain(lang === 'zh' ? '已验证' : 'Verified');
+  }
+  expect(api.preview).not.toHaveBeenCalled();
   expect(api.apply).not.toHaveBeenCalled();
 });

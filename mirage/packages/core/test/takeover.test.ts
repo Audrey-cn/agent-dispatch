@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmdirSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { ConfigTakeoverManager, type RoutesConfig } from "../src/index.js";
 
@@ -164,4 +164,118 @@ it("keeps new settings when a previously absent file drifts and the user chooses
   expect(readFileSync(configPath, "utf8")).toBe(changed);
   expect(manager.restore("official",currentSha256).status).toBe("unmanaged");
   expect(JSON.parse(readFileSync(configPath,"utf8"))).toEqual({preference:{keep:true}});
+});
+
+it("keeps the first connection through drift, explicit re-apply, synchronization and restart", () => {
+  const {manager,configPath}=fixture();
+  if (process.platform!=="win32") chmodSync(configPath,0o640);
+  manager.takeover(routes,"first");
+  const changed={...JSON.parse(readFileSync(configPath,"utf8")),theme:"dark"};
+  writeFileSync(configPath,JSON.stringify(changed));
+  expect(manager.status()).toMatchObject({status:"external_drift",canRestorePreservingEdits:true});
+  manager.takeover(routes,"second");
+  manager.syncBridgedModels({...routes, slots:routes.slots.map(s=>({...s,displayName:"Revised"}))},"second");
+  const reopened=new ConfigTakeoverManager({configPath,dataDir:manager.dataDir,bridgeUrl,
+    ccSwitchLiveStatePath:join(manager.dataDir,"unused.json")});
+  expect(reopened.restore("previous").status).toBe("unmanaged");
+  expect(JSON.parse(readFileSync(configPath,"utf8"))).toEqual({...original,theme:"dark"});
+  if (process.platform!=="win32") expect(statSync(configPath).mode&0o777).toBe(0o640);
+});
+
+it.each([true,false])("restores only the owned fields after review with original file %s", existed=>{
+  const {manager,configPath}=fixture(existed);
+  manager.takeover(routes,"token");
+  const changed={...JSON.parse(readFileSync(configPath,"utf8")),theme:{active:"light"}};
+  writeFileSync(configPath,JSON.stringify(changed));
+  const {currentSha256}=manager.status();
+  expect(()=>manager.restore("preserve")).toThrow(/changed/i);
+  expect(()=>manager.restore("preserve","stale")).toThrow(/changed/i);
+  expect(manager.restore("preserve",currentSha256).status).toBe("unmanaged");
+  expect(JSON.parse(readFileSync(configPath,"utf8"))).toEqual({...existed?original:{},theme:changed.theme});
+});
+
+it("does not adopt or automatically update an unowned local endpoint",()=>{
+  const {manager,configPath}=fixture();
+  const text=JSON.stringify({gateway:{url:bridgeUrl,enabled:true,wireProtocol:"genai"}});
+  writeFileSync(configPath,text);
+  expect(manager.status()).toMatchObject({status:"external_drift",unownedBridge:true});
+  expect(manager.syncBridgedModels(routes,"token")).toBeUndefined();
+  expect(()=>manager.takeover(routes,"token")).toThrow(/changed/i);
+  expect(readFileSync(configPath,"utf8")).toBe(text);
+});
+
+it("does not silently take ownership of a new route, or a deleted managed file",()=>{
+  const {manager,configPath}=fixture();
+  manager.takeover(routes,"token");
+  const cfg=JSON.parse(readFileSync(configPath,"utf8"));
+  cfg.models.defaultModelId="changed";
+  writeFileSync(configPath,JSON.stringify(cfg));
+  expect(manager.status().canRestorePreservingEdits).not.toBe(true);
+  expect(()=>manager.restore("preserve",manager.status().currentSha256)).toThrow(/changed/i);
+  rmSync(configPath);
+  expect(manager.status().status).toBe("external_drift");
+  expect(()=>manager.restore("previous")).toThrow(/changed/i);
+});
+
+it("does not overwrite edits interleaved during apply or synchronization",()=>{
+  for (const sync of [true,false]) {
+    const {manager,configPath}=fixture();
+    if (sync) manager.takeover(routes,"token");
+    const prepare=manager["bridgedConfig"].bind(manager);
+    manager["bridgedConfig"]=(...args)=>{
+      const result=prepare(...args);
+      writeFileSync(configPath,JSON.stringify({keep:true}));
+      return result;
+    };
+    const next={...routes,slots:routes.slots.map(s=>({...s,displayName:"Revised"}))};
+    expect(()=>sync?manager.syncBridgedModels(next,"token"):manager.takeover(next,"token")).toThrow(/changed/i);
+    expect(readFileSync(configPath,"utf8")).toBe('{"keep":true}');
+  }
+});
+
+it("settles a staged restore only after any displaced file has been recovered", () => {
+  const {manager,configPath,raw}=fixture();
+  const {currentSha256:before}=manager.takeover(routes,"token");
+  const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
+  const pending=join(manager.dataDir,"bridge-pending.json");
+  const recovery=join(dirname(configPath),"."+basename(configPath)+".mirage-recovery");
+  writeFileSync(pending,JSON.stringify({path:hash(configPath),before,after:hash(raw),next:null}));
+  writeFileSync(configPath,raw);
+  mkdirSync(recovery);
+  expect(manager.status().status).toBe("external_drift");
+  expect(existsSync(pending)).toBe(true);
+  expect(()=>manager.takeover(routes,"token")).toThrow();
+  rmdirSync(recovery);
+  expect(manager.status().status).toBe("unmanaged");
+  expect(existsSync(pending)).toBe(false);
+  expect(existsSync(join(manager.dataDir,"takeover.sha256"))).toBe(false);
+  expect(readFileSync(configPath,"utf8")).toBe(raw);
+});
+
+it("reconciles a pre-publish exit but never overwrites a third version", () => {
+  const {manager,configPath,raw}=fixture();
+  const {currentSha256:before}=manager.takeover(routes,"token");
+  const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
+  const pending=join(manager.dataDir,"bridge-pending.json");
+  const managed=readFileSync(configPath,"utf8");
+  writeFileSync(pending,JSON.stringify({path:hash(configPath),before,after:hash(raw),next:null}));
+  writeFileSync(configPath,'{"other":1}');
+  expect(manager.status().status).toBe("external_drift");
+  expect(()=>manager.restore("previous")).toThrow();
+  expect(readFileSync(configPath,"utf8")).toBe('{"other":1}');
+  writeFileSync(configPath,managed);
+  expect(manager.status().status).toBe("bridged");
+  expect(existsSync(pending)).toBe(false);
+  expect(manager.restore("previous").status).toBe("unmanaged");
+  expect(readFileSync(configPath,"utf8")).toBe(raw);
+});
+
+it("rejects ambiguous and unrepresentable configurations without modifying them", () => {
+  const {manager,configPath}=fixture();
+  for(const raw of ['{"gateway":{},"gateway":{}}','{"models":{"value":9007199254740993}}']){
+    writeFileSync(configPath,raw);
+    expect(manager.status().configInvalid).toBe(true);
+    expect(()=>manager.takeover(routes,"token")).toThrow();
+    expect(readFileSync(configPath,"utf8")).toBe(raw);
+  }
 });

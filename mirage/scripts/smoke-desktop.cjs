@@ -88,7 +88,7 @@ async function launch() {
     if (require('node:fs').existsSync(failure)) throw Error(readFileSync(failure, 'utf8'));
     if (child.error) throw child.error;
     assert.equal(child.status, 0);
-    if (env.MIRAGE_SMOKE_RESTORE === '1') assert.deepEqual(JSON.parse(readFileSync(config,'utf8')), {sampleSetting:'keep'});
+    if (env.MIRAGE_SMOKE_RESTORE === '1') assert.deepEqual(JSON.parse(readFileSync(config,'utf8')), {gateway:{enabled:true,url:'http://127.0.0.1:2222',wireProtocol:'genai'},sampleSetting:2});
     else assert.equal(readFileSync(config, 'utf8'), '{}');
     assert.equal(readFileSync(join(root, 'passed'), 'utf8'), process.platform);
     console.log('Desktop smoke passed on', process.platform, process.arch);
@@ -377,6 +377,7 @@ async function smoke() {
     await click('.connection-chip');
     await click('.end-bridge');
     if (automatic) await evaluate("window.savedFetch=window.fetch;window.fetch=async (url,opts)=>String(url).endsWith('/antigravity/runtime')?Response.json({running:true,busy:true}):window.savedFetch(url,opts);true");
+    await evaluate('window.mirageDesktop.setPrefs({autoTakeoverOnLaunch:true})');
     await click('dialog[open] .previous:enabled');
     if (automatic) {
       await wait('[data-restart=busy]');
@@ -389,6 +390,17 @@ async function smoke() {
     await wait('.workspace:not(:has(.deskbar .pending)) [data-bridge=off]');
     await wait('body:not(:has([data-restart=step]))');
     assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{sampleSetting:'keep'});
+    assert.equal(await evaluate('window.mirageDesktop.getPrefs().then(p=>p.autoTakeoverOnLaunch)'),false);
+    const external = {gateway:{enabled:true,url:'http://127.0.0.1:2222', wireProtocol:'genai'}, sampleSetting:1};
+    writeFileSync(file,JSON.stringify(external));
+    assert.equal((await fetch(base+'apply',{method:'POST',headers,body:'{}'})).status,200);
+    writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file,'utf8')),sampleSetting:2}));
+    wc.send('mirage:refresh-state');
+    await review();
+    await click('[data-bridge=preserve]');
+    await wait(restartAction);
+    assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{...external,sampleSetting:2});
+    await click('.restart-later');
     await click('[data-page=settings]');
     await click('[data-section=backups]');
     await click('[data-bridge=settings-official]');
@@ -1130,12 +1142,13 @@ async function smoke() {
     })()`);
     await scrollClientsToTop();
     const overview = await visibleText('[data-agent=overview]');
-    await wait('.agent-others:not([open]) [data-agent-row=zcode]');
+    await wait('.agent-others:not([open]) [data-agent-row=openclaw]');
+    assert.equal(await evaluate("document.querySelector('[data-agent=manual-group]').parentElement.open"),false);
     await click('[data-agent=undetected]');
-    await click('[data-agent-row=zcode] [data-agent=pin]');
-    await wait('.agent-panel > [data-agent-row=zcode] [data-agent=pin][aria-pressed=true]');
-    await click('[data-agent-row=zcode] [data-agent=pin]');
-    await wait('.agent-others [data-agent-row=zcode]');
+    await click('[data-agent-row=openclaw] [data-agent=pin]');
+    await wait('.agent-panel > [data-agent-row=openclaw] [data-agent=pin][aria-pressed=true]');
+    await click('[data-agent-row=openclaw] [data-agent=pin]');
+    await wait('.agent-others [data-agent-row=openclaw]');
     await click('[data-agent=undetected]');
     await scrollClientsToTop();
     await evaluate(`(() => {
@@ -1151,12 +1164,10 @@ async function smoke() {
     await checkWidth();
     await capture('agent-focus');
     await click('[data-agent-row=claude-desktop] [data-agent=toggle]');
-    await wait('[data-agent=mode] input[value=takeover]:checked');
+    assert.equal(await evaluate("!!document.querySelector('[data-agent=mode]')"),false);
     await wait('[data-agent=model]:disabled');
-    await click('[data-agent=mode] input[value=add]');
-    await wait('[data-agent=mode] input[value=add]:checked');
     await wait('[data-agent=configure-slots]');
-    await capture('claude-modes');
+    await capture('claude-setup');
     await click('[data-agent=configure-slots]');
     await wait('.route-toolbar .new-route');
     await click('.rail [data-page=ecosystem]');
@@ -1281,16 +1292,20 @@ async function smoke() {
     }
     await click('[data-agent=refresh]');
     await wait('[data-agent-row=workbuddy-global] [data-agent=setup]');
+    const expandManual = async () => {
+      if (!await evaluate("document.querySelector('[data-agent=manual-group]').parentElement.open")) await click('[data-agent=manual-group]');
+    };
+    await expandManual();
     const inventory = await listAgents();
     assert.equal(inventory.filter(a=>a.detected).length,21);
-    assert.equal(inventory.filter(a=>a.actions.includes('takeover')).length,13);
+    assert.equal(inventory.filter(a=>a.actions.includes('takeover')).length,15);
     await checkPortrait();
     await scrollClientsToTop();
     await capture('agent-overview');
-    const centers = await evaluate(`Array.from(document.querySelectorAll('.agent-panel > .agent-row > :is(.agent-switch,.agent-setup)'), el => {
+    const centers = await evaluate(`Array.from(document.querySelectorAll('.agent-panel .agent-row > :is(.agent-switch,.agent-setup)'), el => {
       const box = el.getBoundingClientRect();
-      return box.left + box.width / 2;
-    })`);
+      return box.width ? box.left + box.width / 2 : null;
+    }).filter(x=>x!==null)`);
     assert.ok(centers.length >= 20 && Math.max(...centers) - Math.min(...centers) < 1, 'Client actions aligned');
     await setField('[data-agent=search]','qoder','HTMLInputElement');
     await wait('[data-agent-row=qoder-cn]');
@@ -1302,6 +1317,7 @@ async function smoke() {
     await click('[data-agent=close]');
     await setField('[data-agent=search]','','HTMLInputElement');
     await wait('[data-agent=batch-menu]');
+    await expandManual();
     await click('[data-agent-row=zcode] [data-agent=setup]');
     await wait('[data-agent-plan=zcode][data-eligible=true]');
     assert.match(await visibleText('[data-agent=confirm]'), /^仅添加$|^Add only$/i);
@@ -1313,8 +1329,8 @@ async function smoke() {
       const plan = await api.preview({action:${JSON.stringify(action)},ids:${JSON.stringify(ids)},model:'chat'});
       return api.apply(plan.id);
     })()`);
-    const automatic = ['openclaw','kimi','omp','copilot','codebuddy'];
-    const additive = ['mcode','dsh','copilot-vscode','workbuddy','workbuddy-global','zcode'];
+    const automatic = ['openclaw','kimi','omp','copilot','codebuddy','dsh','mcode'];
+    const additive = ['copilot-vscode','workbuddy','workbuddy-global','zcode'];
     for (const [action,ids] of [['takeover',automatic],['add',additive]]) {
       const results = await allClients(action,ids);
       assert.deepEqual(results.filter(row => !row.ok),[]);
@@ -1334,6 +1350,7 @@ async function smoke() {
     await click('[data-agent=confirm]');
     await wait('[data-agent-row=kimi][data-state=off]');
     assert.equal((await listAgents()).filter(a=>a.state==='added').length,additive.length);
+    await expandManual();
     await click('[data-agent-row=zcode] [data-agent=setup]');
     await wait('[data-agent-plan=zcode][data-eligible=true]');
     assert.match(await visibleText('[data-agent=confirm]'), /^撤销添加$|^Undo addition$/i);
@@ -1341,6 +1358,40 @@ async function smoke() {
     await click('[data-agent=confirm]:enabled');
     await wait('[data-agent-row=zcode][data-state=off]');
     assert.deepEqual((await allClients('restore',additive.filter(id => id !== 'zcode'))).filter(a=>!a.ok),[]);
+    assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
+    // A previous manual DSH selection must not be silently promoted or removed.
+    const web = join(agentHome,'.dsh/profiles/web/cordis.patch.yml');
+    const fixed = '- id: agent-default-model\n  config: { provider: other, model: old, reasoningEffort: high }\n';
+    writeFileSync(web,fixed);
+    const dsh = '[data-agent-row=dsh]';
+    await click(dsh+' [data-agent=toggle]');
+    await wait('[data-agent=preview-add]');
+    await wait('[data-agent=confirm]:disabled');
+    await click('[data-agent=preview-add]');
+    await wait('[data-agent-plan=dsh][data-eligible=true]');
+    assert.match(await visibleText('[data-agent=confirm]'), /^仅添加$|^Add only$/i);
+    await click('[data-agent=confirm]:enabled');
+    await wait(dsh+'[data-state=added] [data-agent=toggle][aria-checked=false]');
+    await click(dsh+' [data-agent-action=undo]');
+    await click('[data-agent=confirm]:enabled');
+    await wait(dsh+'[data-state=off]');
+    assert.equal(readFileSync(web,'utf8'),fixed);
+    writeFileSync(web,added['.dsh/profiles/web/cordis.patch.yml']);
+    const mcode = '[data-agent-row=mcode]';
+    assert.ok((await allClients('add',['mcode']))[0].ok);
+    await click('[data-agent=refresh]');
+    await wait(mcode+'[data-state=added] [data-agent=toggle][aria-checked=false]');
+    await click(mcode+' [data-agent=toggle]');
+    await wait('[data-agent=upgrade-added]');
+    await click('[data-agent=confirm]:enabled');
+    await wait(mcode+'[data-state=managed]');
+    await click(mcode+' [data-agent=toggle]');
+    await wait('[data-agent=restore-to-added]');
+    await click('[data-agent=confirm]:enabled');
+    await wait(mcode+'[data-state=added]');
+    await click(mcode+' [data-agent-action=undo]');
+    await click('[data-agent=confirm]:enabled');
+    await wait(mcode+'[data-state=off]');
     assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
     for (const [path,body] of Object.entries(added)) assert.equal(readFileSync(join(agentHome,path),'utf8'),body);
     await click('[data-page=routing]');
