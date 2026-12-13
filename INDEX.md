@@ -4,6 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [网关接管标准](docs/decisions/0028-gateway-takeover.md) · [协议与地址测试](mirage/packages/core/test/agent-forwarding.test.ts) | 客户端默认连接、手动选择、向导与可逆切换的验收条件。 |
 | [模型编排](mirage/packages/ui/src/components/RouteWorkbench.tsx) · [新建槽位](mirage/packages/ui/src/components/SlotTypePicker.tsx) | 单个模型和模型编排组共用列表、顺序和默认槽位。 |
 | [接管记录](mirage/packages/core/src/config/bridge-session.ts) · [配置保护](mirage/packages/core/src/config/protected-file.ts) · [偏好合并](mirage/packages/core/src/config/agent-merge.ts) | 首次恢复点、中断核对、逐文件校验、分步退回「已添加」。[网关联测](mirage/packages/core/test/agent-forwarding.test.ts)覆盖各可写入口。 |
 | [客户端列表](mirage/packages/ui/src/components/AgentList.tsx) · [检测](mirage/apps/desktop/src/agent-install.ts) · [Claude Desktop 模型 ID](mirage/packages/core/src/config/agent-models.ts) | 发现、固定、接入方式和兼容性。原有配置由各客户端适配器负责还原。 |

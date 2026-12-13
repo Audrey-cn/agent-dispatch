@@ -2,6 +2,8 @@
 
 ## 2026-12-13 · Mirage 0.5.11 客户端默认连接与还原
 
+[长期接管标准](docs/decisions/0028-gateway-takeover.md)要求默认模型请求经 Mirage 本机 API 网关转发，关闭后能恢复原连接。
+
 16 个入口可将支持范围内的新会话默认连接至本机网关，4 个需在客户端手动选用，2 个由客户端原生向导配置。首次接管保留原连接，关闭时还原。旧版已添加的模型可单独升级和分步撤销。客户端独立密钥有成功推理记录时才显示已验证。[接入矩阵](docs/decisions/0026-client-portal.md) · [操作与验证](docs/58-mirage.md) · [实现与回归](docs/decisions/0027-workspace-review.md)
 
 ## 2026-12-13 · Mirage 0.5.10 统一槽位与客户端接入

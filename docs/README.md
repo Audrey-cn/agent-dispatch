@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [ADR 0028](decisions/0028-gateway-takeover.md) | 本机 API 网关、接管的适用范围和新增客户端验收条件 |
 | [ADR 0027](decisions/0027-workspace-review.md) | 工作区的多视角评审、功能边界、备份恢复与后续验证 |
 | [ADR 0026](decisions/0026-client-portal.md) | 客户端兼容矩阵、统一顶栏、派工需求面板与桌面边界 |
 | [ADR 0025](decisions/0025-client-takeover.md) | 客户端接管、CC Switch 研究、验证口径和恢复边界 |
