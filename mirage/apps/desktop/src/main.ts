@@ -1,5 +1,5 @@
 import { beginVerification, cancelVerification, readVerification, readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
-import { dispatchSetup, projectSetup } from "./dispatch-setup.js";
+import { dispatchOnboarding } from "./dispatch-onboarding.js";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import { createAgentInstallProbe } from "./agent-install.js";
 import { syncBlocked, watchAgentCatalogs } from "./agent-sync.js";
@@ -750,20 +750,33 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
   // The dev deck can exercise the last native build, never publish a Python source path.
   const bundleDir = app.isPackaged ? join(process.resourcesPath, "dispatch")
     : join(__dirname, "../../../output/dispatch-build/dist/mirage-dispatch");
+  const onboarding = dispatchOnboarding(bundleDir, DATA_DIR, () => {
+    if (!mirage || installing || isQuitting || quitPromptOpen) throw Error("Unavailable");
+    return mirage;
+  }, L);
   // Only the installed local deck can operate the private queue.
   ipcMain.handle("mirage:dispatch", (event, op: unknown, ...args: unknown[]) => {
     requireLocalDeck(event);
     if (installing || isQuitting || quitPromptOpen || !dispatch) throw Error("Dispatch unavailable");
+    const confirm = async (message: string, detail: string, accept: string) => {
+      const parent = requireLocalDeck(event);
+      const result = await dialog.showMessageBox(parent, {type:"question", message, detail,
+        buttons:[accept, L("取消","Cancel")], defaultId:0, cancelId:1});
+      requireLocalDeck(event);
+      return result.response === 0 && !isQuitting && !installing && !quitPromptOpen;
+    };
     switch (op) {
-      case "connection-setup": return dispatchSetup(bundleDir);
+      case "create-personal": return onboarding.create(args[0], confirm);
+      case "registration": return onboarding.registration(args[0], args[1], args[2], confirm);
+      case "connection-setup": return onboarding.connection();
       case "project-setup": {
-        if (args[0] === "personal") return projectSetup(bundleDir, join(DATA_DIR, "dispatch-project"), true);
+        if (args[0] === "personal") return onboarding.inspect();
         if (args[0] !== "choose") throw Error("Invalid project selection");
         const parent = requireLocalDeck(event);
         return dialog.showOpenDialog(parent, {properties: ["openDirectory"]}).then(choice => {
           if (choice.canceled || !choice.filePaths[0]) return null;
           requireLocalDeck(event);
-          return projectSetup(bundleDir, choice.filePaths[0]);
+          return onboarding.inspect(choice.filePaths[0]);
         });
       }
       case "begin-verification": return beginVerification(DATA_DIR, args[0]);

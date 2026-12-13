@@ -234,28 +234,41 @@ export function ResearchInvite({ surface, enable, busy, message, paired }: {
 }) {
   const zh = useLang() === 'zh';
   const [selected, select] = useState(false);
+  const [scope, showScope] = useState(false);
   const title = zh ? '参与本机模板研究（可选）' : 'Join the local template study (optional)';
+  const welcome = surface === 'welcome';
+  const confirm = <button type="button" data-research="enable" className={welcome ? 'setup-primary' : 'secondary-button'}
+    disabled={!selected || busy} onClick={enable}>
+    {zh ? '确认开启' : 'Confirm and enable'}
+  </button>;
   return (
     <div className="research-invite" data-surface={surface}>
       <div className="research-line">
         <label>
           <input type="checkbox" checked={selected} disabled={busy}
-            aria-describedby="research-summary" onChange={(e) => select(e.target.checked)} />
+            aria-describedby="research-summary" onChange={(e) => {
+              select(e.target.checked);
+              if (welcome) showScope(e.target.checked);
+            }} />
           {title}
         </label>
-        <button type="button" data-research="enable" className="secondary-button" disabled={!selected || busy} onClick={enable}>
-          {zh ? '确认开启' : 'Confirm and enable'}
-        </button>
+        {welcome ? <button type="button" aria-expanded={scope} aria-controls="setup-consent"
+          onClick={() => showScope(!scope)}>
+          {scope ? (zh ? '收起说明' : 'Hide details') : (zh ? '了解范围' : 'What is shared?')}
+        </button> : confirm}
       </div>
-      <p id="research-summary">
-        {zh
-          ? '帮助改进模板。仅在本机随机抽样开启后的新流式生成请求，统计一次完成率。不记录内容、身份、密钥或模型名，不自动上传。可随时在设置中关闭。'
-          : 'Help improve templates. Mirage samples new streaming requests locally after opt-in to measure single-attempt completion. No content, identities, keys, model names or automatic uploads. Turn off anytime in Settings.'}
-      </p>
-      <details>
-        <summary>{zh ? '抽样与周报说明' : 'Sampling and weekly reports'}</summary>
-        <ResearchTerms paired={paired} />
-      </details>
+      <div id={welcome ? 'setup-consent' : undefined} className={welcome ? 'setup-consent' : undefined} hidden={welcome && !scope}>
+        <p id="research-summary">
+          {zh
+            ? '帮助改进模板。仅在本机随机抽样开启后的新流式生成请求，统计一次完成率。不记录内容、身份、密钥或模型名，不自动上传。可随时在设置中关闭。'
+            : 'Help improve templates. Mirage samples new streaming requests locally after opt-in to measure single-attempt completion. No content, identities, keys, model names or automatic uploads. Turn off anytime in Settings.'}
+        </p>
+        <details>
+          <summary>{zh ? '抽样与周报说明' : 'Sampling and weekly reports'}</summary>
+          <ResearchTerms paired={paired} />
+        </details>
+        {welcome && confirm}
+      </div>
       {message}
     </div>
   );

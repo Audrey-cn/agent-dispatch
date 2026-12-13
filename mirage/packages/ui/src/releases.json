@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.5.16",
+    "zh": [
+      "首次打开可直接配置模型或接入 Agent。中途关闭后，可以从上次的步骤继续。",
+      "在窗口里创建个人项目，复用已配置的供应商和模型，选择允许的任务和调用上限。",
+      "可为 Claude Code 或 Codex 添加、验证和移除 Dispatch 工具。"
+    ],
+    "en": [
+      "Start with a model or connect an agent. Resume setup where you left off.",
+      "Create a personal project with an existing provider and model. Choose allowed tasks and an attempt limit.",
+      "Add, verify and remove Dispatch tools for Claude Code or Codex."
+    ]
+  },
+  {
     "version": "0.5.15",
     "zh": [
       "在「接入 Agent」中选择项目和常用的 Agent，即可在对话中派工、跟踪进度和取回结果，无需另装工具。",

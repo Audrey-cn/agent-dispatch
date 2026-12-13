@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { automaticContext } from "./group-context.js";
 import { parseModelEffort } from "../sanitizer/effort.js";
-import { rmSync, mkdirSync, readFileSync, watch, type FSWatcher } from "node:fs";
+import { rmSync, mkdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { atomicWrite, isMissing, jsonText, object } from "../config/atomic.js";
@@ -304,6 +304,7 @@ export class BridgeStore {
   private routes: RoutesConfig = { version: 1, defaultSlotId: "", slots: [] };
   private upstreams: UpstreamsConfig = { version: 1, upstreams: [] };
   private watcher?: FSWatcher;
+  private reconcile?: NodeJS.Timeout;
   private readonly routeListeners = new Set<(publish: boolean) => void>();
 
   constructor(private readonly options: BridgeStoreOptions = {}) {
@@ -448,17 +449,37 @@ export class BridgeStore {
   }
 
   watch(): void {
-    if (this.watcher) return;
+    if (this.watcher || this.reconcile) return;
     mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
-    this.watcher = watch(this.dataDir, { persistent: false }, (_event, file) => {
-      if (file === "routes.json" || file === "upstreams.json" || file === null) {
-        try { this.reload(file ?? undefined); } catch { /* Keep the last valid configuration. */ }
+    // Directory events can coalesce or be dropped, especially during an atomic
+    // replacement at startup. Recheck metadata only, and validate before publishing.
+    const files = ["routes.json", "upstreams.json"];
+    const seen = new Map<string,string>();
+    const reconcile = (name?: string) => {
+      for (const file of files) {
+        if (name && name !== file) continue;
+        try {
+          const info = statSync(join(this.dataDir, file), {bigint:true, throwIfNoEntry:false});
+          const stamp = info ? [info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/") : "missing";
+          if (!name && seen.get(file) === stamp) continue;
+          this.reload(file);
+          seen.set(file, stamp);
+        } catch { /* Keep the last valid configuration and retry on the next check. */ }
       }
-    });
-    this.watcher.on("error", () => this.close());
+    };
+    this.watcher = watch(this.dataDir, { persistent: false }, (_event, file) => reconcile(file || undefined));
+    this.watcher.on("error", () => this.watcher?.close());
+    const check = () => {
+      if (!this.watcher) return;
+      reconcile();
+      if (this.watcher) this.reconcile = setTimeout(check, 3000).unref();
+    };
+    this.reconcile = setTimeout(check, 450).unref();
   }
 
   close(): void {
+    clearTimeout(this.reconcile);
+    this.reconcile = undefined;
     this.watcher?.close();
     this.watcher = undefined;
   }

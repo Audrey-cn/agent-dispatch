@@ -3,6 +3,8 @@ import type { IncomingMessage } from "node:http";
 import { executeAdapter, UpstreamError } from "../adapters/index.js";
 import { genAIFrameToAnthropicMessage, genAIFrameToOpenAIChat } from "../adapters/inbound.js";
 import type { AdapterReceipt } from "../adapters/shared.js";
+import { readHeadlessAccess } from "../config/headless-access.js";
+import { readPersonalBinding } from "../config/dispatch-personal.js";
 import { object } from "../config/atomic.js";
 import type { DispatchRoute } from "../config/dispatch-api.js";
 import { BudgetDeclined, type UsageBudgetStore } from "../inspector/usage-budget.js";
@@ -99,11 +101,11 @@ export function createDispatchGateway(deps: {
       const keys = keysOfUpstream(upstream);
       if (upstream.repair || keys.length > 1 || (!keys.length && !upstream.allowUnauthenticated) ||
           !/^[!-~]{1,256}$/.test(model) || parseModelEffort(model).effort ||
-          [slot.slotId, upstream.name, model].some(value => containsCredential(upstream, value))) return [];
+          [slot.slotId, slot.displayName ?? "", upstream.name, model].some(value => containsCredential(upstream, value))) return [];
       // Include the *actual* account (even for providers sharing a URL), headers, caps and model.
       // A public digest would permit offline guessing of credentials. This salt never leaves memory.
       const id = createHmac("sha256", salt).update(JSON.stringify([slot, upstream, model])).digest("hex");
-      const route = { id, slot: slot.slotId, provider: upstream.name, model };
+      const route = { id, slot: slot.slotId, displayName:slot.displayName, provider: upstream.name, model };
       return [{ route, slot, upstream: { ...upstream, apiKey: keys[0] ?? "", continuationMode: "off" as const } }];
     });
   }
@@ -119,6 +121,27 @@ export function createDispatchGateway(deps: {
   function routeKey(routeId: string) {
     const { route, upstream } = current(routeId);
     return createHash("sha256").update(JSON.stringify([route.slot, upstream.id, route.model])).digest("hex");
+  }
+
+  // Durable scope includes the actual account and target. The HMAC key never enters the manifest.
+  function personalKey(routeId: string, token: string) {
+    const { slot, upstream, route } = current(routeId);
+    return createHmac("sha256", token).update(JSON.stringify([slot, upstream, route.model])).digest("hex");
+  }
+
+  function personalRoute(token: string, port: number) {
+    try {
+      const binding = readPersonalBinding(store.dataDir, token);
+      if (binding && binding.endpoint === "http://127.0.0.1:" + port + PATH) {
+        const access = readHeadlessAccess(store.dataDir);
+        if (access.enabled && access.api) {
+          const found = routes().find(route => !route.blocked && route.model === binding.model &&
+            personalKey(route.id, token) === binding.routeKey);
+          if (found) return found.id;
+        }
+      }
+    } catch { /* A missing, invalid or changed grant must not fall through to ordinary routing. */ }
+    throw new UpstreamError(403, "Personal project unavailable");
   }
 
   function routes(): DispatchRoute[] {
@@ -249,7 +272,15 @@ export function createDispatchGateway(deps: {
     }
   }
 
-  async function handle(req: IncomingMessage, key: string, client: AbortSignal, read: () => Promise<unknown>) {
+  async function handle(req: IncomingMessage, key: string, client: AbortSignal, read: () => Promise<unknown>, port?: number) {
+    if (key.startsWith("mdp_") && port) {
+      if (!authorized(req, false)) throw new UpstreamError(403, "Invalid project request");
+      const routeId = personalRoute(key, port);
+      const raw = await read();
+      // Never switch accounts, even if the config changes while reading a request.
+      if (personalRoute(key, port) !== routeId) throw new UpstreamError(409, "Dispatch route changed");
+      return run(current(routeId), raw, key, client, false);
+    }
     const lease = leases.get(key);
     if (!lease || lease.used || Date.now() >= lease.expires) throw new UpstreamError(401, "Invalid Dispatch grant");
     lease.used = true; // Claim before the first await, including body upload.
@@ -270,7 +301,7 @@ export function createDispatchGateway(deps: {
   }
 
   return {
-    routes, routeKey, open, handle,
+    routes, routeKey, personalKey, open, handle,
     clear() { for (const lease of leases.values()) lease.close(); },
   };
 }

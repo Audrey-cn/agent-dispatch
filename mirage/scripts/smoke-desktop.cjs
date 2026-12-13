@@ -67,6 +67,19 @@ async function launch() {
       MIRAGE_SMOKE_HEADLESS: process.env.MIRAGE_SMOKE_HEADLESS || '',
       MIRAGE_SMOKE_CAPTURE: process.env.MIRAGE_SMOKE_CAPTURE || '',
     };
+    if (process.env.MIRAGE_SMOKE_FIRST === '1') {
+      const fs = require('node:fs');
+      const home = join(env.MIRAGE_DATA_DIR,'agent-sandbox');
+      const bin = join(home, '.local/bin');
+      fs.mkdirSync(bin,{recursive:true,mode:0o700});
+      fs.mkdirSync(join(home,'.codex'),{mode:0o700});
+      for (const tool of ['claude','codex','node']) {
+        const path = require('node:child_process').execFileSync('/usr/bin/which',[tool],{encoding:'utf8'}).trim();
+        fs.symlinkSync(fs.realpathSync(path),join(bin,tool));
+      }
+      env.MIRAGE_SMOKE_DISPATCH_REGISTRATION = '1';
+      env.MIRAGE_SMOKE_FIRST = '1';
+    }
     const electron = require('electron');
     const args = [__filename, '--user-data-dir=' + join(root, 'profile'), '--disable-gpu'];
     // Launch the bundle as Finder does. Directly spawning its executable on macOS
@@ -228,16 +241,26 @@ async function smoke() {
   const research = () => evaluate('window.mirageDesktop.researchStatus()');
   const welcomeChoice = '.research-invite[data-surface=welcome] input[type=checkbox]';
   await wait(welcomeChoice + ':not(:checked)');
-  await wait('dialog[open] .guide');
+  await wait('dialog[open] [data-guide=welcome]');
   await wait('[data-page=ecosystem][aria-current=page]');
   assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"),1);
   await capture('welcome');
+  if (process.env.MIRAGE_SMOKE_FIRST === '1') {
+    await require('./smoke-first.cjs')({evaluate,click,wait,capture,wc,research});
+    app.once('quit', (_event, code) => {
+      if (code === 0) writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), process.platform);
+    });
+    app.quit();
+    return;
+  }
   await wait('[data-research=enable]:disabled');
   assert.equal((await research()).state, 'off');
   await click(welcomeChoice);
   await wait('[data-research=enable]:enabled');
   assert.equal((await research()).enabled, false, 'selecting without confirmation is not consent');
-  await click('.guide-links button:last-child');
+  await click('[data-guide=later]');
+  await wait('[data-guide=resume][data-path=welcome]');
+  await click('[data-guide=skip]');
   await wait('.rail .diag-trigger');
   await checkHeader('ecosystem');
   await wait('[data-agent=access][aria-busy=false]');
@@ -518,20 +541,22 @@ async function smoke() {
   const copied = () => evaluate("window.dispatchPrompt");
   await capture('connect-projects');
   await click('[data-project=personal]');
-  await wait('[data-copy-setup]');
-  await click('[data-copy-setup]');
-  assert.match(await copied(),/ --init-project$/);
+  await wait('[data-personal=setup]');
+  await wait('[data-personal=add-model]');
+  assert.equal(await evaluate("!!document.querySelector('[data-setup-snippet]')"),false);
   await capture('connect-wizard');
   await click('[data-project=dismiss]');
   await click('[data-project=local]');
   await wait('[data-connect=claude][aria-pressed=true]');
   await capture('connect-claude');
+  await click('.dp-register summary');
   await click('[data-setup-preview]');
   await wait('[data-setup-snippet]:not([hidden])');
   await click('[data-copy-setup]');
   assert.equal(await copied(),await snippet());
   assert.match(await copied(), /^claude mcp add -s user mirage-dispatch -- .+ --mcp$/);
   await click('[data-connect=codex]');
+  await click('.dp-register summary');
   await click('[data-copy-setup]');
   assert.match(await copied(), /^codex mcp add mirage-dispatch -- .+ --mcp$/);
   await capture('connect-codex');
@@ -627,6 +652,7 @@ async function smoke() {
   await click('[data-home-action=help]');
   await wait('#dispatch-connect-guide');
   await click('[data-project=local]');
+  await click('.dp-register summary');
   await wait('[data-setup-preview]');
   assert.doesNotMatch(await evaluate("document.querySelector('#dispatch-connect-guide').textContent"),/源码|source checkout|\.\[mcp\]/);
   await capture('dispatch-guide');
@@ -900,7 +926,7 @@ async function smoke() {
   await reload();
   await wait('dialog[open] .release-welcome');
   await checkHeader('ecosystem');
-  assert.equal(await evaluate("!!document.querySelector('.guide')"),false);
+  assert.equal(await evaluate("!!document.querySelector('.setup-sheet')"),false);
   assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"),1);
   await capture('upgrade');
   const upgradeChoice = '.research-invite[data-surface=upgrade] input[type=checkbox]';

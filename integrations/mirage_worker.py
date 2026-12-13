@@ -7,12 +7,10 @@ user profile or executor registration is consulted. The queue holds input and
 artifacts, so the desktop must provision a dedicated private directory.
 """
 
-import hashlib
 import json
 import os
 import re
 import sqlite3
-import stat
 import sys
 from contextlib import redirect_stdout
 from importlib.metadata import version
@@ -501,80 +499,43 @@ def _dispatch(data: Any) -> object:
         return _task(db, task)
 
 
-def _trusted_path(path: Path, *, directory: bool = False) -> None:
-    meta = path.lstat()
-    if (
-        not (stat.S_ISDIR if directory else stat.S_ISREG)(meta.st_mode)
-        or getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-        or (os.name == "posix" and (meta.st_uid != os.geteuid() or meta.st_mode & 0o022))
-        or (not directory and meta.st_nlink != 1)
-    ):
-        raise ValueError("invalid_project")
-
-
 def _bound_project(value: str, pin: str | None) -> tuple["Project", tuple[str, ...], str]:
-    """Resolve an explicit operator selection. Inspection must not open or migrate a DB."""
-    from agent_dispatch.private_files import encode_json, read_regular
-    from agent_dispatch.project import load_project
-    from agent_dispatch.project_bridge import exposed
+    from agent_dispatch.mirage_setup import authorize_personal, bound_project
 
-    root = Path(value)
-    if not root.is_absolute() or ".." in root.parts or value.startswith(("//", "\\")):
-        raise ValueError("invalid_project")
-    # A working folder may contain unrelated files named agent.json. Prefer its private
-    # directory. Registration passes the canonical directory back, never the caller cwd.
-    if pin is None:
-        if root.is_symlink():
-            raise ValueError("invalid_project")
-        nested = root / ".agent-dispatch"
-        if nested.exists() or nested.is_symlink():
-            root = nested
-    _trusted_path(root, directory=True)
-    canonical = root.resolve(strict=True)
-    if pin is not None and root != canonical:
-        raise ValueError("invalid_project")
-    root = canonical
-    config = root / "agent.json"
-    _trusted_path(config)
-    raw = read_regular(config, 256 * 1024, "invalid_project")
-    data = json.loads(raw.decode(), object_pairs_hook=_unique)
-    if not isinstance(data, dict) or not re.fullmatch("[a-f0-9]{32}", str(data.get("generation"))):
-        raise ValueError("invalid_project")
-    # Two copies can have identical grants but distinct queues, results and budgets.
-    fingerprint = hashlib.sha256(encode_json([str(root), data])).hexdigest()
-    if pin is not None and pin != fingerprint:
-        raise ValueError("project_changed")
-    if data.get("registry_sha256") is not None:
-        generation = root / data["generation"]
-        _trusted_path(generation, directory=True)
-        _trusted_path(generation / "resources.local.json")
-    project = load_project(root)
-    allowed = exposed(project, [])
-    if project.registry:
-        for name, ref in project.registry.entries.items():
-            row = project.registry.routes[name]
-            if (
-                ref.scope == "brief"
-                and row["enabled"]
-                and any(task in allowed for task in row["capabilities"])
-            ):
-                _trusted_path(ref.path)
-                project.registry.resolve(name)
-    if raw != read_regular(config, 256 * 1024, "invalid_project"):
-        raise ValueError("project_changed")
+    project, allowed, fingerprint = bound_project(value, pin)
+    if pin is not None:
+        authorize_personal(project, pin)
     return project, allowed, fingerprint
+
+
+def _create_personal() -> None:
+    from agent_dispatch.mirage_setup import create_personal
+    from agent_dispatch.private_files import encode_json
+
+    raw = sys.stdin.buffer.read(4097)
+    try:
+        if len(raw) > 4096:
+            raise ValueError
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    except (ValueError, RecursionError):
+        raise ValueError("invalid_personal_request") from None
+    sys.stdout.buffer.write(encode_json({"created": create_personal(data)}) + b"\n")
 
 
 def _inspect_project(value: str) -> None:
     from agent_dispatch.local_tools import LOCAL_TYPES
 
     project, allowed, pin = _bound_project(value, None)
-    summary = {
+    summary: dict[str, object] = {
         "root": str(project.root),
         "pin": pin,
         "capabilities": allowed,
         "external": [name for name in allowed if name not in LOCAL_TYPES],
     }
+    if project.registry and list(project.registry.entries) == ["mirage-personal-01"]:
+        route = project.registry.resolve("mirage-personal-01")
+        if route.key_env == "MIRAGE_DISPATCH_PERSONAL_TOKEN":
+            summary["attemptLimit"] = route.limits.max_attempts
     sys.stdout.buffer.write(json.dumps(summary, separators=(",", ":")).encode())
 
 
@@ -741,7 +702,7 @@ def _stdio(args: list[str]) -> None:
         return
     raise SystemExit(
         "Usage: mirage-dispatch [--mcp [--project DIR --pin SHA] | --call --project DIR --pin SHA "
-        "| --inspect-project DIR | --init-project]"
+        "| --inspect-project DIR | --init-project | --create-personal]"
     )
 
 
@@ -755,6 +716,9 @@ def main() -> None:
         return
     if args:
         try:
+            if args == ["--create-personal"]:
+                _create_personal()
+                return
             if len(args) == 2 and args[0] == "--inspect-project":
                 _inspect_project(args[1])
                 return
@@ -765,8 +729,13 @@ def main() -> None:
                     _stdio(args)
         except Exception as exc:
             # Do not echo project paths, credentials, or arbitrary config errors.
-            if isinstance(exc, ValueError) and str(exc) == "project_changed":
-                raise SystemExit("project_changed") from None
+            if isinstance(exc, ValueError) and str(exc) in {
+                "project_changed",
+                "invalid_personal_request",
+                "personal_project_conflict",
+                "personal_project_invalid",
+            }:
+                raise SystemExit(str(exc)) from None
             if args[0] == "--call" and isinstance(exc, ValueError) and str(exc) in _CALL_ERRORS:
                 raise SystemExit(str(exc)) from None
             raise SystemExit("dispatch_unavailable") from None

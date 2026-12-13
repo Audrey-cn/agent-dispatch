@@ -29,3 +29,7 @@ export { localAccessKey } from "./config/access.js";
 
 export { readHeadlessAccess, changeHeadlessAccess } from "./config/headless-access.js";
 export { beginVerification, readVerification, cancelVerification } from "./config/dispatch-verification.js";
+export { readImage as readClientImage, writeImage as writeClientImage, privateFile as privateClientFile } from "./config/agent-files.js";
+export { parse as parseClientToml } from "smol-toml";
+export { modify as modifyClientJson, applyEdits as editClientJson, parseTree as readClientJsonTree } from "jsonc-parser";
+export { readPersonalBinding } from "./config/dispatch-personal.js";

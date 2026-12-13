@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, realpath, writeFile, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,7 +77,7 @@ function call(grant: { key: string; endpoint: string }, fields = {}, headers = {
 it("pins the primary account, clamps the output and meters exactly one concurrent POST without saving grant data", async () => {
   const { dir, base, hits, route, open, report, mirage, stats } = await setup();
   expect(route).toEqual({ id: expect.stringMatching(/^[0-9a-f]{64}$/), poolId: expect.stringMatching(/^[0-9a-f]{64}$/),
-    slot: "worker", provider: "Primary", model });
+    slot: "worker", displayName: "Worker", provider: "Primary", model });
   const grant = open();
   expect(grant.endpoint).toBe(base + "/v1/chat/completions");
   expect(grant.model).toBe(model);
@@ -451,4 +452,43 @@ it("preserves the short-turn cap and uses only the selected service's thinking d
   expect((await call(lease,{model:id})).status).toBe(200);
   expect(hits[0]?.body).toMatchObject({enable_thinking:false,max_tokens:512});
   expect(hits[0]?.body).not.toHaveProperty("thinking");
+});
+
+it("retains a personal binding across restarts but stops on pause, pin or account changes", async () => {
+  const { mirage, dir, base, hits, provider, backup, route } = await setup();
+  const token = "mdp_" + "1".repeat(64);
+  const endpoint = base + "/v1/chat/completions";
+  const grant = { key:token, endpoint };
+  const root = join(dir, "dispatch-project");
+  await mkdir(root);
+  const manifest = { generation: "a".repeat(32) };
+  const pin = createHash("sha256").update(JSON.stringify([await realpath(root),manifest])).digest("hex");
+  const routeKey = mirage.dispatchPersonalKey(route.id, token);
+  await writeFile(join(root, "agent.json"), JSON.stringify(manifest));
+  await writeFile(join(dir, "dispatch-personal-key.json"),
+    JSON.stringify({pin, token, model, endpoint, routeKey}), { mode:0o600 });
+  expect((await call(grant)).status).toBe(200);
+  const restart = createMirageServer({dataDir:dir, port:0, sandbox:true, configPath: join(dir,"config.json")});
+  // The second process only reads the same files. It has a fresh in-memory route ID.
+  const current = restart.dispatchRoutes()[0]!;
+  expect(current.id).not.toBe(route.id);
+  expect(restart.dispatchPersonalKey(current.id, token)).toBe(routeKey);
+  await restart.stop();
+  expect((await call({...grant,key:token.slice(0,-1) + "2"})).status).toBe(403);
+  expect((await call({...grant,endpoint:base+"/v1/models"})).status).toBe(403);
+  expect((await call(grant,{model:"other"})).status).toBe(400);
+  expect((await call(grant,{stream:true})).status).toBe(400);
+  expect((await call(grant,{messages:[{role:"user",content:token}]})).status).toBe(400);
+  for (const api of [false,true]) {
+    await writeFile(join(dir, "dispatch-access.json"),JSON.stringify({version:1,enabled:true,api,agents:true}));
+    expect((await call(grant)).status).toBe(api ? 200 : 403);
+  }
+  mirage.store.setUpstreams({version:1,upstreams:[{...provider,apiKey:"rotated"},backup]});
+  expect((await call(grant)).status).toBe(403);
+  mirage.store.setUpstreams({version:1,upstreams:[provider,backup]});
+  expect((await call(grant)).status).toBe(200);
+  await writeFile(join(root, "agent.json"), "{}");
+  expect((await call(grant)).status).toBe(403);
+  expect(hits).toHaveLength(3);
+  for (const hit of hits) expect(hit.headers.authorization).toBe("Bearer " + account);
 });

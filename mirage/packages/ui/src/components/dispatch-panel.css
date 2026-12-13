@@ -347,3 +347,21 @@ dialog.dispatch-panel::backdrop {
 .dp-project-actions small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; font-weight: 400; }
 .dp-steps > .dp-alternate { padding: 5px 15px; }
 .dp-steps > .dp-alternate > .text-button { margin: 0 0 0 -6px; }
+
+.dp-personal { display:grid; gap:12px; margin:12px 0 4px; }
+.dp-personal > *, .dp-personal label { min-width:0; }
+.dp-personal fieldset { border:0; display:flex; gap:14px; padding:0; margin:0; flex-wrap:wrap; }
+.dp-personal legend { margin-bottom:6px; padding:0; }
+.dp-personal fieldset label, .dp-personal .dp-limit { display:flex; align-items:center; gap:5px; }
+.dp-personal .dp-limit { justify-content:space-between; }
+.dp-personal input[type='checkbox'] { margin:0; accent-color:var(--accent); width:15px; height:15px; }
+.dp-personal select, .dp-personal input[type='number'] {
+  color:var(--text); background:var(--canvas); border:1px solid var(--line-strong); border-radius:8px;
+  font:inherit; padding:7px; width:84px;
+}
+.dp-personal select { display:block; width:100%; text-overflow:ellipsis; margin-top:5px; }
+.dp-personal p, .dp-register p { overflow-wrap:anywhere; }
+.dp-personal > .text-button { justify-self:start; }
+.dp-register details { margin-top:12px; }
+.dp-register details[open] summary { margin-bottom:12px; }
+.dp-register details .primary-button { background:var(--soft); color:var(--accent); border-color:var(--line); }

@@ -4,6 +4,7 @@ import type { StatsPeriod } from "../inspector/usage-stats.js";
 export interface DispatchRoute {
   id: string;
   slot: string;
+  displayName?: string;
   provider: string;
   model: string;
   /** Runtime-only provider group. Never a reusable authorization or an account balance. */
@@ -64,8 +65,19 @@ export interface DispatchSetup {
   wizard?: string;
   project?: { name: string; pin: string; capabilities: string[]; external: string[] };
   personal?: boolean;
+  attemptLimit?: number;
+  preferredHost?: "claude" | "codex";
+  reuse?: {provider:string; model:string; slot:string} | "changed";
 }
+export interface PersonalSetup {
+  routeId: string;
+  capabilities: ("summarize" | "review" | "extract")[];
+  limit: number;
+}
+export type RegistrationState = "missing" | "absent" | "connected" | "conflict" | "failed" | "canceled";
 export interface DispatchAPI {
+  createPersonal?(input: PersonalSetup): Promise<DispatchSetup | null>;
+  registration?(host: "claude" | "codex", action: "status" | "add" | "remove", pin?: string): Promise<RegistrationState>;
   connectionSetup?(): Promise<DispatchSetup>;
   projectSetup?(choice: "personal" | "choose"): Promise<DispatchSetup | null>;
   beginVerification?(project?: string): Promise<DispatchChallenge>;

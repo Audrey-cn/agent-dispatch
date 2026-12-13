@@ -1,137 +1,124 @@
-import { Check, ChevronUp, Minus, Cable, Server, Sparkles, Waypoints, X } from 'lucide-react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import {
+  Activity, ArrowLeft, Cable, Check, ChevronRight, Import, Plug, Sparkles, Waypoints, Workflow, type LucideIcon,
+} from 'lucide-react';
+import portrait from '../../../../../docs/assets/dispatch.jpg';
 import { MirageLogo } from './MirageLogo';
 import { Research } from './Research';
-import { Prompt, type Page } from './Workspace';
 import { useI18n } from '../i18n';
-export type OnboardingMode = 'hidden' | 'modal' | 'floating' | 'minimized';
-interface Props {
-  setLang: (lang: 'zh' | 'en') => void;
-  mode: OnboardingMode;
-  newSetup?: boolean;
-  onModeChange: (m: OnboardingMode) => void;
-  onDismissForever: () => void;
-  onNavigate: (page: Page) => void;
-  progress: { hasUpstreams: boolean; hasSlots: boolean; hasClient: boolean };
+import type { Guide, GuideAction, ModelProgress } from '../onboarding';
+import './welcome.css';
+
+type Props = {
+  guide: Guide;
+  dispatch: boolean;
+  progress: ModelProgress;
+  setLang: (lang:'zh'|'en') => void;
+  action: (action: GuideAction) => void;
+};
+
+function Sheet({children, pause}: {children: ReactNode; pause: () => void}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    el.querySelector('h1')?.focus({preventScroll:true});
+    return () => el.close();
+  }, []);
+  return <dialog ref={dialog} className="setup-sheet" aria-labelledby="setup-title"
+    onCancel={event => { event.preventDefault(); pause(); }}
+    onClick={event => { if (event.target === event.currentTarget) pause(); }}>
+    {children}
+  </dialog>;
 }
-export default function WelcomeModal({
-  setLang,
-  mode,
-  newSetup,
-  onModeChange,
-  onDismissForever,
-  onNavigate,
-  progress: p,
-}: Props) {
-  const { lang, t } = useI18n(),
-    L = (cn: string, en: string) => (lang === 'zh' ? cn : en);
-  if (mode === 'hidden') return null;
-  const go = (page: Page) => {
-    onModeChange('minimized');
-    onNavigate(page);
-  };
-  const steps = [
-    {
-      icon: Server,
-      title: L('连接供应商', 'Connect a provider'),
-      sub: L(
-        '填写 API 地址和密钥，也可以导入已有配置。',
-        'Enter the API endpoint and key, or import a configuration.',
-      ),
-      action: () => go('upstreams'),
-      done: p.hasUpstreams,
-    },
-    {
-      icon: Waypoints,
-      title: L('为槽位命名', 'Name your first slot'),
-      sub: L('选择一个模型，或把多个模型编排到一起。', 'Use a single model or combine several in one slot.'),
-      action: () => go('routing'),
-      done: p.hasSlots,
-    },
-    {
-      icon: Cable,
-      title: L('接入客户端（可选）', 'Connect a client (optional)'),
-      sub: L('按客户端预览变更，也可直接使用本机 API。', 'Preview client changes or use the local API directly.'),
-      action: () => go('ecosystem'),
-      done: p.hasClient,
-    },
-  ];
-  const count = steps.filter((s) => s.done).length;
-  if (mode === 'minimized')
-    return (
-      <button className="guide-pill" onClick={() => onModeChange('floating')}>
-        <Sparkles size={14} />
-        {L('新手引导', 'Setup')} {count}/3 <ChevronUp size={15} />
-      </button>
-    );
-  const guide = (
-    <section
-      className={'guide ' + (mode === 'floating' ? 'compact' : '')}
-      aria-label={L('新手引导', 'Setup')}
-    >
-      <div className="work-label">
-        <MirageLogo size={mode === 'modal' ? 44 : 28} />
-        <div>
-          <button className="text-button" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>
-            {lang === 'zh' ? 'English' : '简体中文'}
-          </button>
-          <button
-            className="icon-button"
-            aria-label={L('收起', 'Minimize')}
-            onClick={() => onModeChange('minimized')}
-          >
-            <Minus size={15} />
-          </button>
-          {mode !== 'modal' && <button className="icon-button" aria-label={t.modal.close} onClick={onDismissForever}>
-            <X size={16} />
-          </button>}
-        </div>
-      </div>
-      {mode !== 'modal' && <h1>{count === 3 ? L('配置完成', 'All set') : L('配置你的 Mirage', 'Set up Mirage')}</h1>}
-      <p>
-        {L(
-          '先添加供应商，再建一个槽位。每个槽位可使用单个模型或模型编排组。',
-          'Add a provider and create a slot for one model or a model group.',
-        )}
-      </p>
-      <div className="steps">
-        {steps.map(({ icon: Icon, title, sub, action, done }, i) => (
-          <div
-            className="guide-step"
-            key={i}
-            data-done={done}
-            aria-current={!done && (i === 0 || steps[i - 1]!.done) ? 'step' : undefined}
-          >
-            <span className={'route-tile ' + (done ? 'tint1' : '')}>
-              {done ? <Check size={18} /> : <Icon size={18} />}
-            </span>
-            <div>
-              <strong>{title}</strong>
-              <small>{sub}</small>
-            </div>
-            <button
-              disabled={i > 0 && !steps[i - 1]!.done && !done}
-              className={
-                done ? 'text-button' : i > 0 && !steps[i - 1]!.done ? 'secondary-button' : 'primary-button'
-              }
-              onClick={done && i === 2 ? onDismissForever : action}
-            >
-              {done
-                ? L('已完成', 'Done')
-                : [L('去添加', 'Add'), L('去配置', 'Set up'), L('去接入', 'Connect')][i]}
-            </button>
+
+export default function WelcomeModal({guide, dispatch, setLang, progress, action}: Props) {
+  const {lang} = useI18n();
+  const zh = lang === 'zh';
+  const L = (cn:string, en:string) => zh ? cn : en;
+  const {mode,path} = guide;
+  const pause = () => action('later');
+  const row = (key:GuideAction, Icon:LucideIcon, title:string, note:string) =>
+    <button type="button" data-guide={key} className="setup-choice" onClick={() => action(key)}>
+      <span className="setup-tile"><Icon size={22} strokeWidth={1.8} /></span>
+      <span><strong>{title}</strong><small>{note}</small></span><ChevronRight size={17} />
+    </button>;
+  const ready = mode === 'ready' && progress.slot;
+  if (mode === 'minimized' || (mode === 'ready' && !ready)) {
+    const label = path === 'welcome' ? L('继续设置','Resume setup')
+      : path === 'dispatch' ? L('继续接入 Agent','Continue Agent setup')
+      : path === 'import' ? L('继续导入','Continue import')
+      : progress.step === 'ready' ? L('模型已配置 · 下一步','Model configured · Next')
+      : progress.step === 'repair' ? L('核对供应商','Review provider')
+      : progress.step === 'slot' ? L('继续选择模型','Continue model setup')
+      : L('继续添加供应商','Continue provider setup');
+    return <aside className="setup-resume" data-path={path} aria-label={L('新手导览','Quick guide')}>
+      <button data-guide="resume" data-path={path} onClick={() => action('resume')}><Sparkles size={15}/>{label}</button>
+      <button data-guide="skip" onClick={() => action('skip')}>{L('跳过引导','Skip setup')}</button>
+    </aside>;
+  }
+  if (ready) {
+    const returning = path === 'dispatch-models';
+    return <Sheet key="ready" pause={pause}>
+      <div data-guide="ready">
+        <header className="setup-step">
+          <button data-guide="back" onClick={() => action('back')}><ArrowLeft size={17}/>{L('返回','Back')}</button>
+          {returning ? L('为派工添加模型','Add a model for Dispatch') : L('使用自己的模型','Use your own model')}
+        </header>
+        <div className="setup-body">
+          <span className="setup-done"><Check size={25}/></span>
+          <h1 id="setup-title" tabIndex={-1}>{L('模型已配置','Model configured')}</h1>
+          <p>{returning ? L('返回派工后，再选择项目可用的模型、任务和额度。','Return to Dispatch to choose a model, tasks and limits for your project.')
+            : L('可直接使用本机 API，也可以接入客户端。','Use the local API directly or connect a client.')}</p>
+          <div className="setup-model">
+            <strong>{ready.displayName || ready.slotId}</strong>
+            <span>{ready.targets[0]?.model}</span>
+            <button data-guide="test" onClick={() => action('test')}><Activity size={15}/>{L('测试路由…','Test route…')}</button>
           </div>
-        ))}
+          <small>{L('测试需另行确认，可能消耗供应商额度。','Testing requires confirmation and may use provider credits.')}</small>
+          {!returning && <div className="setup-choices">
+            {row('clients', Plug, L('接入客户端','Connect a client'), L('查看将要变更的配置和恢复方式。','Review proposed changes and how to undo them.'))}
+            {row('api', Cable, L('使用本机 API','Use the local API'), L('查看服务地址，管理独立密钥。','View the endpoint and manage individual keys.'))}
+          </div>}
+        </div>
+        <footer>
+          {returning ? <button data-guide="later" onClick={pause}>{L('稍后继续','Continue later')}</button>
+            : <small>{L('接入客户端是可选操作。','Connecting a client is optional.')}</small>}
+          <button className="setup-primary" data-guide={returning ? 'return-dispatch':'finish'}
+            onClick={() => action(returning ? 'return-dispatch':'finish')}>
+            {returning ? L('返回 Agent 派工','Return to Agent Dispatch') : L('进入工作区','Open workspace')}
+          </button>
+        </footer>
       </div>
-      {mode === 'modal' && newSetup && count === 0 && <Research surface="welcome" />}
-      <div className="guide-links">
-        <button onClick={() => go('capabilities')}>{L('扩展能力', 'Capabilities')}</button>
-        <button onClick={onDismissForever}>
-          {count === 3 ? L('进入工作区', 'Open workspace') : L('跳过引导', 'Skip setup')}
+    </Sheet>;
+  }
+  if (mode !== 'modal') return null;
+  return <Sheet key="welcome" pause={pause}>
+    <div data-guide="welcome">
+      <header className="setup-hero">
+        <div style={{backgroundImage:'url("'+portrait+'")'}} aria-hidden="true"/>
+        <MirageLogo size={47}/>
+        <h1 id="setup-title" tabIndex={-1}>{L('欢迎使用 Mirage','Welcome to Mirage')}</h1>
+        <button data-guide="lang" onClick={() => setLang(zh ? 'en' : 'zh')}>{zh ? 'English' : '简体中文'}</button>
+      </header>
+      <div className="setup-body">
+        <h2>{L('你想先做什么？','What would you like to do first?')}</h2>
+        <div className="setup-choices">
+          {row('models', Waypoints, L('在客户端里用自己的模型','Use your own models in a client'),
+            L('在 Claude Code、Codex 等客户端切换模型，或直接使用本机 API。','Switch models in Claude Code, Codex and other clients, or use the local API.'))}
+          {dispatch && row('dispatch', Workflow, L('让 Agent 在对话里派工','Delegate work from your agent'),
+            L('把摘要、校对等任务交给其他模型，按项目控制用量。','Hand off summaries and proofreading to other models. Set limits for each project.'))}
+        </div>
+        <button data-guide="import" className="setup-import" onClick={() => action('import')}>
+          <Import size={16}/>{L('导入已有配置','Import existing settings')}
         </button>
+        {guide.fresh && <Research surface="welcome"/>}
       </div>
-    </section>
-  );
-  return mode === 'modal'
-    ? <Prompt title={L('欢迎使用 Mirage', 'Welcome to Mirage')} close={onDismissForever}>{guide}</Prompt>
-    : guide;
+      <footer>
+        <small>{dispatch ? L('两项功能可以单独使用，随时能在设置中继续。','Use either feature independently. Resume anytime in Settings.')
+          : L('随时能在设置中继续。','Resume anytime in Settings.')}</small>
+        <button className="setup-later" data-guide="later" onClick={pause}>{L('稍后设置','Set up later')}</button>
+      </footer>
+    </div>
+  </Sheet>;
 }

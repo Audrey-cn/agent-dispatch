@@ -36,7 +36,8 @@ const ConfigLibrary=lazy(()=>import('./components/ConfigLibrary').then(module=>(
 const SettingsDeck = lazy(() => import('./components/SettingsDeck'));
 import DiagnosticsModal from './components/DiagnosticsModal';
 import GlobalTooltip from './components/GlobalTooltip';
-import WelcomeModal, { type OnboardingMode } from './components/WelcomeModal';
+import WelcomeModal from './components/WelcomeModal';
+import { afterGuideForm, initialGuide, saveGuide, modelProgress, type GuideAction, type GuideMode, type GuidePath } from './onboarding';
 import TrayPopover from './components/TrayPopover';
 import { I18nContext, fill, getDict, loadLang, saveLang, type Lang } from './i18n';
 const initialRoutes: Routes = { version: 1, defaultSlotId: '', slots: [] };
@@ -129,17 +130,21 @@ export default function App() {
   const restartPrompt = restartRequested && !(sortingSlots && restartReasons.at(-1) === 'routes');
   const [restartWarning, setRestartWarning] = useState('');
   const [diagOpen, setDiagOpen] = useState(false);
-  const [onboardMode, setOnboardMode] = useState<OnboardingMode>(() =>
-    localStorage.getItem('mirage-welcome-seen') === '1' ? 'hidden' : 'modal',
-  );
-  const [hasClient, setHasClient] = useState(false);
+  const [guide, setGuide] = useState(() => initialGuide(localStorage));
+  const goGuide = useCallback((path: GuidePath, mode: GuideMode) => {
+    saveGuide(localStorage, mode === 'hidden' ? null : path);
+    setGuide({path, mode, fresh:false});
+  }, []);
+  const pauseGuide = useCallback(() => {
+    setGuide(previous => previous.mode === 'hidden' ? previous : {...previous, mode:'minimized', fresh:false});
+  }, []);
   const [initialHighlight, setInitialHighlight] = useState<string | null>();
   const resolveStartup = useCallback((version: string | null) => {
     setInitialHighlight(version);
     if (version) {
       // The desktop has an earlier version on disk, even if Web Storage was cleared.
       localStorage.setItem('mirage-welcome-seen', '1');
-      setOnboardMode(current => current === 'modal' ? 'hidden' : current);
+      setGuide(current => current.fresh ? {...current, mode:'hidden', fresh:false} : current);
     }
   }, []);
   const [theme, setTheme] = useState(
@@ -151,6 +156,9 @@ export default function App() {
   const t = getDict(lang);
   const client = useMemo(() => (connection ? new MirageAdminClient(connection) : null), [connection]);
   const tray = query.get('mode') === 'tray' || connection?.mode === 'tray';
+  useEffect(() => {
+    if (!tray && guide.mode === 'minimized') saveGuide(localStorage, guide.path);
+  }, [guide.mode, guide.path, tray]);
   const notify = useCallback(
     (s: string) => {
       window.clearTimeout(toastTimer.current);
@@ -211,7 +219,7 @@ export default function App() {
     requestSettings('backups');
     setPage('settings');
   };
-  const [addingProvider, setAddingProvider] = useState(false);
+  const [addingProvider, setAddingProvider] = useState<boolean | 'import' | {id:string}>(false);
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
   const [editor, setEditor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -219,10 +227,6 @@ export default function App() {
   const [prior, setPrior] = useState('');
   const zh = lang === 'zh';
   const L = (a: string, b: string) => (zh ? a : b);
-  const dismissGuide = () => {
-    setOnboardMode('hidden');
-    localStorage.setItem('mirage-welcome-seen', '1');
-  };
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === 'mirage-lang') setLang(loadLang());
@@ -301,7 +305,7 @@ export default function App() {
         setPage('ecosystem');
         setManage(true);
       }
-      setOnboardMode('hidden');
+      pauseGuide();
       if (
         [
           'routing',
@@ -319,7 +323,7 @@ export default function App() {
         setPage(p === 'orchestrator' ? 'routing' : p as Page);
     });
     const u2 = d.onOpenDiagnostics?.(() => {
-      setOnboardMode('hidden');
+      pauseGuide();
       setDiagOpen(true);
     });
     return () => {
@@ -603,13 +607,15 @@ export default function App() {
     if (options.expectedRevision !== undefined && options.expectedRevision !== preview.revision) throw new Error('409');
     setPendingImport({ preview, bundle: { ...bundle, expectedRevision: preview.revision }, onApplied: options.onApplied });
   };
-  const importBundle = async (file: File) => {
+  const importBundle = async (file: File, onApplied?: () => void) => {
     try {
-      await previewImportBundle(JSON.parse(await file.text()));
+      await previewImportBundle(JSON.parse(await file.text()), {onApplied});
+      return true;
     } catch (e) {
       warn(e instanceof SyntaxError
         ? L('文件不是有效的 JSON，请检查后重试', 'Invalid JSON. Check the file and retry.')
         : L('请检查配置版本、供应商和槽位引用。', 'Check the file version, providers and slot references.'));
+      return false;
     }
   };
   const confirmImport = async () => {
@@ -627,7 +633,11 @@ export default function App() {
       setPage('upstreams');
       notify(L(`配置已导入，${pending} 个供应商待补齐或验证`, `Imported. ${pending} providers need credentials or verification.`));
     } else if (!needsRestart) notify(syncMessage(latest, L('配置已导入', 'Configuration imported')));
-    pendingImport.onApplied?.();
+    const incomplete = res.upstreams.find(p => p.repair?.length);
+    if (guide.mode === 'import' && incomplete) {
+      goGuide('models','provider');
+      setAddingProvider({id:incomplete.id});
+    } else pendingImport.onApplied?.();
     if (needsRestart) markRestartNeeded('routes', pending ? L(`还有 ${pending} 个供应商待补齐或验证。`, `${pending} providers still need credentials or verification.`) : '');
   };
   const requestBridge = async () => {
@@ -736,6 +746,81 @@ export default function App() {
       </div>
     )
   );
+  // Re-evaluate against the current gateway snapshot, including after a reload.
+  const progress = useMemo(() => modelProgress(upstreams, routes, guide.path === 'dispatch-models', selectedSlot),
+    [upstreams, routes, guide.path, selectedSlot]);
+  const startModels = useCallback((path: 'models' | 'dispatch-models', addAnother = false) => {
+    const next = modelProgress(upstreams, routes, path === 'dispatch-models', selectedSlot);
+    if (next.step === 'ready' && !addAnother) {
+      goGuide(path, 'ready');
+    } else if (next.step === 'slot' || next.step === 'ready') {
+      goGuide(path, 'slot');
+      setPage('routing');
+      setEditor('');
+    } else {
+      const repair = next.provider;
+      setPage('upstreams');
+      // A complete but inactive import needs explicit verification on its row.
+      goGuide(path, repair?.repair?.length === 0 ? 'minimized' : 'provider');
+      setAddingProvider(repair ? {id:repair.id} : true);
+    }
+  }, [upstreams, routes, selectedSlot, goGuide]);
+  const guideFormClosed = (saved: boolean) => {
+    setGuide(previous => afterGuideForm(previous,saved));
+  };
+  useEffect(() => {
+    if (guide.mode !== 'advance') return;
+    const path = guide.path === 'dispatch-models' ? 'dispatch-models' : 'models';
+    if (progress.step === 'slot' || progress.step === 'ready' || progress.provider?.repair?.length === 0) startModels(path);
+    else goGuide(path,'minimized');
+  }, [guide, progress, startModels, goGuide]);
+  useEffect(() => {
+    if (!desk || tray) return;
+    const setup = () => startModels('dispatch-models',true);
+    const connected = () => {
+      if (guide.path === 'dispatch' || guide.path === 'dispatch-models' ||
+          (guide.path === 'welcome' && guide.mode === 'minimized')) goGuide('welcome','hidden');
+    };
+    window.addEventListener('mirage-setup-model', setup);
+    window.addEventListener('mirage-agent-connected', connected);
+    return () => {
+      window.removeEventListener('mirage-setup-model', setup);
+      window.removeEventListener('mirage-agent-connected', connected);
+    };
+  }, [desk, tray, guide.path, guide.mode, startModels, goGuide]);
+  const guideAction = (action: GuideAction) => {
+    if (action === 'resume') {
+      if (guide.path === 'dispatch-models') return startModels('dispatch-models');
+      action = guide.path === 'welcome' ? 'back' : guide.path;
+    }
+    if (action === 'back') return goGuide('welcome','modal');
+    if (action === 'later') return goGuide(guide.path, 'minimized');
+    if (action === 'dispatch' || action === 'return-dispatch') {
+      goGuide('dispatch','minimized');
+      window.dispatchEvent(new CustomEvent('mirage-connect-agent',
+        action === 'return-dispatch' ? {detail:{resume:true}} : undefined));
+      return;
+    }
+    if (action === 'import') {
+      goGuide('import','import');
+      setPage('upstreams');
+      setAddingProvider('import');
+      return;
+    }
+    if (action === 'models') return startModels('models');
+    if (action === 'test' && progress.slot) {
+      // Only open the route's normal confirmation, never issue a probe here.
+      goGuide(guide.path, 'minimized');
+      setPage('routing');
+      setSelectedSlot(progress.slot.slotId);
+      setEditor(progress.slot.slotId);
+      return;
+    }
+    if (action === 'clients') setPage('ecosystem');
+    if (action === 'api') setPage('client-manual');
+    if (action === 'finish') setPage('routing');
+    goGuide('welcome','hidden');
+  };
   if (tray)
     return (
       <I18nContext.Provider value={lang}>
@@ -759,7 +844,9 @@ export default function App() {
     (window.mirageDesktop?.platform === 'darwin' ||
       (!window.mirageDesktop?.platform && /mac/i.test(navigator.platform)));
   const routePage = page === 'routing' || page === 'orchestrator';
-  const showGuide = onboardMode === 'modal' && initialHighlight === null && !!status && !takeover?.configInvalid;
+  const showGuide = (guide.mode === 'ready' || (guide.mode === 'modal' && (!guide.fresh || initialHighlight === null))) &&
+    !!status && !takeover?.configInvalid;
+  const guideEditing = ['slot','provider','import','advance'].includes(guide.mode);
   const manualRestart = window.mirageDesktop?.platform !== 'darwin';
   const configureModels = () => {
     if (!upstreams.length) {
@@ -808,7 +895,7 @@ export default function App() {
           setEditor(null);
           setToast('');
           setPage(p);
-          if (onboardMode === 'modal') setOnboardMode('minimized');
+          if (guide.mode !== 'hidden') pauseGuide();
         }}
         shortcuts={client && status && !showGuide ? {
           routes,
@@ -1064,6 +1151,7 @@ export default function App() {
                 {routePage ? (
                   <RoutingMatrix
                     create={newItem}
+                    guided={guide.mode === 'slot' ? {providerId:progress.provider?.id, dispatch:guide.path === 'dispatch-models', closed:guideFormClosed} : undefined}
                     inspect={inspectRequest}
                     selectedSlot={selectedSlot}
                     selectSlot={setSelectedSlot}
@@ -1144,6 +1232,8 @@ export default function App() {
                 ) : page === 'upstreams' ? (
                   <UpstreamsVault
                     startAdding={addingProvider}
+                    guidedClose={guide.mode === 'provider' || guide.mode === 'import' ? guideFormClosed : undefined}
+                    importBundle={file => importBundle(file, guide.mode === 'import' ? () => guideFormClosed(true) : undefined)}
                     onAddingStarted={() => setAddingProvider(false)}
                     upstreams={upstreams}
                     save={saveUpstreams}
@@ -1241,7 +1331,7 @@ export default function App() {
                 ) : page === 'ecosystem' || page === 'cc-switch' || page === 'client-manual' ? (
                   <EcosystemDeck
                     configure={configureModels} openRoutes={() => setPage('routing')} hasProviders={upstreams.length > 0}
-                    agents={window.mirageDesktop?.agents} onConnected={setHasClient}
+                    agents={window.mirageDesktop?.agents}
                     bridge={takeover ? {
                       state: takeover, toggle: requestBridge, busy: switching || saving || offline, refresh,
                       restart: restartReasons.length ? () => showRestartPrompt(true) : undefined,
@@ -1292,8 +1382,8 @@ export default function App() {
                       else await restore(source);
                     }}
                     onExportBundle={exportBundle}
-                    onImportBundle={importBundle}
-                    onOpenWelcome={() => setOnboardMode('floating')}
+                    onImportBundle={async file => { await importBundle(file); }}
+                    onOpenWelcome={() => goGuide('welcome','modal')}
                     connectionBar={connectionBar(t.v23.overrideTitle, t.v23.overrideDesc)}
                   />
                 ) : null}
@@ -1303,30 +1393,19 @@ export default function App() {
           </>
         )}
       </Workspace>
-      {client && status && !takeover?.configInvalid && (onboardMode !== 'modal' || showGuide) && (
-          <WelcomeModal
-            setLang={setLang}
-            mode={onboardMode}
-            newSetup={initialHighlight === null}
-            onModeChange={mode => {
-              if (mode === 'minimized') localStorage.setItem('mirage-welcome-seen', '1');
-              setOnboardMode(mode);
-            }}
-            onDismissForever={dismissGuide}
-            onNavigate={setPage}
-            progress={{
-              hasUpstreams: upstreams.length > 0,
-              hasSlots: routes.slots.length > 0,
-              hasClient: hasClient || bridged,
-            }}
-          />
-        )}
-      {pendingImport && (
-        <ConfigImportDialog preview={pendingImport.preview} close={() => setPendingImport(null)} apply={confirmImport} />
+      {client && status && !takeover?.configInvalid && (guide.mode === 'minimized' || showGuide) && (
+        <WelcomeModal setLang={setLang} guide={{...guide, fresh:guide.fresh && !upstreams.length && !routes.slots.length}}
+          dispatch={!!desk} progress={progress} action={guideAction} />
       )}
-      <UpdateDialogs software={software} onInitialHighlight={resolveStartup} blocked={!!(showGuide || restartPrompt || decision || diagOpen || editor !== null || addingProvider)}
+      {pendingImport && (
+        <ConfigImportDialog preview={pendingImport.preview} close={() => {
+          setPendingImport(null);
+          if (guide.mode === 'import') guideFormClosed(false);
+        }} apply={confirmImport} />
+      )}
+      <UpdateDialogs software={software} onInitialHighlight={resolveStartup} blocked={!!(showGuide || guideEditing || restartPrompt || decision || diagOpen || editor !== null || addingProvider)}
         details={()=>{ requestSettings('about');setPage('settings'); }} skip={()=>void skipUpdate()} />
-      {restartPrompt && client && !decision && !showGuide && (
+      {restartPrompt && client && !decision && !showGuide && !guideEditing && (
         <RestartPrompt client={client} manual={manualRestart} reasons={restartReasons} warning={restartWarning}
           later={() => showRestartPrompt(false)} complete={message => {
             showRestartPrompt(false);

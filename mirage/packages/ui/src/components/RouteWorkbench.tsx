@@ -55,6 +55,7 @@ export function recentMedian(records: RecordEntry[], slot: Slot, now: number, up
   return n ? Math.round((values[Math.floor((n - 1) / 2)]! + values[Math.floor(n / 2)]!) / 2) : null;
 }
 export function RouteWorkbench({
+  requestedTest, onTestHandled,
   create,
   onSortingChange,
   routes,
@@ -78,6 +79,8 @@ export function RouteWorkbench({
   edit: (s: Slot) => void;
   remove: (s: Slot) => void;
   reorder: (from: string, to: string) => void;
+  requestedTest?: string;
+  onTestHandled?: () => void;
   create: () => void;
   onSortingChange?: (active: boolean) => void;
   run: (s: Slot) => void;
@@ -122,6 +125,11 @@ export function RouteWorkbench({
     ask(null);
     setMore('');
   }, [s?.slotId]);
+  useEffect(() => {
+    if (!requestedTest) return;
+    if (s?.slotId === requestedTest) ask('test');
+    onTestHandled?.();
+  }, [requestedTest, s?.slotId, onTestHandled]);
   const add = <button type="button" className="new-route" onClick={create} aria-haspopup="dialog">
     <Plus size={17} />
     {upstreams.length ? (zh ? '添加槽位' : 'Add slot') : (zh ? '添加供应商' : 'Add provider')}

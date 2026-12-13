@@ -1256,10 +1256,10 @@ export function createMirageServer(options: MirageServerOptions = {}) {
           (req.headers.origin && req.headers.origin !== "null" && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(req.headers.origin))) {
         throw new UpstreamError(403, "Mirage accepts local HTTP requests only");
       }
-      const taskKey = /^Bearer +(mrd_.+)$/i.exec(header(req, "authorization") ?? "")?.[1] ??
-        /^(mrd_.+)$/.exec(header(req, "x-api-key") ?? "")?.[1];
+      const taskKey = /^Bearer +((?:mrd|mdp)_.+)$/i.exec(header(req, "authorization") ?? "")?.[1] ??
+        /^((?:mrd|mdp)_.+)$/.exec(header(req, "x-api-key") ?? "")?.[1];
       if (taskKey) {
-        const result = await dispatchGateway.handle(req, taskKey, signal, () => readBody(req, 1024 * 1024));
+        const result = await dispatchGateway.handle(req, taskKey, signal, () => readBody(req, 1024 * 1024), listeningPort());
         return json(res, 200, result);
       }
       applyLocalCors(req, res);
@@ -1461,6 +1461,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
     server, store, inspector, takeover, versions, usageBudget, adminToken, bridgeToken, mcpToken, clientToken, host: HOST,
     dispatchRoutes: dispatchGateway.routes,
     dispatchRouteKey: dispatchGateway.routeKey,
+    dispatchPersonalKey: dispatchGateway.personalKey,
     openDispatch(routeId: string, executor?: "claude") {
       if (!server.listening || restarting) throw new Error("Mirage is unavailable");
       return dispatchGateway.open(routeId, listeningPort(), executor);

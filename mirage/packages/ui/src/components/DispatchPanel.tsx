@@ -55,6 +55,9 @@ type Props = {
   busy: boolean;
   action: (type: Action, project?: string, call?: string, label?: string) => void;
   projectSetup?: DispatchAPI['projectSetup'];
+  api?: DispatchAPI;
+  resume?: boolean;
+  addModel?: () => void;
   notice?: 'copy' | 'manual' | 'expired' | 'write' | 'verify' | 'cancelled';
 };
 
@@ -86,7 +89,7 @@ export function verificationPrompt(code: string, zh: boolean, method: Method = '
     : 'Check local Dispatch. Report the result and whether new jobs are allowed. If unavailable, stop and explain. Do not change settings, submit work or call a model.\n' + operation;
 }
 
-export function PanelContent({ policy, setup, projectSetup, method: preferred, call, projectLabel, receipt, waiting, view, busy, action, notice }: Props) {
+export function PanelContent({ policy, setup, api, resume, addModel, projectSetup, method: preferred, call, projectLabel, receipt, waiting, view, busy, action, notice }: Props) {
   const zh = useLang() === 'zh';
   const t = (cn: string, en: string) => (zh ? cn : en);
   const title = {
@@ -409,19 +412,20 @@ export function PanelContent({ policy, setup, projectSetup, method: preferred, c
           {row('example', Braces, t('试用 JSON 示例', 'Try JSON sample'), t('无需模型', 'No model needed'))}
         </section>
       )}
-      {view === 'help' && <DispatchConnect setup={setup} busy={busy} check={action} projectSetup={projectSetup} />}
+      {view === 'help' && <DispatchConnect {...{api,resume,addModel}} setup={setup} busy={busy} check={action} projectSetup={projectSetup} />}
     </>
   );
 }
 
 export function DispatchPanel({
-  api,
+  initial, api,
   anchor,
   waiting,
   close,
   open,
   reloadQueue,
 }: {
+  initial?: 'help' | 'personal';
   api: DispatchAPI;
   anchor: HTMLButtonElement | null;
   waiting?: number;
@@ -431,7 +435,8 @@ export function DispatchPanel({
 }) {
   const zh = useLang() === 'zh';
   const dialog = useRef<HTMLDialogElement>(null);
-  const [view, setView] = useState<View>('main');
+  const [view, setView] = useState<View>(initial ? 'help' : 'main');
+  const [resume, setResume] = useState(initial === 'personal');
   const [receipt, setReceipt] = useState<Receipt>();
   const [setup, setSetup] = useState<Props['setup']>();
   // Keep the friendly name in memory only. Receipts never store user paths or labels.
@@ -458,7 +463,11 @@ export function DispatchPanel({
     if (old?.pending && next && next.pending?.code !== old.pending.code) {
       const changed = next.last && next.last.verifiedAt !== old.last?.verifiedAt;
       notify(changed || next.pending ? undefined : 'expired');
-      if (changed) setView('main');
+      if (changed) {
+        setView('main');
+        if (next.last?.project === old.pending.project && !next.last?.stale)
+          window.dispatchEvent(new CustomEvent('mirage-agent-connected'));
+      }
     }
     previous.current = next;
     setReceipt(next);
@@ -530,6 +539,7 @@ export function DispatchPanel({
     }
     if (op === 'back' || op === 'scope' || op === 'more' || op === 'help') {
       if (notice === 'cancelled' || notice === 'expired') notify(undefined);
+      setResume(false);
       setView(op === 'back' ? 'main' : op);
       return;
     }
@@ -617,7 +627,10 @@ export function DispatchPanel({
       {loading ? (
         <h2 id="dispatch-panel-title">{zh ? '读取调度状态…' : 'Checking Dispatch…'}</h2>
       ) : (
-        <PanelContent {...{ policy, setup, method, call, projectLabel, receipt, view, busy, waiting, notice }} projectSetup={api.projectSetup} action={(op, project, command, label) => void act(op, project, command, label)} />
+        <PanelContent addModel={() => {
+          close();
+          window.dispatchEvent(new CustomEvent('mirage-setup-model'));
+        }} {...{ api, resume, policy, setup, method, call, projectLabel, receipt, view, busy, waiting, notice }} projectSetup={api.projectSetup} action={(op, project, command, label) => void act(op, project, command, label)} />
       )}
     </dialog>
   );

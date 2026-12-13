@@ -314,6 +314,185 @@ def test_project_call_verifies_only_its_own_binding(tmp_path):
     assert not list(tmp_path.rglob("jobs.sqlite3"))
 
 
+@pytest.fixture
+def personal_request(gateway, tmp_path, monkeypatch):
+    data = tmp_path / "private"
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data))
+    monkeypatch.setenv("AGENT_DISPATCH_RESEARCH", "off")
+    return dict(
+        endpoint=gateway[0]["endpoint"],
+        model=MODEL,
+        token="mdp_" + "a" * 64,
+        routeKey="c" * 64,
+        capabilities=["summarize", "review"],
+        limit=1,
+    )
+
+
+def _create_personal(request, *, error=None):
+    proc = _project_worker("--create-personal", raw=json.dumps(request).encode())
+    assert request["token"].encode() not in proc.stdout + proc.stderr
+    if error:
+        assert proc.returncode and not proc.stdout and proc.stderr.strip() == error.encode()
+    else:
+        assert not proc.returncode and not proc.stderr, proc.stderr
+        return json.loads(proc.stdout)
+
+
+def _personal_args(root):
+    meta = json.loads(_project_worker("--inspect-project", root).stdout)
+    return ("--call", "--project", meta["root"], "--pin", meta["pin"])
+
+
+def test_personal_api_grant_idempotence_pause_and_budget(personal_request, gateway, tmp_path):
+    from agent_dispatch.private_files import write_new
+
+    data = tmp_path / "private"
+    root = data / "dispatch-project"
+    secret = data / "dispatch-personal-key.json"
+    requests = gateway[1]
+    assert _create_personal(personal_request) == {"created": True}
+    args = _personal_args(root)
+    assert json.loads(_project_worker("--inspect-project", root).stdout)["attemptLimit"] == 1
+    record = json.loads(secret.read_bytes())
+    assert record == dict(
+        pin=args[-1], **{k: personal_request[k] for k in ("token", "model", "routeKey", "endpoint")}
+    )
+    if os.name == "posix":
+        assert secret.stat().st_mode & 0o777 == 0o600
+    assert not (root / "jobs.sqlite3").exists()
+    task = dict(capability="summarize", key="one", text="synthetic input")
+    _call(args, "submit_task", **dict(task, capability="extract"), error="task_type_not_authorized")
+    task_id = _call(args, "submit_task", **task)["task_id"]
+    pause = data / "dispatch-access.json"
+    write_new(pause, dict(version=1, enabled=True, api=False, agents=True))
+    _call(args, "run_task", task_id=task_id, error="dispatch_api_disabled")
+    assert not requests
+    pause.unlink()
+    assert _call(args, "run_task", task_id=task_id)["state"] == "review"
+    assert requests == [
+        (
+            "/v1/chat/completions",
+            "Bearer " + record["token"],
+            {
+                "model": MODEL,
+                "stream": False,
+                "max_tokens": 1024,
+                "messages": [{"role": "user", "content": task["text"]}],
+            },
+        )
+    ]
+    snapshot = {p: p.read_bytes() for p in data.rglob("*") if p.is_file()}
+    assert all(
+        record["token"].encode() not in value for p, value in snapshot.items() if p != secret
+    )
+    assert _create_personal(personal_request) == {"created": False}
+    for change in (
+        dict(limit=2),
+        dict(token="mdp_" + "d" * 64),
+        dict(capabilities=["extract"]),
+        dict(model="other"),
+        dict(routeKey="e" * 64),
+    ):
+        _create_personal(dict(personal_request, **change), error="personal_project_conflict")
+    assert {p: p.read_bytes() for p in data.rglob("*") if p.is_file()} == snapshot
+    assert _call(args, "submit_task", **task)["task_id"] == task_id
+    _call(
+        args, "submit_task", **dict(task, capability="review", key="two"), error="no_eligible_route"
+    )
+    assert len(requests) == 1
+
+
+def test_personal_rejects_untrusted_credentials_and_copies(
+    personal_request, gateway, tmp_path, monkeypatch
+):
+    import shutil
+
+    from agent_dispatch.private_files import encode_json
+
+    assert _create_personal(personal_request) == {"created": True}
+    data = tmp_path / "private"
+    root = data / "dispatch-project"
+    secret = data / "dispatch-personal-key.json"
+    args = _personal_args(root)
+    record = json.loads(secret.read_bytes())
+    monkeypatch.setenv("MIRAGE_DISPATCH_PERSONAL_TOKEN", personal_request["token"])
+    clone = tmp_path / "clone"
+    shutil.copytree(root, clone)
+    task = dict(capability="summarize", key="one", text="synthetic input")
+    _call(_personal_args(clone), "submit_task", **task, error="no_eligible_route")
+    for change in (
+        dict(pin="0" * 64),
+        dict(model="other"),
+        dict(endpoint="https://example.invalid/v1/chat/completions"),
+    ):
+        secret.write_bytes(encode_json(dict(record, **change)))
+        _call(args, "submit_task", **task, error="personal_project_invalid")
+    secret.write_bytes(encode_json(record))
+    if os.name == "posix":
+        secret.chmod(0o644)
+        _call(args, "submit_task", **task, error="personal_project_invalid")
+        secret.chmod(0o600)
+        other = data / "backup"
+        secret.rename(other)
+        secret.symlink_to(other)
+        _call(args, "submit_task", **task, error="personal_project_invalid")
+        _create_personal(personal_request, error="personal_project_invalid")
+    secret.unlink()
+    _call(args, "submit_task", **task, error="personal_project_invalid")
+    _create_personal(personal_request, error="personal_project_conflict")
+    assert not gateway[1] and not (root / "jobs.sqlite3").exists()
+
+
+def test_personal_mcp_background_with_private_credential(personal_request, gateway, tmp_path):
+    import asyncio
+
+    mcp = pytest.importorskip("mcp")
+    from mcp.client.stdio import stdio_client
+
+    data = tmp_path / "private"
+    assert _create_personal(personal_request) == {"created": True}
+    args = _personal_args(data / "dispatch-project")
+    params = mcp.StdioServerParameters(
+        command=sys.executable,
+        args=["-I", "-B", str(SCRIPT), "--mcp", *args[1:]],
+        env=dict(
+            HOME=str(tmp_path),
+            USERPROFILE=str(tmp_path),
+            MIRAGE_DATA_DIR=str(data),
+            AGENT_DISPATCH_RESEARCH="off",
+        ),
+    )
+
+    async def scenario():
+        async with (
+            asyncio.timeout(30),
+            # The SDK default binds the stderr stream at import, before pytest swaps capture files.
+            stdio_client(params, errlog=sys.stderr) as streams,
+            mcp.ClientSession(*streams) as client,
+        ):
+            await client.initialize()
+
+            async def call(name, **arguments):
+                result = await client.call_tool(name, arguments)
+                assert not result.isError and personal_request["token"] not in str(result)
+                return result.structuredContent
+
+            info = await call("dispatch_info", capability="review")
+            task = await call("submit_task", capability="review", key="example", text="synthetic")
+            target = dict(task_id=task["task_id"])
+            await call("start_task" if info["background_supported"] else "run_task", **target)
+            for _ in range(80):
+                outcome = await call("inspect_task", include_artifact=True, **target)
+                if outcome["state"] != "running":
+                    break
+                await asyncio.sleep(0.1)
+            assert outcome["state"] == "review" and outcome["untrusted_artifact"] == "摘要"
+
+    asyncio.run(scenario())
+    assert len(gateway[1]) == 1 and gateway[1][0][1] == "Bearer " + personal_request["token"]
+
+
 def test_project_wizard_needs_user_terminal(tmp_path, monkeypatch):
     target = tmp_path / "data"
     monkeypatch.setenv("MIRAGE_DATA_DIR", str(target))
@@ -376,7 +555,7 @@ def test_demo_never_creates_a_job(db):
 
 
 def test_local_history_and_conflicts(db):
-    assert success(db, op="status") == {"version": "0.10.0rc4", "protocol": 2}
+    assert success(db, op="status") == {"version": "0.10.0rc5", "protocol": 2}
     assert not db.exists()
     request = run("count", "  \n甲\n\t\n乙")
     task = success(db, **request)

@@ -68,6 +68,8 @@ const api: MirageDesktopBridge = {
       apply: (id: string) => ipcRenderer.invoke("mirage:agents", "apply", id),
     },
     dispatch: {
+      createPersonal: (input: Parameters<NonNullable<DispatchAPI["createPersonal"]>>[0]) => ipcRenderer.invoke("mirage:dispatch", "create-personal", input),
+      registration: (host: "claude" | "codex", action: "status" | "add" | "remove", pin?: string) => ipcRenderer.invoke("mirage:dispatch", "registration", host, action, pin),
       connectionSetup: () => ipcRenderer.invoke("mirage:dispatch", "connection-setup"),
       projectSetup: (choice: "personal" | "choose") => ipcRenderer.invoke("mirage:dispatch", "project-setup", choice),
       beginVerification: (project?: string) => ipcRenderer.invoke("mirage:dispatch", "begin-verification", project),

@@ -1,3 +1,4 @@
+import { providerReady } from '../onboarding';
 import {SlotGlyph, SlotTypePicker} from './SlotTypePicker';
 import {CircleCheck as Positive, CircleX as Negative} from 'lucide-react';
 import { ModalBackdrop } from './ModalBackdrop';
@@ -25,6 +26,7 @@ const LABELS={
 // takeover* props are unused here (App.tsx owns that UI now) but stay optional so the current App call still type-checks.
 export interface Props {
  create:()=>void;
+ guided?:{providerId?:string;dispatch:boolean;closed:(saved:boolean)=>void};
  onSortingChange?:(active:boolean)=>void;
  inspect:(r:RecordEntry)=>void;selectedSlot:string;selectSlot:(id:string)=>void;
  records:RecordEntry[];choose:(s:Slot,id:string)=>Promise<void>;editor:string|null;clearEditor:()=>void;probeSynergy:(id:string)=>Promise<SynergyProbeResult>;
@@ -36,7 +38,7 @@ export interface Props {
  takeover?:Takeover|null;takeoverPreview?:{before:unknown;after:unknown}|null;
  onApplyTakeover?:()=>void;onRestoreTakeover?:(source:string)=>void;onLoadTakeoverPreview?:()=>void;
 }
-export default function RoutingMatrix({create,onSortingChange,inspect,selectedSlot,selectSlot,records,choose,editor,clearEditor,probeSynergy,routes,upstreams,capabilities=[],onSaveCapabilityOverride,save,probe,onProbe}:Props) {
+export default function RoutingMatrix({create,guided,onSortingChange,inspect,selectedSlot,selectSlot,records,choose,editor,clearEditor,probeSynergy,routes,upstreams,capabilities=[],onSaveCapabilityOverride,save,probe,onProbe}:Props) {
  const {t,lang}=useI18n();
  const L=LABELS[lang];
  const [committing,setCommitting]=useState(false);
@@ -68,7 +70,8 @@ export default function RoutingMatrix({create,onSortingChange,inspect,selectedSl
  const setPrimary=(s:Slot,upstreamId:string)=>{if(!upstreamId)return s;const existing=s.targets.find(x=>x.upstreamId===upstreamId);const inferred=existing?.model||inferDefaultModelForUpstream(upstreamId,upstreams,routes,'general',capabilities);const target={upstreamId,model:inferred};const rest=s.targets.slice(1).filter(x=>x.upstreamId!==upstreamId);if(!inferred)return {...s,targets:[target,...rest]};const d=lookupModelDefaults(inferred);const cap=findCap(upstreamId,inferred);const autoTiers=resolveAutoThinkingTiers(inferred,cap);return {...s,displayName:nameEdited?s.displayName:inferred,maxTokens:d.maxTokens,maxOutputTokens:d.maxOutputTokens,supportsImages:cap?cap.supportsImages:d.supportsImages,supportsThinking:autoTiers.supportsThinking,effortVariants:autoTiers.efforts.map(effort=>({effort})),targets:[target,...rest]}};
  const setModel=(model:string)=>{const d=lookupModelDefaults(model);const upstreamId=draft!.targets[0]?.upstreamId||'';const cap=findCap(upstreamId,model);const autoTiers=resolveAutoThinkingTiers(model,cap);setDraft({...draft!,displayName:nameEdited?draft!.displayName:model,maxTokens:d.maxTokens,maxOutputTokens:d.maxOutputTokens,supportsImages:cap?cap.supportsImages:d.supportsImages,supportsThinking:autoTiers.supportsThinking,effortVariants:autoTiers.efforts.map(effort=>({effort})),targets:[{upstreamId,model},...draft!.targets.slice(1)]})};
  const move=(s:Slot,i:number,d:number)=>{const a=[...s.targets];[a[i],a[i+d]]=[a[i+d]!,a[i]!];return {...s,targets:a}};
- const upstreamOptions=(current:string)=><>{!upstreams.some(u=>u.id===current)&&<option value={current}>{current||t.routing.chooseUpstream}</option>}{upstreams.map(u=><option key={u.id} value={u.id}>{u.name}{u.enabled?'':t.routing.disabled}</option>)}</>;
+ const selectable=(u:Upstream)=>!guided || (providerReady(u) && (!guided.dispatch || (u.apiKeyCount??1)<=1));
+ const upstreamOptions=(current:string)=><>{!upstreams.some(u=>u.id===current)&&<option value={current}>{current||t.routing.chooseUpstream}</option>}{upstreams.map(u=><option key={u.id} value={u.id} disabled={!selectable(u)}>{u.name}{u.enabled?'':t.routing.disabled}</option>)}</>;
  // Enrolled models under this provider come first, followed by defaultModel, routed models, and preset suggestions.
  const knownModels=(upstreamId:string)=>{const u=upstreams.find(x=>x.id===upstreamId);const preset=PROVIDER_PRESETS.find(p=>p.baseUrl&&u?.baseUrl.startsWith(p.baseUrl));return [...new Set([...(u?.enabledModels||[]),u?.defaultModel,...routes.slots.flatMap(s=>s.targets.filter(x=>x.upstreamId===upstreamId).map(x=>x.model)),...(preset?.suggestedModels||[])].filter((m):m is string=>!!m))]};
  // All clients share one ordered list of single-model slots and groups.
@@ -79,13 +82,21 @@ export default function RoutingMatrix({create,onSortingChange,inspect,selectedSl
  const matched=lookupModelDefaults(model).matched;
  const r=test?.result;
  const closeEditor = () => {
+   guided?.closed(false);
    setChoosing(false);
    setGroupDraft(undefined);
    setPendingGroup(undefined);
    setDraft(null);
  };
- useEffect(()=>{if(editor===''){open();setChoosing(true);clearEditor()}},[editor]);
- return <div><RouteWorkbench create={create} onSortingChange={onSortingChange} inspect={inspect} selectedSlot={selectedSlot} selectSlot={selectSlot} routes={routes} records={records} upstreams={upstreams} choose={choose} probeGroup={runGroup} edit={s=>isGroup(s)?setGroupDraft(s):open(s)} run={runTest} remove={remove} testing={!!test?.loading} reorder={reorderSlots} setDefault={s=>void save({...routes,defaultSlotId:s.slotId})}/>
+ useEffect(()=>{
+   if(editor!=='')return;
+   open();
+   const provider=guided?.providerId;
+   if(provider)setDraft(current=>current?setPrimary(current,provider):current);
+   setChoosing(!guided);
+   clearEditor();
+ },[editor]);
+ return <div><RouteWorkbench create={create} requestedTest={editor || undefined} onTestHandled={clearEditor} onSortingChange={onSortingChange} inspect={inspect} selectedSlot={selectedSlot} selectSlot={selectSlot} routes={routes} records={records} upstreams={upstreams} choose={choose} probeGroup={runGroup} edit={s=>isGroup(s)?setGroupDraft(s):open(s)} run={runTest} remove={remove} testing={!!test?.loading} reorder={reorderSlots} setDefault={s=>void save({...routes,defaultSlotId:s.slotId})}/>
    {choosing && <SlotTypePicker close={closeEditor} choose={kind=>{
      setChoosing(false);
      if(kind==='group') setGroupDraft(null);
@@ -97,8 +108,8 @@ export default function RoutingMatrix({create,onSortingChange,inspect,selectedSl
    {groupTest&&<GroupResults {...groupTest} close={()=>setGroupTest(null)}/>}
    {!choosing&&draft&&groupDraft===undefined&&<ModalBackdrop close={()=>{if(!committing)closeEditor()}}><div className="modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>
    <div className="modal-header">
-    {!origin && <button type="button" data-back-type className="icon-button" aria-label={lang==='zh'?'返回选择类型':'Back to slot types'} disabled={committing} onClick={()=>setChoosing(true)}><ChevronLeft size={18}/></button>}
-    <SlotGlyph size={22}/><h3>{origin ? (lang==='zh'?'编辑模型槽位':'Edit model slot') : (lang==='zh'?'添加单个模型':'Add a single model')}</h3>
+    {!origin && !guided && <button type="button" data-back-type className="icon-button" aria-label={lang==='zh'?'返回选择类型':'Back to slot types'} disabled={committing} onClick={()=>setChoosing(true)}><ChevronLeft size={18}/></button>}
+    <SlotGlyph size={22}/><h3>{guided&&<small className="setup-progress" data-guide="slot">{lang==='zh'?'2 / 2　选择模型':'2 / 2　Choose a model'}</small>}{origin ? (lang==='zh'?'编辑模型槽位':'Edit model slot') : (lang==='zh'?'添加单个模型':'Add a single model')}</h3>
     <button className="icon-button" title={t.modal.close} aria-label={t.modal.close} disabled={committing} onClick={closeEditor}><X size={16}/></button>
    </div>
    <div className="modal-tabs" role="tablist"><button role="tab" aria-selected={tab==='basic'} className={tab==='basic'?'on':''} onClick={()=>setTab('basic')}>{L.basic}</button><button role="tab" aria-selected={tab==='caps'} className={tab==='caps'?'on':''} onClick={()=>setTab('caps')}>{t.v23.capsTitle}</button></div>
@@ -127,7 +138,8 @@ export default function RoutingMatrix({create,onSortingChange,inspect,selectedSl
     </div>})()}
     <div><h4>{t.routing.failoverTitle}</h4><div className="target-list">{draft.targets.length<2&&<div className="empty compact">{t.routing.noTargets}</div>}{draft.targets.slice(1).map((x,i)=>{const at=i+1;return <div className="target" key={at}><span className="target-number">{at}</span><select aria-label={t.routing.targetUpstream} value={x.upstreamId} onChange={e=>{const nextUid=e.target.value;const nextModel=inferDefaultModelForUpstream(nextUid,upstreams,routes,'general',capabilities);setDraft({...draft,targets:draft.targets.map((y,j)=>j===at?{...y,upstreamId:nextUid,model:nextModel}:y)})}}>{upstreamOptions(x.upstreamId)}</select><ModelSelect ariaLabel={t.routing.targetModel} upstreamId={x.upstreamId} upstreams={upstreams} routes={routes} value={x.model} onChange={m=>setDraft({...draft,targets:draft.targets.map((y,j)=>j===at?{...y,model:m}:y)})} placeholder={t.routing.modelPlaceholder} zh={lang==='zh'}/><button className="bare" aria-label={t.routing.moveUp} disabled={at===1} onClick={()=>setDraft(move(draft,at,-1))}><ArrowUp size={14}/></button><button className="bare" aria-label={t.routing.moveDown} disabled={at===draft.targets.length-1} onClick={()=>setDraft(move(draft,at,1))}><ArrowDown size={14}/></button><button className="bare" aria-label={t.routing.removeTarget} onClick={()=>setDraft({...draft,targets:draft.targets.filter((_,j)=>j!==at)})}><Trash2 size={14}/></button></div>})}</div><button className="text-button" disabled={!upstreams.length} onClick={()=>{const uid=upstreams[0]?.id||'';const defM=inferDefaultModelForUpstream(uid,upstreams,routes,'general',capabilities);setDraft({...draft,targets:[...draft.targets,{upstreamId:uid,model:defM}]})}}>{t.routing.addTarget}</button></div>
    </>}</div>
-   <div className="modal-footer"><button className="secondary-button" disabled={committing} onClick={closeEditor}>{t.modal.cancel}</button><button className="primary-button" disabled={committing||!model||!draft.targets[0]?.upstreamId} onClick={async()=>{if(committing)return;setCommitting(true);try{if(await commit(draft))closeEditor()}finally{setCommitting(false)}}}>{origin?t.modal.save:lang==='zh'?'添加':'Add'}</button></div>
+   <div className="modal-footer"><button className="secondary-button" disabled={committing} onClick={closeEditor}>{t.modal.cancel}</button><button className="primary-button" disabled={committing||!model.trim()||!draft.targets[0]?.upstreamId||
+    (!!guided&&!upstreams.some(u=>u.id===draft.targets[0]?.upstreamId&&selectable(u)))} onClick={async()=>{if(committing)return;setCommitting(true);try{if(await commit(draft)){if(guided){setDraft(null);guided.closed(true)}else closeEditor()}}finally{setCommitting(false)}}}>{guided?(lang==='zh'?'保存并完成':'Save and finish'):origin?t.modal.save:lang==='zh'?'添加':'Add'}</button></div>
   </div></ModalBackdrop>}
 
   {test&&<ModalBackdrop close={()=>setTest(null)}><div className="modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>

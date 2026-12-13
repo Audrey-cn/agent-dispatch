@@ -17,10 +17,12 @@ import type { ImportChoice, ImportResult, ParsedImport, ProviderCheck } from '..
 type FetchPayload={upstreamId?:string;protocol?:Protocol;baseUrl?:string;apiKey?:string;networkMode?:NetworkMode;customHeaders?:Record<string,string>};
 
 export default function UpstreamsVault({
- startAdding, onAddingStarted, upstreams, save, routes, onSaveRoutes, fetchModels, openCircuits,
+ startAdding, onAddingStarted, guidedClose, importBundle, upstreams, save, routes, onSaveRoutes, fetchModels, openCircuits,
  keyAlerts, onResetCircuit, previewLocalApps, applyLocalApps, parseImportText, applyParsedImport, verifyProvider,
 }: {
- startAdding: boolean; onAddingStarted: () => void; upstreams: Upstream[]; save: (u: Upstream[]) => Promise<boolean>;
+ guidedClose?: (saved:boolean) => void;
+ importBundle?: (file:File) => Promise<boolean>;
+ startAdding: boolean | 'import' | {id:string}; onAddingStarted: () => void; upstreams: Upstream[]; save: (u: Upstream[]) => Promise<boolean>;
  routes: Routes; onSaveRoutes: (r: Routes) => Promise<boolean>; fetchModels: (p: FetchPayload) => Promise<FetchModelsResult>;
  openCircuits?: OpenCircuit[]; keyAlerts?: StickyKeyAlert[]; onResetCircuit?: (upstreamId: string) => Promise<void>;
  previewLocalApps?: () => Promise<LocalAppsPreview>;
@@ -52,6 +54,17 @@ export default function UpstreamsVault({
  const L=(zh:string,en:string)=>lang==='zh'?zh:en;
  const openImport=async()=>{
   setImportModal({tab:'paste',loadingApps:false,appsSelected:new Set(),pasteText:'',parsing:false,parsed:[],pasteSelected:new Set()});
+ };
+ const bundleInput = useRef<HTMLInputElement>(null);
+ const closeImport=()=>{
+  if(importModal?.importing)return;
+  setImportModal(null);
+  guidedClose?.(!!importModal?.result?.imported);
+ };
+ const closeProvider=()=>{
+  if(committing)return;
+  setDraft(null);
+  guidedClose?.(false);
  };
  const scanApps=async()=>{
   if(previewLocalApps){
@@ -200,7 +213,7 @@ export default function UpstreamsVault({
  const commit=async()=>{if(!draft||committing)return;setCommitting(true);try{
   const enrolled=Object.keys(picked);
   const nextDraft:Upstream={...draft,enabledModels:enrolled.length?enrolled:undefined,defaultModel:enrolled[0]??draft.defaultModel};
-  if(await save(upstreams.some(u=>u.id===nextDraft.id)?upstreams.map(u=>u.id===nextDraft.id?nextDraft:u):[...upstreams,nextDraft]))setDraft(null);
+  if(await save(upstreams.some(u=>u.id===nextDraft.id)?upstreams.map(u=>u.id===nextDraft.id?nextDraft:u):[...upstreams,nextDraft])){setDraft(null);guidedClose?.(true)}
   }finally{setCommitting(false)}
  };
  const removeUpstream=async(u:Upstream)=>{
@@ -227,7 +240,18 @@ export default function UpstreamsVault({
  const noise=all.filter(m=>m.isNoise).length;
  const visible=all.filter(m=>(showAll||!m.isNoise)&&(!query.trim()||m.id.toLowerCase().includes(query.trim().toLowerCase())));
 
- useEffect(()=>{if(startAdding){if(!draft)open();onAddingStarted()}},[startAdding,onAddingStarted]);
+ useEffect(()=>{
+  if(!startAdding)return;
+  if(startAdding==='import')void openImport();
+  else if(!draft){
+   const existing=typeof startAdding==='object'?upstreams.find(p=>p.id===startAdding.id):undefined;
+   if(existing?.repair?.length===0){
+    setFilter('');
+    setExpanded(rows=>({...rows,[existing.id]:true}));
+   }else open(existing);
+  }
+  onAddingStarted();
+ },[startAdding,onAddingStarted]);
  return <div className="providers-page">
   <div className="view-heading"><span className="muted">{L(`已配置 ${upstreams.length} 个供应商`,`${upstreams.length} configured providers`)}</span><div className="actions">{(previewLocalApps||parseImportText)&&<button className="secondary-button" data-tooltip={L('支持剪贴板/文本智能识别，或从 CC Switch、Claude Code、Codex 等应用导入','Smart-paste text/clipboard, or import from CC Switch, Claude Code, Codex, etc.')} onClick={()=>void openImport()}><Download size={14}/> {L('导入','Import')}</button>}<button className="primary-button" onClick={()=>open()}><Plus size={14}/> {t.upstreams.addProvider}</button></div></div>
   {upstreams.length>0&&<label className="provider-search">
@@ -285,8 +309,8 @@ export default function UpstreamsVault({
     <button className="text-button danger provider-delete" onClick={()=>setConfirmDelete(u)}><Trash2 size={14}/>{t.upstreams.deleteUpstream}</button>{enrolledModels(u).length?enrolledModels(u).map(mid=><div className="provider-expanded-item" key={mid}><code style={{fontSize:12,fontWeight:600}}>{mid}</code>{isInSlot(u.id,mid)&&<span className="mini-tag green">{L('已上槽位','In slot')}</span>}</div>):<div className="provider-expanded-item"><small className="muted">{L('暂未入库模型，点击编辑勾选入库','No models enrolled yet — click Edit to select')}</small></div>}</div>}
   </Fragment>)}</div>
   {!upstreams.length&&!draft&&<AgnesTrial mode="ready" fill={fillTrial} standalone/>}
-  {draft&&<ModalBackdrop close={()=>setDraft(null)}><div className="modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>
-   <div className="modal-header"><h3>{draft.name||t.upstreams.addProvider}</h3><button className="icon-button" title={t.modal.close} aria-label={t.modal.close} onClick={()=>setDraft(null)}><X size={16}/></button></div>
+  {draft&&<ModalBackdrop close={closeProvider}><div className="modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>
+   <div className="modal-header"><h3>{guidedClose&&<small className="setup-progress" data-guide="provider">{L('1 / 2　连接供应商','1 / 2　Connect a provider')}</small>}{draft.name||t.upstreams.addProvider}</h3><button className="icon-button" title={t.modal.close} aria-label={t.modal.close} onClick={closeProvider} disabled={committing}><X size={16}/></button></div>
    <div className="modal-tabs" role="tablist">
     <button role="tab" aria-selected={tab==='config'} className={tab==='config'?'on':''} onClick={()=>setTab('config')}>{t.upstreams.tabs.config}</button>
     <button role="tab" aria-selected={tab==='models'} className={tab==='models'?'on':''} onClick={()=>setTab('models')}>
@@ -371,7 +395,7 @@ export default function UpstreamsVault({
      <label>{L('保留近期图片数（0 不限）','Max recent images (0 = all)')}<input type="number" min="0" placeholder="4" value={draft.sanitizer.maxHistoryImages??4} onChange={e=>setDraft({...draft,sanitizer:{...draft.sanitizer,maxHistoryImages:e.target.value===''?undefined:Math.max(0,+e.target.value)}})}/></label>
      <label>{L('出站网络模式','Outbound network mode')}<select value={draft.networkMode||'auto'} onChange={e=>setDraft({...draft,networkMode:e.target.value as NetworkMode})}><option value="auto">{L('自动（默认）','Auto (default)')}</option><option value="direct">{L('直连（绕过代理）','Direct (bypass proxy)')}</option><option value="system-proxy">{L('本机系统代理','OS system proxy')}</option></select></label></div>
    </>}</div>
-   <div className="modal-footer"><button className="secondary-button" onClick={()=>setDraft(null)}>{t.modal.cancel}</button><button className="primary-button" disabled={committing} onClick={commit}>{t.modal.save}</button></div>
+   <div className="modal-footer"><button className="secondary-button" onClick={closeProvider} disabled={committing}>{t.modal.cancel}</button><button className="primary-button" disabled={committing} onClick={commit}>{guidedClose?L('保存并继续','Save and continue'):t.modal.save}</button></div>
   </div></ModalBackdrop>}
   {livePlan&&<Prompt close={()=>setLivePlan(undefined)} title={L('确认推理测试','Confirm inference test')}>
     <p>{L('每把密钥各发送一次真实请求，最多 '+plannedCalls+' 次。供应商可能收费，此测试不计入槽位预算。','One live request per key, up to '+plannedCalls+' calls. Provider charges may apply outside slot budgets.')}</p>
@@ -393,13 +417,27 @@ export default function UpstreamsVault({
    </div>
    <div className="modal-footer"><button className="secondary-button" onClick={()=>setConfirmDelete(null)}>{t.modal.cancel}</button><button className="primary-button" style={{background:'#dc2626',borderColor:'#dc2626'}} onClick={()=>removeUpstream(confirmDelete)}>{t.modal.delete}</button></div>
   </div></ModalBackdrop>}
-  {importModal&&<ModalBackdrop close={()=>{if(!importModal.importing)setImportModal(null)}}><div className="modal-card import-modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>
-   <div className="modal-header"><h3>{L('智能导入供应商','Smart Import Providers')}</h3><button className="icon-button" disabled={importModal.importing} title={t.modal.close} aria-label={t.modal.close} onClick={()=>setImportModal(null)}><X size={16}/></button></div>
+  {importModal&&<ModalBackdrop close={closeImport}><div className="modal-card import-modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>
+   <div className="modal-header"><h3>{L('智能导入供应商','Smart Import Providers')}</h3><button className="icon-button" disabled={importModal.importing} title={t.modal.close} aria-label={t.modal.close} onClick={closeImport}><X size={16}/></button></div>
    <div className="modal-tabs import-modal-tabs" role="tablist">
     <button role="tab" disabled={importModal.importing||!!importModal.result} aria-selected={importModal.tab==='paste'} className={importModal.tab==='paste'?'on':''} onClick={()=>setImportModal({...importModal,tab:'paste',error:undefined})}><Sparkles size={14}/><span>{L('智能粘贴 / 记事本识别','Smart Paste / Text')}</span></button>
     <button role="tab" disabled={importModal.importing||!!importModal.result} aria-selected={importModal.tab==='apps'} className={importModal.tab==='apps'?'on':''} onClick={()=>setImportModal({...importModal,tab:'apps',error:undefined})}><Download size={14}/><span>{L('本机应用自动发现','Local Apps Scan')}</span>{importModal.appsData?.candidates.length?<em className="tab-badge tabular-nums">{importModal.appsData.candidates.length}</em>:null}</button>
    </div>
    <div className="modal-body import-modal-body" inert={importModal.importing}>
+    {importBundle&&!importModal.result&&<div className="setup-file-import">
+     <input ref={bundleInput} type="file" hidden accept=".json,application/json" onChange={async e=>{
+       const file=e.target.files?.[0];
+       e.target.value='';
+       if(!file)return;
+       setImportModal({...importModal,importing:true,error:undefined});
+       if(await importBundle(file))setImportModal(null);
+       else setImportModal(current=>current?{...current,importing:false,error:L('无法预览，请检查 Mirage 配置文件。','Could not preview the Mirage configuration.')}:null);
+     }}/>
+     <button type="button" data-guide="import-file" className="secondary-button" onClick={()=>bundleInput.current?.click()}>
+       <Download size={14}/>{L('选择 Mirage 配置文件','Choose Mirage settings file')}
+     </button>
+     <small className="muted">{L('先预览差异，再确认导入。','Preview changes before importing.')}</small>
+    </div>}
     {importModal.error&&<p className="error" style={{margin:0}}>{importModal.error}</p>}
     {importModal.tab==='paste'?<>
      {!importModal.result&&<><div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}>
@@ -435,7 +473,7 @@ export default function UpstreamsVault({
     </>}
    </div>
    <div className="modal-footer">
-    <button className="secondary-button" disabled={importModal.importing} onClick={()=>setImportModal(null)}>{importModal.result?L('完成','Done'):t.modal.cancel}</button>
+    <button className="secondary-button" disabled={importModal.importing} onClick={closeImport}>{importModal.result?L('完成','Done'):t.modal.cancel}</button>
     {!importModal.result&&<button className="primary-button" disabled={importModal.importing||(importModal.tab==='paste'?!importModal.pasteSelected.size:!importModal.appsSelected.size)} onClick={()=>void runUnifiedImport()}>
      {importModal.importing?L('导入中…','Importing…'):L(`导入已选 (${importModal.tab==='paste'?importModal.pasteSelected.size:importModal.appsSelected.size})`,`Import Selected (${importModal.tab==='paste'?importModal.pasteSelected.size:importModal.appsSelected.size})`)}
     </button>}

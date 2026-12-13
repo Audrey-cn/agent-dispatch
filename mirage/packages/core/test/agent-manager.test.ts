@@ -1063,3 +1063,33 @@ it("publishes validated external route edits via the store watcher", async () =>
     store.close();
   }
 });
+
+it("reconciles a missed external rename once, retains valid state on partial writes and stops on close", () => {
+  vi.useFakeTimers();
+  const {options, routes} = setup();
+  const store = new BridgeStore({dataDir:options.dataDir, watch:true});
+  const config = {version:1, defaultSlotId:model, slots:routes};
+  store.setRoutes(config);
+  const observer = vi.fn();
+  store.onRoutesChanged(observer);
+  const file = join(options.dataDir,"routes.json");
+  const external = {...config, slots:[...routes,{...routes[0]!,slotId:"external"}]};
+  try {
+    // Stay in the same event-loop turn so that no native watcher can have fired.
+    writeFileSync(file, JSON.stringify(external));
+    vi.advanceTimersByTime(500);
+    expect(store.getRoutes()).toEqual(external);
+    vi.advanceTimersByTime(3000);
+    writeFileSync(file, "{");
+    vi.advanceTimersByTime(3000);
+    expect(store.getRoutes()).toEqual(external);
+    expect(observer).toHaveBeenCalledTimes(1);
+    writeFileSync(file, JSON.stringify(config));
+    vi.advanceTimersByTime(3000);
+    expect(store.getRoutes()).toEqual(config);
+    expect(observer).toHaveBeenCalledTimes(2);
+  } finally { store.close(); }
+  writeFileSync(file, JSON.stringify(external));
+  vi.advanceTimersByTime(6000);
+  expect(observer).toHaveBeenCalledTimes(2);
+});

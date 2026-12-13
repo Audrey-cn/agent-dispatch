@@ -84,7 +84,7 @@ export async function projectSetup(dir: string, selected: string, personal = fal
       {env, cwd:dir, encoding:"utf8", windowsHide:true, timeout:15000, maxBuffer:65536},
       (error, stdout) => error ? reject(Error("Project unavailable")) : resolve(stdout));
   });
-  const {root, pin, capabilities, external} = JSON.parse(raw);
+  const {root, pin, capabilities, external, attemptLimit} = JSON.parse(raw);
   const valid = (list: unknown): list is string[] => Array.isArray(list) && list.length <= 132 &&
     list.every(x => typeof x === "string" && /^[a-z0-9][a-z0-9_.-]{0,63}$/i.test(x));
   if (typeof root !== "string" || !isAbsolute(root) || typeof pin !== "string" ||
@@ -94,5 +94,8 @@ export async function projectSetup(dir: string, selected: string, personal = fal
   const name = basename(root) === ".agent-dispatch" ? basename(dirname(root)) : basename(root);
   const setup = dispatchSetup(dir, {root, name, pin, capabilities, external});
   if (!setup.mcp || !setup.project) throw Error("Project unavailable");
+  if (personal && Number.isSafeInteger(attemptLimit) && attemptLimit > 0 && attemptLimit <= 1000) {
+    setup.attemptLimit = attemptLimit;
+  }
   return {...setup, personal};
 }

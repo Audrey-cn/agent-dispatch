@@ -4,6 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [首次设置](mirage/packages/ui/src/onboarding.ts) · [个人项目表单](mirage/packages/ui/src/components/DispatchPersonal.tsx) · [授权确认](mirage/apps/desktop/src/dispatch-onboarding.ts) · [自动接入](mirage/apps/desktop/src/dispatch-registration.ts) · [首次验收](mirage/scripts/smoke-first.cjs) | 新手引导、单模型授权、客户端注册与撤销、隔离验收 |
 | [内置接入](mirage/packages/ui/src/components/DispatchConnect.tsx) · [接入命令](mirage/apps/desktop/src/dispatch-setup.ts) · [个人项目](src/agent_dispatch/mirage_setup.py) · [执行器](integrations/mirage_worker.py) · [打包测试](mirage/scripts/dispatch-build/smoke_mcp.py) | 项目选择、内置服务与单次命令、跨入口任务核对。 |
 | [调度面板](docs/decisions/0031-dispatch-panel.md) · [界面](mirage/packages/ui/src/components/DispatchPanel.tsx) · [桌面核对](mirage/packages/core/src/config/dispatch-verification.ts) · [调用端](src/agent_dispatch/verification.py) | 本机 CLI 与 MCP 一次性检查、权限和桌面任务入口。 |
 | [同步设计](docs/decisions/0030-native-catalog-sync.md) · [桌面别名](mirage/packages/core/src/config/desktop-catalog.ts) · [同步时机](mirage/apps/desktop/src/agent-sync.ts) · [Qoder 向导](mirage/packages/ui/src/components/QoderSetup.tsx) | 保留原授权和恢复点，按客户端能力维护本地显示名称与模型列表。 |

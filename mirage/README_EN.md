@@ -174,7 +174,7 @@ Start with the [Agnes AI console](https://platform.agnes-ai.com/). When we check
 
 The desktop app opens on **Clients**. Use **Routes** above the client list to change models. **Health** is at the bottom of the sidebar. If another program changes the Antigravity configuration, use **Review changes** to compare the current gateway with the proposed one before choosing whether to reconnect.
 
-In the sidebar, choose **Agent Dispatch → Connect an agent**. Select an existing or personal project and your agent. Verify once, then delegate tasks in chat. No separate Dispatch install is required. Use the panel to pause new work, limit access or review desktop results. [Setup](../docs/58-mirage.md)
+In the sidebar, choose **Agent Dispatch → Connect an agent**. Choose a project or create a personal one with an existing provider and model. Set allowed tasks and a total attempt limit. Add Dispatch to Claude Code or Codex, then send the verification request in a new chat. No separate Dispatch install is required. Use the panel to pause new work, limit access or review desktop results. [Setup](../docs/58-mirage.md)
 
 Screenshots from earlier versions use sample data. Usage and latency figures are for illustration only.
 

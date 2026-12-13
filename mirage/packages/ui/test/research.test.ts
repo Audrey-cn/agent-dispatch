@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ResearchStatus } from '../src/api/client';
 import { Research, ResearchInvite, ResearchProgress, researchBridge } from '../src/components/Research';
-import WelcomeModal, { type OnboardingMode } from '../src/components/WelcomeModal';
+import WelcomeModal from '../src/components/WelcomeModal';
+import type { GuideMode } from '../src/onboarding';
 import { I18nContext } from '../src/i18n';
 
 const html = (node: ReactNode, value: 'zh' | 'en' = 'zh') =>
@@ -36,14 +37,12 @@ it('omits all three surfaces without a complete desktop bridge', () => {
 it('consults the welcome marker only for fresh setup, never for updates or reopened setup', () => {
   const { desktop, getItem } = fixture();
   const noop = vi.fn();
-  const guide = (mode: OnboardingMode, newSetup: boolean, hasSlots = false) =>
+  const guide = (mode: GuideMode, fresh: boolean) =>
     html(h(WelcomeModal, {
-      mode, newSetup, onModeChange: noop, onDismissForever: noop, onNavigate: noop,
-      onEnableBridge: noop, setLang: noop, progress: { hasSlots, hasUpstreams: false, isBridged: false },
+      guide:{mode, fresh, path:'welcome'}, dispatch:true, setLang: noop, action:noop, progress:{step:'provider'},
     }));
-  for (const mode of ['floating', 'minimized', 'hidden'] as const) guide(mode, true);
+  for (const mode of ['provider', 'minimized', 'hidden'] as const) guide(mode, true);
   guide('modal', false);
-  guide('modal', true, true);
   html(h(Research, { surface: 'upgrade' }));
   html(h(Research, { surface: 'settings' }));
   expect(getItem).not.toHaveBeenCalled();

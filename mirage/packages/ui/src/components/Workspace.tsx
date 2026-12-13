@@ -98,6 +98,17 @@ export function Workspace({
   const [waiting,setWaiting] = useState<number>();
   const [reload,refreshQueue] = useState(0);
   const api = dispatch?.api;
+  const [connect, setConnect] = useState<'help' | 'personal'>();
+  useEffect(() => {
+    if (!dispatch) return;
+    const launch = (event: Event) => {
+      setConnect((event as CustomEvent).detail?.resume ? 'personal' : 'help');
+      dispatch.show(true);
+    };
+    window.addEventListener('mirage-connect-agent', launch);
+    return () => window.removeEventListener('mirage-connect-agent', launch);
+  }, [dispatch]);
+  useEffect(() => { if (!dispatch?.open) setConnect(undefined); }, [dispatch?.open]);
   useEffect(() => {
     if (!api) return;
     let invalid = false;
@@ -387,7 +398,7 @@ export function Workspace({
         <main ref={main}>
           <div className="desk-content">{children}</div>
         </main>
-        {dispatch?.open && <DispatchPanel api={dispatch.api} anchor={anchor.current} waiting={waiting}
+        {dispatch?.open && <DispatchPanel initial={connect} api={dispatch.api} anchor={anchor.current} waiting={waiting}
           close={()=>dispatch.show(false)} open={dispatch.select} reloadQueue={()=>refreshQueue(n=>n+1)}/>}
         {searching && <QuickJump items={items()} close={() => showSearch(false)} />}
       </div>
