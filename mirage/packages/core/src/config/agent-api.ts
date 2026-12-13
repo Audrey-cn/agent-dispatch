@@ -17,6 +17,10 @@ export interface AgentInfo {
   actions: AgentAction[];
   issue?: AgentIssue;
   model?: string;
+  /** The credential follows the live catalog. Absent on unmanaged clients. */
+  allSlots?: boolean;
+  /** A static client may need a fresh export. Live API discovery has already changed. */
+  catalogChanged?: boolean;
   verified?: boolean;
   keyId?: string;
   restart?: boolean;

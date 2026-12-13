@@ -44,7 +44,7 @@ it.each(['en', 'zh'] as const)('keeps routing, health and recovery visible in %s
       { value: lang },
       h(Workspace, {
         page: 'orchestrator',
-        modelControls: { routes: { version: 1, slots: [], defaultSlotId: '' }, hasProviders: true, create: noop },
+        slotCount: 0,
         setPage: noop,
         port: 1234,
         lang,
@@ -67,7 +67,8 @@ it.each(['en', 'zh'] as const)('keeps routing, health and recovery visible in %s
   expect(main).not.toContain('route-tabs');
   expect(html.match(/data-section-page="[^"]+"/g)).toEqual(['data-section-page="routing"', 'data-section-page="capabilities"']);
   expect(html.slice(0,html.indexOf('</aside>'))).toContain('data-page="upstreams"');
-  expect(html.indexOf('route-tabs')).toBeLessThan(html.indexOf('new-route'));
+  expect(html).toContain('data-connect-clients');
+  expect(html).not.toContain('new-route');
   expect(html).toContain('bridge-action"');
   expect(html).toContain(lang === 'zh' ? '查看备份' : 'View backups');
   for (const name of lang === 'zh'
@@ -89,54 +90,15 @@ it('renders only the leading notice, with access to other pending items', () => 
   expect(html).toContain('notice-next');
 });
 
-it.each(['zh', 'en'] as const)('shows a compact bridge only when Antigravity is managed (%s)', (lang) => {
-  const state: Takeover = {
-    status: 'bridged',
-    configPath: 'demo',
-    configExists: true,
-    gatewayEnabled: true,
-    currentGatewayUrl: 'http://127.0.0.1:18765',
-    bridgeUrl: 'http://127.0.0.1:18765',
-    ccSwitchDetected: false,
-    backups: [],
-  };
-  const routes = { version: 1 as const, defaultSlotId: '', slots: [] };
-  const bridge = { state, routes, busy: false, toggle: noop };
-  const render = (status: Takeover['status']) => {
-    const data = { ...bridge, state: { ...state, status } };
-    return renderToStaticMarkup(
-      h(
-        I18nContext.Provider,
-        { value: lang },
-        h(Workspace, {
-          page: 'routing',
-          setPage: noop,
-          port: 18765,
-          issue: false,
-          lang,
-          diagnose: noop,
-          mac: true,
-          bridge: data,
-          notice: null,
-          children: h(RouteHeader, { state: data.state }),
-        }),
-      ),
-    );
-  };
-  const ready = render('bridged');
-  expect(ready).toContain('class="connection-chip" aria-expanded="false"');
-  expect(ready).not.toContain('gateway-panel');
-  expect(ready).toContain(lang === 'zh' ? '已接管 Antigravity' : 'Antigravity connected');
-  for (const status of ['missing', 'unmanaged', 'external_drift'] as const) {
-    const html = render(status);
-    expect(html).not.toContain('connection-chip');
-    expect(html).toContain('rail-status');
-    if (status === 'external_drift') {
-      expect(html).toContain('data-bridge="review"');
-      expect(html).toContain('signal caution');
-      expect(html).not.toContain('gateway-panel');
-    } else expect(html).toContain('bridge-action');
-  }
+it.each(['zh','en'] as const)('routes client actions to a single destination in %s', lang => {
+  const html = renderToStaticMarkup(h(Workspace, {
+    page:'routing', slotCount: 3, setPage:noop, port:18765, issue:false, lang,
+    diagnose:noop, mac:true, notice:null, children: null,
+  }));
+  const toolbar = html.slice(html.indexOf('route-toolbar'), html.indexOf('<main'));
+  expect(toolbar).toContain(lang === 'zh' ? '接入客户端' : 'Connect clients');
+  expect(toolbar).toContain('<span>3</span>');
+  expect(toolbar).not.toMatch(/Antigravity|data-bridge|connection-chip|new-route/);
 });
 
 it.each(['en', 'zh'] as const)('keeps the portrait and global actions separate from section controls in %s', lang => {

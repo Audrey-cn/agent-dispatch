@@ -210,8 +210,6 @@
 .group-editor .role-help {margin: -1px 0 12px}
 .executor-help {display: block; margin: 6px 0 0 102px}
 .group-editor .group-role {background: color-mix(in srgb, var(--canvas) 52%, transparent); padding: 13px}
-.group-role[data-kind=vision] .role-line strong {color: var(--teal)}
-.group-role[data-kind=executor] .role-line strong {color: var(--accent)}
 .client-switch {
   display: flex;
   align-items: center;
@@ -333,16 +331,6 @@
 .desk-context ~ main .desk-content { padding-top: 3px; }
 .desk-sections { flex-wrap: wrap; }
 .desk-sections button[aria-current] svg { color: var(--accent); }
-.bridge-menu { position:relative; margin-left:auto; }
-.bridge-menu button { display:flex; align-items:center; gap:7px; white-space:nowrap; }
-.bridge-menu .connection-chip {height:32px;color:var(--quiet);font-size:12px;font-weight:500;padding:4px 8px;letter-spacing:.01em;border-radius:8px}
-.bridge-menu .connection-chip svg:first-child {color:var(--ok)}
-.bridge-menu .connection-chip:is(:hover,[aria-expanded=true]) {background:var(--soft);color:var(--text)}
-.connection-drop {position:absolute;right:0;top:calc(100% + 8px);display:grid;width:246px;z-index:11;padding:14px 14px 7px;border:1px solid var(--line);border-radius:13px;background:var(--surface);box-shadow:0 12px 34px #0002,0 2px 6px #0001;gap:10px}
-.connection-drop b{font-size:14px;font-weight:600}
-.connection-drop span{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);gap:12px}
-.connection-drop strong{font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bridge-menu .connection-drop button{padding:9px 4px;border-top:1px solid var(--line);color:var(--accent);border-radius:5px;justify-content:flex-start;font-size:12px}
 .route-toolbar{margin:0 0 18px;align-items:center}
 .route-tabs{background:var(--soft);border-radius:10px}
 .route-tabs button{border-radius:7px;padding-inline:14px}
@@ -364,17 +352,12 @@
 
 .rail nav .diag-trigger .signal { margin-left:auto; flex:none }
 .rail-folded .rail .diag-trigger .signal { position:absolute; top:6px; right:8px }
-.workspace .desk-context :is(.bridge-review,.dispatch-manual-link) {
+.workspace .desk-context .dispatch-manual-link {
   flex:none; display:inline-flex; align-items:center; gap:7px; color:var(--muted);
   border:1px solid var(--line); border-radius:9px; height:33px; padding:0 11px; font-size:12px;
 }
-.workspace .desk-context :is(.bridge-review,.dispatch-manual-link):hover,
+.workspace .desk-context .dispatch-manual-link:hover,
 .workspace .desk-context .dispatch-manual-link[aria-current] { background:var(--surface); color:var(--accent) }
-.workspace .desk-context .bridge-review {color:var(--text)}
-.workspace .desk-context .bridge-review span {color:var(--muted)}
-@media (max-width: 960px) {
-  .desk-context .bridge-review span { display:none }
-}
 @media (max-width: 760px) {
   .rail .diag-trigger { position:relative }
   .rail .diag-trigger .signal { position:absolute; top:6px; right:8px }
@@ -447,7 +430,6 @@
 .workspace .desk-context.route-toolbar {margin:0 auto;flex-wrap:wrap;height:auto;row-gap:9px}
 .model-actions {display:flex;align-items:center;margin-inline-start:auto;gap:10px}
 .model-actions:empty {display:none}
-.model-actions .new-route {white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 .route-toolbar .desk-sections [aria-current] span {color:var(--accent)}
 @media (max-width:1080px) {
   .workspace .route-toolbar .desk-sections button {padding-inline:8px;gap:5px}
@@ -455,9 +437,7 @@
   .model-actions {gap:6px}
 }
 @media (max-width:980px) {
-  .model-actions .new-route {font-size:12px;padding-inline:9px}
   .workspace .route-toolbar .desk-sections button {font-size:12px;padding-inline:7px}
-  .workspace .model-actions .connection-chip {gap:4px;padding-inline:4px}
 }
 
 .work-name .slot-title .group-badge {font-size:11px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}

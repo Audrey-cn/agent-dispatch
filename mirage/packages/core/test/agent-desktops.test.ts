@@ -189,10 +189,13 @@ it("keeps editions separate through add and restore, refuses locked writes and l
     writeFileSync(cn, original);
     const lock = join(home, ".zcode/v2/provider_config.json.lock");
     mkdirSync(lock);
-    const mgr = new AgentManager({ home, dataDir, stateDir, port: 23456, slots: () => [{
+    const slot = {
       slotId: "main", displayName: "Main", targets: [{ upstreamId: "demo", model }],
       supportsImages: false, maxTokens: 64000, maxOutputTokens: 4096,
-    }] });
+    };
+    const slots = [slot, { ...slot, slotId:"other", effortVariants:[{effort:"high" as const}] }];
+    const options = { home, dataDir, stateDir, port: 23456, slots: () => slots };
+    const mgr = new AgentManager(options);
     const keys = new ClientKeyStore(dataDir);
     const ids = desktopAdapters.map(a => a.id);
     const plan = mgr.preview({ ids, action: "add", model: "main" });
@@ -205,8 +208,16 @@ it("keeps editions separate through add and restore, refuses locked writes and l
     expect(keys.list()).toHaveLength(5);
     const token = (path: string) => JSON.parse(readFileSync(path, "utf8")).models[0].apiKey;
     expect(token(cn)).not.toEqual(token(global));
+    for (const path of [cn, global]) {
+      const data = JSON.parse(readFileSync(path,"utf8"));
+      expect(data.models.map((m:{id:string}) => m.id)).toEqual(["main","other@effort-high"]);
+      expect(data.models[1].apiKey).toBe(token(path));
+    }
     expect(JSON.stringify(mgr.list())).not.toMatch(/private-note|mrg_/);
-    expect(mgr.apply(mgr.preview({ ids: applied, action: "restore" }).id).every(row => row.ok)).toBe(true);
+    // A removed slot must not make the installed profile impossible to restore.
+    slots.pop();
+    const restarted = new AgentManager(options);
+    expect(restarted.apply(restarted.preview({ ids: applied, action: "restore" }).id).every(row => row.ok)).toBe(true);
     expect(readFileSync(cn, "utf8")).toBe(original);
     expect(existsSync(global)).toBe(false);
     expect(existsSync(lock)).toBe(true);
@@ -214,4 +225,80 @@ it("keeps editions separate through add and restore, refuses locked writes and l
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("multi-model registries", () => {
+  const second = "review/slot@effort-high";
+  const catalog = [
+    {model:second,maxTokens:32000,maxOutputTokens:2048},
+    {model,maxTokens:64000,maxOutputTokens:4096},
+  ];
+  const options = {model, catalog, root, key, files:{}, action:"add"} as const;
+  it("registers all Copilot wire IDs and reserves primary for the selected model", () => {
+    const [path, settings] = agent("copilot").files as [string,string];
+    const out = agent("copilot").edit!({...options, action:"takeover"});
+    const models = JSON.parse(out[path]!).models;
+    expect(models).toHaveLength(2);
+    expect(models[0]).toMatchObject({provider:"mirage",modelId:second,wireModel:second,maxContextWindowTokens:32000,maxOutputTokens:2048});
+    expect(models[0].id).not.toMatch(/\/|primary/);
+    expect(models[1]).toMatchObject({provider:"mirage",id:"primary",modelId:model,wireModel:model});
+    expect(JSON.parse(out[settings]!).model).toBe("mirage/primary");
+    const reversed = agent("copilot").edit!({...options,catalog:[...catalog].reverse()});
+    expect(JSON.parse(reversed[path]!).models[1].id).toBe(models[0].id);
+    const file = JSON.stringify({model:"mirage/" + models[0].id});
+    expect(() => agent("copilot").edit!({...options,files:{[settings]:file}})).toThrow("conflict");
+  });
+  it("registers all VS Code models with their own limits and flags invalid secondary limits", () => {
+    const adapter = agent("copilot-vscode");
+    const out = adapter.edit!(options);
+    const [group] = parseComments(out[adapter.files[0]!]!);
+    expect(group.models).toMatchObject(catalog.map(({model:id,maxTokens,maxOutputTokens}) => ({
+      id,contextWindow:maxTokens,maxOutputTokens,requestHeaders:{Authorization:"Bearer " + key},
+    })));
+    expect(() => adapter.edit!({...options,catalog:[...catalog,{model:"no-limits"}]})).toThrow("unsupported");
+  });
+  it.each(["workbuddy","workbuddy-global","codebuddy"] as const)("extends %s visibility and detects collisions on every ID", id => {
+    const adapter = agent(id);
+    const path = adapter.files[0]!;
+    const files = {[path]: JSON.stringify({availableModels:["previous","custom-local:" + model]})};
+    const out = JSON.parse(adapter.edit!({...options,files})[path]!);
+    expect(out.availableModels).toEqual(["previous","custom-local:" + model,second]);
+    expect(out.models).toMatchObject(catalog.map(({model:id,maxTokens,maxOutputTokens}) => ({
+      id,apiKey:key,maxInputTokens:maxTokens,maxOutputTokens,
+    })));
+    expect(new Set(out.models.map((entry:{name:string}) => entry.name)).size).toBe(2);
+    const conflict = {[path]:JSON.stringify({models:[{id:"custom-local:" + second}]})};
+    expect(() => adapter.edit!({...options,files:conflict})).toThrow("conflict");
+    if (id === "codebuddy") {
+      const settings = adapter.files[1]!;
+      expect(JSON.parse(adapter.edit!({...options,action:"takeover"})[settings]!).model).toBe("custom-local:" + model);
+      for (const current of [second, "custom-local:" + second]) {
+        const files = {[settings]:JSON.stringify({model:current})};
+        expect(() => adapter.edit!({...options,files})).toThrow("conflict");
+      }
+    }
+  });
+  it("appends one catalog to populated registries without rounding literals or changing EOLs", () => {
+    const client = agent("codebuddy");
+    const path = client.files[0]!;
+    const text = '\uFEFF{\r\n\t"models":[{"id":"old","large":999999999999999999}],\r\n\t"availableModels":["old"]\r\n}';
+    const output = client.edit!({...options, files:{[path]:text}})[path]!;
+    expect(output).not.toMatch(/(?<!\r)\n/);
+    expect(output).toContain("999999999999999999");
+    expect(output.startsWith("\uFEFF")).toBe(true);
+    const data = JSON.parse(output.slice(1));
+    expect(data.availableModels).toEqual(["old",second,model]);
+    expect(data.models.map((m:{id:string}) => m.id)).toEqual(data.availableModels);
+  });
+  it("installs ZCode model order and token rules for each model", () => {
+    const adapter = agent("zcode");
+    const out = JSON.parse(adapter.edit!(options)[adapter.files[0]!]!).config;
+    const provider = out.providerConfigRules.providerRules[0].config;
+    expect(provider.personalModelIds).toEqual([second,model]);
+    expect(provider.modelOrder).toEqual([second,model]);
+    expect(out.modelConfigRules.providerModelRules).toEqual(catalog.map(entry => ({
+      providerId:"mirage",modelId:entry.model,
+      config:{properties:{contextWindow:entry.maxTokens}, optionSpecs:{maxOutputTokens:{max:entry.maxOutputTokens}}},
+    })));
+  });
 });

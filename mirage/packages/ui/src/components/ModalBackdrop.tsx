@@ -15,7 +15,7 @@ export function ModalBackdrop({ close, children }: { close: () => void; children
     if (!root.contains(previous)) {
       (
         root.querySelector<HTMLElement>(
-          'input:not(:disabled), textarea:not(:disabled), select:not(:disabled)',
+          '[data-initial-focus], input:not(:disabled), textarea:not(:disabled), select:not(:disabled)',
         ) ?? root.querySelector<HTMLElement>('.modal-header button')
       )?.focus({ preventScroll: true });
     }

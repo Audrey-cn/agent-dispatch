@@ -138,6 +138,7 @@ export class MirageAdminClient {
  status(){return this.request<{status:string;host:string;port:number;defaultSlotId:string;openCircuits?:OpenCircuit[];keyAlerts?:StickyKeyAlert[]}>('/admin/status')}
  resetCircuit(upstreamId?:string){return this.request<{openCircuits:OpenCircuit[];keyAlerts?:StickyKeyAlert[]}>('/admin/circuits/reset','POST',upstreamId?{upstreamId}:{})}
  clientKeys(){return this.request<{clients:ClientKey[]}>('/admin/client-keys')}
+ createCatalogKey(name:string){return this.request<{client:ClientKey;key:string}>('/admin/client-keys/catalog','POST',{name,scope:'current-and-future'})}
  createClientKey(name:string, slotIds:string[]){return this.request<{client:ClientKey;key:string}>('/admin/client-keys','POST',{name,slotIds})}
  verifyClientKey(key:string){return this.request<ClientVerification>('/admin/client-keys/verify','POST',{key})}
  revokeClientKey(id:string){return this.request<{revoked:true}>('/admin/client-keys','DELETE',{id})}

@@ -297,7 +297,7 @@ export default function App() {
       if (p === 'routes-updated') markRestartNeeded('routes');
       if (p === 'restart') showRestartPrompt(true);
       if (p === 'manage') {
-        setPage('routing');
+        setPage('ecosystem');
         setManage(true);
       }
       setOnboardMode('hidden');
@@ -796,8 +796,7 @@ export default function App() {
     <I18nContext.Provider value={lang}>
       <Workspace
         desktop={!!desk}
-        modelControls={client && status ? {routes, hasProviders: upstreams.length > 0, create: newItem} : undefined}
-        bridge={routePage && takeover && client && status ? { state: takeover, toggle: requestBridge, busy: switching || saving || offline, routes } : undefined}
+        slotCount={client && status ? routes.slots.length : undefined}
         page={page}
         setPage={(p) => {
           setEditor(null);
@@ -1053,7 +1052,7 @@ export default function App() {
             {client && status && (
               <Suspense key={page} fallback={<p role="status">{L('正在载入…','Loading…')}</p>}>
               <div className="main-view-stage" key={page}>
-                {routePage && (
+                {page === 'ecosystem' && (
                   <RouteHeader
                     state={takeover}
                     openBackups={() => { requestSettings('backups'); setPage('settings'); }}
@@ -1061,6 +1060,7 @@ export default function App() {
                 )}
                 {routePage ? (
                   <RoutingMatrix
+                    create={newItem}
                     inspect={inspectRequest}
                     selectedSlot={selectedSlot}
                     selectSlot={setSelectedSlot}

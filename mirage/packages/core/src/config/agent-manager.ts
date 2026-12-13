@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { discoverableSlots } from "../sanitizer/effort.js";
 import type { ModelSlot } from "../types.js";
 import type { AgentAction, AgentId, AgentInfo, AgentIssue, AgentPlan, AgentRequest, AgentResult } from "./agent-api.js";
-import type { AgentAdapter } from "./agent-adapter.js";
+import { agentModels, type AgentModel, type AgentAdapter } from "./agent-adapter.js";
 import { digest, privateFile, readImage, writeImage, type Images } from "./agent-files.js";
 import { atomicWrite, jsonText } from "./atomic.js";
 import { ensureParents, removeCreatedParents, type CreatedDirectory } from "./agent-directories.js";
@@ -35,6 +35,9 @@ interface Journal {
   oldKeyId?: string;
   // An explicit add → takeover remembers the prior selection, never its key.
   addedModel?: string;
+  addedAllSlots?: boolean;
+  // Required to reconstruct the original export even if the live directory has changed.
+  catalog?: AgentModel[];
   limits?: Pick<ModelSlot, "maxTokens" | "maxOutputTokens">;
   created?: CreatedDirectory[];
   original: Images;
@@ -42,6 +45,11 @@ interface Journal {
   // A pending transaction can contain any mix of the two known file images.
   pending?: Record<string, string>;
 }
+interface Operation extends AgentRequest {
+  // Set only by the main process to undo a takeover of a pre-catalog addition.
+  legacyAddition?: boolean;
+}
+
 interface Context {
   agent: AgentAdapter;
   journal?: Journal;
@@ -93,6 +101,10 @@ export class AgentManager {
           typeof dir?.name !== "string" || typeof dir.identity !== "string" ||
           !agent.files.some(file => file.startsWith(dir.name + "/"))))) ||
         !["takeover", "add"].includes(j.action) || !Object.keys(j.original).length) throw Error("invalid");
+    if (j.addedAllSlots !== undefined && (!j.addedModel || typeof j.addedAllSlots !== "boolean")) throw Error("invalid");
+    if (j.catalog !== undefined) {
+      agentModels({catalog:j.catalog, action:j.action, model:j.model, key:placeholder, root:j.origin, files:{}});
+    }
     for (const [name, value] of Object.entries(j.original)) {
       if (!agent.files.includes(name) || typeof j.after[name] !== "string" ||
           (value !== null && (typeof value.text !== "string" || !Number.isInteger(value.mode) ||
@@ -119,7 +131,7 @@ export class AgentManager {
     if (keys.size !== 1 || !key) throw Error("changed");
     const limits = journal.limits ?? this.slot(journal.model);
     const render = (baseline: Images) => agent.edit!({
-      action: journal.action, model: journal.model, root: journal.origin, key,
+      action: journal.action, model: journal.model, root: journal.origin, key, catalog: journal.catalog,
       maxTokens: limits?.maxTokens, maxOutputTokens: limits?.maxOutputTokens,
       files: Object.fromEntries(Object.entries({ ...current, ...baseline }).map(([p, f]) => [p, f?.text])),
     });
@@ -198,6 +210,12 @@ export class AgentManager {
             const grant = this.keys.get(keyId);
             if (!grant) info.issue = "revoked";
             else if (journal.origin !== this.origin || !this.slot(journal.model)) info.issue = "unavailable";
+            if (grant) {
+              info.allSlots = grant.allSlots === true;
+              // Codex fetches the directory on demand. Only its default needs to stay valid.
+              info.catalogChanged = info.allSlots && id !== "codex" &&
+                digest(journal.catalog ?? []) !== digest(this.catalog());
+            }
             info.verified = !info.issue && !!grant?.lastSuccessAt;
           } catch (e) {
             // A damaged grant can still be removed by its validated ID.
@@ -215,6 +233,11 @@ export class AgentManager {
     return { agent, journal, current, info, baseline: baseline ?? journal?.original };
   }
 
+  private catalog(): AgentModel[] {
+    return discoverableSlots(this.options.slots()).groups.flatMap(({slot, ids}) =>
+      ids.map(model => ({model, maxTokens:slot.maxTokens, maxOutputTokens:slot.maxOutputTokens})));
+  }
+
   private slot(model?: string) {
     if (!safeModel(model)) return;
     return discoverableSlots(this.options.slots()).groups.find(g => g.ids.includes(model))?.slot;
@@ -230,15 +253,21 @@ export class AgentManager {
     return this.adapters.map(agent => this.inspect(agent, true).info);
   }
 
-  private operation(ctx: Context, request: AgentRequest): AgentRequest {
+  private operation(ctx: Context, request: AgentRequest): Operation {
     if (request.fullRestore && !ctx.info.restoreToAdded) throw Error("unsupported");
     if (request.action === "restore" && !request.fullRestore && ctx.info.restoreToAdded) {
-      return { ids: [ctx.agent.id], action: "add", model: ctx.journal!.addedModel };
+      return { ids: [ctx.agent.id], action: "add", model: ctx.journal!.addedModel, legacyAddition: !ctx.journal!.addedAllSlots };
     }
     return request;
   }
 
-  private targets(ctx: Context, request: AgentRequest, key = placeholder): Images {
+  private fingerprint(ctx: Context, operation: Operation, targets: Images) {
+    const scope = !operation.model ? undefined : operation.legacyAddition
+      ? this.slot(operation.model) : this.options.slots();
+    return digest([ctx.current, ctx.journal, targets, scope]);
+  }
+
+  private targets(ctx: Context, request: Operation, key = placeholder): Images {
     const { agent, current, journal } = ctx;
     const { action, model } = request;
     // Recheck here both at preview and at apply. An unrelated client's
@@ -251,7 +280,10 @@ export class AgentManager {
     const slot = this.slot(model);
     if (!slot || !model) throw Error("unavailable");
     const baseline = { ...current, ...ctx.baseline };
+    const catalog = request.legacyAddition ? undefined : this.catalog();
+    if (catalog?.some(entry => !safeModel(entry.model))) throw Error("invalid");
     const edits = agent.edit({
+      catalog,
       action, model, key, root: this.origin, maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens,
       files: Object.fromEntries(Object.entries(baseline).map(([p, image]) => [p, image?.text])),
     });
@@ -262,7 +294,7 @@ export class AgentManager {
     const values = Object.values(edits);
     if (!values.some(value => value.includes(key)) || !values.some(value => gateway.test(value))) throw Error("invalid");
     for (const [path, value] of Object.entries(edits)) {
-      if (!agent.files.includes(path) || typeof value !== "string") throw Error("unsafe");
+      if (!agent.files.includes(path) || typeof value !== "string" || Buffer.byteLength(value) > 2 * 1024 * 1024) throw Error("unsafe");
       output[path] = privateFile(value);
     }
     return output;
@@ -276,7 +308,7 @@ export class AgentManager {
       if (!ctx.info.actions.includes(request.action)) throw Error(ctx.info.issue ?? "unsupported");
       const operation = this.operation(ctx, request);
       const targets = this.targets(ctx, operation);
-      const hash = digest([ctx.current, ctx.journal, targets, this.slot(operation.model)]);
+      const hash = this.fingerprint(ctx, operation, targets);
       const item: AgentResult = { id, ok: true, files: Object.keys(targets) };
       if (operation !== request) item.restoreToAdded = true;
       if (ctx.info.preserveEdits) item.preserveEdits = true;
@@ -318,7 +350,7 @@ export class AgentManager {
         const ctx = this.inspect(this.adapters.find(a => a.id === item.id)!);
         if (!ctx.info.actions.includes(plan.request.action)) throw Error("changed");
         const operation = this.operation(ctx, plan.request);
-        if (digest([ctx.current, ctx.journal, this.targets(ctx, operation), this.slot(operation.model)]) !== hash) throw Error("changed");
+        if (this.fingerprint(ctx, operation, this.targets(ctx, operation)) !== hash) throw Error("changed");
         this.commit(ctx, operation);
         return item;
       } catch (e) {
@@ -327,7 +359,7 @@ export class AgentManager {
     });
   }
 
-  private commit(ctx: Context, request: AgentRequest) {
+  private commit(ctx: Context, request: Operation) {
     const { agent, current, journal } = ctx;
     const { home, stateDir } = this.options;
     const path = join(stateDir, agent.id + ".json");
@@ -354,10 +386,16 @@ export class AgentManager {
       } else if ((action === "takeover" || action === "add") && model) {
         const slot = this.slot(model);
         if (!slot) throw Error("unavailable");
-        this.keys.create({ name: agent.name, slotIds: [slot.slotId] }, this.options.slots(), ({key, client}) => {
+        const issue = (publish: Parameters<ClientKeyStore["createForCatalog"]>[2]) =>
+          request.legacyAddition
+            ? this.keys.create({name:agent.name, slotIds:[slot.slotId]}, this.options.slots(), publish)
+            : this.keys.createForCatalog(agent.name, this.options.slots(), publish);
+        issue(({key, client}) => {
           targets = this.targets(ctx, request, key);
           const original = Object.fromEntries(Object.keys(targets).map(p => [p, current[p]!]));
           next = { version: 1, origin: this.origin, action, model, keyId: client.id, oldKeyId: journal?.keyId,
+            catalog: client.allSlots ? this.catalog() : undefined,
+            addedAllSlots: action === "takeover" ? (journal?.action === "add" ? !!journal.catalog : journal?.addedAllSlots) : undefined,
             addedModel: action === "takeover" ? (journal?.action === "add" ? journal.model : journal?.addedModel) : undefined,
             limits: { maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens },
             created: journal?.created, original: { ...original, ...ctx.baseline },

@@ -251,6 +251,12 @@ async function smoke() {
   await click('.modal-card .modal-header .icon-button');
   await click('[data-agent=routes]');
   await checkHeader('routing','routing');
+  // The sandbox deliberately locks the real client toggle. Exercise the same
+  // confirmation through the native menu entry with a disposable config.
+  const bridgeRow = '[data-agent-row=antigravity]';
+  const offRow = bridgeRow + '[data-state=off]';
+  const reviewRow = bridgeRow + ' [data-agent=review]';
+  const manageBridge = () => wc.send('mirage:navigate','manage');
   if (process.env.MIRAGE_SMOKE_RESTORE === '1') {
     // Scope this exercise to the disposable files created in launch().
     const file = process.env.MIRAGE_CONFIG_PATH;
@@ -284,7 +290,9 @@ async function smoke() {
     assert.equal((await state()).status,'external_drift');
     wc.send('mirage:refresh-state');
     const review = async () => {
-      await click('[data-bridge=review]:enabled');
+      await click('.rail [data-page=ecosystem]');
+      await wait(reviewRow);
+      manageBridge();
       await wait('dialog[open] [data-bridge=direct]');
     };
     await review();
@@ -316,7 +324,7 @@ async function smoke() {
     await wait('[data-bridge=auto-note]');
     await capture('direct-auto');
     await click('[data-bridge=confirm-direct]');
-    await wait('[data-bridge=off]');
+    await wait(offRow);
     const automatic = process.platform === 'darwin';
     const restartAction = automatic ? 'dialog[open] .confirm-restart:enabled' : 'dialog[open] [data-restart=ack]';
     await wait(restartAction);
@@ -349,7 +357,10 @@ async function smoke() {
     await wait('[data-agent-row=antigravity]:not(:has([data-agent=restart]))');
     assert.equal(await evaluate("!!document.querySelector('dialog[open], .deskbar .pending')"),false);
     await click('[data-page=routing]');
-    await click('[data-bridge=off]:enabled');
+    await click('[data-connect-clients]');
+    await wait(offRow);
+    manageBridge();
+    await wait('.apply-bridge');
     if (automatic) await evaluate("window.savedFetch=window.fetch;window.fetch=async (url,opts)=>String(url).endsWith('/antigravity/runtime')?Response.json({running:false,busy:false}):window.savedFetch(url,opts);true");
     await click('.apply-bridge');
     await wait(restartAction);
@@ -359,6 +370,7 @@ async function smoke() {
       await evaluate('window.fetch=window.savedFetch;delete window.savedFetch;true');
     }
     await click('.restart-later');
+    await click('[data-page=routing]');
     await click('.sort-list');
     await wait('.ordered-list[data-sorting=true]');
     for (let n = 0; n < 2; n++) {
@@ -374,8 +386,10 @@ async function smoke() {
     assert.match(await evaluate("document.querySelector('dialog[open] h2').innerText"), /模型列表|Model list/);
     await capture('restart-routes');
     await click('.restart-later');
-    await click('.connection-chip');
-    await click('.end-bridge');
+    await click('[data-connect-clients]');
+    await wait(bridgeRow+'[data-state=managed]');
+    manageBridge();
+    await wait('dialog[open] .previous');
     if (automatic) await evaluate("window.savedFetch=window.fetch;window.fetch=async (url,opts)=>String(url).endsWith('/antigravity/runtime')?Response.json({running:true,busy:true}):window.savedFetch(url,opts);true");
     await evaluate('window.mirageDesktop.setPrefs({autoTakeoverOnLaunch:true})');
     await click('dialog[open] .previous:enabled');
@@ -387,7 +401,7 @@ async function smoke() {
     }
     await wait(restartAction);
     await click(restartAction);
-    await wait('.workspace:not(:has(.deskbar .pending)) [data-bridge=off]');
+    await wait('.workspace:not(:has(.deskbar .pending)) ' + offRow);
     await wait('body:not(:has([data-restart=step]))');
     assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{sampleSetting:'keep'});
     assert.equal(await evaluate('window.mirageDesktop.getPrefs().then(p=>p.autoTakeoverOnLaunch)'),false);
@@ -482,6 +496,11 @@ async function smoke() {
   assert.match(await visibleText('[data-home-action=example]'), /无需模型|no model/i);
   await wait('[data-headless=enabled][aria-checked=true]:enabled');
   await capture('home-empty');
+  await click('[data-dispatch-connect]');
+  await wait('#dispatch-connect-guide:not([hidden])');
+  assert.match(await visibleText('#dispatch-connect-guide'),/agent-dispatch mcp-config --type count --type json/);
+  await capture('dispatch-guide');
+  await click('[data-dispatch-connect]');
   const project = join(process.env.MIRAGE_DATA_DIR, '..', 'external');
   const python = process.env.MIRAGE_SMOKE_HEADLESS;
   const cli = (...args) => {
@@ -610,6 +629,8 @@ async function smoke() {
   await wait('.route-toolbar');
   await checkHeader('routing', 'routing');
   const simulateDrift = async () => {
+    await click('[data-connect-clients]');
+    await wait(bridgeRow);
     // Simulate an external change without editing a real gateway configuration.
     await evaluate(`{
       const original = window.fetch;
@@ -622,19 +643,19 @@ async function smoke() {
       });
     }`);
     wc.send('mirage:refresh-state');
-    await wait('[data-bridge=review] .signal.caution');
+    await wait(reviewRow);
   };
   await simulateDrift();
   assert.equal(await evaluate("!!document.querySelector('.gateway-panel')"),false);
   await capture('drift');
-  await click('[data-bridge=review]');
+  manageBridge();
   await wait('dialog[open] [data-bridge=comparison]');
   await capture('compare-config');
   await click('[data-bridge=keep]');
-  await wait('[data-bridge=review]');
+  await wait(reviewRow);
   assert.equal(await evaluate("!!document.querySelector('[data-bridge=comparison]')"),false);
   wc.send('mirage:refresh-state');
-  await wait('[data-bridge=off], .connection-chip');
+  await wait(offRow);
   await visibleDeck();
   // Simulate a release event over real IPC, without downloading or installing anything.
   wc.send('mirage:update-available', { latest: '9.9.9', available: true });
@@ -1169,7 +1190,7 @@ async function smoke() {
     await wait('[data-agent=configure-slots]');
     await capture('claude-setup');
     await click('[data-agent=configure-slots]');
-    await wait('.route-toolbar .new-route');
+    await wait('.ordered-list .new-route');
     await click('.rail [data-page=ecosystem]');
     await wait('[data-agent-row=claude] [data-agent=toggle]:enabled');
     await click(one + ' [data-agent=toggle]');
@@ -1177,6 +1198,10 @@ async function smoke() {
     assert.match(await visibleText('[data-agent=confirm]'), /^接管$|^Take over$/i);
     assert.equal((await listAgents()).filter(a=>a.keyId).length,0);
     await capture('agent-plan');
+    await click('.agent-catalog summary');
+    await wait('.agent-catalog[open] [data-agent=model]');
+    assert.equal(await evaluate("document.querySelectorAll('.agent-catalog-list code').length"),3);
+    await capture('agent-catalog');
     await click('[data-agent=cancel]');
     const currentFile = join(agentHome,'.claude/settings.json');
     assert.ok(readFileSync(currentFile,'utf8') === examples['.claude/settings.json'], 'Cancel changed the client file');
@@ -1190,6 +1215,10 @@ async function smoke() {
     const access = async () => (await fetch(baseUrl + '/v1/models',{headers:{Authorization:'Bearer '+secret}})).status;
     assert.equal(await access(),200);
     assert.equal((await listAgents()).find(a=>a.id==='claude').verified,false);
+    const listed = await (await fetch(baseUrl + '/v1/models',{headers:{Authorization:'Bearer '+secret}})).json();
+    const exported = JSON.parse(readFileSync(currentFile,'utf8')).modelPicker.options.map(row=>row.model);
+    assert.deepEqual(exported,listed.data.map(row=>row.id));
+    assert.equal(exported.length,3);
     await checkMixed();
     await click('[data-agent=batch-connect]');
     await wait('[data-agent-plan=claude-desktop][data-eligible=false]');
@@ -1398,48 +1427,82 @@ async function smoke() {
     await wait('.route-toolbar');
     await capture('routing');
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.route-toolbar [data-section-page]'), b=>b.dataset.sectionPage)"), ['routing','capabilities']);
-    await click('.new-route');
-    await wait('.modal-card .type-picker');
+    assert.equal(await evaluate("!!document.querySelector('.route-toolbar :is(.new-route,[data-bridge])')"),false);
+    await click('.ordered-list .new-route');
+    await wait('.slot-chooser [data-type=group]');
     await capture('slot-new');
     const singleName = '.modal-card .slot-display-name input';
     const groupName = '.group-editor .group-fields label:first-child input';
-    await setField(singleName,'Synthetic single','HTMLInputElement');
-    await click('.modal-card .type-picker button:last-child');
-    await wait('.group-editor[open] .type-picker');
+    const inputValue = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').value');
+    const chooseValue = (selector,value) => evaluate('(() => { const el=document.querySelector('+JSON.stringify(selector)+');el.value='+JSON.stringify(value)+';el.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await click('.slot-chooser [data-type=single]');
+    await wait(singleName);
+    await setField(singleName,'日常对话','HTMLInputElement');
+    assert.equal(await evaluate('document.querySelector(".modal-card .slot-display-name").textContent.includes("Antigravity")'),false);
+    await capture('slot-single');
+    await click('[data-back-type]');
+    await click('.slot-chooser [data-type=group]');
+    await wait('.group-editor[open] [data-back-type]');
     await setField(groupName,'协作示例','HTMLInputElement');
     await setField('.group-editor .group-fields label:nth-child(2) input','example-group','HTMLInputElement');
-    await evaluate(`(() => {
-      const select = document.querySelector('.group-editor section .group-fields select');
-      select.value='fixture';
-      select.dispatchEvent(new Event('change',{bubbles:true}));
-    })()`);
+    await chooseValue('.group-primary [data-provider]', 'fixture');
+    const addRole = '.group-editor [data-add=auxiliary]';
+    await click(addRole);
+    await wait('[data-role-id] [data-provider]');
+    await chooseValue('[data-role-id] [data-provider]', 'fixture');
+    await chooseValue('[data-role-kind]','custom');
+    await wait('[data-role-label]');
+    await setField('[data-role-label]','文档校对','HTMLInputElement');
+    await wait('.group-editor .modal-footer .primary-button:disabled');
+    await setField('[data-role-keywords]','校对，错别字','HTMLInputElement');
+    await wait('.group-editor .modal-footer .primary-button:enabled');
     await capture('slot-group');
-    await click('.group-editor [data-add=executor]');
-    await wait('.group-editor [data-role-id]');
-    await click('.group-editor .type-picker button:first-child');
-    await wait('.modal-card .type-picker');
-    const inputValue = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').value');
-    assert.equal(await inputValue(singleName), 'Synthetic single');
-    await click('.modal-card .type-picker button:last-child');
+    await click(addRole);
+    await wait('[data-kind=executor] [data-role-delete]');
+    await click('[data-kind=executor] [data-role-delete]');
+    await click('.group-editor [data-back-type]');
+    await click('[data-type=single]');
+    await wait(singleName);
+    assert.equal(await inputValue(singleName), '日常对话');
+    await click('[data-back-type]');
+    await click('[data-type=group]');
     await wait('.group-editor[open]');
     assert.equal(await inputValue(groupName), '协作示例');
+    assert.equal(await inputValue('[data-role-label]'), '文档校对');
     await click('.group-editor .modal-footer .primary-button:enabled');
     await wait('[data-slot=example-group][aria-pressed=true] .group-badge');
     await wait('[data-slot=chat]');
     await capture('slots-together');
+    await click('[data-connect-clients]');
+    await click('.client-switch [data-agent=manual]');
+    await click('[data-create-key]');
+    await wait('[data-key-scope]');
+    assert.equal(await inputValue('[data-key-scope]'),'all');
+    await capture('catalog-key');
+    await chooseValue('[data-key-scope]','selected');
+    await wait('.client-slot-options input');
+    assert.equal(await evaluate("document.querySelectorAll('.client-slot-options input').length"),4);
+    await click('dialog:has(.client-guide) .routing-heading button');
+    await click('.client-switch [data-agent=overview]');
+    await click('[data-agent=routes]');
+    await click('[data-slot=example-group]');
     await click('.edit-route');
-    await wait('.group-editor[open]:not(:has(.type-picker)) [data-role-id]');
+    await wait('.group-editor[open]:not(:has([data-back-type])) [data-role-id]');
     assert.equal(await inputValue(groupName), '协作示例');
+    assert.equal(await inputValue('[data-role-label]'), '文档校对');
+    assert.match(await inputValue('[data-role-keywords]'),/错别字/);
+    await click('[data-role-delete]');
+    assert.equal(await evaluate("!!document.querySelector('[data-role-id]')"),false);
     await click('.group-editor .modal-header .icon-button');
     await simulateDrift();
-    await click('[data-bridge=review]');
+    manageBridge();
     await wait('dialog[open] .bridge-choices .apply-bridge');
     assert.match(await visibleText('[data-bridge=keep]'), /保留现状|Keep current/);
     assert.match(await visibleText('.bridge-choices .apply-bridge'), /重新接管|Reconnect/);
     await capture('drift-ready');
     await click('[data-bridge=keep]');
     wc.send('mirage:refresh-state');
-    await wait('[data-bridge=off], .connection-chip');
+    await wait(offRow);
     await click('.rail [data-page=upstreams]');
     await wait('.providers-page');
     await checkHeader('upstreams');
@@ -1477,30 +1540,15 @@ async function smoke() {
       await capture('header-english');
       window.setSize(880,580);
       await delay(200);
-      // Validate the active route menu against a local status fixture. Never write the bridge.
-      await evaluate(`{
-        const original = window.fetch;
-        void (window.fetch = async (...args) => {
-          const response = await original(...args);
-          if (!String(args[0]).endsWith('/admin/takeover/status')) return response;
-          window.fetch = original;
-          return Response.json({...await response.json(), status:'bridged', configInvalid:false,
-            gatewayEnabled:true, currentGatewayUrl:'http://127.0.0.1:18765'});
-        });
-      }`);
-      wc.send('mirage:refresh-state');
-      await wait('.desk-context .connection-chip');
+      // Minimum size: client setup remains reachable without a second takeover menu.
       await checkHeader('routing','routing');
-      await click('.connection-chip');
-      await wait('.connection-drop .end-bridge');
       assert.ok(await evaluate(`(() => {
-        const menu = document.querySelector('.connection-drop').getBoundingClientRect();
-        const button = document.querySelector('.end-bridge').getBoundingClientRect();
-        return menu.left >= 0 && menu.right <= innerWidth && menu.bottom <= innerHeight &&
-          !!document.elementFromPoint(button.x+8, button.y+8)?.closest('.end-bridge');
-      })()`), 'The restore entry should stay visible and clickable at minimum size');
-      await capture('bridge-compact');
-      await click('.connection-chip');
+        const button=document.querySelector('[data-connect-clients]').getBoundingClientRect();
+        return button.right <= innerWidth && !!document.elementFromPoint(button.x+8,button.y+8)?.closest('[data-connect-clients]');
+      })()`));
+      await capture('route-compact');
+      await click('[data-connect-clients]');
+      await wait(bridgeRow);
       await click('[data-page=settings]');
       await checkHeader('settings');
       window.setSize(...dims);

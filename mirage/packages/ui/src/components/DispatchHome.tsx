@@ -103,6 +103,7 @@ export function HomeView({ api, snapshot, loading, reload, compose, showQueue, n
   const t = (cn: string, en: string) => zh ? cn : en;
   const { tasks, waiting, today, usage, routeCount, runtime } = snapshot;
   const [copied, setCopied] = useState<'yes' | 'no'>();
+  const [connectionGuide, setConnectionGuide] = useState(false);
   const command = 'agent-dispatch access-status';
   const number = (n?: number) => n === undefined ? '—' : n.toLocaleString(zh ? 'zh-CN' : 'en-US');
   const reports = () => navigate('inspector');
@@ -139,6 +140,31 @@ export function HomeView({ api, snapshot, loading, reload, compose, showQueue, n
           </div>
         </div>
       </section>
+      <div className="dispatch-connect">
+        <button type="button" data-dispatch-connect aria-expanded={connectionGuide} aria-controls="dispatch-connect-guide"
+          onClick={()=>setConnectionGuide(open=>!open)}>
+          <Terminal size={15}/>{t('如何让其他 Agent 调用？','Connect an agent')}<ArrowRight size={14}/>
+        </button>
+        <div id="dispatch-connect-guide" hidden={!connectionGuide}>
+          <p>{t('开关控制派工权限。其他 Agent 需要能运行命令，或由宿主加载 Dispatch 的 MCP 配置。','The switches control permissions. Your agent needs shell access or a configured Dispatch MCP connection.')}</p>
+          <ol>
+            <li>{t('先检查调用端的命令。桌面内置执行器供 Mirage 使用，外部 CLI 需单独安装。','Check the CLI in the calling environment. Install it separately from the desktop worker.')}
+              <code>agent-dispatch --version</code>
+              {t('若未安装，在 Agent Dispatch 源码根目录运行','If missing, run this in the Agent Dispatch source directory')}
+              <code>uv tool install ".[mcp]"</code>
+            </li>
+            <li>{t('进入目标项目，首次使用时初始化。已有项目可跳过。','Initialize once in the target project. Skip this step for an existing setup.')}
+              <code>agent-dispatch init</code>
+              {t('固定命令可直接执行离线演练。','Run a local demo from the shell.')}
+              <code>agent-dispatch demo --scenario recover</code>
+            </li>
+            <li>{t('用自然语言派工时，可让 Agent 调用 CLI，或将下列命令生成的配置加入宿主，重新连接后用 dispatch_info 核对能力。','For natural-language tasks, let your agent run the CLI or add this command’s output to the host, reconnect, then check dispatch_info.')}
+              <code>agent-dispatch mcp-config --type count --type json</code>
+              {t('试说「用 Dispatch 的本地计数工具统计这段文字的非空行数」。','Try “Use the Dispatch local counter to count non-empty lines in this text.”')}
+            </li>
+          </ol>
+        </div>
+      </div>
       <HeadlessPermissions api={api}/>
       <details className="job-panel dispatch-access manual-permissions">
         <summary data-home-action="manual-access">{t('手动调试权限','Manual test permissions')}

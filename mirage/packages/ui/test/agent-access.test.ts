@@ -152,6 +152,9 @@ it.each(['zh', 'en'] as const)('guards native mutations with preview, skipped co
   expect(single.match(/<select/g)).toHaveLength(1);
   expect(single).toContain(lang === 'zh' ? '新会话的请求默认经 Mirage 本机网关转发' : 'New sessions default to the local Mirage gateway');
   expect(single).toContain('data-agent="model"');
+  expect(single).toContain('data-agent="all-slots"');
+  expect(single).toContain(lang === 'zh' ? '今后新增' : 'future slots');
+  expect(single).not.toContain(lang === 'zh' ? '授权槽位' : 'Allowed slot');
   const add = view(h(AgentPreview, { ...props, operation: { action: 'add', targets: [managed], skipped: [conflict] } }), lang);
   expect(add).not.toContain('data-agent="mode"');
   for (const text of ['daily', 'Gemini CLI', lang === 'zh' ? '可能产生费用' : 'Charges may apply',

@@ -83,6 +83,9 @@ it('separates headless CLI access from the desktop controls and never runs a job
   const panel=render(h(HomeView,{loading:false,compose,showQueue:vi.fn(),navigate:vi.fn(),reload:vi.fn(),
     snapshot:{tasks:[],waiting:0,runtime:{available:true,routes:[],dispatchAPI:false,dispatchClaude:true}}}));
   expect(panel).toContain('agent-dispatch access-status');
+  expect(panel).toContain('data-dispatch-connect');
+  expect(panel).toContain('agent-dispatch mcp-config --type count --type json');
+  expect(panel).toContain('agent-dispatch --version');
   expect(panel).toContain('data-headless-state="unknown"');
   expect(panel).toContain('data-home-action="manual-access"');
   expect(panel).toMatch(/data-access="dispatchAPI"[^>]*aria-checked="false"/);

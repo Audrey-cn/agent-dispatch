@@ -221,3 +221,10 @@
 .manual-permissions > summary small {display:inline-block;margin-inline-start:12px;font-size:12px}
 .manual-permissions > summary:hover,.manual-permissions[open] > summary {color:var(--text)}
 .manual-permissions[open] > summary {border-bottom:1px solid var(--line)}
+
+.dispatch-connect > button { display:flex; align-items:center; gap:7px; padding:5px 0; color:var(--accent); font-size:13px; }
+.dispatch-connect > button[aria-expanded=true] svg:last-child { transform:rotate(90deg); }
+#dispatch-connect-guide { margin-top:8px; background:var(--surface); padding:14px 18px; border-radius:12px; border:1px solid var(--line); font-size:13px; line-height:1.6; }
+#dispatch-connect-guide ol { padding-left:20px; margin:8px 0 0; }
+#dispatch-connect-guide li+li { margin-top:12px; }
+#dispatch-connect-guide code { display:block; user-select:text; margin-block:5px; padding:5px 10px; border-radius:7px; background:var(--soft); overflow-wrap:anywhere; }

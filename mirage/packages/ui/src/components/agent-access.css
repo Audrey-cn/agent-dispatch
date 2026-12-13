@@ -285,3 +285,11 @@ SOFTWARE.
 .agent-manual summary small.agent-issue { color:var(--warn) }
 .agent-manual summary { flex-wrap:wrap }
 .agent-setup[data-agent-action=undo] { padding-inline:2px }
+
+.agent-catalog { min-width:0; padding:9px 12px; border-radius:9px; background:var(--soft); font-size:12px; }
+.agent-catalog summary { cursor:pointer; font-weight:550; }
+.agent-catalog code { display:block; margin-block:6px; overflow-wrap:anywhere; }
+.agent-catalog small { color:var(--muted); line-height:1.5; }
+
+.agent-catalog-list { max-height: min(18vh,150px); overflow-y:auto; margin-block:6px; user-select:text; }
+.agent-catalog .agent-model { margin-top:10px; }

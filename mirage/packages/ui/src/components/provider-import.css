@@ -25,7 +25,13 @@
   gap: 8px;
 }
 .batch-actions { margin: 0 0 12px; font-size: 12px; }
-.batch-actions .text-button { padding: 5px; font-size: 12.5px; }
+.batch-actions [role=status] { margin-inline-end:auto; }
+.batch-actions .secondary-button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  min-height:32px; padding:5px 11px; font-size:12.5px; border-radius:8px;
+}
+.batch-actions .secondary-button svg { color:var(--accent); }
+.batch-actions .retry-failed svg { color:var(--warn, currentColor); }
 .repair-actions { justify-content: flex-start; padding: 9px 12px; font-size: 13px; }
 .repair-actions .text-button { font-size: 12px; }
 .account-review { display: grid; gap: 12px; }

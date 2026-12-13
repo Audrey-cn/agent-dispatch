@@ -40,7 +40,7 @@ it("uses only supported user files, and does not confuse shared data directories
     ["claude", "cli", claude], ["codex", "shared", codex], ["gemini", "cli", env, gemini],
   ]);
   for (const a of standardAdapters) {
-    expect(a.launch).toBeUndefined();
+    expect(a).not.toHaveProperty("launch");
     expect(a.markers ?? []).not.toContain(".gemini");
     expect(a.markers ?? []).not.toContain(".claude");
     expect(a.markers ?? []).not.toContain(".codex/auth.json");
@@ -259,4 +259,33 @@ it("declares slot windows on takeover while leaving compaction, login and add-on
     expect(() => edit("codex", {}, { maxTokens: invalid })).toThrow("invalid");
     expect(() => edit("claude", {}, { maxOutputTokens: invalid })).toThrow("invalid");
   }
+});
+
+it("opts managed clients into native discovery without changing legacy templates", () => {
+  const catalog = [{model}, {model:"next"}];
+  const command = jsonc(edit("claude", {}, {catalog})[claude]!);
+  expect(command.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe("1");
+  expect(command.modelPicker).toMatchObject({replaceBuiltInOptions:true, options:[{model},{model:"next"}]});
+  const config = toml(edit("codex", {}, {catalog, maxTokens:65536})[codex]!);
+  expect(config.model_context_window).toBeUndefined();
+  expect(config.model_providers).toMatchObject({mirage:{model_catalog_url:root+"/v1/codex/models?default=work%40effort-high"}});
+  expect(edit("codex")[codex]).not.toContain("model_catalog_url");
+  expect(edit("claude")[claude]).not.toContain("GATEWAY_MODEL_DISCOVERY");
+  for (const bad of [[],[{model:"not-default"}],[{model},{model}],[{model},{model:"bad",maxTokens:0}]]) {
+    expect(() => edit("gemini", {}, {catalog:bad})).toThrow("invalid");
+  }
+});
+
+it("appends real model IDs to Claude Code without duplicating rows or touching an allowlist", () => {
+  const input = '{"availableModels":["original"], "modelPicker":{"options":[{"model":"next","label":"Mine"}, /*keep*/],"replaceBuiltInOptions":true}}';
+  const catalog = [{model}, {model:"next"}];
+  const updated = edit("claude",{[claude]:input},{catalog})[claude]!;
+  const errors:ParseError[]=[];
+  const data = jsonc(updated,errors,{allowTrailingComma:true});
+  expect(errors).toEqual([]);
+  expect(data.availableModels).toEqual(["original"]);
+  expect(data.modelPicker).toEqual({replaceBuiltInOptions:true,
+    options:[{model:"next",label:"Mine"},{model,label:model,description:"Mirage"}]});
+  expect(updated).toContain("/*keep*/");
+  expect(()=>edit("claude",{[claude]:'{"modelPicker":{"options":false}}'},{catalog})).toThrow("conflict");
 });

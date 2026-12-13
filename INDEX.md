@@ -4,6 +4,7 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [共享目录](docs/decisions/0029-client-catalog.md) · [密钥范围](mirage/packages/core/src/config/client-keys.ts) · [原生目录检查](mirage/scripts/smoke-codex-catalog.mjs) | 全部槽位授权、模型发现、原生选择器与旧授权兼容。 |
 | [网关接管标准](docs/decisions/0028-gateway-takeover.md) · [协议与地址测试](mirage/packages/core/test/agent-forwarding.test.ts) | 客户端默认连接、手动选择、向导与可逆切换的验收条件。 |
 | [模型编排](mirage/packages/ui/src/components/RouteWorkbench.tsx) · [新建槽位](mirage/packages/ui/src/components/SlotTypePicker.tsx) | 单个模型和模型编排组共用列表、顺序和默认槽位。 |
 | [接管记录](mirage/packages/core/src/config/bridge-session.ts) · [配置保护](mirage/packages/core/src/config/protected-file.ts) · [偏好合并](mirage/packages/core/src/config/agent-merge.ts) | 首次恢复点、中断核对、逐文件校验、分步退回「已添加」。[网关联测](mirage/packages/core/test/agent-forwarding.test.ts)覆盖各可写入口。 |

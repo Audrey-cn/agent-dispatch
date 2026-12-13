@@ -89,7 +89,7 @@ export function ClientAccess({ client, routes, root, setup, setSetup, manual }: 
           <button className="secondary-button" onClick={() => setSetup({ mode: 'verify', started: Date.now() })}>
             <ShieldCheck size={14} />{L('验证接入', 'Verify access')}
           </button>
-          <button className="primary-button" onClick={() => setSetup({ mode: 'create', started: Date.now() })}>
+          <button data-create-key className="primary-button" onClick={() => setSetup({ mode: 'create', started: Date.now() })}>
             <Plus size={14} />{L('新建密钥', 'New key')}
           </button>
         </div>
@@ -99,7 +99,7 @@ export function ClientAccess({ client, routes, root, setup, setSetup, manual }: 
         <div key={key.id} className="client-key-row">
           <div>
             <strong>{key.name}<code>··{key.id.slice(-6)}</code></strong>
-            <p>{key.slotIds.join(' · ')}</p>
+            <p>{key.allSlots ? L('全部槽位 · 自动更新', 'All slots · live') : key.slotIds.join(' · ')}</p>
           </div>
           <div>
             {key.firstRequestAt
@@ -143,6 +143,7 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
   const address = root + (target?.endpointType === 'openai' ? '/v1' : '');
   const [mode, setMode] = useState(setup.mode);
   const [name, setName] = useState(label);
+  const [allSlots, setAllSlots] = useState(true);
   const [selected, setSelected] = useState<string[]>(initial ? [initial.slot.slotId] : []);
   const [issued, setIssued] = useState<{ key: string; client: ClientKey }>();
   const [check, setCheck] = useState<ClientVerification>();
@@ -173,7 +174,7 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
     try {
       let key = issued?.key;
       if (!key && mode === 'create') {
-        const result = await client.createClientKey(name.trim(), selected);
+        const result = await (allSlots ? client.createCatalogKey(name.trim()) : client.createClientKey(name.trim(), selected));
         setIssued(result);
         key = result.key;
       }
@@ -218,9 +219,14 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
               <input type="text" value={name} maxLength={60} placeholder={L('例如，工作电脑上的 Codex', 'e.g. Codex on my laptop')}
                 onChange={event => setName(event.target.value)} />
             </label>
-            <p>{groups.length ? L('允许使用的槽位，包含其公开的思考档位', 'Allowed slots and their published effort levels')
-              : L('请先在「模型编排」中新建槽位。', 'Create a slot in Model orchestration first.')}</p>
-            <div className="client-slot-options">
+            {groups.length ? <label>{L('访问范围', 'Access')}
+              <select data-key-scope value={allSlots ? 'all' : 'selected'} disabled={busy}
+                onChange={event=>setAllSlots(event.target.value === 'all')}>
+                <option value="all">{L('全部槽位，含今后新增的槽位', 'All slots, including future slots')}</option>
+                <option value="selected">{L('仅指定槽位', 'Only selected slots')}</option>
+              </select>
+            </label> : <p>{L('请先在「模型编排」中新建槽位。', 'Create a slot in Model orchestration first.')}</p>}
+            {!allSlots && <div className="client-slot-options">
               {groups.map(({ slot, ids }) => (
                 <label key={slot.slotId}>
                   <input type="checkbox" checked={selected.includes(slot.slotId)} disabled={!!model && ids.includes(model)}
@@ -228,7 +234,7 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
                   <span>{slot.displayName}<small>{ids.join(' · ')}</small></span>
                 </label>
               ))}
-            </div>
+            </div>}
           </>}
           {!issued && mode === 'verify' && (
             <label>{L('粘贴要验证的本机接入密钥', 'Paste the local key to verify')}
@@ -245,7 +251,7 @@ function SetupDialog({ client, routes, root, setup, keys, offline, close, manual
           </div>}
           <div className="client-actions">
             <button className={issued ? 'secondary-button' : 'primary-button'}
-              disabled={busy || (!issued && mode === 'create' && (!selected.length || !name.trim()))} onClick={verify}>
+              disabled={busy || (!issued && mode === 'create' && (!groups.length || (!allSlots && !selected.length) || !name.trim()))} onClick={verify}>
               {busy ? L('验证中…', 'Checking…') : issued ? L('重新验证', 'Check again') : mode === 'create'
                 ? L('生成并验证', 'Create and verify') : L('验证密钥', 'Verify key')}
             </button>

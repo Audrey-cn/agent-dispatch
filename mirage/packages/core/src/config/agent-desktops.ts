@@ -1,6 +1,7 @@
 // User-level model registries only. Never inspect sign-in state, extension storage or project files.
-import { applyEdits, getNodeValue, modify, parseTree, type Node, type ParseError } from "jsonc-parser";
-import type { AgentAdapter, AgentEdit } from "./agent-adapter.js";
+import { applyEdits, findNodeAtLocation, getNodeValue, modify, parseTree, type Node, type ParseError } from "jsonc-parser";
+import { agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
+import { createHash } from "node:crypto";
 
 type Fields = Record<string, unknown>;
 function object(value: unknown): Fields {
@@ -48,25 +49,45 @@ function document(ctx: AgentEdit, path: string, format: "json" | "jsonc" | "json
     set(keys: (number | string)[], value: unknown) {
       text = applyEdits(text, modify(text, keys, value, { formattingOptions }));
     },
+    append(keys: string[], entries: unknown[]) {
+      // Avoid reparsing a potentially large registry once per slot. For strict JSON
+      // insert after the last value, preserving existing integer literals verbatim.
+      if (!entries.length) return;
+      if (format !== "json") throw Error("invalid");
+      if (entries.length === 1) return this.set([...keys, -1], entries[0]);
+      const target = findNodeAtLocation(parseTree(text)!, keys);
+      if (target && target.type !== "array") throw Error("invalid");
+      const tail = target?.children?.at(-1);
+      if (!tail) return this.set(keys, entries);
+      const offset = tail.offset + tail.length;
+      const indent = formattingOptions.insertSpaces ? "  " : "\t";
+      const body = JSON.stringify(entries, null, indent).slice(1, -1).trimEnd()
+        .replaceAll("\n", eol + indent.repeat(keys.length));
+      text = text.slice(0, offset) + "," + body + text.slice(offset);
+    },
     changes() { return bom + text === original ? {} : { [path]: bom + text }; },
   };
 }
 
 function validate(ctx: AgentEdit, addOnly = false) {
   if (addOnly && ctx.action !== "add") throw Error("unsupported");
-  if (!ctx.model || ctx.model.trim() !== ctx.model || /[$\x00-\x1f\x7f{}]/.test(ctx.model)) throw Error("unsupported");
-  for (const limit of [ctx.maxTokens, ctx.maxOutputTokens]) {
-    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw Error("invalid");
+  const catalog = agentModels(ctx);
+  for (const {model, maxTokens, maxOutputTokens} of catalog) {
+    if (!model || model.trim() !== model || /[$\x00-\x1f\x7f{}]/.test(model)) throw Error("unsupported");
+    for (const limit of [maxTokens, maxOutputTokens]) {
+      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw Error("invalid");
+    }
   }
+  return catalog;
 }
-function selectDefault(ctx: AgentEdit, path: string, model: string, alias?: string) {
+function selectDefault(ctx: AgentEdit, path: string, model: string, references: Set<string>) {
   const settings = document(ctx, path, "jsonc");
   const previous = object(settings.data).model;
   if (previous !== undefined && typeof previous !== "string") throw Error("conflict");
   if (ctx.action === "add") {
-    // A new local entry can shadow a built-in CodeBuddy model with the same ID.
+    // A stale selection can refer to a secondary ID, even before the provider exists.
     // Never silently redirect a currently selected model on an add-only request.
-    if (previous && [model, alias].includes(previous.trim())) throw Error("conflict");
+    if (previous && references.has(previous.trim())) throw Error("conflict");
     return {};
   }
   if (previous !== model) settings.set(["model"], model);
@@ -76,7 +97,7 @@ function selectDefault(ctx: AgentEdit, path: string, model: string, alias?: stri
 const copilotProviders = ".copilot/providers.json";
 const copilotSettings = ".copilot/settings.json";
 function editCopilot(ctx: AgentEdit) {
-  validate(ctx);
+  const catalog = validate(ctx);
   const doc = document(ctx, copilotProviders);
   const registry = object(doc.data);
   const providers = new Set<string>();
@@ -100,59 +121,69 @@ function editCopilot(ctx: AgentEdit) {
   doc.set(["providers", -1], {
     name: "mirage", type: "openai", wireApi: "completions", baseUrl: ctx.root + "/v1", apiKey: ctx.key,
   });
-  doc.set(["models", -1], {
-    id: "primary", provider: "mirage", modelId: ctx.model, wireModel: ctx.model, name: "Mirage · " + ctx.model,
-    maxContextWindowTokens: ctx.maxTokens, maxOutputTokens: ctx.maxOutputTokens,
-  });
-  return { ...doc.changes(), ...selectDefault(ctx, copilotSettings, "mirage/primary") };
+  const references = new Set<string>();
+  doc.append(["models"], catalog.map(({model, maxTokens, maxOutputTokens}) => {
+    const id = model === ctx.model ? "primary" : "slot-" + createHash("sha256").update(model).digest("hex").slice(0, 16);
+    if (references.has("mirage/" + id)) throw Error("conflict");
+    references.add("mirage/" + id);
+    return {
+      id, provider: "mirage", modelId: model, wireModel: model, name: "Mirage · " + model,
+      maxContextWindowTokens: maxTokens, maxOutputTokens,
+    };
+  }));
+  return { ...doc.changes(), ...selectDefault(ctx, copilotSettings, "mirage/primary", references) };
 }
 
 const codeUser = process.platform === "darwin" ? "Library/Application Support/Code/User"
   : process.platform === "win32" ? "AppData/Roaming/Code/User" : ".config/Code/User";
 const codeModels = codeUser + "/chatLanguageModels.json";
 function editVsCode(ctx: AgentEdit) {
-  validate(ctx, true);
-  if (!ctx.maxTokens || !ctx.maxOutputTokens || ctx.maxOutputTokens >= ctx.maxTokens) throw Error("unsupported");
+  const catalog = validate(ctx, true);
+  for (const {maxTokens, maxOutputTokens} of catalog) {
+    if (!maxTokens || !maxOutputTokens || maxOutputTokens >= maxTokens) throw Error("unsupported");
+  }
   const doc = document(ctx, codeModels, "jsonc-array");
   if (array(doc.data).map(object).some(group => reserved(group.name))) throw Error("conflict");
   doc.set([-1], {
     vendor: "customendpoint", name: "Mirage",
-    models: [{
-      id: ctx.model, name: "Mirage · " + ctx.model, apiType: "chat-completions",
+    models: catalog.map(({model, maxTokens, maxOutputTokens}) => ({
+      id: model, name: "Mirage · " + model, apiType: "chat-completions",
       url: ctx.root + "/v1/chat/completions", requestHeaders: { Authorization: "Bearer " + ctx.key },
-      contextWindow: ctx.maxTokens, maxOutputTokens: ctx.maxOutputTokens, toolCalling: true, vision: false,
-    }],
+      contextWindow: maxTokens, maxOutputTokens, toolCalling: true, vision: false,
+    })),
   });
   return doc.changes();
 }
 
 const buddySettings = ".codebuddy/settings.json";
 function editBuddy(ctx: AgentEdit, path: string, settings?: string) {
-  validate(ctx, !settings);
+  const catalog = validate(ctx, !settings);
   const rawId = (value: unknown) => identifier(value).replace(/^custom-local:/i, "");
-  if (rawId(ctx.model) !== ctx.model) throw Error("unsupported");
+  if (catalog.some(({model}) => rawId(model) !== model)) throw Error("unsupported");
   const doc = document(ctx, path);
   const registry = object(doc.data);
-  const ids = new Set([ctx.model]);
+  const ids = new Set(catalog.map(m => m.model));
   for (const entry of array(registry.models).map(object)) {
     const id = rawId(entry.id);
     if (ids.has(id) || reserved(entry.vendor) || reserved(entry.name)) throw Error("conflict");
     ids.add(id);
   }
-  const visible = array(registry.availableModels).map(rawId);
-  // Empty/missing lists show all models. Creating a singleton list hides the rest.
-  if (visible.length && !visible.includes(ctx.model)) doc.set(["availableModels", -1], ctx.model);
-  doc.set(["models", -1], {
-    id: ctx.model, name: "Mirage", vendor: "Mirage", apiKey: ctx.key,
+  const visible = new Set(array(registry.availableModels).map(rawId));
+  // Empty/missing lists show all models. Creating a new list would hide the rest.
+  if (visible.size) doc.append(["availableModels"], catalog.map(m => m.model).filter(id => !visible.has(id)));
+  const references = new Set(catalog.flatMap(({model}) => [model, "custom-local:" + model]));
+  doc.append(["models"], catalog.map(({model, maxTokens, maxOutputTokens}) => ({
+    id: model, name: catalog.length > 1 ? "Mirage · " + model : "Mirage", vendor: "Mirage", apiKey: ctx.key,
     url: ctx.root + "/v1/chat/completions", supportsToolCall: true,
-    maxInputTokens: ctx.maxTokens, maxOutputTokens: ctx.maxOutputTokens,
-  });
-  return { ...doc.changes(), ...(settings && selectDefault(ctx, settings, "custom-local:" + ctx.model, ctx.model)) };
+    maxInputTokens: maxTokens, maxOutputTokens,
+  })));
+  return { ...doc.changes(), ...(settings && selectDefault(ctx, settings, "custom-local:" + ctx.model, references)) };
 }
 
 const zcodeFile = ".zcode/v2/provider_config.json";
 function editZCode(ctx: AgentEdit) {
-  validate(ctx, true);
+  const catalog = validate(ctx, true);
+  const ids = catalog.map(m => m.model);
   const doc = document(ctx, zcodeFile);
   const root = object(doc.data);
   if (root.schemaVersion === undefined) doc.set(["schemaVersion"], 1);
@@ -178,17 +209,16 @@ function editZCode(ctx: AgentEdit) {
     config: {
       group: "standard-personal", access: { type: "api-key", apiKey: ctx.key },
       api: { type: "openai-chat-completions", baseUrl: ctx.root + "/v1" },
-      personalModelIds: [ctx.model], modelOrder: [ctx.model],
+      personalModelIds: ids, modelOrder: ids,
     },
   });
-  if (ctx.maxTokens || ctx.maxOutputTokens) {
-    doc.set([...rulesPath, "providerModelRules", -1], {
-      providerId: "mirage", modelId: ctx.model, config: {
-        ...(ctx.maxTokens && { properties: { contextWindow: ctx.maxTokens } }),
-        ...(ctx.maxOutputTokens && { optionSpecs: { maxOutputTokens: { max: ctx.maxOutputTokens } } }),
-      },
-    });
-  }
+  const rules = catalog.filter(m => m.maxTokens || m.maxOutputTokens);
+  doc.append([...rulesPath, "providerModelRules"], rules.map(({model, maxTokens, maxOutputTokens}) => ({
+    providerId: "mirage", modelId: model, config: {
+      ...(maxTokens && { properties: { contextWindow: maxTokens } }),
+      ...(maxOutputTokens && { optionSpecs: { maxOutputTokens: { max: maxOutputTokens } } }),
+    },
+  })));
   return doc.changes();
 }
 
@@ -224,8 +254,8 @@ export const desktopAdapters: AgentAdapter[] = [
     id: "copilot", name: "GitHub Copilot CLI", kind: "cli", command: "copilot", markers: [".copilot"],
     files: [copilotProviders, copilotSettings], restart: true, canAdd: true, edit: editCopilot,
     hint: {
-      zh: "默认目录的 BYOK 配置。重启后用 /model 选择 mirage/primary，启动参数和环境变量可能覆盖默认模型。仅添加后若手动设为默认，恢复前请先切回。",
-      en: "Default BYOK folder. Restart and use /model to select mirage/primary. Flags and environment settings may override the default. If you set an added model as default, switch back before restoring.",
+      zh: "默认目录的 BYOK 配置。重启后用 /model 选择 Mirage 槽位，默认项为 mirage/primary，启动参数和环境变量可能覆盖默认模型。仅添加后若手动设为默认，恢复前请先切回。",
+      en: "Default BYOK folder. Restart and select a Mirage slot in /model. The default is mirage/primary. Flags and environment settings may override the default. If you set an added model as default, switch back before restoring.",
     },
   },
   {

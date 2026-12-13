@@ -8,7 +8,8 @@ import { expect, it } from "vitest";
 import type { AgentEdit } from "../src/config/agent-adapter.js";
 import { AgentManager } from "../src/config/agent-manager.js";
 import { toolAdapters } from "../src/config/agent-tools.js";
-import { ClientKeyStore } from "../src/config/client-keys.js";
+import type { ModelSlot } from "../src/types.js";
+import { ClientKeyStore, permittedModel } from "../src/config/client-keys.js";
 
 const claw = ".openclaw/openclaw.json";
 const mcode = ".minimax/config.yaml";
@@ -30,6 +31,67 @@ function edit(id: string, files: AgentEdit["files"], action: AgentEdit["action"]
     files, action, root, key, model: selected, maxTokens: 64000, maxOutputTokens: 8192,
   });
 }
+
+const catalog = [
+  { model: "work.v2@effort-low", maxTokens: 64000, maxOutputTokens: 8192 },
+  { model, maxTokens: 64000, maxOutputTokens: 8192 },
+  { model: "group-chat", maxTokens: 128000, maxOutputTokens: 4096 },
+];
+function configure(client: string, files: AgentEdit["files"] = {}, action: AgentEdit["action"] = "takeover",
+                   entries: AgentEdit["catalog"] = catalog) {
+  return toolAdapters.find(a => a.id === client)!.edit!({
+    files, action, root, key, model, maxTokens: 64000, maxOutputTokens: 8192, catalog: entries,
+  });
+}
+
+it.each(["takeover", "add"] as const)("publishes every slot and effort variant for %s while keeping a single default", action => {
+  const takeover = action === "takeover";
+  const expected = catalog.map(({model, maxTokens, maxOutputTokens}) =>
+    ({id:model, name:model, contextWindow:maxTokens, maxTokens:maxOutputTokens}));
+  const oc = JSON5.parse(configure("openclaw", {
+    [claw]: "{agents:{defaults:{model:'old/x',models:{'old/x':{alias:'X'}}}}}",
+  },action)[claw]!);
+  expect(oc.models.providers.mirage.models).toEqual(expected);
+  expect(oc.agents.defaults.model).toBe(takeover ? ref : "old/x");
+  expect(oc.agents.defaults.models).toEqual({
+    "old/x": {alias:"X"}, "mirage/work.v2@effort-low": {}, [ref]: {}, "mirage/group-chat": {},
+  });
+  const k = toml(configure("kimi", {[kimi]:"default_model = 'old'\n"},action)[kimi]!);
+  expect(k.default_model).toBe(takeover ? ref : "old");
+  expect(k.models).toEqual(Object.fromEntries(catalog.map(m =>
+    ["mirage/" + m.model, {provider:"mirage", model:m.model, max_context_size:m.maxTokens}])));
+  const mm = parse(configure("mcode", {[mcode]:"defaultModel: old/x\ndefaultLightModel: old/lite\n"},action)[mcode]!);
+  expect(mm.defaultModel).toBe(takeover ? "custom_provider:" + ref : "old/x");
+  expect(mm.defaultLightModel).toBe("old/lite");
+  expect(mm.custom_provider.mirage.models).toEqual(Object.fromEntries(catalog.map(m =>
+    [m.model, {name:m.model, limit:{context:m.maxTokens, output:m.maxOutputTokens}}])));
+  const pi = configure("omp", {[settings]:"enabledModels: ['mirage/*']\nmodelRoles: {default: old/x, plan: old/y}\n"},action);
+  expect(parse(pi[models]!).providers.mirage.models).toEqual(expected);
+  if (takeover) expect(parse(pi[settings]!).modelRoles).toEqual({default:ref, plan:"old/y"});
+  else expect(pi[settings]).toBeUndefined();
+  const headless = ".dsh/profiles/headless/cordis.patch.yml";
+  const patches = configure("dsh", {[headless]:"[]", [acp]:"[]"},action);
+  for (const path of [web,desktop,headless,acp]) {
+    const entries = parse(patches[path]!);
+    expect(entries.find((e:{id:string}) => e.id === "llm-pi-ai").config.providers.mirage.models).toEqual(expected);
+    expect(entries).toHaveLength(takeover ? 2 : 1);
+    if (takeover) expect(entries).toContainEqual({id:path === acp ? "acp" : "agent-default-model", config:{provider:"mirage",model}});
+  }
+});
+
+it("checks every catalog entry against the native policy and aliases before writing", () => {
+  const allow = "['mirage/work.v2*']";
+  expect(() => configure("openclaw", {[claw]:"{agents:{defaults:{modelPolicy:{allow:" + allow + "}}}}"})).toThrow("conflict");
+  expect(() => configure("omp", {[settings]:"enabledModels: " + allow})).toThrow("conflict");
+  expect(() => configure("kimi", {[kimi]:"[models.'mirage/group-chat']\nprovider='old'"})).toThrow("conflict");
+  expect(() => configure("kimi", {}, "add", [...catalog, {model:"no-limit"}])).toThrow("unsupported");
+  for (const client of toolAdapters) {
+    for (const bad of ["__proto__", "constructor", "<<", "other*", model]) {
+      expect(() => configure(client.id, {}, "takeover", [...catalog, {model:bad, maxTokens:64000}])).toThrow(/invalid|unsupported/);
+    }
+    expect(() => configure(client.id, {}, "add", [catalog[0]!])).toThrow("invalid");
+  }
+});
 
 it("writes only the allowed home paths and rejects selectors carrying expressions", () => {
   expect(toolAdapters.map(a => a.id)).toEqual(["openclaw", "mcode", "kimi", "dsh", "omp"]);
@@ -71,6 +133,18 @@ it("patches OpenClaw JSON5 in place and keeps aliases, fallbacks, comments and p
   expect(JSON5.parse(edit("openclaw", files)[claw]!).agents.defaults.model.primary).toBe("old/m");
   expect(JSON.parse(edit("openclaw", {})[claw]!).agents).toBeUndefined();
   expect(JSON.parse(edit("openclaw", {}, "takeover")[claw]!).agents.defaults.model.primary).toBe(ref);
+});
+
+it("extends an existing OpenClaw model catalog without overriding aliases, comments or policy", () => {
+  const alias = "'mirage/group-chat': {alias:'Mine'} /* custom */";
+  const settings = "{agents:{defaults:{models:{" + alias + "}}}}";
+  const updated = configure("openclaw", {[claw]:settings})[claw]!;
+  expect(updated).toContain(alias);
+  expect(Object.keys(JSON5.parse(updated).agents.defaults.models)).toEqual(catalog.map(m => "mirage/" + m.model));
+  const withPolicy = "{agents:{defaults:{modelPolicy:{allow:['mirage/*']}}}}";
+  expect(JSON5.parse(configure("openclaw", {[claw]:withPolicy})[claw]!).agents.defaults).toEqual({
+    modelPolicy:{allow:["mirage/*"]}, model:{primary:ref},
+  });
 });
 
 it("honors explicit OpenClaw policy and refuses includes, shadowed keys and native provider collisions", () => {
@@ -227,6 +301,36 @@ it("uses the native OMP extension, preserves other roles and observes model scop
   ]) expect(() => edit("omp",bad,"takeover")).toThrow("conflict");
 });
 
+it("leaves the active OMP catalog and key intact when a new slot conflicts with an explicit allowlist", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omp-catalog-"));
+  try {
+    const home = join(dir,"home"), dataDir = join(dir,"data");
+    const config = join(home,settings);
+    const original = "enabledModels: ['mirage/work']\nmodelRoles: {default: prev/foo}\n";
+    mkdirSync(dirname(config), {recursive:true});
+    writeFileSync(config, original);
+    const slots: ModelSlot[] = [{slotId:"work", displayName:"Work", targets:[{upstreamId:"test",model:"x"}],
+      supportsImages:false, maxTokens:64000, maxOutputTokens:8192}];
+    const manager = new AgentManager({home,dataDir,stateDir:join(dir,"state"),port:39001,slots:()=>slots});
+    const preview = () => manager.preview({ids:["omp"], action:"takeover", model:"work"});
+    expect(manager.apply(preview().id)[0]?.ok).toBe(true);
+    const before = readFileSync(join(home,models), "utf8");
+    const grant = new ClientKeyStore(dataDir);
+    const active = grant.list();
+    slots.push({...slots[0]!,slotId:"other"});
+    expect(manager.list().find(a => a.id === "omp")?.catalogChanged).toBe(true);
+    const plan = preview();
+    expect(plan.items[0]).toMatchObject({ok:false,issue:"conflict"});
+    expect(manager.apply(plan.id)[0]?.ok).toBe(false);
+    expect(readFileSync(join(home,models),"utf8")).toBe(before);
+    expect(grant.list()).toEqual(active);
+    expect(manager.apply(manager.preview({ids:["omp"],action:"restore"}).id)[0]?.ok).toBe(true);
+    expect(readFileSync(config,"utf8")).toBe(original);
+    expect(existsSync(join(home,models))).toBe(false);
+    expect(grant.list()).toHaveLength(0);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
 it("rejects ambiguous YAML and never includes the parser source in diagnostics", () => {
   for (const bad of ["custom_provider: &alias {}\nother: *alias", "custom_provider: {<<: {}}", "---\n{}\n---\n{}"]) {
     expect(() => edit("mcode",{[mcode]:bad})).toThrow(/^(unsupported|invalid)$/);
@@ -236,7 +340,7 @@ it("rejects ambiguous YAML and never includes the parser source in diagnostics",
   }
 });
 
-it("checks native locks, persists scoped keys and restores every original byte using the manager", () => {
+it("checks locks, publishes the catalog with a per-client key and restores every original byte", () => {
   const dir = mkdtempSync(join(tmpdir(), "tool-adapters-"));
   try {
     const home = join(dir,"home");
@@ -247,9 +351,13 @@ it("checks native locks, persists scoped keys and restores every original byte u
       mkdirSync(dirname(join(home,name)), {recursive:true});
       writeFileSync(join(home,name),text);
     }
-    const manager = new AgentManager({home, dataDir, stateDir:join(dir,"state"), port:39001,
-      slots:()=>[{slotId:"work.v2", displayName:"Work", targets:[{upstreamId:"test",model:"x"}],
-        effortVariants:[{effort:"high"}], supportsImages:false, maxTokens:64000,maxOutputTokens:8192}]});
+    const slots: ModelSlot[] = [
+      {slotId:"work.v2", displayName:"Work", targets:[{upstreamId:"test",model:"x"}],
+        effortVariants:[{effort:"low"},{effort:"high"}], supportsImages:false, maxTokens:64000,maxOutputTokens:8192},
+      {slotId:"group-chat", displayName:"Chat", kind:"orchestrator", targets:[{upstreamId:"test",model:"y"}],
+        supportsImages:false, maxTokens:128000, maxOutputTokens:4096},
+    ];
+    const manager = new AgentManager({home, dataDir, stateDir:join(dir,"state"), port:39001, slots:()=>slots});
     const keys = new ClientKeyStore(dataDir);
     for (const adapter of toolAdapters) {
       const ids = [adapter.id];
@@ -264,16 +372,24 @@ it("checks native locks, persists scoped keys and restores every original byte u
       expect(JSON.stringify(plan)).not.toContain("SENTINEL");
       expect(manager.apply(plan.id)[0]?.ok).toBe(true);
       if (adapter.canAdd) expect(manager.apply(manager.preview({...request,action:"takeover"}).id)[0]?.ok).toBe(true);
-      expect(keys.list()).toMatchObject([{slotIds:["work.v2"]}]);
+      expect(keys.list()).toMatchObject([{allSlots:true, slotIds:["work.v2","group-chat"]}]);
       const active = manager.list().find(a => a.id === adapter.id)!;
-      const issued = active.files.flatMap(name => readFileSync(join(home,name),"utf8").match(/mrg_[a-zA-Z0-9_-]+/g) ?? []);
+      expect(active).toMatchObject({allSlots:true, catalogChanged:false, model});
+      const text = active.files.map(name => readFileSync(join(home,name),"utf8")).join("\n");
+      const issued = text.match(/mrg_[a-zA-Z0-9_-]+/g) ?? [];
       expect(issued).toHaveLength(1);
-      expect(keys.authenticate(issued[0])).toMatchObject({id:active.keyId,slotIds:["work.v2"]});
+      const grant = keys.authenticate(issued[0])!;
+      expect(grant).toMatchObject({id:active.keyId, allSlots:true, slotIds:["work.v2","group-chat"]});
+      for (const item of catalog) {
+        expect(text).toContain(item.model);
+        expect(permittedModel(slots, grant, item.model)).toBe(item.model);
+      }
+      expect(permittedModel(slots, grant, "missing")).toBeUndefined();
       if (adapter.canAdd) {
         const undo = manager.preview({ids, action:"restore"});
         expect(undo.items[0]?.restoreToAdded).toBe(true);
         expect(manager.apply(undo.id)[0]?.ok).toBe(true);
-        expect(manager.list().find(a => a.id === adapter.id)?.state).toBe("added");
+        expect(manager.list().find(a => a.id === adapter.id)).toMatchObject({state:"added", allSlots:true});
         expect(keys.list()).toHaveLength(1);
       }
       expect(manager.apply(manager.preview({ids, action:"restore"}).id)[0]?.ok).toBe(true);

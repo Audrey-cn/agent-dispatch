@@ -10,7 +10,7 @@ import { extraAdapters } from "../src/config/agent-extra.js";
 import { toolAdapters } from "../src/config/agent-tools.js";
 import { desktopAdapters } from "../src/config/agent-desktops.js";
 import { ClientKeyStore } from "../src/config/client-keys.js";
-import { createMirageServer, DEFAULT_SANITIZER_FLAGS, type ModelSlot } from "../src/index.js";
+import { AgentManager, createMirageServer, DEFAULT_SANITIZER_FLAGS, type ModelSlot } from "../src/index.js";
 
 const adapters = [...standardAdapters, ...extraAdapters, ...toolAdapters, ...desktopAdapters];
 const model = "claude-sonnet-4-5";
@@ -33,7 +33,8 @@ const endpoints = {
   qoder:"wizard", "qoder-cn":"wizard",
 } satisfies Record<AgentId, Endpoint>;
 
-function request(id: AgentId) {
+function request(id: AgentId, selected = model) {
+  const model = selected;
   switch (endpoints[id]) {
     case "genai":
       return {path:"/v1beta/models/"+model+":generateContent", base:"", body:genai};
@@ -143,11 +144,42 @@ it("routes each writable adapter and the Antigravity bridge through the same rep
       keys.revoke(client.id);
       expect((await post(root+request(id).path,headers,request(id).body)).status,id).toBe(401);
     }
+    // Use real AgentManager grants, then change the directory without touching
+    // any client file. Check that every live grant sees and routes the new ID.
+    const clients = adapters.filter(a=>a.edit).map(adapter=>{
+      const id = adapter.id;
+      const home = mkdtempSync(join(dataDir,"client-"));
+      const manager = new AgentManager({home,dataDir,stateDir:join(dataDir,"managed"),port:gateway.port,
+        slots:()=>gateway.store.getRoutes().slots,installed:()=>true});
+      const plan = manager.preview({ids:[id],action:adapter.addOnly?"add":"takeover",model});
+      expect(manager.apply(plan.id)[0],id).toMatchObject({ok:true});
+      const token = plan.items[0]!.files.map(file=>readFileSync(join(home,file),"utf8")).join("\n")
+        .match(/mrg_[a-f0-9]{24}_[A-Za-z0-9_-]{43}/)?.[0];
+      expect(token,id).toBeTruthy();
+      expect(keys.authenticate(token)?.allSlots,id).toBe(true);
+      const headers: Record<string,string> = id === "gemini" ? {"x-goog-api-key":token!} : {Authorization:"Bearer "+token};
+      return {manager,id,headers};
+    });
+    const later = {...slots[0]!, slotId:"new-team", kind:"orchestrator" as const,
+      targets:[{upstreamId:"fixture",model:"second"}],synergy:{enabled:true,auxiliaryRoles:[]}};
+    gateway.store.setRoutes({version:1,slots:[slots[0]!,later],defaultSlotId:model});
+    for (const {manager,id,headers} of clients) {
+      const listed = await (await fetch(root+"/v1/models",{headers})).json();
+      expect(listed.data.map((item:{id:string})=>item.id),id).toEqual([model,"new-team"]);
+      const removed = request(id,"private");
+      expect((await post(root+removed.path,headers,removed.body)).status,id).toBe(403);
+      const added = request(id,"new-team");
+      expect((await post(root+added.path,headers,added.body)).status,id).toBe(200);
+      expect(seen.at(-1),id).toMatchObject({body:{model:"second"}});
+      const restore = manager.preview({ids:[id],action:"restore"});
+      expect(manager.apply(restore.id)[0],id).toMatchObject({ok:true});
+      expect((await fetch(root+"/v1/models",{headers})).status,id).toBe(401);
+    }
     gateway.takeover.takeover(gateway.store.getRoutes(),gateway.bridgeToken);
     const {gateway:bridge} = JSON.parse(readFileSync(configPath,"utf8"));
     activeId = "antigravity";
     await send("antigravity",bridge.url+request("antigravity").path,bridge.customHeaders);
-    expect(seen).toHaveLength(adapters.filter(a=>a.edit).length+1);
+    expect(seen).toHaveLength(clients.length*2+1);
   } finally {
     await gateway.stop();
     upstream.closeAllConnections();

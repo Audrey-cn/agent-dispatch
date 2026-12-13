@@ -4,21 +4,25 @@ import { isDeepStrictEqual } from "node:util";
 import JSON5 from "json5";
 import { parse as parseToml, stringify as writeToml } from "smol-toml";
 import { isAlias, isMap, isNode, isPair, isScalar, isSeq, parseDocument, stringify, visit } from "yaml";
-import type { AgentAdapter, AgentEdit } from "./agent-adapter.js";
+import { agentModels, type AgentAdapter, type AgentEdit, type AgentModel } from "./agent-adapter.js";
 
 type Fields = Record<string, unknown>;
 type Edit = NonNullable<AgentAdapter["edit"]>;
+type Catalog = readonly AgentModel[];
 const api = "openai-completions";
 const id = "mirage";
 
 class Refusal extends Error {}
 function stop(code: "invalid" | "conflict" | "unsupported"): never { throw new Refusal(code); }
-function safe(edit: Edit): Edit {
+function safe(edit: (ctx: AgentEdit, catalog: Catalog) => ReturnType<Edit>): Edit {
   return ctx => {
     // Literal selectors only. Several clients also accept globs, interpolations or role lists.
-    if (!ctx.model || /[\s\x00-\x1f\x7f*$?{},]/.test(ctx.model) ||
-        ["__proto__", "prototype", "constructor", "<<"].includes(ctx.model)) stop("unsupported");
-    try { return edit(ctx); }
+    const catalog = agentModels(ctx);
+    for (const {model} of catalog) {
+      if (!model || /[\s\x00-\x1f\x7f*$?{},]/.test(model) ||
+          ["__proto__", "prototype", "constructor", "<<"].includes(model)) stop("unsupported");
+    }
+    try { return edit(ctx, catalog); }
     catch (error) {
       // Parser diagnostics can contain verbatim source lines.
       if (error instanceof Refusal) throw error;
@@ -38,7 +42,7 @@ function allowed(patterns: unknown, refs: string[]) {
   if (!Array.isArray(patterns) || patterns.some(v => typeof v !== "string")) stop("invalid");
   if (patterns.length && !patterns.some(p => refs.some(ref => p === ref || (p.endsWith("*") && ref.startsWith(p.slice(0, -1)))))) stop("conflict");
 }
-function model(ctx: AgentEdit) {
+function model(ctx: AgentModel) {
   return { id: ctx.model, name: ctx.model, ...(ctx.maxTokens && { contextWindow: ctx.maxTokens }),
     ...(ctx.maxOutputTokens && { maxTokens: ctx.maxOutputTokens }) };
 }
@@ -49,7 +53,7 @@ function replace(text: string, start: number, end: number, value: string) {
 
 // JSON5.parse validates and decodes. Locate just the requested value in the original
 // document, including unquoted keys, so comments and unrelated numeric literals survive.
-function patchJson5(text: string, keys: string[], value: unknown) {
+function patchJson5(text: string, keys: string[], value: unknown, mode: "set" | "extend" = "set") {
   const expected = object(JSON5.parse(text));
   const tokens = /\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/|"(?:[^"\\]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\]|\\(?:\r\n|[\s\S]))*'|[{}\[\],:]|[^\s{}\[\],:/"']+/gy;
   function next() {
@@ -67,7 +71,7 @@ function patchJson5(text: string, keys: string[], value: unknown) {
       return;
     }
     const map = token[0] === "{";
-    if (path && (!map || !path.length)) stop("conflict");
+    if (path && (!map || (!path.length && mode === "set"))) stop("conflict");
     const seen = new Set<string>();
     let child = next();
     while (child[0] !== "}" && child[0] !== "]") {
@@ -81,11 +85,17 @@ function patchJson5(text: string, keys: string[], value: unknown) {
       child = next();
       if (child[0] === ",") child = next();
     }
-    if (path && !seen.has(path[0]!)) {
-      const nested = path.slice(1).reduceRight<unknown>((v, k) => ({[k]: v}), value);
+    if (path && (!path.length || !seen.has(path[0]!))) {
+      // Insert all missing aliases in one pass, preserving the original map and comments.
+      const entries = path.length
+        ? { [path[0]!]: path.slice(1).reduceRight<unknown>((v, k) => ({[k]: v}), value) }
+        : object(value);
       const nl = newline(text);
       const indent = "  ".repeat(keys.length - path.length + 1);
-      const inserted = JSON.stringify(path[0]) + ": " + JSON.stringify(nested, null, 2).replaceAll("\n", nl + indent);
+      const inserted = Object.entries(entries).map(([name, item]) => {
+        if (seen.has(name)) stop("conflict");
+        return JSON.stringify(name) + ": " + JSON.stringify(item, null, 2).replaceAll("\n", nl + indent);
+      }).join("," + nl + indent);
       const position = token.index + 1;
       result = replace(text, position, position, nl + indent + inserted + (seen.size ? "," : nl + indent.slice(2)));
     }
@@ -96,13 +106,15 @@ function patchJson5(text: string, keys: string[], value: unknown) {
     if (target[key] === undefined) target[key] = {};
     target = object(target[key]);
   }
-  target[keys.at(-1)!] = value;
+  const last = keys.at(-1)!;
+  if (mode === "extend") Object.assign(object(target[last]), value);
+  else target[last] = value;
   if (!result || !isDeepStrictEqual(JSON5.parse(result), expected)) stop("unsupported");
   return result;
 }
 
 const clawPath = ".openclaw/openclaw.json";
-function openclaw(ctx: AgentEdit) {
+function openclaw(ctx: AgentEdit, catalog: Catalog) {
   let text = ctx.files[clawPath] ?? "";
   if (!text.trim()) text += "{}" + newline(text);
   const config = object(JSON5.parse(text));
@@ -116,15 +128,23 @@ function openclaw(ctx: AgentEdit) {
   const agents = config.agents === undefined ? {} : object(config.agents);
   const defaults = agents.defaults === undefined ? {} : object(agents.defaults);
   const ref = id + "/" + ctx.model;
-  if (defaults.modelPolicy !== undefined) allowed(object(defaults.modelPolicy).allow, [ref]);
+  const refs = catalog.map(m => id + "/" + m.model);
+  if (defaults.modelPolicy !== undefined) {
+    const policy = object(defaults.modelPolicy);
+    for (const name of refs) allowed(policy.allow, [name]);
+  }
   text = patchJson5(text, ["models", "providers", id], {
-    baseUrl: ctx.root + "/v1", api, apiKey: ctx.key, authHeader: true, models: [model(ctx)],
+    baseUrl: ctx.root + "/v1", api, apiKey: ctx.key, authHeader: true, models: catalog.map(model),
   });
   // Legacy installations treat a nonempty catalog as an allowlist. Never create
   // a restrictive catalog on a fresh install or change an explicit model policy.
   if (defaults.models !== undefined && Object.keys(object(defaults.models)).length && defaults.modelPolicy === undefined) {
-    const catalog = object(defaults.models);
-    if (!Object.hasOwn(catalog, ref)) text = patchJson5(text, ["agents", "defaults", "models", ref], {});
+    const existing = object(defaults.models);
+    const missing = refs.filter(name => !Object.hasOwn(existing, name));
+    if (missing.length) {
+      const aliases = Object.fromEntries(missing.map(name => [name, {}]));
+      text = patchJson5(text, ["agents", "defaults", "models"], aliases, "extend");
+    }
   }
   if (ctx.action === "takeover") {
     const path = ["agents", "defaults", "model"];
@@ -139,15 +159,19 @@ function openclaw(ctx: AgentEdit) {
 }
 
 const kimiPath = ".kimi-code/config.toml";
-function kimi(ctx: AgentEdit) {
-  if (!ctx.maxTokens || !Number.isSafeInteger(ctx.maxTokens) || ctx.maxTokens < 1) stop("unsupported");
+function kimi(ctx: AgentEdit, catalog: Catalog) {
   let text = ctx.files[kimiPath] ?? "";
   const read = (s: string) => parseToml(s, { integersAsBigInt: "asNeeded", unsafeKeyBehaviour: "throw" });
   const expected = read(text);
   const ref = id + "/" + ctx.model;
   const nl = newline(text);
   free(expected.providers);
-  free(expected.models, ref);
+  const models = Object.fromEntries(catalog.map(m => {
+    if (!m.maxTokens || !Number.isSafeInteger(m.maxTokens) || m.maxTokens < 1) stop("unsupported");
+    const alias = id + "/" + m.model;
+    free(expected.models, alias);
+    return [alias, { provider: id, model: m.model, max_context_size: m.maxTokens }];
+  }));
   if (expected.models !== undefined && Object.values(object(expected.models)).some(m => object(m).provider === id)) stop("conflict");
   if (ctx.action === "takeover") {
     if (expected.default_model === undefined) text = "default_model = " + JSON.stringify(ref) + nl + text;
@@ -160,7 +184,7 @@ function kimi(ctx: AgentEdit) {
   }
   const section = writeToml({
     providers: { [id]: { type: "openai", base_url: ctx.root + "/v1", api_key: ctx.key } },
-    models: { [ref]: { provider: id, model: ctx.model, max_context_size: ctx.maxTokens } },
+    models,
   });
   text += (text ? nl : "") + section.replaceAll("\n", nl);
   // No TOML reserialization. A match inside a multiline string or another table
@@ -245,15 +269,18 @@ function template(raw: string | undefined, empty = "{}") {
 }
 
 const mcodePath = ".minimax/config.yaml";
-function mcode(ctx: AgentEdit) {
+function mcode(ctx: AgentEdit, catalog: Catalog) {
   const text = template(ctx.files[mcodePath]);
   const config = object(yaml(text).toJS());
   if (config.custom_provider !== null) free(config.custom_provider);
-  const limit = ctx.maxTokens && ctx.maxOutputTokens ? { context: ctx.maxTokens, output: ctx.maxOutputTokens } : undefined;
+  const models = Object.fromEntries(catalog.map(m => {
+    const limit = m.maxTokens && m.maxOutputTokens ? { context: m.maxTokens, output: m.maxOutputTokens } : undefined;
+    return [m.model, { name: m.model, ...(limit && { limit }) }];
+  }));
   const entry = {
     name: "Mirage", kind: "custom", enabled: true, api,
     options: { baseURL: ctx.root + "/v1", apiKey: ctx.key },
-    models: { [ctx.model]: { name: ctx.model, ...(limit && { limit }) } },
+    models,
   };
   let output = config.custom_provider === null
     ? yamlSet(text, ["custom_provider"], { [id]: entry })
@@ -279,7 +306,7 @@ const ompRoot = ".omp/agent/";
 const ompModels = ompRoot + "models.yml";
 const ompConfig = ompRoot + "config.yml";
 const ompLegacy = ompRoot + "models.json";
-function omp(ctx: AgentEdit) {
+function omp(ctx: AgentEdit, catalog: Catalog) {
   function choose(path: string) {
     const alt = path.replace(".yml", ".yaml");
     if (ctx.files[alt] === undefined) return path;
@@ -297,9 +324,9 @@ function omp(ctx: AgentEdit) {
   const disabled = data.disabledProviders;
   if (disabled !== undefined && (!Array.isArray(disabled) || disabled.some(p => typeof p !== "string" || p.toLowerCase() === id))) stop("conflict");
   const ref = id + "/" + ctx.model;
-  allowed(data.enabledModels, [ctx.model, ref]);
+  for (const m of catalog) allowed(data.enabledModels, [m.model, id + "/" + m.model]);
   const output = { [models]: yamlSet(text, ["providers", id], {
-    api, baseUrl: ctx.root + "/v1", apiKey: ctx.key, authHeader: true, models: [model(ctx)],
+    api, baseUrl: ctx.root + "/v1", apiKey: ctx.key, authHeader: true, models: catalog.map(model),
   }) };
   if (ctx.action === "takeover") {
     const selected = data.modelRoles === undefined ? undefined : object(data.modelRoles).default;
@@ -343,7 +370,7 @@ function dshSelect(text: string, plugin: string, selected: string) {
   return yamlSet(updated, [index, "config", "model"], selected);
 }
 
-function dsh(ctx: AgentEdit) {
+function dsh(ctx: AgentEdit, catalog: Catalog) {
   const env = ctx.files[dshEnv] ?? "";
   // Bind the reference to this grant, not to an existing environment variable.
   // A new variable is prepended so a trailing multiline value cannot capture it.
@@ -353,7 +380,7 @@ function dsh(ctx: AgentEdit) {
   if (env.includes(prefix)) stop("conflict");
   const bom = env.startsWith("\uFEFF") ? "\uFEFF" : "";
   const output: Record<string, string> = { [dshEnv]: bom + ref + "=" + ctx.key + newline(env) + env.slice(bom.length) };
-  const provider = { displayName: "Mirage", api, apiKeyEnv: ref, baseURL: ctx.root + "/v1", models: [model(ctx)] };
+  const provider = { displayName: "Mirage", api, apiKeyEnv: ref, baseURL: ctx.root + "/v1", models: catalog.map(model) };
   const plugin = "llm-pi-ai";
   for (const path of dshPatches) {
     // First launch retains existing patches. Take over all four profiles,
@@ -389,16 +416,16 @@ export const toolAdapters: AgentAdapter[] = [
     id: "openclaw", name: "OpenClaw", kind: "shared", command: "openclaw", restart: true,
     files: [clawPath], canAdd: true, edit: safe(openclaw),
     hint: {
-      zh: "支持单文件 JSON5。接管只改默认主模型，保留备援和各助手的独立设置。请重启 Gateway。",
-      en: "Single-file JSON5 only. Takeover sets the primary model and keeps fallbacks and agent overrides. Restart the Gateway.",
+      zh: "支持单文件 JSON5。接入全部槽位，保留备援和各助手的独立设置。模型策略须允许所有槽位。请重启 Gateway。",
+      en: "Single-file JSON5 only. Model policy must allow every slot. Fallbacks and agent overrides are preserved. Restart the Gateway.",
     },
   },
   {
     id: "mcode", name: "MiniMax Code", kind: "shared", command: "mcode", restart: true,
     files: [mcodePath], locks: [mcodePath + ".lock"], canAdd: true, edit: safe(mcode),
     hint: {
-      zh: "请先退出终端和桌面端。接管仅调整默认配置的主模型及其上下文上限，保留轻量模型。仅添加后可用 /model 选择。",
-      en: "Quit the CLI and desktop first. Takeover sets the default profile’s main model and context limit, preserving the light model. For add only, select it in /model.",
+      zh: "请先退出终端和桌面端。用 /model 切换槽位。接管会更新默认主模型及其上下文上限，保留轻量模型。",
+      en: "Quit the CLI and desktop first. Use /model to switch slots. Takeover sets the main model and its context limit, preserving the light model.",
     },
   },
   {
@@ -422,8 +449,8 @@ export const toolAdapters: AgentAdapter[] = [
     files: [ompModels, ompRoot + "models.yaml", ompConfig, ompRoot + "config.yaml", ompLegacy],
     canAdd: true, edit: safe(omp),
     hint: {
-      zh: "仅支持默认目录的 YAML 配置。旧版 models.json 请先启动 omp 迁移。接管只改变默认角色，其他角色保持原样。",
-      en: "Default-directory YAML only. Start omp to migrate legacy models.json first. Takeover changes only the default role.",
+      zh: "仅支持默认目录的 YAML 配置。旧版 models.json 请先启动 omp 迁移。启用列表须允许所有槽位。接管只改变默认角色。",
+      en: "Default-directory YAML only. Start omp to migrate legacy models.json first. Allow all slots in enabledModels. Takeover changes only the default role.",
     },
   },
 ];

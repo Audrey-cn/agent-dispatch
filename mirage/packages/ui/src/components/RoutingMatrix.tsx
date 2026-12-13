@@ -1,4 +1,4 @@
-import {SlotTypePicker} from './SlotTypePicker';
+import {SlotGlyph, SlotTypePicker} from './SlotTypePicker';
 import {CircleCheck as Positive, CircleX as Negative} from 'lucide-react';
 import { ModalBackdrop } from './ModalBackdrop';
 import { parseModelEffort } from '../../../core/src/sanitizer/effort';
@@ -7,7 +7,7 @@ import {isGroup} from '../orchestration';
 import type {SynergyProbeResult} from '../api/client';
 import {RouteWorkbench} from './RouteWorkbench';
 import {useEffect,useState} from 'react';
-import {ArrowDown, ArrowUp, Brain, GripVertical, Image, Layers, Plus, Shield, SlidersHorizontal, Trash2, X, Zap} from 'lucide-react';
+import {ChevronLeft, ArrowDown, ArrowUp, Brain, GripVertical, Image, Layers, Plus, Shield, SlidersHorizontal, Trash2, X, Zap} from 'lucide-react';
 import {IconSparkTip} from './MirageIcons';
 import ModelSelect, {inferDefaultModelForUpstream} from './ModelSelect';
 import type {RecordEntry,Effort, ModelCapabilityRecord, ProbeResult, Routes, Slot, Takeover, Upstream} from '../api/client';
@@ -19,11 +19,12 @@ const efforts:Effort[]=['low','medium','high','max'];
 const MANUAL='__manual__';
 // Not in the shared dict yet, so kept local until i18n.ts grows these keys.
 const LABELS={
- zh:{subtitle:'添加到槽位的模型，将直接显示在 Antigravity Desktop 的模型列表中。',basic:'基础配置',provider:'服务提供商',test:'测试',manual:'手动输入',caps:{vision:'视觉支持',tools:'工具调用',thinking:'思考链'}},
- en:{subtitle:'Models added to a slot show up directly in the Antigravity Desktop model list.',basic:'Basic config',provider:'Provider',test:'Test',manual:'Manual input',caps:{vision:'Vision',tools:'Tool calls',thinking:'Thinking chain'}}
+ zh:{basic:'基础配置',provider:'服务提供商',test:'测试',manual:'手动输入',caps:{vision:'视觉支持',tools:'工具调用',thinking:'思考链'}},
+ en:{basic:'Basic config',provider:'Provider',test:'Test',manual:'Manual input',caps:{vision:'Vision',tools:'Tool calls',thinking:'Thinking chain'}}
 };
 // takeover* props are unused here (App.tsx owns that UI now) but stay optional so the current App call still type-checks.
 export interface Props {
+ create:()=>void;
  onSortingChange?:(active:boolean)=>void;
  inspect:(r:RecordEntry)=>void;selectedSlot:string;selectSlot:(id:string)=>void;
  records:RecordEntry[];choose:(s:Slot,id:string)=>Promise<void>;editor:string|null;clearEditor:()=>void;probeSynergy:(id:string)=>Promise<SynergyProbeResult>;
@@ -35,12 +36,13 @@ export interface Props {
  takeover?:Takeover|null;takeoverPreview?:{before:unknown;after:unknown}|null;
  onApplyTakeover?:()=>void;onRestoreTakeover?:(source:string)=>void;onLoadTakeoverPreview?:()=>void;
 }
-export default function RoutingMatrix({onSortingChange,inspect,selectedSlot,selectSlot,records,choose,editor,clearEditor,probeSynergy,routes,upstreams,capabilities=[],onSaveCapabilityOverride,save,probe,onProbe}:Props) {
+export default function RoutingMatrix({create,onSortingChange,inspect,selectedSlot,selectSlot,records,choose,editor,clearEditor,probeSynergy,routes,upstreams,capabilities=[],onSaveCapabilityOverride,save,probe,onProbe}:Props) {
  const {t,lang}=useI18n();
  const L=LABELS[lang];
  const [committing,setCommitting]=useState(false);
  const [draft,setDraft]=useState<Slot|null>(null);
  // Keep both unfinished forms only while choosing the type of this new slot.
+ const [choosing,setChoosing]=useState(false);
  const [pendingGroup,setPendingGroup]=useState<GroupInput>();
  const [groupDraft,setGroupDraft]=useState<Slot|null|undefined>();
  const [groupTest,setGroupTest]=useState<{slot:Slot;result?:SynergyProbeResult;error?:string}|null>(null);
@@ -63,32 +65,45 @@ export default function RoutingMatrix({onSortingChange,inspect,selectedSlot,sele
  const commit=async(s:Slot)=>{const model=s.targets[0]?.model||'';const upstreamId=s.targets[0]?.upstreamId||'';const slotId=origin&&!parseModelEffort(origin).effort&&originModel===model?origin:uniqueId(model);const slot={...s,slotId,displayName:s.displayName.trim()||model};if(!await save({...routes,defaultSlotId:routes.defaultSlotId===origin?slotId:(routes.defaultSlotId||slotId),slots:origin?routes.slots.map(x=>x.slotId===origin?slot:x):[...routes.slots,slot]}))return false;selectSlot(slotId);if(capsTouched&&upstreamId&&model&&onSaveCapabilityOverride){await onSaveCapabilityOverride({upstreamId,model,supportsImages:s.supportsImages,supportsThinking:Boolean(s.supportsThinking)})}return true};
  const remove=(s:Slot)=>{const slots=routes.slots.filter(x=>x.slotId!==s.slotId);void save({...routes,slots,defaultSlotId:routes.defaultSlotId===s.slotId?(slots[0]?.slotId||''):routes.defaultSlotId});setDraft(null)};
  const runTest=async(s:Slot)=>{setTest({slotId:s.slotId,loading:true});try{setTest({slotId:s.slotId,result:onProbe?await onProbe(s.slotId,true):{ok:true,totalMs:0,attempts:[],replyPreview:probe?await probe(s.slotId):''}})}catch(e){setTest({slotId:s.slotId,error:String(e)})}};
- const setPrimary=(s:Slot,upstreamId:string)=>{if(!upstreamId)return s;const existing=s.targets.find(x=>x.upstreamId===upstreamId);const inferred=existing?.model||inferDefaultModelForUpstream(upstreamId,upstreams,routes,'general',capabilities);const target={upstreamId,model:inferred};const rest=s.targets.filter(x=>x.upstreamId!==upstreamId);if(!inferred)return {...s,targets:[target,...rest]};const d=lookupModelDefaults(inferred);const cap=findCap(upstreamId,inferred);const autoTiers=resolveAutoThinkingTiers(inferred,cap);return {...s,displayName:nameEdited?s.displayName:inferred,maxTokens:d.maxTokens,maxOutputTokens:d.maxOutputTokens,supportsImages:cap?cap.supportsImages:d.supportsImages,supportsThinking:autoTiers.supportsThinking,effortVariants:autoTiers.efforts.map(effort=>({effort})),targets:[target,...rest]}};
+ const setPrimary=(s:Slot,upstreamId:string)=>{if(!upstreamId)return s;const existing=s.targets.find(x=>x.upstreamId===upstreamId);const inferred=existing?.model||inferDefaultModelForUpstream(upstreamId,upstreams,routes,'general',capabilities);const target={upstreamId,model:inferred};const rest=s.targets.slice(1).filter(x=>x.upstreamId!==upstreamId);if(!inferred)return {...s,targets:[target,...rest]};const d=lookupModelDefaults(inferred);const cap=findCap(upstreamId,inferred);const autoTiers=resolveAutoThinkingTiers(inferred,cap);return {...s,displayName:nameEdited?s.displayName:inferred,maxTokens:d.maxTokens,maxOutputTokens:d.maxOutputTokens,supportsImages:cap?cap.supportsImages:d.supportsImages,supportsThinking:autoTiers.supportsThinking,effortVariants:autoTiers.efforts.map(effort=>({effort})),targets:[target,...rest]}};
  const setModel=(model:string)=>{const d=lookupModelDefaults(model);const upstreamId=draft!.targets[0]?.upstreamId||'';const cap=findCap(upstreamId,model);const autoTiers=resolveAutoThinkingTiers(model,cap);setDraft({...draft!,displayName:nameEdited?draft!.displayName:model,maxTokens:d.maxTokens,maxOutputTokens:d.maxOutputTokens,supportsImages:cap?cap.supportsImages:d.supportsImages,supportsThinking:autoTiers.supportsThinking,effortVariants:autoTiers.efforts.map(effort=>({effort})),targets:[{upstreamId,model},...draft!.targets.slice(1)]})};
  const move=(s:Slot,i:number,d:number)=>{const a=[...s.targets];[a[i],a[i+d]]=[a[i+d]!,a[i]!];return {...s,targets:a}};
  const upstreamOptions=(current:string)=><>{!upstreams.some(u=>u.id===current)&&<option value={current}>{current||t.routing.chooseUpstream}</option>}{upstreams.map(u=><option key={u.id} value={u.id}>{u.name}{u.enabled?'':t.routing.disabled}</option>)}</>;
  // Enrolled models under this provider come first, followed by defaultModel, routed models, and preset suggestions.
  const knownModels=(upstreamId:string)=>{const u=upstreams.find(x=>x.id===upstreamId);const preset=PROVIDER_PRESETS.find(p=>p.baseUrl&&u?.baseUrl.startsWith(p.baseUrl));return [...new Set([...(u?.enabledModels||[]),u?.defaultModel,...routes.slots.flatMap(s=>s.targets.filter(x=>x.upstreamId===upstreamId).map(x=>x.model)),...(preset?.suggestedModels||[])].filter((m):m is string=>!!m))]};
- // Unified ordered list matching Antigravity Desktop 1:1 (includes both single-model slots & orchestrator groups).
+ // All clients share one ordered list of single-model slots and groups.
 
  const model=draft?.targets[0]?.model||'';
  const known=knownModels(draft?.targets[0]?.upstreamId||'');
  const isManual=!!draft?.targets[0]?.upstreamId&&(manual||!known.includes(model));
  const matched=lookupModelDefaults(model).matched;
  const r=test?.result;
- useEffect(()=>{if(editor===''){open();clearEditor()}},[editor]);
- return <div><RouteWorkbench onSortingChange={onSortingChange} inspect={inspect} selectedSlot={selectedSlot} selectSlot={selectSlot} routes={routes} records={records} upstreams={upstreams} choose={choose} probeGroup={runGroup} edit={s=>isGroup(s)?setGroupDraft(s):open(s)} run={runTest} remove={remove} testing={!!test?.loading} reorder={reorderSlots} setDefault={s=>void save({...routes,defaultSlotId:s.slotId})}/>
+ const closeEditor = () => {
+   setChoosing(false);
+   setGroupDraft(undefined);
+   setPendingGroup(undefined);
+   setDraft(null);
+ };
+ useEffect(()=>{if(editor===''){open();setChoosing(true);clearEditor()}},[editor]);
+ return <div><RouteWorkbench create={create} onSortingChange={onSortingChange} inspect={inspect} selectedSlot={selectedSlot} selectSlot={selectSlot} routes={routes} records={records} upstreams={upstreams} choose={choose} probeGroup={runGroup} edit={s=>isGroup(s)?setGroupDraft(s):open(s)} run={runTest} remove={remove} testing={!!test?.loading} reorder={reorderSlots} setDefault={s=>void save({...routes,defaultSlotId:s.slotId})}/>
+   {choosing && <SlotTypePicker close={closeEditor} choose={kind=>{
+     setChoosing(false);
+     if(kind==='group') setGroupDraft(null);
+   }}/>}
    {groupDraft!==undefined&&<OrchestratorDeck initial={groupDraft} routes={routes} upstreams={upstreams} save={save} selected={selectSlot}
      resume={draft?pendingGroup:undefined}
-     switchToSingle={draft?input=>{setPendingGroup(input);setGroupDraft(undefined)}:undefined}
-     close={()=>{setPendingGroup(undefined);setGroupDraft(undefined);setDraft(null)}}/>}
+     backToTypes={draft?input=>{setPendingGroup(input);setGroupDraft(undefined);setChoosing(true)}:undefined}
+     close={closeEditor}/>}
    {groupTest&&<GroupResults {...groupTest} close={()=>setGroupTest(null)}/>}
-   {draft&&groupDraft===undefined&&<ModalBackdrop close={()=>setDraft(null)}><div className="modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>
-   <div className="modal-header"><h3>{origin ? (lang==='zh'?'编辑模型槽位':'Edit model slot') : t.routing.newSlot}</h3><button className="icon-button" title={t.modal.close} aria-label={t.modal.close} onClick={()=>setDraft(null)}><X size={16}/></button></div>
-   {!origin&&<SlotTypePicker group={false} disabled={committing} switchType={()=>setGroupDraft(null)}/>}
+   {!choosing&&draft&&groupDraft===undefined&&<ModalBackdrop close={()=>{if(!committing)closeEditor()}}><div className="modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>
+   <div className="modal-header">
+    {!origin && <button type="button" data-back-type className="icon-button" aria-label={lang==='zh'?'返回选择类型':'Back to slot types'} disabled={committing} onClick={()=>setChoosing(true)}><ChevronLeft size={18}/></button>}
+    <SlotGlyph size={22}/><h3>{origin ? (lang==='zh'?'编辑模型槽位':'Edit model slot') : (lang==='zh'?'添加单个模型':'Add a single model')}</h3>
+    <button className="icon-button" title={t.modal.close} aria-label={t.modal.close} disabled={committing} onClick={closeEditor}><X size={16}/></button>
+   </div>
    <div className="modal-tabs" role="tablist"><button role="tab" aria-selected={tab==='basic'} className={tab==='basic'?'on':''} onClick={()=>setTab('basic')}>{L.basic}</button><button role="tab" aria-selected={tab==='caps'} className={tab==='caps'?'on':''} onClick={()=>setTab('caps')}>{t.v23.capsTitle}</button></div>
    <div className="modal-body">{tab==='basic'?<div className="form-grid">
-     <label className="full slot-display-name">{t.routing.displayNameHint}
+     <label className="full slot-display-name">{t.routing.displayName}
        <input value={draft.displayName} placeholder={lang==='zh'?'自定义名称，例如「北极星」':'Choose a name, e.g. Polaris'} onChange={e=>{setNameEdited(true);setDraft({...draft,displayName:e.target.value})}}/>
        <small>{lang==='zh'?'可以随时改名。留空时使用所选模型的名称。':'Rename it any time. Leave blank to use the model name.'}</small>
      </label>
@@ -108,11 +123,11 @@ export default function RoutingMatrix({onSortingChange,inspect,selectedSlot,sele
       {efforts.map(e=><button key={e} type="button" className={'chip '+(draft.effortVariants?.some(v=>v.effort===e)?'active':'')} onClick={()=>{const exists=draft.effortVariants?.some(v=>v.effort===e);const next=exists?draft.effortVariants!.filter(v=>v.effort!==e):[...(draft.effortVariants||[]),{effort:e}];setDraft({...draft,supportsThinking:next.length>0?true:draft.supportsThinking,effortVariants:next})}}>@{t.routing.effort[e]}</button>)}
       <button type="button" className="text-button" style={{fontSize:11,marginLeft:'auto'}} onClick={()=>{setDraft({...draft,supportsThinking:autoTiers.supportsThinking,effortVariants:autoTiers.efforts.map(effort=>({effort}))})}}>{lang==='zh'?`自动适配 (${modeLabel})`:`Auto (${modeLabel})`}</button>
      </div>
-     <small className="muted" style={{margin:0,fontSize:11}}>{lang==='zh'?'勾选后将在 Antigravity 输入框中自动折叠为单个模型的思考等级下拉菜单（不重复显示）；也可点击「自动适配」按模型实测/画像一键匹配。':'Selected tiers collapse into one single model row with Antigravity’s native thinking-level picker (zero duplicates).'}</small>
+     <small className="muted" style={{margin:0,fontSize:11}}>{t.routing.effortHint}</small>
     </div>})()}
     <div><h4>{t.routing.failoverTitle}</h4><div className="target-list">{draft.targets.length<2&&<div className="empty compact">{t.routing.noTargets}</div>}{draft.targets.slice(1).map((x,i)=>{const at=i+1;return <div className="target" key={at}><span className="target-number">{at}</span><select aria-label={t.routing.targetUpstream} value={x.upstreamId} onChange={e=>{const nextUid=e.target.value;const nextModel=inferDefaultModelForUpstream(nextUid,upstreams,routes,'general',capabilities);setDraft({...draft,targets:draft.targets.map((y,j)=>j===at?{...y,upstreamId:nextUid,model:nextModel}:y)})}}>{upstreamOptions(x.upstreamId)}</select><ModelSelect ariaLabel={t.routing.targetModel} upstreamId={x.upstreamId} upstreams={upstreams} routes={routes} value={x.model} onChange={m=>setDraft({...draft,targets:draft.targets.map((y,j)=>j===at?{...y,model:m}:y)})} placeholder={t.routing.modelPlaceholder} zh={lang==='zh'}/><button className="bare" aria-label={t.routing.moveUp} disabled={at===1} onClick={()=>setDraft(move(draft,at,-1))}><ArrowUp size={14}/></button><button className="bare" aria-label={t.routing.moveDown} disabled={at===draft.targets.length-1} onClick={()=>setDraft(move(draft,at,1))}><ArrowDown size={14}/></button><button className="bare" aria-label={t.routing.removeTarget} onClick={()=>setDraft({...draft,targets:draft.targets.filter((_,j)=>j!==at)})}><Trash2 size={14}/></button></div>})}</div><button className="text-button" disabled={!upstreams.length} onClick={()=>{const uid=upstreams[0]?.id||'';const defM=inferDefaultModelForUpstream(uid,upstreams,routes,'general',capabilities);setDraft({...draft,targets:[...draft.targets,{upstreamId:uid,model:defM}]})}}>{t.routing.addTarget}</button></div>
    </>}</div>
-   <div className="modal-footer"><button className="secondary-button" onClick={()=>setDraft(null)}>{t.modal.cancel}</button><button className="primary-button" disabled={committing||!model||!draft.targets[0]?.upstreamId} onClick={async()=>{if(committing)return;setCommitting(true);try{if(await commit(draft))setDraft(null)}finally{setCommitting(false)}}}>{t.modal.save}</button></div>
+   <div className="modal-footer"><button className="secondary-button" disabled={committing} onClick={closeEditor}>{t.modal.cancel}</button><button className="primary-button" disabled={committing||!model||!draft.targets[0]?.upstreamId} onClick={async()=>{if(committing)return;setCommitting(true);try{if(await commit(draft))closeEditor()}finally{setCommitting(false)}}}>{origin?t.modal.save:lang==='zh'?'添加':'Add'}</button></div>
   </div></ModalBackdrop>}
 
   {test&&<ModalBackdrop close={()=>setTest(null)}><div className="modal-card" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}>

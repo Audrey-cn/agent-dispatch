@@ -9,7 +9,9 @@ import { atomicWrite, isMissing, jsonText, object } from "./atomic.js";
 interface Grant {
   id: string;
   name: string;
+  /** For a live catalog key these IDs describe issuance only. */
   slotIds: string[];
+  allSlots?: true;
   createdAt: string;
 }
 interface Activity {
@@ -33,12 +35,12 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 export function clientModels(slots: ModelSlot[], grant?: Grant) {
   // Resolve reserved-ID collisions against the entire configuration before filtering.
   const models = discoverableModels(slots);
-  return grant ? models.filter(m => grant.slotIds.includes(parseModelEffort(String(m.modelId)).slotId)) : models;
+  return grant && !grant.allSlots ? models.filter(m => grant.slotIds.includes(parseModelEffort(String(m.modelId)).slotId)) : models;
 }
 
 export function permittedModel(slots: ModelSlot[], grant: Grant, model: string): string | undefined {
   const { slotId, effort } = parseModelEffort(model);
-  if (!grant.slotIds.includes(slotId)) return;
+  if (!grant.allSlots && !grant.slotIds.includes(slotId)) return;
   const canonical = effort ? slotId + "@effort-" + effort : slotId;
   if (effort && slots.some(s => s.slotId === model)) return;
   return clientModels(slots, grant).some(m => m.modelId === canonical) ? canonical : undefined;
@@ -66,7 +68,7 @@ export class ClientKeyStore {
           typeof createdAt !== "string" || !Array.isArray(slotIds) || !slotIds.every(s => typeof s === "string")) {
         throw Error("Invalid client key record");
       }
-      return { id, name, slotIds, createdAt, hash };
+      return { id, name, slotIds, createdAt, hash, ...(record.allSlots === true && { allSlots: true as const }) };
     } catch (e) {
       if (!isMissing(e)) throw e;
     }
@@ -102,6 +104,16 @@ export class ClientKeyStore {
   }
 
   create(input: unknown, slots: ModelSlot[], beforeWrite?: (issued: {key: string; client: Grant}) => void) {
+    // An explicit slot allowlist stays fixed, even when it happens to include every slot today.
+    return this.issue(input, slots, false, beforeWrite);
+  }
+
+  createForCatalog(name: string, slots: ModelSlot[], beforeWrite?: (issued: {key: string; client: Grant}) => void) {
+    const slotIds = discoverableSlots(slots).groups.map(g => g.slot.slotId);
+    return this.issue({name, slotIds}, slots, true, beforeWrite);
+  }
+
+  private issue(input: unknown, slots: ModelSlot[], allSlots: boolean, beforeWrite?: (issued: {key: string; client: Grant}) => void) {
     const { name, slotIds } = object(input);
     const allowed = new Set(discoverableSlots(slots).groups.map(g => g.slot.slotId));
     if (typeof name !== "string" || !name.trim() || name.length > 60 || /[\x00-\x1f\x7f]|mrg_|[0-9a-f]{48}/i.test(name) ||
@@ -110,7 +122,7 @@ export class ClientKeyStore {
     }
     const id = randomBytes(12).toString("hex");
     const key = "mrg_" + id + "_" + randomBytes(32).toString("base64url");
-    const client: Grant = { id, name: name.trim(), slotIds: [...new Set<string>(slotIds)], createdAt: new Date().toISOString() };
+    const client: Grant = { id, ...(allSlots && { allSlots: true }), name: name.trim(), slotIds: [...new Set<string>(slotIds)], createdAt: new Date().toISOString() };
     // Journal the grant before it can become active, even across a process crash.
     beforeWrite?.({key, client});
     atomicWrite(this.path(id), jsonText({ ...client, hash: digest(key) }), true);

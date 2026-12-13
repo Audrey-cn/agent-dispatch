@@ -3,7 +3,7 @@ import { AGNES_MODEL, isTrialEndpoint, newProviderDraft, trialMode } from '../ag
 import { Prompt } from './Workspace';
 import { ModalBackdrop } from './ModalBackdrop';
 import {Fragment, useEffect, useRef, useState} from 'react';
-import {Copy, CircleAlert, ChevronDown, ChevronRight, ClipboardPaste, Download, Pencil, Plus, Search, Sparkles, Trash2, X, Activity} from 'lucide-react';
+import {Copy, CircleAlert, ChevronDown, ChevronRight, ClipboardPaste, Download, Pencil, Plus, Search, Sparkles, Trash2, X, Activity, RefreshCw, Radio} from 'lucide-react';
 import type {DiscoveredModel, FetchModelsResult, LocalAppsPreview, NetworkAdvice, NetworkMode, OpenCircuit, ParsedPasteCandidate, Protocol, Routes, Sanitizer, StickyKeyAlert, Upstream} from '../api/client';
 import {PROVIDER_PRESETS} from '../presets';
 import {fill, protocolLabel, useI18n} from '../i18n.js';
@@ -236,9 +236,9 @@ export default function UpstreamsVault({
   </label>}
   {!!providers.length&&<div className="batch-actions">
    {batch&&<span role="status" className="muted">{batch.busy?L('检测中…','Checking…'):L('已检测 '+batch.total+' 项，失败 '+batch.failed.length,batch.total+' checked, '+batch.failed.length+' failed')}</span>}
-   {!!retryList.length&&<button className="text-button retry-failed" disabled={!!testing||batch?.busy} onClick={()=>void runBatch(retryList,!!batch?.live)}>{L('只重试失败项','Retry failed')} ({retryList.length}){batch?.live?'…':''}</button>}
-   <button className="text-button batch-check" disabled={!eligible.length||!!testing||batch?.busy} onClick={()=>void runBatch(eligible,false)}>{L('批量检查连接','Check connections')} ({eligible.length})</button>
-   {verifyProvider&&<button className="text-button batch-inference" disabled={!liveEligible.length||!!testing||batch?.busy} onClick={()=>void runBatch(liveEligible,true)}>{L('批量真实推理','Live inference')} ({liveEligible.length})…</button>}
+   {!!retryList.length&&<button className="secondary-button retry-failed" disabled={!!testing||batch?.busy} onClick={()=>void runBatch(retryList,!!batch?.live)}><RefreshCw size={14} aria-hidden="true"/>{L('只重试失败项','Retry failed')} ({retryList.length}){batch?.live?'…':''}</button>}
+   <button className="secondary-button batch-check" disabled={!eligible.length||!!testing||batch?.busy} onClick={()=>void runBatch(eligible,false)}><Activity size={14} aria-hidden="true"/>{L('批量检查连接','Check connections')} ({eligible.length})</button>
+   {verifyProvider&&<button className="secondary-button batch-inference" disabled={!liveEligible.length||!!testing||batch?.busy} onClick={()=>void runBatch(liveEligible,true)}><Radio size={14} aria-hidden="true"/>{L('批量真实推理','Live inference')} ({liveEligible.length})…</button>}
   </div>}
   {upstreams.length>0&&!providers.length&&<div className="empty panel" role="status">{L('没有匹配的供应商','No matching providers')} <button className="text-button" onClick={()=>setFilter('')}>{L('清除筛选','Clear filter')}</button></div>}
   <div className="slot-list">{providers.map(u=><Fragment key={u.id}>

@@ -189,3 +189,88 @@ describe("Claude Desktop", () => {
     expect(() => edit("claude-desktop",{[meta]:'{"entries":null}'})).toThrow("invalid");
   });
 });
+
+describe("Mirage slot catalog", () => {
+  const fast = "project/review@effort-high";
+  const catalog = [
+    { model: fast, maxTokens: 32768, maxOutputTokens: 2048 },
+    { model, maxTokens: 65536, maxOutputTokens: 4096 },
+    { model: "yes", maxTokens: 128000, maxOutputTokens: 8192 },
+  ];
+  const input = { files: {}, root, key, action: "takeover", model, catalog } as const;
+  it.each(["provider", "providers"])("populates OpenCode %s with each model's own limits", schema => {
+    const path = agent("opencode").files[0]!;
+    const out = agent("opencode").edit!({...input, files:{[path]: JSON.stringify({[schema]: {}})}});
+    const data = JSON.parse(out[path]!);
+    expect(data.model).toBe("mirage/" + model);
+    const models = data[schema].mirage.models;
+    expect(Object.keys(models)).toEqual(catalog.map(x => x.model));
+    for (const entry of catalog) expect(models[entry.model]).toEqual({
+      name: entry.model, limit: { context: entry.maxTokens, output: entry.maxOutputTokens },
+      ...(schema === "providers" && { modelID: entry.model }),
+    });
+  });
+  it("uses distinct Pi context windows and checks the entire allowlist before switching", () => {
+    const [path, settings] = agent("pi").files as [string,string];
+    const write = (patterns: string[]) => agent("pi").edit!({
+      ...input, files: {[settings]: JSON.stringify({enabledModels:patterns})},
+    });
+    const out = write(["mirage/*"]);
+    expect(JSON.parse(out[path]!).providers.mirage.models).toEqual(catalog.map(entry => ({
+      id:entry.model, name:entry.model, contextWindow:entry.maxTokens, maxTokens:entry.maxOutputTokens,
+    })));
+    expect(JSON.parse(out[settings]!)).toMatchObject({defaultModel:model,defaultProvider:"mirage",enabledModels:["mirage/*"]});
+    expect(() => write([model])).toThrow("conflict");
+  });
+  it.each([11, 12])("registers all model IDs in Hermes v%i, including YAML-sensitive names", version => {
+    const path = agent("hermes").files[0]!;
+    const text = agent("hermes").edit!({...input,files:{[path]:"_config_version: " + version + "\n"}})[path]!;
+    const data = yaml(text);
+    const provider = version === 11 ? data.custom_providers[0] : data.providers.mirage;
+    expect(data.model.default).toBe(model);
+    expect(Object.keys(provider.models)).toEqual(catalog.map(x => x.model));
+    expect(text).toContain('"yes":');
+  });
+  it("uses deterministic, collision-checked Grok profiles and leaves existing profiles intact", () => {
+    const path = agent("grokbuild").files[0]!;
+    const write = (text: string, list = catalog) => toml(agent("grokbuild").edit!({
+      ...input, catalog:list, files:{[path]:text},
+    })[path]!) as {model: Record<string,{model:string;context_window:number}>; models:{default:string}};
+    const raw = '[models]\ndefault = "user"\n[model.user]\nmodel = "previous"\n';
+    const out = write(raw);
+    expect(out.models.default).toBe("mirage");
+    expect(out.model.mirage?.model).toBe(model);
+    expect(out.model.user?.model).toBe("previous");
+    expect(Object.keys(out.model)).toHaveLength(4);
+    const extra = Object.keys(out.model).find(id => out.model[id]!.model === fast)!;
+    expect(out.model[extra]?.context_window).toBe(32768);
+    expect(write(raw, [...catalog].reverse()).model[extra]?.model).toBe(fast);
+    expect(() => write(raw + "[model." + extra + "]\n")).toThrow("conflict");
+    expect(() => write('[models]\nallowed_models = ["mirage"]\n')).toThrow("conflict");
+  });
+  it("emits only Claude-compatible model IDs and leads with the selected default", () => {
+    const profile = agent("claude-desktop").files[3]!;
+    const other = "anthropic/claude-opus-4";
+    const out = agent("claude-desktop").edit!({...input,catalog:[{model:other}, ...catalog]});
+    expect(JSON.parse(out[profile]!).inferenceModels).toEqual([model,other]);
+    expect(() => agent("claude-desktop").edit!({...input,model:fast})).toThrow("unsupported");
+  });
+  it("does not rebind dangling defaults on add", () => {
+    for (const [id, file, text] of [
+      ["opencode", 0, JSON.stringify({model:"mirage/" + fast})],
+      ["opencode", 0, JSON.stringify({small_model:"mirage/" + fast})],
+      ["pi", 1, JSON.stringify({defaultProvider:"mirage",defaultModel:fast})],
+      ["hermes", 0, "model:\n  provider: custom:mirage\n  default: " + fast + "\n"],
+      ["grokbuild", 0, '[models]\ndefault = "mirage"\n'],
+    ] as const) {
+      const adapter = agent(id);
+      const files = {[adapter.files[file]!]:text};
+      expect(() => adapter.edit!({...input,files,action:"add"}),id).toThrow("conflict");
+    }
+  });
+  it.each(["opencode", "hermes"] as const)("disallows dangerous secondary map keys in %s", id => {
+    for (const value of ["__proto__", "prototype", "constructor", "{env:BAD}", "${BAD}"]) {
+      expect(() => agent(id).edit!({...input,catalog:[...catalog,{model:value}]})).toThrow();
+    }
+  });
+});

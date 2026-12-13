@@ -188,3 +188,73 @@ it("only opens allowlisted import targets with a local endpoint, an inactive pla
     expect(() => ccSwitchImportUrl(name, model, 31080, slots)).toThrow();
   }
 });
+
+it("a managed key tracks all published IDs and a fixed allowlist stays limited", async () => {
+  const {gateway, dataDir, request, admin, verify, upstreamAuth} = await setup();
+  const keys = new ClientKeyStore(dataDir);
+  const endpoint = "/admin/client-keys/catalog";
+  const consent = {name:"Managed",scope:"current-and-future"};
+  expect((await request(endpoint,gateway.adminToken,{name:"Managed"})).status).toBe(400);
+  expect((await request(endpoint,gateway.adminToken,{...consent,slotIds:["studio"]})).status).toBe(400);
+  expect((await request(endpoint,gateway.clientToken,consent)).status).toBe(401);
+  const {key,client} = await (await request(endpoint,gateway.adminToken,consent)).json();
+  expect(client.allSlots).toBe(true);
+  const forged = await (await admin({name:"manual",slotIds:["studio"],allSlots:true})).json();
+  expect(forged.client.allSlots).toBeUndefined();
+  expect((await verify(forged.key)).models).toEqual(["studio"]);
+  const ids = ["studio","polaris@effort-high","polaris@effort-max"];
+  const catalog = async () => (await (await request("/v1/models",key)).json()).data.map((m:{id:string})=>m.id);
+  expect(await catalog()).toEqual(ids);
+  const codex = async (credential:string) => (await (await request("/v1/codex/models?default=polaris%40effort-max&client_version=0.175",credential)).json()).models;
+  expect(await codex(key)).toMatchObject([
+    {slug:"studio",display_name:"Studio",context_window:8192,input_modalities:["text"]},
+    {slug:ids[1]}, {slug:ids[2],priority:0}
+  ]);
+  expect(await codex(forged.key)).toHaveLength(1);
+  expect((await request("/v1/codex/models","bad")).status).toBe(401);
+  const anthropic = await (await request("/v1/models","",undefined,{"x-api-key":key,"anthropic-version":"2023-06-01"})).json();
+  expect(anthropic).toMatchObject({has_more:false,first_id:"studio",last_id:ids.at(-1)});
+  expect(anthropic.data[0]).toMatchObject({type:"model",id:"studio",display_name:"Studio"});
+  expect(keys.get(client.id)?.lastSuccessAt).toBeUndefined();
+  const group = {...slot,slotId:"group",kind:"orchestrator" as const,synergy:{enabled:true,auxiliaryRoles:[]}};
+  gateway.store.setRoutes({version:1, slots:[...slots,group],defaultSlotId:"studio"});
+  ids.push("group");
+  expect(await catalog()).toEqual(ids);
+  expect((await verify(key)).models).toEqual(ids);
+  expect((await verify(forged.key)).models).toEqual(["studio"]);
+  const google = await (await request("/v1beta/models","",undefined,{"x-goog-api-key":key})).json();
+  expect(google.models.map((m:{name:string})=>m.name)).toEqual(ids.map(id=>"models/"+id));
+  for(const id of ids) {
+    expect((await request("/v1/models/"+encodeURIComponent(id),key)).status).toBe(200);
+    expect((await request("/v1/chat/completions",key,{model:id,...body})).status).toBe(200);
+  }
+  expect(upstreamAuth).toHaveLength(ids.length);
+  gateway.store.setRoutes({version:1, slots:[group],defaultSlotId:"group"});
+  expect(await catalog()).toEqual(["group"]);
+  expect(await codex(key)).toMatchObject([{slug:"group"}]);
+  expect((await request("/v1/messages",key,{model:"studio",...body})).status).toBe(403);
+  expect((await request("/v1/models/studio",key)).status).toBe(404);
+  expect((await request("/v1/messages",forged.key,{model:"group",...body})).status).toBe(403);
+  expect((await request("/v1/messages",key,{model:"group",...body},{"x-upstream-url":"http://127.0.0.1"})).status).toBe(403);
+  expect(upstreamAuth).toHaveLength(ids.length);
+  keys.revoke(client.id);
+  expect((await request("/v1/models",key)).status).toBe(401);
+});
+
+it("keeps a shared directory complete past 100 IDs and forwards the final variant", async () => {
+  const {gateway,dataDir,request,upstreamAuth} = await setup();
+  const {key} = new ClientKeyStore(dataDir).createForCatalog("large", slots);
+  const extra = Array.from({length:127}, (_,i) => ({...slot,slotId:"model-"+i}));
+  gateway.store.setRoutes({version:1,slots:[...extra,...slots],defaultSlotId:"studio"});
+  const ids = [...extra.map(s=>s.slotId), "studio", "polaris@effort-high", "polaris@effort-max"];
+  const openai = await (await request("/v1/models",key)).json();
+  const claude = await (await request("/v1/models",key,undefined,{"anthropic-version":"2023-06-01"})).json();
+  const google = await (await request("/v1beta/models",key)).json();
+  const codex = await (await request("/v1/codex/models",key)).json();
+  for (const api of [openai,claude]) expect(api.data.map((m:{id:string})=>m.id)).toEqual(ids);
+  expect(google.models.map((m:{name:string})=>m.name)).toEqual(ids.map(id=>"models/"+id));
+  expect(codex.models.map((m:{slug:string})=>m.slug)).toEqual(ids);
+  expect(upstreamAuth).toHaveLength(0);
+  expect((await request("/v1/chat/completions",key,{model:ids.at(-1),...body})).status).toBe(200);
+  expect(upstreamAuth).toHaveLength(1);
+});

@@ -1067,7 +1067,7 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 .route-actions .text-button {white-space:nowrap;min-width:max-content}
 .route-actions .secondary-button {white-space:nowrap}
 .work-row .latency {white-space:nowrap}
-.detail-tools,.route-actions,.role-map .work-label,.delete-action,.settings-links,.group-editor h4,.add-roles,.add-roles button {display:flex;align-items:center;gap:8px}
+.detail-tools,.route-actions,.role-map .work-label,.delete-action,.settings-links,.group-editor h4 {display:flex;align-items:center;gap:8px}
 .detail-tools {flex:none;gap:4px}
 .more-actions {position:relative}
 .delete-action {white-space:nowrap;position:absolute;top:100%;right:0;z-index:3;border:1px solid var(--line);padding:10px 14px;box-shadow:0 6px 20px #0913281a;color:var(--danger);background:var(--surface);border-radius:8px}
@@ -1083,12 +1083,6 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 .role-map .work-label small {max-width:46%}
 .route-detail .fallback {display:block;text-align:right}
 .route-detail .fallback svg {display:inline;vertical-align:middle;margin-right:6px}
-.modal-card:has(.slot-kind) {width:min(730px,100%)}
-.slot-kind {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;flex:none;padding:13px 18px;background:var(--surface)}
-.slot-kind .type-picker {margin:0;flex:none}
-.slot-kind .type-picker button {display:inline-flex;align-items:center;gap:6px}
-.slot-kind small {flex:1 1 210px;color:var(--muted);line-height:1.4;font-size:12px}
-.group-editor .slot-kind {border-bottom:1px solid var(--line)}
 .group-editor {width:min(730px,calc(100vw - 40px));max-width:none;max-height:calc(100dvh - 40px);margin:auto;padding:0;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--text);box-shadow:0 24px 70px #0004;overflow:hidden}
 .group-editor[open] {display:flex;flex-direction:column}
 .group-editor::backdrop {background:#10152466;backdrop-filter:blur(5px)}
@@ -1105,10 +1099,6 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 .group-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
 .group-editor :is(select,input) {min-width:0;width:100%;height:35px;background:var(--soft);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:13px}
 .group-role {border:1px solid var(--line);border-radius:10px;padding:10px 10px 10px 13px;margin-bottom:8px}
-.role-line {display:grid;grid-template-columns:94px minmax(0,1fr) 29px;align-items:center;gap:8px}
-.role-line strong {font-size:12px;font-weight:550;overflow-wrap:anywhere}
-.role-options {margin:9px 37px 2px 102px}
-.add-roles {flex-wrap:wrap;margin-top:10px;gap:6px}
 .group-editor .chip {min-height:29px;padding:4px 10px;gap:4px;font-size:12px;background:var(--surface);border:1px solid var(--line);color:var(--text)}
 .group-editor .chip:is(:hover,.active) {background:var(--hero);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
 .group-editor .efforts {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 8px}
@@ -1213,9 +1203,6 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
  .group-editor .modal-header,.group-editor .modal-footer {padding-block:10px}
 }
 @media(max-width:640px){
- .role-line {grid-template-columns:minmax(0,1fr) auto}
- .role-line .group-fields {grid-row:2;grid-column:1/-1}
- .role-options {margin-inline:0}
  .group-editor .group-fields {grid-template-columns:1fr}
  .route-tabs {gap:8px}
  .route-toolbar {height:auto;min-height:52px;flex-wrap:wrap}

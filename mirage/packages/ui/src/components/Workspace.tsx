@@ -4,10 +4,6 @@ import {
   SlidersHorizontal,
   ListChecks,
   Workflow,
-  Link2,
-  ChevronDown,
-  RotateCcw,
-  Unplug,
   Archive,
   Box,
   Download,
@@ -28,7 +24,7 @@ import dispatchArt from '../../../../../docs/assets/dispatch.jpg';
 import { QuickJump, type JumpItem } from './QuickJump';
 import { auxiliaryRoles, isGroup } from '../orchestration';
 import { MirageLogo } from './MirageLogo';
-import { gatewayHost, gatewayLabel } from '../gateway-state';
+import { gatewayLabel } from '../gateway-state';
 import { useI18n, type Lang } from '../i18n';
 import type { Takeover, Routes } from '../api/client';
 
@@ -45,16 +41,8 @@ const navigation = [
   ['settings', Settings2, '设置', 'Settings'],
 ] as const;
 export type Page = (typeof navigation)[number][0] | 'orchestrator' | 'cc-switch' | 'client-manual';
-type BridgeControl = {
-  state: Takeover;
-  toggle: () => void;
-  busy: boolean;
-  routes: Routes;
-};
-
 export function Workspace({
-  bridge,
-  modelControls,
+  slotCount,
   page,
   setPage,
   port,
@@ -69,8 +57,7 @@ export function Workspace({
   desktop,
   shortcuts,
 }: {
-  bridge?: BridgeControl;
-  modelControls?: {routes: Routes; hasProviders: boolean; create: () => void};
+  slotCount?: number;
   page: Page;
   setPage: (p: Page) => void;
   port?: number;
@@ -97,7 +84,6 @@ export function Workspace({
     current === 'capabilities' ? 'routing' : current;
   const childrenOf: Page[] = group === 'home' ? ['home','queue','dispatch-tools'] :
     group === 'routing' ? ['routing','capabilities'] : [];
-  const models = modelControls?.routes ?? bridge?.routes;
   const item = navigation.find((x) => x[0] === group)!;
   const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue', 'dispatch-tools'].includes(id) || desktop || page === id;
   const [searching, showSearch] = useState(false);
@@ -334,7 +320,7 @@ export function Workspace({
             <div className="desk-sections route-tabs" role="group" aria-label={zh ? item[2] : item[3]}>
               {childrenOf.map(id => {
                 const [, Icon, cn, en] = navigation.find(([key]) => key === id)!;
-                const count = id === 'routing' ? models?.slots.length : undefined;
+                const count = id === 'routing' ? slotCount : undefined;
                 return (
                   <button key={id} type="button" data-section-page={id} data-page={id === group ? undefined : id}
                     aria-current={id === current ? 'page' : undefined} onClick={() => setPage(id)}>
@@ -351,25 +337,10 @@ export function Workspace({
               <SlidersHorizontal size={14}/>{zh ? '手动调试' : 'Manual test'}
             </button>}
             {group === 'routing' && <div className="model-actions">
-            {bridge && !bridge.state.configInvalid && (bridge.state.status === 'missing' || bridge.state.status === 'unmanaged') &&
-              <button className="bridge-review bridge-action" type="button" data-bridge="off"
-                disabled={bridge.busy} onClick={bridge.toggle} aria-haspopup="dialog"
-                title={[gatewayLabel(bridge.state,lang),gatewayHost(bridge.state)].filter(Boolean).join(' · ')}>
-                <Unplug size={14}/>{zh ? '接入 Antigravity…' : 'Connect Antigravity…'}
-              </button>}
-            {bridge?.state.status === 'external_drift' && !bridge.state.configInvalid &&
-              <button type="button" className="bridge-review" data-bridge="review" disabled={bridge.busy}
-                onClick={bridge.toggle} aria-haspopup="dialog" title={zh ? 'Antigravity 配置与上次接管时不同，点击核对' : 'Review external changes to Antigravity'}>
-                <i className="signal caution" aria-hidden="true"/><span>Antigravity</span>{zh ? '核对变更' : 'Review changes'}
-              </button>}
-            {bridge?.state.status === 'bridged' && !bridge.state.configInvalid && (
-              <BridgeMenu bridge={bridge} zh={zh} />
-            )}
-            {modelControls && page !== 'capabilities' && <button className="primary-button new-route" onClick={modelControls.create}>
-              <Plus size={16}/>
-              {!modelControls.hasProviders ? (zh ? '添加供应商' : 'Add provider')
-                : (zh ? '新建槽位' : 'New slot')}
-            </button>}
+              <button type="button" className="secondary-button connect-clients" data-connect-clients
+                onClick={() => setPage('ecosystem')}>
+                <Cable size={16}/>{zh ? '接入客户端' : 'Connect clients'}
+              </button>
             </div>}
           </div>
         )}
@@ -379,76 +350,6 @@ export function Workspace({
         </main>
         {searching && <QuickJump items={items()} close={() => showSearch(false)} />}
       </div>
-    </div>
-  );
-}
-
-function BridgeMenu({ bridge, zh }: { bridge: BridgeControl; zh: boolean }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
-    };
-    window.addEventListener('pointerdown', outside);
-    return () => window.removeEventListener('pointerdown', outside);
-  }, [open]);
-  const { state, toggle, busy, routes } = bridge;
-  const slot = routes.slots.find((x) => x.slotId === routes.defaultSlotId);
-  return (
-    <div
-      ref={root}
-      className="bridge-menu"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && open) {
-          e.preventDefault();
-          setOpen(false);
-          trigger.current?.focus();
-        }
-      }}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
-      }}
-    >
-      <button
-        type="button"
-        ref={trigger}
-        className="connection-chip"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <Link2 size={15} />
-        {zh ? '已接管 Antigravity' : 'Antigravity connected'}
-        <ChevronDown size={13} />
-      </button>
-      {open && (
-        <div className="connection-drop">
-          <b>Antigravity</b>
-          <span>
-            {zh ? '默认槽位' : 'Default slot'}
-            <strong title={slot?.displayName}>{slot?.displayName || '—'}</strong>
-          </span>
-          <span>
-            {zh ? '当前网关' : 'Gateway'}
-            <strong>{gatewayHost(state) || '—'}</strong>
-          </span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setOpen(false);
-              trigger.current?.focus();
-              toggle();
-            }}
-            className="end-bridge"
-          >
-            <RotateCcw size={15} />
-            {zh ? '恢复配置…' : 'Restore configuration…'}
-          </button>
-        </div>
-      )}
     </div>
   );
 }

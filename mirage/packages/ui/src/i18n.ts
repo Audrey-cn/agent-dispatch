@@ -5,7 +5,7 @@ export type Lang='zh'|'en';
 
 const zh={
  shell:{
-  subtitle:'Antigravity 专属网关',
+  subtitle:'本机模型网关',
   nav:{routing:'模型槽位',orchestrator:'协同编排组',upstreams:'供应商',inspector:'请求记录',takeover:'配置接管'},
   pageDesc:{
    routing:'编排模型槽位与上游路径。',
@@ -27,7 +27,7 @@ const zh={
   probeOk:'请求成功 · {ms} 毫秒 · {n} 次故障转移'
  },
  tray:{
-  running:'运行中',subtitle:'Antigravity 专属网关',
+  running:'运行中',subtitle:'本机模型网关',
   slots:'模型槽位',instant:'即时生效',
   primaryUpstream:'主上游',selectUpstream:'选择上游',noSlots:'暂无模型槽位',
   last5min:'近 5 分钟',requests:'次请求',ttft:'毫秒 TTFT',sanitizations:'次清洗',
@@ -53,7 +53,7 @@ const zh={
   supportsImages:'支持图像',supportsThinking:'支持思考',efforts:'推理强度档位',
   probeTitle:'验证整条链路',probeDesc:'发送 1×1 PNG 与工具声明，执行真实请求。',
   probing:'探测中…',probeButton:'一键多模态探针',
-  displayNameHint:'在 Antigravity 中显示的名称',
+  effortHint:'每个档位对应一个可调用的模型 ID。部分客户端会把它们合并到同一个菜单中。',
   synergy:'多模型协同',synergyDesc:'主模型负责规划与推理，执行模型完成工具调用，视觉辅助处理图像。',
   synergyOrchestrator:'主模型',synergyExecutor:'执行辅助模型 (Executor，工具循环自动分流)',synergyVision:'视觉辅助模型 (Vision，含截图轮次自动分流)',synergyNone:'不启用',
   models:'模型列表',addModel:'添加模型',configure:'配置',
@@ -62,7 +62,7 @@ const zh={
  },
  orchestrator:{
   title:'协同编排',
-  banner:'在一个槽位里组合多个模型，自定义名称和分工。Antigravity 会按你设置的名称显示这个槽位。',
+  banner:'用一个槽位组合多个模型。客户端选择该槽位后，Mirage 按分工处理请求。',
   newTitle:'新协同编排入口',createFirst:'创建首个协同编排入口',addMore:'添加更多编排',delete:'删除编排',
   roles:{orchestrator:'主模型',executor:'执行',vision:'视觉'},
   steps:{orchestrator:'规划',executor:'工具',vision:'视觉'},
@@ -166,7 +166,7 @@ export type Dict=typeof zh;
 
 const en:Dict={
  shell:{
-  subtitle:'For Antigravity',
+  subtitle:'Local model gateway',
   nav:{routing:'Model Slots',orchestrator:'Orchestrator Groups',upstreams:'Providers',inspector:'Requests',takeover:'Takeover'},
   pageDesc:{
    routing:'Compose model slots and upstream paths.',
@@ -188,7 +188,7 @@ const en:Dict={
   probeOk:'OK · {ms} ms · {n} failover attempts'
  },
  tray:{
-  running:'Running',subtitle:'For Antigravity',
+  running:'Running',subtitle:'Local model gateway',
   slots:'Model slots',instant:'Applies instantly',
   primaryUpstream:'Primary upstream',selectUpstream:'Select upstream',noSlots:'No model slots yet',
   last5min:'Last 5 min',requests:'req',ttft:'ms TTFT',sanitizations:'sanitized',
@@ -214,7 +214,7 @@ const en:Dict={
   supportsImages:'Supports images',supportsThinking:'Supports thinking',efforts:'Effort variants',
   probeTitle:'Verify the whole chain',probeDesc:'Sends a 1×1 PNG and a tool declaration as a real request.',
   probing:'Probing…',probeButton:'One-click multimodal probe',
-  displayNameHint:'Name shown in Antigravity',
+  effortHint:'Each tier has its own model ID. Some clients group these IDs in a single menu.',
   synergy:'Multi-model orchestration',synergyDesc:'The orchestrator plans and reasons, the executor runs tool calls, and the vision helper handles images.',
   synergyOrchestrator:'Orchestrator',synergyExecutor:'Executor model (auto-routes tool loops)',synergyVision:'Vision helper (auto-routes screenshot turns)',synergyNone:'Disabled',
   models:'Models',addModel:'Add model',configure:'Configure',
@@ -223,7 +223,7 @@ const en:Dict={
  },
  orchestrator:{
   title:'Orchestrator',
-  banner:"Combine models in one slot, assign roles and choose the name shown in Antigravity.",
+  banner:"Combine models in one slot. When a client selects the slot, Mirage routes requests by role.",
   newTitle:'New orchestrator entry',createFirst:'+ Create your first orchestrator entry',addMore:'+ Add more orchestrators',delete:'Delete orchestrator',
   roles:{orchestrator:'Primary',executor:'Executor',vision:'Vision'},
   steps:{orchestrator:'Plan',executor:'Tools',vision:'Vision'},

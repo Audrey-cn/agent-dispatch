@@ -248,7 +248,9 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
     const disabled = busy || (needsSetup && a.state !== 'managed') || (antigravity ? api.sandbox : !primary || failed);
     const kind = a.kind === 'shared' ? (zh ? '桌面与 CLI 共用' : 'Desktop & CLI') :
       a.kind === 'desktop' ? (zh ? '桌面端' : 'Desktop') : (zh ? '命令行' : 'CLI');
-    const model = !stale && a.model;
+    const model = !stale && a.model && (a.allSlots
+      ? (zh ? '全部槽位' : 'All slots')
+      : a.model);
     const note = antigravity ? (zh ? '独立管理 · 全部槽位' : 'Separate bridge · All slots')
       : !stale && a.state === 'added' ? (zh ? '默认不变' : 'Default unchanged') : undefined;
     const status = stale ? (zh ? '状态未知' : 'Unknown') : agentStatus(a, zh);
@@ -293,6 +295,8 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, configure, 
                   {a.restart ? (zh ? '重启说明' : 'Restart steps') : (zh ? '新建会话' : 'New session')}
                 </button>)}
           </span>
+          {a.catalogChanged && !review && !stale && <button type="button" className="agent-inline" data-agent="catalog-update"
+            disabled={busy} onClick={() => setDetails(a)}>{zh ? '列表有更新' : 'Catalog changed'}</button>}
           {pin}
         </span>}
       <button className="icon-button" data-agent="details" aria-haspopup="dialog"
@@ -481,12 +485,20 @@ export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitc
   function description(action: Action) {
     if (action === 'restore' && a.restoreToAdded) return zh ? '关闭接管，保留添加' : 'Stop managing and keep the model';
     if (action === 'takeover' && a.state === 'added') return zh ? '接管默认连接' : 'Take over the default';
-    if (active(a) && writing(action)) return zh ? '更换槽位或重签' : 'Change slot or reissue key';
+    if (active(a) && writing(action)) return a.allSlots
+      ? (zh ? '同步列表并重签' : 'Sync list and reissue key')
+      : (zh ? '接入全部槽位' : 'Connect all slots');
     return actionTitle(action, zh, a.state === 'added');
   }
   return <Prompt title={a.name} close={close}>
     <div className="agent-dialog" data-agent="info">
       <strong>{agentStatus(a, zh)}{a.model && ' · ' + a.model}</strong>
+      {a.allSlots && <p data-agent="catalog">{zh
+        ? '网关开放全部槽位，新增槽位自动可用。客户端若仍显示旧列表，请同步后重新打开。'
+        : 'The gateway includes all current and future slots. If the client caches its model list, sync and reopen it.'}</p>}
+      {a.allSlots === false && active(a) && <p className="agent-caution">{zh
+        ? '旧版密钥仅限原槽位。接入全部槽位后，原密钥将失效。'
+        : 'Your previous key is limited to its original slot. Connecting all slots replaces it.'}</p>}
       {!!a.issue && <p className="agent-caution">{issueLabel(a.issue, zh)}</p>}
       {a.state === 'managed' && !needsReview(a) && <p>{zh
         ? '默认连接已设为 Mirage。新会话的请求经 Mirage 本机网关转发，现有会话或项目设置可能保留原连接。'
@@ -558,7 +570,9 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
   const returnToAdded = action === 'restore' && !fullRestore && targets.some(a => a.restoreToAdded);
   const singleAction = fullRestore ? (zh ? '还原到添加前' : 'Restore pre-add settings')
     : returnToAdded ? (zh ? '关闭接管' : 'Stop managing') : actionTitle(action, zh, undo);
-  const options = agentModels(routes).filter(o => !desktop || supportsClaudeDesktopModel(o.id));
+  const catalog = agentModels(routes);
+  const slotCount = discoverableSlots(routes.slots).groups.length;
+  const options = catalog.filter(o => !desktop || supportsClaudeDesktopModel(o.id));
   const current = targets.length === 1 && targets[0]?.model;
   const [model, setModel] = useState(() => options.find(o => o.id === current)?.id ??
     options.find(o => o.preferred)?.id ?? options[0]?.id ?? '');
@@ -613,23 +627,37 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
             {upgrade && <small data-agent="upgrade-added">{zh
               ? '当前只添加了模型。关闭接管后，原先添加的 Mirage 模型仍可单独选用。'
               : 'The model is currently optional. It remains available for manual selection after you switch off takeover.'}</small>}
-            <small>{zh ? '每个客户端使用独立密钥。' : 'Each client uses a separate key.'}</small>
+            <small data-agent="all-slots">{zh
+              ? '每个客户端使用独立密钥，可访问全部槽位，包括今后新增的槽位。'
+              : 'Each client key covers all current and future slots. The default model is only the initial selection.'}</small>
             <small>{zh ? '原配置仅备份在本机，可能含已有凭据。账号与订阅仍由原客户端管理。'
               : 'Original settings are backed up on this device and may contain credentials. Accounts and subscriptions stay with the client.'}</small>
             <small>{action === 'add'
-              ? (zh ? '在客户端选用 Mirage 模型后，请求经 Mirage 本机网关转发至所选槽位的上游，可能产生费用。'
-                : 'Selecting the Mirage model routes requests through the local Mirage gateway to this slot’s providers. Charges may apply.')
-              : (zh ? '新会话的请求默认经 Mirage 本机网关转发至所选槽位的上游，可能产生费用。'
-                : 'New sessions default to the local Mirage gateway, which forwards requests to this slot’s providers. Charges may apply.')}</small>
+              ? (zh ? '在客户端选用 Mirage 模型后，请求经 Mirage 本机网关转发，可能产生费用。'
+                : 'Selecting the Mirage model routes requests through the local Mirage gateway to the selected model. Charges may apply.')
+              : (zh ? '新会话的请求默认经 Mirage 本机网关转发，可能产生费用。'
+                : 'New sessions default to the local Mirage gateway, which forwards requests to the selected model. Charges may apply.')}</small>
           </div>
           {targets.some(active) && <p className="agent-caution">{zh ? '将重新签发独立密钥，旧密钥失效。'
             : 'This reissues the client key and invalidates the previous one.'}</p>}
-          <label className="agent-model">{zh ? '授权槽位' : 'Allowed slot'}
+          <details className="agent-catalog" open={!options.length || undefined}>
+            <summary>{zh ? '全部 ' + slotCount + ' 个槽位 · ' + catalog.length + ' 个模型 ID' :
+              'All slots (' + slotCount + ') · Model IDs (' + catalog.length + ')'}</summary>
+            {desktop && options.length < catalog.length && <p>{zh ? 'Claude Desktop 选择器仅列出兼容 ID。' :
+              'Claude Desktop only lists compatible IDs.'}</p>}
+            <div className="agent-catalog-list">
+            {catalog.map(o => <code key={o.id}>{o.id}</code>)}
+            </div>
+            <small>{zh ? '可按 Model ID 调用。客户端内的列表受其支持范围限制。'
+              : 'Request these IDs directly. The native picker may show a subset.'}</small>
+          <label className="agent-model">{action === 'add' ? (zh ? '首选模型（保留原默认）' : 'Preferred model (keeps current default)') :
+            (zh ? '默认模型' : 'Default model')}
             <select data-agent="model" value={valid ? model : ''} disabled={!options.length} onChange={event => setModel(event.target.value)}>
-              {!valid && <option value="">{zh ? '请选择有效槽位' : 'Select a valid slot'}</option>}
+              {!valid && <option value="">{zh ? '请选择有效模型' : 'Select a valid slot'}</option>}
               {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
           </label>
+          </details>
           {!options.length && <p role="alert" className="agent-caution">{desktop
             ? (zh ? '没有兼容的槽位。请在「模型编排」添加符合要求的 Claude 模型，仅修改显示名称无效。'
               : 'No compatible slots. Add a supported Claude model in Model orchestration. Renaming a slot will not change its ID.')

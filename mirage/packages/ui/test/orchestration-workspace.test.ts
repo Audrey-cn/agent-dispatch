@@ -5,6 +5,7 @@ import { auxiliaryRoles, isGroup, saveGroupDraft } from '../src/orchestration';
 import { I18nContext } from '../src/i18n';
 import type { Routes, Slot } from '../src/api/client';
 import OrchestratorDeck from '../src/components/OrchestratorDeck';
+import { SlotTypePicker } from '../src/components/SlotTypePicker';
 import { RouteWorkbench } from '../src/components/RouteWorkbench';
 import SettingsDeck from '../src/components/SettingsDeck';
 
@@ -75,7 +76,12 @@ it.each(['zh', 'en'] as const)('keeps the complete orchestration editor in %s', 
     ),
   );
   for (const key of ['executor', 'vision', 'frontend', 'custom'])
-    expect(html).toContain('data-add="' + key + '"');
+    expect(html).toContain('data-kind="' + key + '"');
+  expect(html.match(/data-role-kind=/g)).toHaveLength(4);
+  expect(html).toContain('data-add="auxiliary"');
+  expect(html).toContain(lang === 'zh' ? '辅助模型' : 'Auxiliary models');
+  expect(html).toContain('data-role-label');
+  expect(html).not.toContain('type-picker');
   for (const key of ['low', 'medium', 'high', 'max']) expect(html).toContain('data-effort="' + key + '"');
   expect(html).toContain('auto-effort');
   expect(html).toContain('value="relay" selected');
@@ -89,7 +95,7 @@ it('lists groups and single models together and keeps both probes on groups', ()
       routes,
       upstreams: [],
       records: [],
-      edit: noop,
+      create: noop, edit: noop,
       remove: noop,
       reorder: noop,
       run: noop,
@@ -104,6 +110,9 @@ it('lists groups and single models together and keeps both probes on groups', ()
   );
   expect(html).toContain('data-slot="single"');
   expect(html).toContain('group-badge');
+  expect(html).toContain('data-slot-icon="single"');
+  expect(html).toContain('data-slot-icon="group"');
+  expect(html.indexOf('new-route')).toBeGreaterThan(html.indexOf('data-slot="group"'));
   expect(html).toContain('data-slot="group"');
   expect(html).toContain('test-group');
   expect(html).toContain('test-route');
@@ -141,4 +150,14 @@ it('keeps desktop-only controls out of web settings and preserves the privacy no
   expect(html.match(/role="switch"/g)).toHaveLength(3);
   expect(html).not.toMatch(/data-section="about"|release-history|check-update|engine-grid|role="tablist"|class="diff"/);
   expect(html).toContain('settings-links');
+});
+
+it.each(['zh','en'] as const)('offers a separate, explained first step for new slots in %s', lang => {
+  const html = renderToStaticMarkup(h(I18nContext.Provider,{value:lang},
+    h(SlotTypePicker,{choose:noop, close:noop})));
+  expect(html).toContain('data-type="single"');
+  expect(html).toContain('data-type="group"');
+  expect(html).toContain(lang === 'zh' ? '备援' : 'fallback');
+  expect(html).toContain(lang === 'zh' ? '分工' : 'role');
+  expect(html).not.toMatch(/<input|role="tablist"/);
 });

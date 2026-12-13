@@ -285,6 +285,12 @@ export default function EcosystemDeck({
           )}
         </p>
       </div>
+      {!agents && bridge && !bridge.state.configInvalid && <div className="panel row-card">
+        <strong>Antigravity</strong>
+        <button type="button" className="secondary-button" disabled={bridge.busy} aria-haspopup="dialog"
+          onClick={bridge.toggle}>{bridge.state.status === 'external_drift' ? L('核对变更','Review changes') :
+            bridge.state.status === 'bridged' ? L('关闭接管','Stop managing') : L('接管','Take over')}</button>
+      </div>}
       {client && <ClientAccess client={client} routes={routes} root={rootUrl} setup={setup} setSetup={setSetup}
         manual={showManual} />}
       {copied === 'error' && (

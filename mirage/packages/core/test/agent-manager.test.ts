@@ -71,7 +71,7 @@ it("separates model discovery from verified inference, keeps the first snapshot 
   expect(apply(["claude"])[0]?.ok).toBe(true);
   const token = read(claude).match(/mrg_[\w-]+/)![0];
   const key = keys.authenticate(token)!;
-  expect(key.slotIds).toEqual([model]);
+  expect(key).toMatchObject({allSlots:true,slotIds:[model,"other"]});
   expect(JSON.stringify(mgr.list())).not.toContain(token);
   const state = join(stateDir,"claude.json");
   expect(mgr.backupPath("claude")).toBe(state);
@@ -90,7 +90,7 @@ it("separates model discovery from verified inference, keeps the first snapshot 
   keys.revoke(key.id);
   expect(info("claude").issue).toBe("revoked");
   expect(apply(["claude"],"takeover","other@effort-high")[0]?.ok).toBe(true);
-  expect(keys.list()[0]?.slotIds).toEqual(["other"]);
+  expect(keys.list()[0]?.slotIds).toEqual([model,"other"]);
   expect(info("claude").verified).toBe(false);
   const second = keys.list()[0]!;
   expect(apply(["claude"])[0]?.ok).toBe(true);
@@ -305,8 +305,8 @@ it("can connect the original eight default profiles, then restore them after res
   expect(keys.list()).toHaveLength(8);
   for (const agent of active) {
     const tokens = agent.files.flatMap(file=>readFileSync(join(home,file),"utf8").match(/mrg_[A-Za-z0-9_-]+/g)??[]);
-    expect(tokens).toHaveLength(1);
-    expect(keys.authenticate(tokens[0])).toMatchObject({id:agent.keyId,slotIds:[model]});
+    expect(new Set(tokens).size).toBe(1);
+    expect(keys.authenticate(tokens[0])).toMatchObject({id:agent.keyId,allSlots:true,slotIds:[model,"other"]});
   }
   expect(clients.apply(clients.preview({ids,action:"restore"}).id).every(item=>item.ok)).toBe(true);
   expect(keys.list()).toEqual([]);
@@ -353,7 +353,7 @@ it("undoes Codex takeover to the previous added slot, then restores the first pr
   expect(info("codex")).toMatchObject({state:"added",model:"other@effort-high"});
   expect(info("codex").restoreToAdded).toBeUndefined();
   expect(keys.list()).toHaveLength(1);
-  expect(keys.list()[0]!.slotIds).toEqual(["other"]);
+  expect(keys.list()[0]!.slotIds).toEqual([model,"other"]);
   expect(read(codex)).toContain("[model_providers.mirage]");
   expect(read(codex)).toContain("model='previous'");
   expect(mgr.backupPath("codex")).toBeDefined();
@@ -504,7 +504,7 @@ it("requires the selected gateway origin as well as the credential in each adapt
   const {mgr,put,read,apply,keys} = setup();
   put(claude,original);
   const adapter = standardAdapters.find(a => a.id === "claude")!;
-  const edit = vi.spyOn(adapter,"edit");
+  const edit = vi.spyOn(adapter as Required<Pick<typeof adapter,"edit">>,"edit");
   for (const url of ["https://example.invalid", "http://127.0.0.1:234560/v1", "http://127.0.0.1:23456.example.invalid"]) {
     edit.mockImplementationOnce(ctx => ({[claude]:JSON.stringify({url, token:ctx.key})}));
     expect(apply(["claude"])[0]).toMatchObject({ok:false,issue:"invalid"});
@@ -638,4 +638,72 @@ it("defers restoration if this client starts a request after preview", () => {
   active = "";
   expect(manager.apply(manager.preview(plan.request).id)[0]?.ok).toBe(true);
   expect(read(claude)).toBe(original);
+});
+
+it("pins every slot, including non-default targets, between review and apply", () => {
+  const {put,mgr,routes,keys,read} = setup();
+  put(claude,original);
+  const create = () => mgr.preview({ids:["claude"],action:"takeover",model});
+  const first = create();
+  routes[1]!.targets = [{upstreamId:"other",model:"new"}];
+  expect(mgr.apply(first.id)[0]).toMatchObject({ok:false,issue:"changed"});
+  const second = create();
+  routes.push({...routes[0]!,slotId:"third"});
+  expect(mgr.apply(second.id)[0]).toMatchObject({ok:false,issue:"changed"});
+  expect(keys.list()).toEqual([]);
+  expect(read(claude)).toBe(original);
+});
+
+it("tracks a live directory independently of the last exported list and restores without re-rendering with new slots", () => {
+  const {put,read,keys,info,apply,routes} = setup();
+  put(claude,original);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  expect(info("claude")).toMatchObject({allSlots:true, model});
+  const key = keys.list()[0]!;
+  routes.push({...routes[0]!,slotId:"third"});
+  expect(info("claude").catalogChanged).toBe(true);
+  const live = JSON.parse(read(claude));
+  put(claude,JSON.stringify({...live,theme:"changed"}));
+  expect(info("claude").preserveEdits).toBe(true);
+  expect(apply(["claude"])[0]?.ok).toBe(true);
+  expect(keys.active(key.id)).toBe(false);
+  expect(info("claude").catalogChanged).toBeFalsy();
+  expect(apply(["claude"],"restore")[0]?.ok).toBe(true);
+  expect(JSON.parse(read(claude))).toEqual({...JSON.parse(original),theme:"changed"});
+});
+
+it("does not ask to reissue the Codex key when its live catalog changes", () => {
+  const {put,info,apply,routes,read} = setup();
+  put(codex,"# existing");
+  expect(apply(["codex"])[0]?.ok).toBe(true);
+  expect(read(codex)).toContain("model_catalog_url");
+  routes.push({...routes[0]!,slotId:"third"});
+  expect(info("codex")).toMatchObject({allSlots:true,catalogChanged:false});
+  routes.shift();
+  expect(info("codex").issue).toBe("unavailable");
+  expect(apply(["codex"],"restore")[0]?.ok).toBe(true);
+  expect(read(codex)).toBe("# existing");
+});
+
+it("never upgrades a legacy added credential merely by inspecting it or undoing takeover", () => {
+  const {put,keys,stateDir,options,apply,info} = setup();
+  put(codex,"# prior");
+  expect(apply(["codex"],"add")[0]?.ok).toBe(true);
+  const active = keys.list()[0]!;
+  const path = join(options.dataDir,"client-keys", active.id+".json");
+  const journalPath = join(stateDir,"codex.json");
+  const old = JSON.parse(readFileSync(journalPath,"utf8"));
+  delete old.catalog;
+  writeFileSync(journalPath,JSON.stringify(old));
+  const grant = JSON.parse(readFileSync(path,"utf8"));
+  delete grant.allSlots;
+  grant.slotIds = [model];
+  writeFileSync(path,JSON.stringify(grant));
+  expect(info("codex").allSlots).toBe(false);
+  expect(keys.list()[0]?.slotIds).toEqual([model]);
+  expect(apply(["codex"])[0]?.ok).toBe(true);
+  expect(keys.list()[0]?.allSlots).toBe(true);
+  expect(apply(["codex"],"restore")[0]?.ok).toBe(true);
+  expect(keys.list()[0]?.allSlots).toBeFalsy();
+  expect(keys.list()[0]?.slotIds).toEqual([model]);
 });

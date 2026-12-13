@@ -4,7 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { applyEdits, getNodeValue, modify, parseTree, type Node } from "jsonc-parser";
 import { parse as parseToml, stringify as writeToml } from "smol-toml";
 import { isAlias, isMap, isNode, isScalar, parseDocument, visit } from "yaml";
-import type { AgentAdapter, AgentEdit } from "./agent-adapter.js";
+import { agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
+import { createHash } from "node:crypto";
 
 type Fields = Record<string, unknown>;
 const id = "mirage";
@@ -28,9 +29,10 @@ function checkAllowed(patterns: unknown, choices: string[]) {
     (pattern.startsWith("*") && choice.endsWith(pattern.slice(1)))));
   if (!allowed) reject("conflict");
 }
-function checkLiteral(model: string) {
+function checkModelKey(model: string) {
   // OpenCode expands {file:...} and {env:...}, Hermes expands environment references.
-  if (!model || model.trim() !== model || /[$\x00-\x1f\x7f{}]/.test(model)) reject("unsupported");
+  if (!model || model.trim() !== model || /[$\x00-\x1f\x7f{}]/.test(model) ||
+      ["__proto__", "constructor", "prototype", "<<"].includes(model)) reject("unsupported");
 }
 function eol(text: string) { return text.includes("\r\n") ? "\r\n" : "\n"; }
 
@@ -71,7 +73,8 @@ function jsonFile(ctx: AgentEdit, path: string, strict = false) {
 const openJson = ".config/opencode/opencode.json";
 const openJsonc = openJson + "c";
 function editOpenCode(ctx: AgentEdit) {
-  checkLiteral(ctx.model);
+  const catalog = agentModels(ctx);
+  for (const {model} of catalog) checkModelKey(model);
   if (ctx.files[openJson] !== undefined && ctx.files[openJsonc] !== undefined) reject("conflict");
   const config = jsonFile(ctx, ctx.files[openJsonc] !== undefined ? openJsonc : openJson);
   const { provider, providers, enabled_providers, disabled_providers } = config.data;
@@ -79,15 +82,22 @@ function editOpenCode(ctx: AgentEdit) {
   checkRegistry(providers);
   if (enabled_providers !== undefined && (!Array.isArray(enabled_providers) || !enabled_providers.includes(id))) reject("conflict");
   if (disabled_providers !== undefined && (!Array.isArray(disabled_providers) || disabled_providers.some(reserved))) reject("conflict");
+  // A new registry can activate a dangling selection even when no default is written.
+  const references = new Set(catalog.map(({model}) => id + "/" + model));
+  for (const field of ctx.action === "add" ? ["model", "small_model"] : ["small_model"]) {
+    const current = config.data[field];
+    if (typeof current === "string" && references.has(current.trim())) reject("conflict");
+  }
   const legacy = provider !== undefined && providers === undefined;
   const settings = { baseURL: ctx.root + "/v1", apiKey: ctx.key };
-  const limit = ctx.maxTokens && ctx.maxOutputTokens ? { context: ctx.maxTokens, output: ctx.maxOutputTokens } : undefined;
-  const model = { name: ctx.model, ...(limit && { limit }) };
+  const models = Object.fromEntries(catalog.map(({model, maxTokens, maxOutputTokens}) => {
+    const limit = maxTokens && maxOutputTokens ? { context: maxTokens, output: maxOutputTokens } : undefined;
+    return [model, { name: model, ...(limit && { limit }), ...(!legacy && { modelID: model }) }];
+  }));
   // The singular provider map uses the AI SDK package. The plural map is OpenCode's native schema.
   const entry = legacy
-    ? { name: "Mirage", npm: "@ai-sdk/openai-compatible", options: settings, models: { [ctx.model]: model } }
-    : { name: "Mirage", package: "@opencode/ai/providers/openai-compatible", settings,
-        models: { [ctx.model]: { ...model, modelID: ctx.model } } };
+    ? { name: "Mirage", npm: "@ai-sdk/openai-compatible", options: settings, models }
+    : { name: "Mirage", package: "@opencode/ai/providers/openai-compatible", settings, models };
   config.set([legacy ? "provider" : "providers", id], entry);
   if (ctx.action === "takeover") {
     if (config.data.model !== undefined && typeof config.data.model !== "string") reject("conflict");
@@ -99,15 +109,22 @@ function editOpenCode(ctx: AgentEdit) {
 const piModels = ".pi/agent/models.json";
 const piSettings = ".pi/agent/settings.json";
 function editPi(ctx: AgentEdit) {
+  const catalog = agentModels(ctx);
   const models = jsonFile(ctx, piModels);
   checkRegistry(models.data.providers);
   models.set(["providers", id], {
     name: "Mirage", api: "openai-completions", baseUrl: ctx.root + "/v1", apiKey: ctx.key, authHeader: true,
-    models: [{ id: ctx.model, name: ctx.model, contextWindow: ctx.maxTokens, maxTokens: ctx.maxOutputTokens }],
+    models: catalog.map(({model, maxTokens, maxOutputTokens}) => ({
+      id: model, name: model, contextWindow: maxTokens, maxTokens: maxOutputTokens,
+    })),
   });
-  if (ctx.action === "add") return models.changes();
+  if (ctx.action === "add" && !ctx.catalog) return models.changes(); // Replay legacy add-only snapshots.
   const settings = jsonFile(ctx, piSettings);
-  checkAllowed(settings.data.enabledModels, [ctx.model, id + "/" + ctx.model]);
+  for (const {model} of catalog) checkAllowed(settings.data.enabledModels, [model, id + "/" + model]);
+  if (ctx.action === "add") {
+    if (reserved(settings.data.defaultProvider)) reject("conflict");
+    return models.changes();
+  }
   for (const key of ["defaultProvider", "defaultModel"]) {
     if (settings.data[key] !== undefined && typeof settings.data[key] !== "string") reject("conflict");
   }
@@ -118,7 +135,8 @@ function editPi(ctx: AgentEdit) {
 
 const hermesPath = (process.platform === "win32" ? "AppData/Local/hermes" : ".hermes") + "/config.yaml";
 function editHermes(ctx: AgentEdit) {
-  checkLiteral(ctx.model);
+  const catalog = agentModels(ctx);
+  for (const {model} of catalog) checkModelKey(model);
   const raw = ctx.files[hermesPath] ?? "";
   const doc = parseDocument(raw, { intAsBigInt: true, uniqueKeys: true });
   if (doc.errors.length || doc.warnings.length) reject("invalid");
@@ -130,11 +148,15 @@ function editHermes(ctx: AgentEdit) {
   });
   const config = fields(doc.toJS({ maxAliasCount: 0 }) ?? {});
   checkRegistry(config.providers);
+  if (ctx.action === "add" && config.model && typeof config.model === "object") {
+    const current = fields(config.model).provider;
+    if (typeof current === "string" && current.trim().toLowerCase() === "custom:" + id) reject("conflict");
+  }
   const legacy = config.custom_providers;
   if (legacy !== undefined && !Array.isArray(legacy)) reject("invalid");
   const entries = [...Object.values(fields(config.providers ?? {})), ...(legacy ?? [])];
   if (entries.some(p => reserved(fields(p).name))) reject("conflict");
-  const models = { [ctx.model]: {} };
+  const models = Object.fromEntries(catalog.map(({model}) => [model, {}]));
   const address = ctx.root + "/v1";
   // Hermes migrated custom_providers to providers in config v12. Keep older documents
   // readable without running the client's migration or touching its version marker.
@@ -178,7 +200,8 @@ function editHermes(ctx: AgentEdit) {
   // Hermes also reads YAML through Python, whose plain scalars include yes/no and on/off.
   const selected = ctx.action === "takeover" ? doc.getIn(["model", "default"], true) : undefined;
   visit(doc, (_, node) => {
-    if (isScalar(node) && (!node.range || node === selected) && node.value === ctx.model) node.type = "QUOTE_DOUBLE";
+    if (isScalar(node) && (!node.range || node === selected) &&
+        typeof node.value === "string" && Object.hasOwn(models, node.value)) node.type = "QUOTE_DOUBLE";
   });
   const result = doc.toString({ lineWidth: 0 }).replaceAll("\n", eol(raw));
   return { [hermesPath]: result };
@@ -194,15 +217,24 @@ function editGrok(ctx: AgentEdit) {
   const config = toml(original);
   checkRegistry(config.model);
   const nl = eol(original);
-  const entry = {
-    name: "Mirage", model: ctx.model, api_backend: "chat_completions", base_url: ctx.root + "/v1", api_key: ctx.key,
-    ...(ctx.maxTokens && { context_window: ctx.maxTokens }),
-    ...(ctx.maxOutputTokens && { max_completion_tokens: ctx.maxOutputTokens }),
-  };
+  const catalog = agentModels(ctx);
+  const models = config.models === undefined ? {} : fields(config.models);
+  const used = new Set(Object.keys(fields(config.model ?? {})).map(k => k.trim().toLowerCase()));
+  const profiles = Object.fromEntries(catalog.map(({model, maxTokens, maxOutputTokens}) => {
+    // TOML profile names stay independent of slashes, dots and slot reordering.
+    const alias = model === ctx.model ? id : id + "-" + createHash("sha256").update(model).digest("hex").slice(0, 16);
+    if (used.has(alias) || (ctx.action === "add" && models.default === alias)) reject("conflict");
+    used.add(alias);
+    checkAllowed(models.allowed_models, [alias, model]);
+    return [alias, {
+      name: catalog.length > 1 ? "Mirage · " + model : "Mirage", model,
+      api_backend: "chat_completions", base_url: ctx.root + "/v1", api_key: ctx.key,
+      ...(maxTokens && { context_window: maxTokens }),
+      ...(maxOutputTokens && { max_completion_tokens: maxOutputTokens }),
+    }];
+  }));
   let text = original;
   if (ctx.action === "takeover") {
-    const models = config.models === undefined ? {} : fields(config.models);
-    checkAllowed(models.allowed_models, [id, ctx.model]);
     const use = 'default = "mirage"';
     if (config.models === undefined) text += (text ? nl : "") + "[models]" + nl + use + nl;
     else {
@@ -221,10 +253,10 @@ function editGrok(ctx: AgentEdit) {
     config.models ??= Object.create(null);
     fields(config.models).default = id;
   }
-  const section = writeToml({ model: { [id]: entry } });
+  const section = writeToml({ model: profiles });
   text += (text ? nl : "") + section.replaceAll("\n", nl);
   config.model ??= Object.create(null);
-  fields(config.model)[id] = fields(toml(section).model)[id];
+  Object.assign(fields(config.model), fields(toml(section).model));
   // TOML permits multiline strings, dotted keys and inline tables. Never trust a text match
   // unless the parser proves that only the desired fields changed.
   if (!isDeepStrictEqual(toml(text), config)) reject("unsupported");
@@ -242,6 +274,8 @@ const metadata = library + "_meta.json";
 function editDesktop(ctx: AgentEdit) {
   // The desktop validates the entire allowlist. Do not alias unrelated slots to a Claude name.
   if (!supportsClaudeDesktopModel(ctx.model)) reject("unsupported");
+  const inferenceModels = [ctx.model, ...agentModels(ctx).map(m => m.model)
+    .filter(model => model !== ctx.model && supportsClaudeDesktopModel(model))];
   const deployment = [normal, thirdParty].map(path => jsonFile(ctx, path, true));
   for (const {data} of deployment) {
     if (data.deploymentMode !== undefined && !["1p","3p"].includes(String(data.deploymentMode))) reject("conflict");
@@ -259,7 +293,7 @@ function editDesktop(ctx: AgentEdit) {
   else meta.set(["entries", -1], entry);
   const gateway = {
     inferenceProvider: "gateway", inferenceGatewayBaseUrl: ctx.root, inferenceGatewayAuthScheme: "bearer",
-    inferenceGatewayApiKey: ctx.key, inferenceModels: [ctx.model],
+    inferenceGatewayApiKey: ctx.key, inferenceModels,
   };
   const output: Record<string,string> = { [profile]: JSON.stringify(gateway, null, 2) + "\n" };
   if (ctx.action === "takeover") {
@@ -300,8 +334,8 @@ export const extraAdapters: AgentAdapter[] = [
     id: "grokbuild", name: "Grok Build", kind: "cli", command: "grok",
     files: [grokPath], markers: [".grok"], canAdd: true, edit: editGrok,
     hint: {
-      zh: "添加名为 mirage 的模型。组织策略和项目设置可能限制模型选择。",
-      en: "Adds the mirage model profile. Organization policies and project settings can restrict model selection.",
+      zh: "按槽位添加 Mirage 模型，默认配置名为 mirage。组织策略和项目设置可能限制模型选择。",
+      en: "Adds Mirage model profiles with mirage as the default profile name. Organization policies and project settings can restrict model selection.",
     },
   },
   {
@@ -309,8 +343,8 @@ export const extraAdapters: AgentAdapter[] = [
     files: [normal, thirdParty, metadata, profile], markers: [support + "/Claude", support + "/Claude-3p"],
     canAdd: true, edit: editDesktop,
     hint: {
-      zh: "请先退出 Claude Desktop。接管会切换到 Mirage 的第三方网关配置。仅添加会保存同一份配置，当前连接不变。两种方式都要求兼容的 Claude 模型 ID。",
-      en: "Quit Claude Desktop first. Takeover activates Mirage in third-party mode. Add only saves the same gateway profile without switching. Both require a compatible Claude model ID.",
+      zh: "请先退出 Claude Desktop。接管会切换到 Mirage 的第三方网关配置。仅添加会保存同一份配置，当前连接不变。仅列出兼容的 Claude 模型 ID。",
+      en: "Quit Claude Desktop first. Takeover activates Mirage in third-party mode. Add only saves the same gateway profile without switching. Only compatible Claude model IDs appear in the list.",
     },
   },
 ];

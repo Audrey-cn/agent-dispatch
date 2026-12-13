@@ -4,7 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   Brain,
-  Box,
+  Plus,
   Check,
   CircleCheck,
   Ellipsis,
@@ -24,6 +24,7 @@ import { parseModelEffort } from '../../../core/src/sanitizer/effort';
 import { useI18n, fill } from '../i18n';
 import type { Routes, Slot, Upstream, RecordEntry, Target } from '../api/client';
 import { auxiliaryRoles, isGroup } from '../orchestration';
+import { SlotGlyph } from './SlotTypePicker';
 import { Prompt } from './Workspace';
 
 function modelName(target: Target | undefined, upstream: Upstream | undefined, slotId: string) {
@@ -54,6 +55,7 @@ export function recentMedian(records: RecordEntry[], slot: Slot, now: number, up
   return n ? Math.round((values[Math.floor((n - 1) / 2)]! + values[Math.floor(n / 2)]!) / 2) : null;
 }
 export function RouteWorkbench({
+  create,
   onSortingChange,
   routes,
   upstreams,
@@ -76,6 +78,7 @@ export function RouteWorkbench({
   edit: (s: Slot) => void;
   remove: (s: Slot) => void;
   reorder: (from: string, to: string) => void;
+  create: () => void;
   onSortingChange?: (active: boolean) => void;
   run: (s: Slot) => void;
   setDefault: (s: Slot) => void;
@@ -119,6 +122,10 @@ export function RouteWorkbench({
     ask(null);
     setMore('');
   }, [s?.slotId]);
+  const add = <button type="button" className="new-route" onClick={create} aria-haspopup="dialog">
+    <Plus size={17} />
+    {upstreams.length ? (zh ? '添加槽位' : 'Add slot') : (zh ? '添加供应商' : 'Add provider')}
+  </button>;
   if (!s)
     return (
       <div className="empty-work">
@@ -126,9 +133,10 @@ export function RouteWorkbench({
         <h2>{zh ? '创建第一个槽位' : 'Create your first slot'}</h2>
         <p>
           {upstreams.length
-            ? zh ? '点击「新建槽位」，选择单个模型或模型编排组。' : 'Choose New slot, then select a single model or a model group.'
+            ? zh ? '选择单个模型或模型编排组，所有客户端共用这份列表。' : 'Choose one model or a model group for your shared catalog.'
             : zh ? '先添加供应商，再把模型分配给槽位。' : 'Add a provider before assigning models to a slot.'}
         </p>
+        {add}
       </div>
     );
   const target = s.targets[0],
@@ -172,7 +180,7 @@ export function RouteWorkbench({
         }}
       >
         <div className="work-label">
-          <span>{zh ? 'Antigravity 显示顺序' : 'Antigravity display order'}</span>
+          <span>{zh ? '客户端共享槽位' : 'Shared slots'}</span>
             <div>
               {sorting && [-1, 1].map((v) => (
                 <button
@@ -196,8 +204,7 @@ export function RouteWorkbench({
             source = provider(a?.upstreamId),
             label = v.displayName || v.slotId,
             resolvedModel = modelName(a, source, v.slotId),
-            ms = medians[i] ?? null,
-            Icon = isGroup(v) ? Layers : Box;
+            ms = medians[i] ?? null;
           return (
             <button
               key={v.slotId}
@@ -254,7 +261,7 @@ export function RouteWorkbench({
                 </span>
               )}
               <span className={'route-tile' + (isGroup(v) ? ' tint2' : '')}>
-                <Icon size={20} />
+                <SlotGlyph group={isGroup(v)} />
               </span>
               <span className="work-name">
                 <span className="slot-title">
@@ -270,6 +277,7 @@ export function RouteWorkbench({
             </button>
           );
         })}
+        {!sorting && add}
         {hasLatency && (
           <div className="work-note">
             <Clock3 size={14} />

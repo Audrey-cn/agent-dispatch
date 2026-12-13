@@ -736,6 +736,12 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         const input = await readBody(req);
         return json(res, 201, clientKeys.create(input, store.getRoutes().slots));
       }
+      case "POST /admin/client-keys/catalog": {
+        const input = object(await readBody(req));
+        if (typeof input.name !== "string" || input.scope !== "current-and-future" || input.slotIds !== undefined)
+          throw new UpstreamError(400, "Explicit catalog permission required");
+        return json(res, 201, clientKeys.createForCatalog(input.name, store.getRoutes().slots));
+      }
       case "POST /admin/client-keys/verify":
         return json(res, 200, verifyClientKey(object(await readBody(req)).key));
       case "DELETE /admin/client-keys": {
@@ -1307,6 +1313,28 @@ export function createMirageServer(options: MirageServerOptions = {}) {
           throw new UpstreamError(403, "Client keys cannot override upstreams");
         }
       }
+      if (req.method === "GET" && path === "/v1/codex/models") {
+        const routes = store.getRoutes();
+        const expanded = clientModels(routes.slots, grant);
+        const preferred = parsedUrl.searchParams.get("default");
+        if (grant) clientKeys.note(grant.id);
+        const models = expanded.map((entry, index) => ({
+          slug: entry.modelId, display_name: entry.displayName || entry.modelId,
+          priority: entry.modelId === preferred ? 0 : index + 1,
+          visibility: "list", supported_in_api: true,
+          context_window: entry.maxTokens, input_modalities: entry.supportsImages ? ["text","image"] : ["text"],
+          // Each public effort ID is selectable. Do not promise a second effort control.
+          supported_reasoning_levels: [], support_verbosity: false, experimental_supported_tools: [],
+          base_instructions: "", shell_type: "shell_command", truncation_policy: {mode:"tokens",limit:10000},
+        }));
+        return json(res, 200, {models});
+      }
+      // Local aliases have no provider publication date. Use the Unix epoch
+      // consistently with the OpenAI-compatible list's created: 0.
+      function anthropicModel(entry: Record<string, unknown>) {
+        return { id:entry.modelId, type:"model", display_name:entry.displayName || entry.modelId,
+          created_at:"1970-01-01T00:00:00Z", max_input_tokens:entry.maxTokens, max_tokens:entry.maxOutputTokens };
+      }
       if (req.method === "GET" && (path === "/v1beta/models" || path === "/v1/models")) {
         const expanded = clientModels(store.getRoutes().slots, grant);
         if (grant) clientKeys.note(grant.id);
@@ -1318,18 +1346,22 @@ export function createMirageServer(options: MirageServerOptions = {}) {
           }));
           return json(res, 200, { models });
         }
+        if (header(req, "anthropic-version")) {
+          const data = expanded.map(anthropicModel);
+          return json(res, 200, { data, has_more:false, first_id:data[0]?.id ?? null, last_id:data.at(-1)?.id ?? null });
+        }
         const data = expanded.map(entry => ({
           id: entry.modelId, object: "model", created: 0, owned_by: "mirage",
         }));
         return json(res, 200, { object: "list", data });
       }
-      const singleModelMatch = /^\/v1(?:beta)?\/models\/([^/:]+)$/.exec(path);
+      const singleModelMatch = /^\/v1(?:beta)?\/models\/(.+)$/.exec(path);
       if (singleModelMatch && req.method === "GET") {
         const requested = decodeURIComponent(singleModelMatch[1]!);
         const slots = store.getRoutes().slots;
         const expanded = clientModels(slots, grant);
         const id = grant ? permittedModel(slots, grant, requested) : requested;
-        const found = expanded.find(e => e.modelId === id) ?? (grant ? undefined : expanded[0]);
+        const found = expanded.find(e => e.modelId === id);
         if (grant && !found) throw new UpstreamError(404, "Model not available");
         if (!found) throw new UpstreamError(404, "No model configured");
         if (grant) clientKeys.note(grant.id);
@@ -1340,6 +1372,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
             supportedGenerationMethods: ["generateContent", "streamGenerateContent", "countTokens"],
           });
         }
+        if (header(req, "anthropic-version")) return json(res, 200, anthropicModel(found));
         return json(res, 200, { id: found.modelId, object: "model", created: 0, owned_by: "mirage" });
       }
       const checkModel = (model: string) => {

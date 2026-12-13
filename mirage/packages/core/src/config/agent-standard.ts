@@ -4,7 +4,7 @@ import {
   type Edit, type Node, type ParseError,
 } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
-import type { AgentAdapter, AgentEdit } from "./agent-adapter.js";
+import { agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
 
 const claudeSettings = ".claude/settings.json";
 const codexConfig = ".codex/config.toml";
@@ -38,6 +38,7 @@ function adapter(edit: (ctx: AgentEdit) => Record<string, string>): NonNullable<
       if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw Error("invalid");
     }
     try {
+      if (ctx.catalog) agentModels(ctx);
       const files = edit(ctx);
       return Object.fromEntries(Object.entries(files).filter(([path, text]) => ctx.files[path] !== text));
     } catch (error) {
@@ -82,6 +83,16 @@ function settings(raw: string = "", changes: (doc: Dict) => Dict): string {
     for (const [name, value] of Object.entries(updates)) {
       const old = findNodeAtLocation(node, [name]);
       if (!old) added[name] = value;
+      else if (Array.isArray(value)) {
+        // Append only new picker rows. Existing JSONC comments, ordering and
+        // unrelated (including managed) settings keep their original bytes.
+        if (old.type !== "array") throw Error("conflict");
+        const last = old.children?.at(-1);
+        if (value.length) edits.push({
+          offset: last ? last.offset + last.length : old.offset + 1, length: 0,
+          content: (last ? "," : "") + value.map(row=>JSON.stringify(row)).join(","),
+        });
+      }
       else if (typeof value === "object") patch(old, object(value));
       else if (old.type !== "string") throw Error("invalid");
       else if (old.value !== value) edits.push({ offset: old.offset, length: old.length, content: JSON.stringify(value) });
@@ -99,7 +110,7 @@ function settings(raw: string = "", changes: (doc: Dict) => Dict): string {
   return bom + applyEdits(text, edits);
 }
 
-function claude({ files, action, model, key, root, maxTokens, maxOutputTokens }: AgentEdit) {
+function claude({ files, action, model, key, root, maxTokens, maxOutputTokens, catalog }: AgentEdit) {
   if (action !== "takeover") throw Error("unsupported");
   const result = settings(files[claudeSettings], doc => {
     const env = doc.env === undefined ? {} : object(doc.env);
@@ -117,6 +128,7 @@ function claude({ files, action, model, key, root, maxTokens, maxOutputTokens }:
     // to a new Bearer token (the gateway prioritizes x-api-key).
     const credential = env.ANTHROPIC_API_KEY ? "ANTHROPIC_API_KEY" : "ANTHROPIC_AUTH_TOKEN";
     const next: Dict = { ANTHROPIC_BASE_URL: root, [credential]: key, ANTHROPIC_MODEL: model };
+    if (catalog) next.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
     // Gateway aliases otherwise inherit a guessed window. Leave compaction
     // controls alone, even for IDs that the CLI maps to a built-in model.
     if (maxTokens !== undefined) next.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(maxTokens);
@@ -125,7 +137,19 @@ function claude({ files, action, model, key, root, maxTokens, maxOutputTokens }:
     for (const name of ["ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_DEFAULT_MODEL"]) {
       if (Object.hasOwn(env, name)) next[name] = model;
     }
-    return { env: next, model };
+    if (!catalog) return { env: next, model };
+    // Gateway discovery filters IDs by name in Claude Code. Also register the
+    // real public IDs in the supported picker, without inventing model aliases.
+    const picker = doc.modelPicker === undefined ? {} : object(doc.modelPicker);
+    const rows = picker.options ?? [];
+    if (!Array.isArray(rows) || picker.options === null) throw Error("conflict");
+    const existing = new Set(rows.map(row => object(row).model));
+    const options = catalog.filter(entry=>!existing.has(entry.model))
+      .map(entry=>({model:entry.model, label:entry.model, description:"Mirage"}));
+    // On a clean picker the built-in family aliases would all repeat the
+    // default. Keep any existing user lineup and its replacement policy intact.
+    const modelPicker = {options, ...(doc.modelPicker === undefined && {replaceBuiltInOptions:true})};
+    return { env: next, model, ...(options.length && {modelPicker}) };
   });
   return { [claudeSettings]: result };
 }
@@ -137,7 +161,7 @@ function toml(text: string) {
 // Only touch scalar assignments already confirmed to be top-level by TOML.
 // Reparse the result and compare the entire document, so a nested key or a
 // lookalike line inside a multiline literal can never be silently rewritten.
-function codex({ files, action, model, root, key, maxTokens }: AgentEdit) {
+function codex({ files, action, model, root, key, maxTokens, catalog }: AgentEdit) {
   const raw = files[codexConfig] ?? "";
   const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
   let text = raw.slice(bom.length);
@@ -160,7 +184,8 @@ function codex({ files, action, model, root, key, maxTokens }: AgentEdit) {
     // separate login/profile or claim takeover when it would still win.
     blocked(expected.profile);
     const updates: Record<string, string | number> = { model_provider: "mirage", model };
-    if (maxTokens !== undefined) updates.model_context_window = maxTokens;
+    // A global override would pin every model to the initial model's window.
+    if (!catalog && maxTokens !== undefined) updates.model_context_window = maxTokens;
     if (Object.hasOwn(expected, "review_model")) updates.review_model = model;
     const prepend: string[] = [];
     for (const [name, value] of Object.entries(updates)) {
@@ -186,6 +211,7 @@ function codex({ files, action, model, root, key, maxTokens }: AgentEdit) {
   const entry = {
     name: "Mirage", base_url: root + "/v1", wire_api: "responses",
     requires_openai_auth: false, experimental_bearer_token: key,
+    ...(catalog && { model_catalog_url: root + "/v1/codex/models?default=" + encodeURIComponent(model) }),
   };
   tables.mirage = Object.assign(Object.create(null), entry);
   if (text && !text.endsWith("\n")) text += nl;
@@ -267,8 +293,8 @@ export const standardAdapters: AgentAdapter[] = [
     id: "claude", name: "Claude Code", kind: "cli", command: "claude", restart: true,
     files: [claudeSettings], markers: [".claude.json"], edit: adapter(claude),
     hint: {
-      zh: "重启 Claude Code。项目设置、组织策略或终端环境变量可能覆盖本机配置。",
-      en: "Restart Claude Code. Project settings, organization policies or shell variables may override user settings.",
+      zh: "重启后用 /model 选择槽位。自定义 ID 会写入模型列表，仍受版本、组织策略和项目设置限制。",
+      en: "Restart and use /model to choose a slot. Custom IDs are added to the picker, subject to client version, policies and project settings.",
     },
   },
   {
