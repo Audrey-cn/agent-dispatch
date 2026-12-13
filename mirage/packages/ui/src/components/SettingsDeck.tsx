@@ -249,6 +249,38 @@ export default function SettingsDeck({
             {!hasDesktopBridge && L(' · 仅桌面端', ' · Desktop only')}
           </h3>
           <div className="setting-block">
+            {hasDesktopBridge && (
+              <label className="setting-row">
+                <span>
+                  {L('启动默认首页', 'Default start page')}
+                  <small>
+                    {L(
+                      '按你的高频用途选择打开窗口后首先展示的核心模块。',
+                      'Choose which core workspace opens first when launching Mirage.',
+                    )}
+                  </small>
+                </span>
+                <select
+                  value={desktopPrefs.startPage ?? 'auto'}
+                  disabled={updating}
+                  onChange={(e) => {
+                    const nextPage = e.target.value as 'auto' | 'home' | 'ecosystem';
+                    if (nextPage === 'auto') localStorage.removeItem('mirage-start-page');
+                    else localStorage.setItem('mirage-start-page', nextPage);
+                    setUpdating(true);
+                    void window.mirageDesktop
+                      ?.setPrefs?.({ startPage: nextPage })
+                      .then((saved) => setDesktopPrefs(saved))
+                      .catch(() => setPrefsError(true))
+                      .finally(() => setUpdating(false));
+                  }}
+                >
+                  <option value="auto">{L('自动（跟随引导选择）', 'Auto (from onboarding)')}</option>
+                  <option value="home">{L('Agent 调度中心', 'Agent Dispatch')}</option>
+                  <option value="ecosystem">{L('客户端接入（模型网关）', 'Client Proxy')}</option>
+                </select>
+              </label>
+            )}
             {pref(
               'autoLaunch',
               L('登录时在后台启动', 'Start at login'),

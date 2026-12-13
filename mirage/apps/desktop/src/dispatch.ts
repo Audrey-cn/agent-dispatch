@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { statsWindow, type DispatchAPI, type DispatchQuality, type DispatchRoute, type DispatchTask, type DispatchStats, type StatsPeriod } from "@agy-mirage/core";
+import { statsWindow, type DispatchAPI, type DispatchPoolReport, type DispatchQuality, type DispatchRoute, type DispatchTask, type DispatchStats, type StatsPeriod } from "@agy-mirage/core";
 
 type Gateway = {
   dispatchRoutes(): DispatchRoute[];
@@ -77,33 +77,40 @@ function validateInput(value: Job) {
         : value.routeId !== undefined)) throw Error("Invalid dispatch request");
 }
 
-function task(row: DispatchTask, detail = false): DispatchTask {
-  if (!row || typeof row.id !== "string" || !taskId.test(row.id) || !kinds.includes(row.kind) ||
+function task(row: DispatchTask, detail = false, poolMode = false): DispatchTask {
+  const validKind = poolMode
+    ? typeof row?.kind === "string" && /^[a-z0-9][a-z0-9_.-]{0,63}$/i.test(row.kind)
+    : kinds.includes(row?.kind as (typeof kinds)[number]);
+  if (!row || typeof row.id !== "string" || !taskId.test(row.id) || !validKind ||
       typeof row.state !== "string" || !Number.isSafeInteger(row.createdAt)) throw Error("Invalid dispatch receipt");
-  const {id, kind, state, createdAt, executor, model, slot, provider, reason, inputTokens, outputTokens} = row;
-  if ((executor !== undefined && (executor !== "claude" || !usesModel(kind))) ||
-      [model, slot, provider, reason].some(v => v !== undefined && typeof v !== "string") ||
-      [inputTokens, outputTokens].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0))) {
+  const {id, kind, state, createdAt, executor, model, slot, provider, route, pool, elapsedMs, reason, inputTokens, outputTokens} = row;
+  if ((executor !== undefined && (executor !== "claude" && executor !== "codex")) ||
+      [model, slot, provider, route, pool, reason].some(v => v !== undefined && typeof v !== "string") ||
+      [elapsedMs, inputTokens, outputTokens].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0))) {
     throw Error("Invalid dispatch receipt");
   }
-  const summary = {id, kind, state, createdAt, executor, model, slot, provider, reason, inputTokens, outputTokens};
+  const summary: DispatchTask = {id, kind, state, createdAt, executor, model, slot, provider, route, pool, elapsedMs, reason, inputTokens, outputTokens};
   if (!detail) return summary;
-  const {input, artifact, artifactSha256, events} = row;
+  const {input, artifact, artifactSha256, events, recovery} = row;
   if ([input, artifact].some(v => v !== undefined && typeof v !== "string") ||
       (artifactSha256 !== undefined && (typeof artifactSha256 !== "string" || !digest.test(artifactSha256))) ||
       (events !== undefined && (!Array.isArray(events) || events.length > 20 ||
         events.some(e => !e || !Number.isSafeInteger(e.at) || typeof e.state !== "string")))) {
     throw Error("Invalid dispatch details");
   }
-  return {...summary, input, artifact, artifactSha256, events: events?.map(({at, state}) => ({at, state}))};
+  const safeRecovery = recovery && typeof recovery === "object" &&
+    typeof recovery.category === "string" && typeof recovery.action === "string" && typeof recovery.hint === "string"
+    ? { category: recovery.category, action: recovery.action, hint: recovery.hint } : undefined;
+  return {...summary, input, artifact, artifactSha256, events: events?.map(({at, state}) => ({at, state})), recovery: safeRecovery};
 }
 
 // Keep the worker out of the renderer, remote admin API, and existing user project directories.
 // Explicitly deny inherited credentials, Python startup flags and provider configuration.
-function workerEnv(directory: string) {
+function workerEnv(directory: string, mirageDataDir?: string) {
   const env: NodeJS.ProcessEnv = {
     HOME: directory, USERPROFILE: directory, PYTHONUTF8: "1", AGENT_DISPATCH_RESEARCH: "off",
     LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8",
+    ...(mirageDataDir ? { MIRAGE_DATA_DIR: mirageDataDir } : {}),
   };
   for (const key of ["SystemRoot","WINDIR","TEMP","TMP","TMPDIR","SystemDrive"]) {
     if (process.env[key]) env[key] = process.env[key];
@@ -119,11 +126,13 @@ export class DesktopDispatch implements DispatchAPI {
   private statusProbe?: Promise<{version: string; protocol: number}>;
   private models = 0;
   private readonly dir: string;
+  private readonly poolDir: string;
   private closed = false;
 
-  constructor(private worker: Worker, userData: string, dataDir: string, private gateway: Gateway,
+  constructor(private worker: Worker, userData: string, private readonly dataDir: string, private gateway: Gateway,
               private activity: () => void = () => {}) {
     this.dir = join(userData, "dispatch", createHash("sha256").update(dataDir).digest("hex"));
+    this.poolDir = join(dataDir, "dispatch-project");
   }
   private jobs = 0;
   get active() { return this.jobs; }
@@ -139,12 +148,14 @@ export class DesktopDispatch implements DispatchAPI {
     return receipt;
   }
 
-  private async call<T>(op: string, fields: Record<string, unknown> = {}): Promise<T> {
+  private async call<T>(op: string, fields: Record<string, unknown> = {}, usePool = false): Promise<T> {
     const job = op === "run" || op === "review" || op === "cancel";
     if (this.closed || this.running.size >= maxWorkers || (job && this.jobs >= maxWrites)) throw Error("Dispatch busy");
-    const db = join(this.dir, "mirage-dispatch.sqlite3");
+    const targetDir = usePool ? this.poolDir : this.dir;
+    const db = join(targetDir, usePool ? "jobs.sqlite3" : "mirage-dispatch.sqlite3");
     try {
-      for (const path of [join(this.dir, ".."), this.dir]) {
+      const dirs = usePool ? [this.dataDir, this.poolDir] : [join(this.dir, ".."), this.dir];
+      for (const path of dirs) {
         mkdirSync(path, { recursive: true, mode: 0o700 });
         const info = lstatSync(path);
         if (!info.isDirectory() || (process.platform !== "win32" &&
@@ -152,8 +163,8 @@ export class DesktopDispatch implements DispatchAPI {
       }
       const reply = await new Promise<string>((resolve, reject) => {
         const child = execFile(this.worker.program, this.worker.args,
-          { cwd: this.dir, env: workerEnv(this.dir), windowsHide: true, timeout: op === "run" ? 110_000 : 20_000,
-            maxBuffer: 1_048_576, encoding: "utf8" },
+          { cwd: targetDir, env: workerEnv(this.dir, usePool ? this.dataDir : undefined), windowsHide: true,
+            timeout: op === "run" ? 110_000 : 20_000, maxBuffer: 1_048_576, encoding: "utf8" },
           (err, result) => err ? reject(Error()) : resolve(result));
         this.running.add(child);
         child.once("close", () => {
@@ -270,6 +281,37 @@ export class DesktopDispatch implements DispatchAPI {
     return this.edit("review", id, {accept, artifactSha256});
   }
   async cancel(id: string) { return this.edit("cancel", id); }
+  async poolPage(filter: Parameters<DispatchAPI["page"]>[0], offset: number, id?: string) {
+    if (!["all", "active", "review", "accepted", "problems"].includes(filter) ||
+        !Number.isSafeInteger(offset) || offset < 0 ||
+        (id !== undefined && (typeof id !== "string" || !taskId.test(id)))) throw Error("Invalid dispatch page");
+    const result = await this.call<Awaited<ReturnType<DispatchAPI["page"]>>>("page", {filter, offset, id}, true);
+    const {items, total, offset: located} = result;
+    if (!Array.isArray(items) || items.length > 20 || !Number.isSafeInteger(total) || total < items.length) {
+      throw Error("Invalid dispatch page");
+    }
+    const rows = items.map(row => task(row, false, true));
+    if (id === undefined) return {items: rows, total};
+    if (located === null && !rows.length) return {items: [], total, offset: null};
+    return {items: rows, total, offset: located};
+  }
+  async poolGet(id: string) {
+    if (typeof id !== "string" || !taskId.test(id)) throw Error("Invalid task");
+    return task(await this.call("get", {id}, true), true, true);
+  }
+  async poolReview(id: string, accept: boolean, artifactSha256: string) {
+    if (typeof id !== "string" || !taskId.test(id) || typeof accept !== "boolean" ||
+        typeof artifactSha256 !== "string" || !digest.test(artifactSha256)) throw Error("Invalid review");
+    return this.changed(task(await this.call("review", {id, accept, artifactSha256}, true), true, true));
+  }
+  async poolCancel(id: string) {
+    if (typeof id !== "string" || !taskId.test(id)) throw Error("Invalid cancel");
+    return this.changed(task(await this.call("cancel", {id}, true), true, true));
+  }
+  async poolReport(days: number): Promise<DispatchPoolReport> {
+    const safeDays = typeof days === "number" && Number.isSafeInteger(days) && days >= 1 && days <= 365 ? days : 7;
+    return this.call<DispatchPoolReport>("pool_report", { days: safeDays }, true);
+  }
   async run(input: Job) {
     validateInput(input);
     const {kind,text,requestId,routeId,executor} = input;

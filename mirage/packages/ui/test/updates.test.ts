@@ -117,7 +117,7 @@ it('falls back to github.com/releases/latest 302 redirect when api.github.com is
   const report=vi.fn();
   const fetch=vi.fn(async (url:string)=>{
     if(url.includes('api.github.com')) return new Response('',{status:403,headers:{'x-ratelimit-remaining':'0'}});
-    if(url.endsWith('/releases/latest')) return new Response('',{status:302,headers:{location:'https://github.com/Audrey-cn/agy-mirage/releases/tag/v0.3.9'}});
+    if(url.endsWith('/releases/latest')) return new Response('',{status:302,headers:{location:'https://github.com/Audrey-cn/agent-dispatch/releases/tag/v0.3.9'}});
     if(url.endsWith('SHA256SUMS.txt')) return new Response(hash+'  '+name+'\n');
     return new Response('',{status:404});
   });

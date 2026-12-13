@@ -5,7 +5,7 @@
 }
 .work-grid .ordered-list,
 .work-grid .route-detail {
-  border-radius: 15px;
+  border-radius: 14px;
   box-shadow: var(--shadow);
   background: var(--surface);
 }

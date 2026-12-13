@@ -1259,7 +1259,8 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       const taskKey = /^Bearer +((?:mrd|mdp)_.+)$/i.exec(header(req, "authorization") ?? "")?.[1] ??
         /^((?:mrd|mdp)_.+)$/.exec(header(req, "x-api-key") ?? "")?.[1];
       if (taskKey) {
-        const result = await dispatchGateway.handle(req, taskKey, signal, () => readBody(req, 1024 * 1024), listeningPort());
+        const bodyLimit = taskKey.startsWith("mdp_") ? 6 * 1024 * 1024 : 1024 * 1024;
+        const result = await dispatchGateway.handle(req, taskKey, signal, () => readBody(req, bodyLimit), listeningPort());
         return json(res, 200, result);
       }
       applyLocalCors(req, res);
@@ -1462,6 +1463,8 @@ export function createMirageServer(options: MirageServerOptions = {}) {
     dispatchRoutes: dispatchGateway.routes,
     dispatchRouteKey: dispatchGateway.routeKey,
     dispatchPersonalKey: dispatchGateway.personalKey,
+    dispatchPoolCatalog: dispatchGateway.poolCatalog,
+    dispatchPoolRouteKey: dispatchGateway.poolRouteKey,
     openDispatch(routeId: string, executor?: "claude") {
       if (!server.listening || restarting) throw new Error("Mirage is unavailable");
       return dispatchGateway.open(routeId, listeningPort(), executor);

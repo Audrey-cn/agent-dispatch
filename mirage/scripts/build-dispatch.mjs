@@ -14,6 +14,7 @@ execFileSync("uv", ["sync", "--locked", "--project", project, "--python", "3.11"
   "--refresh-package", "agent-dispatch", "--reinstall-package", "agent-dispatch"], options);
 execFileSync(py, ["-I", "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
   "--paths", resolve(root, "../src"), "--name", "mirage-dispatch", "--copy-metadata", "agent-dispatch", "--specpath", out,
+  "--collect-data", "agent_dispatch", "--collect-submodules", "agent_dispatch",
   "--copy-metadata", "mcp", "--hidden-import", "anyio._backends._asyncio",
   "--distpath", join(out, "dist"), "--workpath", join(out, "work"),
   resolve(root, "../integrations/mirage_worker.py")], options);

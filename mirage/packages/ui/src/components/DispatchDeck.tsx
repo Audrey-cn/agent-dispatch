@@ -23,7 +23,7 @@ import './dispatch-editor.css';
 
 const kinds = ['prompt', 'review', 'summarize', 'count', 'json'] as const;
 const emptyRoutes: DispatchRoute[] = [];
-const icons = { prompt: SquarePen, review: ClipboardCheck, count: AlignLeft, json: Braces, summarize: Sparkles };
+const icons: Record<string, typeof SquarePen> = { prompt: SquarePen, review: ClipboardCheck, count: AlignLeft, json: Braces, summarize: Sparkles };
 interface EditorProps {
   // Deliberate edits only. Never carry over routes, approval, or a copied brief.
   draftMemory?: {current: Partial<Record<DispatchKind, string>>};
@@ -144,7 +144,7 @@ function useDispatch(api: DispatchAPI) {
       if (Array.isArray(task)) {
         setBatch(task.map(row => ({
           route: row.route, id: row.task?.id,
-          executor: row.task ? row.task.executor ?? 'api' : 'routes' in command ? command.executor : undefined,
+          executor: row.task ? (row.task.executor === 'claude' ? 'claude' : 'api') : 'routes' in command ? command.executor : undefined,
         })));
         setDetail(task.find(row => row.task?.state === 'review')?.task ?? task.find(row => row.task)?.task);
       } else if (task) setDetail(task);
@@ -245,7 +245,7 @@ function DispatchWorkspace({ api, configure, hasProviders, showStats, showQueue,
       <div className="dispatch-toolbar">
         <div className="route-tabs" role="group" aria-label={zh ? '任务类型' : 'Task type'}>
           {kinds.map((value) => {
-            const Icon = icons[value];
+            const Icon = icons[value] ?? SquarePen;
             return <button key={value} data-dispatch-kind={value} aria-pressed={value === kind}
               disabled={locked} onClick={() => {
                 if (value !== kind) { dismiss(); setReference(manualReview); setKind(value); }
@@ -607,7 +607,7 @@ export function DispatchHistory({ history, current, busy, failed, select }: {
       {history?.length ? (
         <div className="dispatch-rows">
           {history.map(task => {
-            const Icon = icons[task.kind];
+            const Icon = icons[task.kind] ?? SquarePen;
             return (
               <button key={task.id} aria-pressed={task.id === current} disabled={busy}
                 data-task-id={task.id} onClick={() => select(task)}>

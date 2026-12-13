@@ -107,7 +107,7 @@ export default function WelcomeModal({guide, dispatch, setLang, progress, action
           {row('models', Waypoints, L('在客户端里用自己的模型','Use your own models in a client'),
             L('在 Claude Code、Codex 等客户端切换模型，或直接使用本机 API。','Switch models in Claude Code, Codex and other clients, or use the local API.'))}
           {dispatch && row('dispatch', Workflow, L('让 Agent 在对话里派工','Delegate work from your agent'),
-            L('把摘要、校对等任务交给其他模型，按项目控制用量。','Hand off summaries and proofreading to other models. Set limits for each project.'))}
+            L('勾选模型与本机 Agent 组建独立调度池，一句提示词接入任意桌面或 CLI Agent。','Check models and local agents into an independent dispatch pool, then connect any agent in one prompt.'))}
         </div>
         <button data-guide="import" className="setup-import" onClick={() => action('import')}>
           <Import size={16}/>{L('导入已有配置','Import existing settings')}

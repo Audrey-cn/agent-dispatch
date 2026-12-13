@@ -23,4 +23,5 @@ export interface DesktopPrefs {
   autoCheckUpdates: boolean;
   autoDownload: boolean;
   skippedUpdateVersion?: string;
+  startPage?: 'auto' | 'home' | 'ecosystem';
 }

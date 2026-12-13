@@ -492,3 +492,139 @@ it("retains a personal binding across restarts but stops on pause, pin or accoun
   expect(hits).toHaveLength(3);
   for (const hit of hits) expect(hit.headers.authorization).toBe("Bearer " + account);
 });
+
+it("builds an independent v2 dispatch pool catalog directly from upstreams with zero slots and routes API, Claude CLI and Codex CLI", async () => {
+  const { mirage, dir, base, hits, provider } = await setup(res => {
+    const reqModel = (hits.at(-1)?.body as { model?: string } | undefined)?.model ?? "pool-pro";
+    res.end(JSON.stringify({
+      model: reqModel,
+      choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 20, completion_tokens: 12, total_tokens: 32 },
+    }));
+  });
+  // Remove ALL Model Orchestration slots to prove Agent Dispatch is completely decoupled from routes.json!
+  mirage.store.setUpstreams({
+    version: 1,
+    upstreams: [{ ...provider, enabledModels: ["pool-fast", "pool-pro"] }],
+  });
+  mirage.store.setRoutes({ version: 1, defaultSlotId: "", slots: [] });
+  expect(mirage.dispatchRoutes()).toEqual([]);
+
+  const catalog = mirage.dispatchPoolCatalog();
+  expect(catalog.map(c => `${c.upstreamId}:${c.model}`)).toEqual(["p:pool-fast", "p:pool-pro"]);
+
+  const endpoint = base + "/v1/chat/completions";
+  const root = join(dir, "dispatch-project");
+  await mkdir(root);
+  const manifest = { generation: "b".repeat(32) };
+  const pin = createHash("sha256").update(JSON.stringify([await realpath(root), manifest])).digest("hex");
+  await writeFile(join(root, "agent.json"), JSON.stringify(manifest));
+
+  const apiToken = "mdp_" + "a".repeat(64);
+  const claudeToken = "mdp_" + "c".repeat(64);
+  const codexToken = "mdp_" + "d".repeat(64);
+  await writeFile(
+    join(dir, "dispatch-personal-key.json"),
+    JSON.stringify({
+      version: 2,
+      pin,
+      endpoint,
+      routes: [
+        {
+          id: "mirage-pool-01", kind: "api", upstreamId: "p", provider: "Primary", model: "pool-fast",
+          token: apiToken, routeKey: mirage.dispatchPoolRouteKey("p", "pool-fast", apiToken), keyEnv: "MIRAGE_DISPATCH_POOL_KEY_01",
+        },
+        {
+          id: "mirage-pool-02", kind: "cli", client: "claude", upstreamId: "p", provider: "Claude Code", model: "pool-pro",
+          token: claudeToken, routeKey: mirage.dispatchPoolRouteKey("p", "pool-pro", claudeToken), keyEnv: "MIRAGE_DISPATCH_POOL_KEY_02",
+        },
+        {
+          id: "mirage-pool-03", kind: "cli", client: "codex", upstreamId: "p", provider: "Codex CLI", model: "pool-pro",
+          token: codexToken, routeKey: mirage.dispatchPoolRouteKey("p", "pool-pro", codexToken), keyEnv: "MIRAGE_DISPATCH_POOL_KEY_03",
+        },
+      ],
+    }),
+    { mode: 0o600 },
+  );
+
+  // 1. API route via /v1/chat/completions
+  const apiRes = await call({ key: apiToken, endpoint }, { model: "pool-fast" });
+  expect(apiRes.status).toBe(200);
+  expect((await apiRes.json()).choices[0].message.content).toBe("ok");
+
+  // 2. Claude CLI route via /v1/messages
+  const claudeRes = await fetch(base + "/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": claudeToken, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: "pool-pro", max_tokens: 128, messages: [{ role: "user", content: prompt }] }),
+  });
+  expect(claudeRes.status).toBe(200);
+  const claudeBody = await claudeRes.json();
+  expect(claudeBody.content[0].text).toBe("ok");
+
+  // 3. Codex CLI route via /v1/responses
+  const codexRes = await fetch(base + "/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + codexToken },
+    body: JSON.stringify({ model: "pool-pro", input: prompt, stream: false }),
+  });
+  expect(codexRes.status).toBe(200);
+  const codexBody = await codexRes.json();
+  expect(JSON.stringify(codexBody)).toContain("ok");
+
+  // 4. Global kill switch & scope switches immediately reject requests
+  await writeFile(join(dir, "dispatch-access.json"), JSON.stringify({ version: 1, enabled: false, api: true, agents: true }));
+  expect((await call({ key: apiToken, endpoint }, { model: "pool-fast" })).status).toBe(403);
+  await writeFile(join(dir, "dispatch-access.json"), JSON.stringify({ version: 1, enabled: true, api: true, agents: false }));
+  const blockedCli = await fetch(base + "/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": claudeToken, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: "pool-pro", max_tokens: 64, messages: [{ role: "user", content: prompt }] }),
+  });
+  expect(blockedCli.status).toBe(403);
+  expect((await call({ key: apiToken, endpoint }, { model: "pool-fast" })).status).toBe(200);
+
+  // 5. Pool API route supports bounded multimodal vision turns and rejects malformed image URLs
+  const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0kQAAAAASUVORK5CYII=";
+  const visionRes = await call(
+    { key: apiToken, endpoint },
+    {
+      model: "pool-fast",
+      messages: [
+        { role: "system", content: "Inspect visible evidence only." },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: '{"question":"what color?","region":null}' },
+            { type: "image_url", image_url: { url: "data:image/png;base64," + tinyPng } },
+          ],
+        },
+      ],
+    },
+  );
+  expect(visionRes.status).toBe(200);
+  const badVision = await call(
+    { key: apiToken, endpoint },
+    {
+      model: "pool-fast",
+      messages: [
+        { role: "system", content: "Inspect visible evidence only." },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "hi" },
+            { type: "image_url", image_url: { url: "https://example.com/a.png" } },
+          ],
+        },
+      ],
+    },
+  );
+  expect(badVision.status).toBe(400);
+  const visionHit = hits.at(-1)?.body as { messages?: Array<{ role: string; content: unknown }> } | undefined;
+  expect(visionHit?.messages?.[0]).toEqual({ role: "system", content: "Inspect visible evidence only." });
+  expect(Array.isArray(visionHit?.messages?.[1]?.content)).toBe(true);
+  expect(mirage.inspector.list().at(-1)).toMatchObject({ hasImages: true, imageCount: 1 });
+
+  expect(hits).toHaveLength(5);
+  for (const hit of hits) expect(hit.headers.authorization).toBe("Bearer " + account);
+});

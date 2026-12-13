@@ -1,5 +1,6 @@
 import { beginVerification, cancelVerification, readVerification, readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
 import { dispatchOnboarding } from "./dispatch-onboarding.js";
+import { createDispatchPoolManager } from "./dispatch-pool.js";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import { createAgentInstallProbe } from "./agent-install.js";
 import { syncBlocked, watchAgentCatalogs } from "./agent-sync.js";
@@ -83,6 +84,9 @@ function readDesktopPrefs(): DesktopPrefs {
       Object.assign(defaults, updatePreferences(parsed));
       defaults.dispatchAPI = parsed.dispatchAPI !== false;
       defaults.dispatchClaude = parsed.dispatchClaude !== false;
+      if (parsed.startPage === "auto" || parsed.startPage === "home" || parsed.startPage === "ecosystem") {
+        defaults.startPage = parsed.startPage;
+      }
       if (typeof parsed.skippedUpdateVersion === "string" && parsed.skippedUpdateVersion.trim()) {
         defaults.skippedUpdateVersion = parsed.skippedUpdateVersion.trim();
       }
@@ -111,6 +115,8 @@ function updateDesktopPrefs(patch: Partial<DesktopPrefs>): DesktopPrefs {
       : current.autoTakeoverOnLaunch,
     dispatchAPI: typeof patch.dispatchAPI === 'boolean' ? patch.dispatchAPI : current.dispatchAPI,
     dispatchClaude: typeof patch.dispatchClaude === 'boolean' ? patch.dispatchClaude : current.dispatchClaude,
+    startPage: patch.startPage === "auto" || patch.startPage === "home" || patch.startPage === "ecosystem"
+      ? patch.startPage : current.startPage,
     systemNotifications: typeof patch.systemNotifications === "boolean"
       ? patch.systemNotifications
       : current.systemNotifications,
@@ -750,10 +756,18 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
   // The dev deck can exercise the last native build, never publish a Python source path.
   const bundleDir = app.isPackaged ? join(process.resourcesPath, "dispatch")
     : join(__dirname, "../../../output/dispatch-build/dist/mirage-dispatch");
-  const onboarding = dispatchOnboarding(bundleDir, DATA_DIR, () => {
+  const workerRef = dispatchWorker(app.isPackaged, process.resourcesPath, join(__dirname, "../../../.."));
+  const gatewayRef = () => {
     if (!mirage || installing || isQuitting || quitPromptOpen) throw Error("Unavailable");
     return mirage;
-  }, L);
+  };
+  const onboarding = dispatchOnboarding(bundleDir, DATA_DIR, gatewayRef, L);
+  const poolManager = createDispatchPoolManager(DATA_DIR, workerRef, gatewayRef);
+  poolManager.ensureCli();
+  void poolManager.autoSync().catch(() => {});
+  const syncPoolOnStoreChange = () => { void poolManager.autoSync().catch(() => {}); };
+  const unsubPool = mirage?.store.onRoutesChanged(syncPoolOnStoreChange);
+  if (unsubPool) app.once("will-quit", unsubPool);
   // Only the installed local deck can operate the private queue.
   ipcMain.handle("mirage:dispatch", (event, op: unknown, ...args: unknown[]) => {
     requireLocalDeck(event);
@@ -769,6 +783,24 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
       case "create-personal": return onboarding.create(args[0], confirm);
       case "registration": return onboarding.registration(args[0], args[1], args[2], confirm);
       case "connection-setup": return onboarding.connection();
+      case "pool-state": return poolManager.state();
+      case "save-pool": return poolManager.save(args[0]);
+      case "pick-agent-binary": {
+        const agentId = args[0];
+        if (agentId !== "claude" && agentId !== "codex") throw Error("Invalid agent id");
+        const parent = requireLocalDeck(event);
+        return dialog.showOpenDialog(parent, { properties: ["openFile"] }).then(async choice => {
+          if (choice.canceled || !choice.filePaths[0]) return null;
+          requireLocalDeck(event);
+          return poolManager.setCustomAgentPath(agentId, choice.filePaths[0]);
+        });
+      }
+      case "connect-prompt": return poolManager.connectPrompt(args[0] === "en" ? "en" : "zh");
+      case "pool-report": return dispatch.poolReport(typeof args[0] === "number" ? args[0] : 7);
+      case "pool-page": return dispatch.poolPage(args[0] as Parameters<DesktopDispatch["page"]>[0], args[1] as number, args[2] as string | undefined);
+      case "pool-get": return dispatch.poolGet(args[0] as string);
+      case "pool-review": return dispatch.poolReview(args[0] as string, args[1] as boolean, args[2] as string);
+      case "pool-cancel": return dispatch.poolCancel(args[0] as string);
       case "project-setup": {
         if (args[0] === "personal") return onboarding.inspect();
         if (args[0] !== "choose") throw Error("Invalid project selection");
@@ -938,6 +970,7 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     if (restart === true && event.sender === trayWindow?.webContents) openDeckAt("routes-updated");
     const other = event.sender === deckWindow?.webContents ? trayWindow : deckWindow;
     if (other && !other.isDestroyed()) other.webContents.send("mirage:refresh-state");
+    void poolManager.autoSync().catch(() => {});
   });
   ipcMain.handle("mirage:get-connection", (event) => {
     const isTray = trayWindow && !trayWindow.isDestroyed() && event.sender === trayWindow.webContents;

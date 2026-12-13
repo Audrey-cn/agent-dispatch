@@ -26,7 +26,7 @@ console.log(
   'SHA-256 checksums are included. macOS 构建未经 Apple 公证。The macOS builds are not notarized.\n',
 );
 console.log(
-  '[完整变更 · Full changelog](https://github.com/Audrey-cn/agy-mirage/compare/v' +
+  '[完整变更 · Full changelog](https://github.com/Audrey-cn/agent-dispatch/compare/v' +
     previous.version +
     '...' +
     tag +

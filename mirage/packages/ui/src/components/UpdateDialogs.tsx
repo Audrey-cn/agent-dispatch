@@ -17,7 +17,7 @@ export function UpdateNotes({ update }: { update: UpdateState }) {
         className="release-link"
         target="_blank"
         rel="noreferrer"
-        href={'https://github.com/Audrey-cn/agy-mirage/releases/tag/v' + encodeURIComponent(update.latest)}
+        href={'https://github.com/Audrey-cn/agent-dispatch/releases/tag/v' + encodeURIComponent(update.latest)}
       >
         {lang === 'zh' ? '查看 GitHub 发布说明' : 'View release notes on GitHub'} <ExternalLink size={14} aria-hidden="true" />
       </a>

@@ -120,7 +120,77 @@ body,
   box-shadow: var(--shadow);
 }
 .workspace :is(.panel, .row-card) {
-  border-radius: 13px;
+  border-radius: 14px;
+}
+:root input[type='checkbox'] {
+  accent-color: var(--brand);
+}
+/* Unified Mirage toggle switch standard across Clients, Settings, Routing, Providers, Tray & Dispatch */
+.workspace .pill-switch,
+.modal-card .pill-switch,
+.tray .pill-switch {
+  width: 36px;
+  height: 21px;
+  min-width: 36px;
+  border-radius: 999px;
+  background: light-dark(#818999, #525c6b);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.workspace .pill-switch::after,
+.modal-card .pill-switch::after,
+.tray .pill-switch::after {
+  width: 17px;
+  height: 17px;
+  top: 2px;
+  left: 2px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 24%);
+}
+.workspace .pill-switch:is(.on, [aria-checked='true']),
+.modal-card .pill-switch:is(.on, [aria-checked='true']),
+.tray .pill-switch:is(.on, [aria-checked='true']) {
+  background: var(--brand);
+  box-shadow: none;
+}
+.workspace .pill-switch:is(.on, [aria-checked='true'])::after,
+.modal-card .pill-switch:is(.on, [aria-checked='true'])::after,
+.tray .pill-switch:is(.on, [aria-checked='true'])::after {
+  transform: translateX(15px);
+}
+/* Unified segmented control standard (matches .route-tabs in both light & dark themes) */
+.workspace .segmented,
+.workspace .seg-switch {
+  background: var(--soft);
+  border: 0;
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.workspace .segmented button,
+.workspace .seg-switch span {
+  border-radius: 7px;
+}
+.workspace .segmented button.on,
+.workspace .seg-switch span.on {
+  background: var(--segment);
+  color: var(--text);
+  box-shadow: 0 1px 4px #101d3721;
+}
+/* Unified modal shell geometry across all dialogs */
+.modal-card {
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 60px -12px rgb(0 0 0 / 38%);
+}
+.modal-card .modal-header {
+  padding: 15px 18px;
+}
+.modal-card .modal-body {
+  padding: 16px 18px;
+}
+.modal-card .modal-footer {
+  padding: 12px 18px;
+  background: var(--surface);
 }
 .workspace .view-heading h2,
 .workspace h1 {
@@ -1081,7 +1151,7 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 .role-map .work-label small {max-width:46%}
 .route-detail .fallback {display:block;text-align:right}
 .route-detail .fallback svg {display:inline;vertical-align:middle;margin-right:6px}
-.group-editor {width:min(730px,calc(100vw - 40px));max-width:none;max-height:calc(100dvh - 40px);margin:auto;padding:0;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--text);box-shadow:0 24px 70px #0004;overflow:hidden}
+.group-editor {width:min(730px,calc(100vw - 40px));max-width:none;max-height:calc(100dvh - 40px);margin:auto;padding:0;border-radius:14px;border:1px solid var(--line);background:var(--surface);color:var(--text);box-shadow:0 24px 70px #0004;overflow:hidden}
 .group-editor[open] {display:flex;flex-direction:column}
 .group-editor::backdrop {background:#10152466;backdrop-filter:blur(5px)}
 .group-editor .modal-header {padding:16px 22px;gap:10px}
@@ -1109,7 +1179,7 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 .settings-page {max-width:100%;margin:0}
 .settings-page>h3 {font-size:13px;color:var(--muted);letter-spacing:0;font-weight:500;margin:0 2px 8px}
 .settings-page>.setting-block+h3 {margin-top:18px}
-.setting-block {background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.setting-block {background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
 .setting-block>* {display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;min-height:48px;padding:9px 17px;font-size:13.5px;font-weight:500;text-align:left}
 .setting-block>*+* {border-top:1px solid var(--line)}
 .setting-block small,.setting-link span {font-size:12px;color:var(--muted);font-weight:400;margin-top:2px}
@@ -1118,10 +1188,10 @@ body:has(.guide-pill, .guide.compact) .toast:not(.failure-toast) {
 .setting-link .update-hint {color:var(--accent);font-weight:600}
 .setting-appearance select {min-width:124px;padding:5px 10px;font-size:13px}
 .setting-row {cursor:pointer}
-.setting-row input[role=switch] {appearance:none;flex:none;position:relative;width:36px;height:21px;padding:0;border:0;border-radius:20px;background:#8c96a6;cursor:pointer}
-.setting-row input[role=switch]:checked {background:var(--brand)}
-.setting-row input[role=switch]::after {content:'';position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002}
-.setting-row input[role=switch]:checked::after {left:18px}
+.setting-row input[role=switch] {appearance:none;flex:none;position:relative;width:36px;height:21px;padding:0;border:0;border-radius:999px;background:light-dark(#818999,#525c6b);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;transition:background .16s ease}
+.setting-row input[role=switch]:checked {background:var(--brand);box-shadow:none}
+.setting-row input[role=switch]::after {content:'';position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:white;box-shadow:0 1px 3px rgb(0 0 0 / 24%);transition:transform .16s ease}
+.setting-row input[role=switch]:checked::after {transform:translateX(15px)}
 .setting-row input:disabled {opacity:.6;cursor:default}
 .settings-heading {margin-bottom:16px}
 .settings-heading h2 {font-size:17px}

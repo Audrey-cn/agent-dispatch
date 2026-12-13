@@ -53,6 +53,7 @@ def check(archive, wheel):
         "integrations/mirage_worker.py",
         "tests/test_mirage_worker.py",
         ".github/workflows/mirage.yml",
+        ".github/workflows/release-mirage.yml",
     }
     for path in source:
         name = path.removeprefix(prefix)

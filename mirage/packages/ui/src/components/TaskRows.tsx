@@ -1,11 +1,24 @@
 import { useEffect, useState } from 'react';
-import { AlignLeft, Braces, FileCheck2, MessageSquareText, Sparkles } from 'lucide-react';
+import { AlignLeft, Braces, Code2, FileCheck2, FileText, Image as ImageIcon, MessageSquareText, Palette, Sparkles } from 'lucide-react';
 import type { DispatchAPI, DispatchTask } from '../api/client';
 import { stateName, taskName, taskState } from '../dispatch';
 import { useLang, type Lang } from '../i18n';
 import './dispatch-workspace.css';
 
-const icons = { count: AlignLeft, json: Braces, prompt: MessageSquareText, review: FileCheck2, summarize: Sparkles };
+const icons: Record<string, typeof AlignLeft> = {
+  count: AlignLeft,
+  json: Braces,
+  prompt: MessageSquareText,
+  review: FileCheck2,
+  summarize: Sparkles,
+  docs: FileText,
+  draft: FileText,
+  extract: FileText,
+  frontend: Palette,
+  code: Code2,
+  patch: Code2,
+  vision: ImageIcon,
+};
 
 export const dateLabel = (at: number, lang: Lang) => new Date(at).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-GB', {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
@@ -37,8 +50,8 @@ export function TaskRow({task, open, selected}: {
   task: DispatchTask; open: (keyboard: boolean) => void; selected?: boolean;
 }) {
   const lang = useLang();
-  const Icon = icons[task.kind];
-  const dest = task.executor === 'claude' ? 'Claude Code · ' + task.model : task.model || (lang === 'zh' ? '本机工具' : 'On device');
+  const Icon = icons[task.kind] ?? MessageSquareText;
+  const dest = task.executor === 'claude' ? 'Claude Code · ' + task.model : task.executor === 'codex' ? 'Codex CLI · ' + task.model : task.model || (lang === 'zh' ? '本机工具' : 'On device');
   return <button type="button" className="job-row" data-job={task.id} onClick={event => open(event.detail === 0)}
     aria-current={selected ? 'true' : undefined}>
     <span className="job-symbol" data-kind={task.kind}><Icon size={16}/></span>

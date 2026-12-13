@@ -60,7 +60,7 @@ export function JobDetail({ task, compose, disabled, decide }: {
         '任务尚未执行。取消后可复制到新任务，重新确认提交。','This task has not started. After cancelling you can open a new draft.')}</p>}
       <div className="job-controls">
         {task.input !== undefined && !uncertain && ['accepted','failed','cancelled','rejected','review'].includes(task.state) &&
-          <button type="button" disabled={disabled} data-queue="draft" onClick={() => compose(task.kind,task.input)}>
+          <button type="button" disabled={disabled} data-queue="draft" onClick={() => compose((['count','json','summarize','prompt','review'].includes(task.kind) ? task.kind : 'prompt') as DispatchKind,task.input)}>
             <FilePlus2 size={14}/>{t('复制为新任务','New draft')}</button>}
         {task.state === 'pending' && <button type="button" className="secondary-button" data-queue="cancel"
           disabled={disabled} onClick={() => run('cancel')}>{t('取消等待','Cancel pending task')}</button>}

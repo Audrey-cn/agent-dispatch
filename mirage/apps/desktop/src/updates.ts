@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {createReadStream} from 'node:fs';
 import {setTimeout as wait} from 'node:timers/promises';
 
-const repo = 'Audrey-cn/agy-mirage';
+const repo = 'Audrey-cn/agent-dispatch';
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 type Asset = {name:string; size?:number; digest?:string | null};
 type Release = {body?:string; tag_name:string; draft:boolean; prerelease:boolean; assets:Asset[]};

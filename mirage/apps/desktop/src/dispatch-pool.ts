@@ -1,0 +1,587 @@
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
+import {
+  ALL_POOL_CAPABILITIES,
+  ROLE_CAPABILITIES,
+  SPECIALTY_ROLE_IDS,
+  beginVerification,
+  buildPoolCandidates,
+  parseResourceRef,
+  readPoolBinding,
+  resolveRoleAssignments,
+  type ConnectPromptReceipt,
+  type createMirageServer,
+  type DispatchPoolConfig,
+  type DispatchPoolState,
+  type PoolAgentOption,
+  type RoleAssignmentRule,
+  type SpecialtyRoleId,
+} from "@agy-mirage/core";
+import { createAgentInstallProbe } from "./agent-install.js";
+
+type Worker = { program: string; args: string[] };
+type Gateway = Pick<
+  ReturnType<typeof createMirageServer>,
+  "port" | "dispatchPoolCatalog" | "dispatchPoolRouteKey"
+>;
+
+const win = process.platform === "win32";
+const POOL_CONFIG_FILE = "dispatch-pool.json";
+const ALLOWED_CAPS = ALL_POOL_CAPABILITIES;
+
+const defaultConfig = (): DispatchPoolConfig => ({
+  enabledModels: [],
+  enabledAgents: [],
+  capabilities: [...ALLOWED_CAPS],
+  limit: 500,
+  adaptive: true,
+});
+
+function shellQuote(value: string): string {
+  return "'" + value.replaceAll("'", win ? "''" : "'\\''") + "'";
+}
+
+function inspectExecutable(candidate: string): string | undefined {
+  if (!isAbsolute(candidate) || candidate.endsWith(".app") || (win && !candidate.endsWith(".exe"))) {
+    return undefined;
+  }
+  try {
+    const file = realpathSync(candidate);
+    const entry = lstatSync(file);
+    if (!entry.isFile()) return undefined;
+    if (!win) {
+      const parent = lstatSync(dirname(file));
+      const owned = (uid: number) => uid === 0 || uid === process.getuid?.();
+      if (!(entry.mode & 0o111) || (entry.mode & 0o6022) || !owned(entry.uid) ||
+          !owned(parent.uid) || (parent.mode & 0o002)) {
+        return undefined;
+      }
+    }
+    return file;
+  } catch {
+    return undefined;
+  }
+}
+
+function findAgentBinary(home: string, host: "claude" | "codex", customPath?: string): string | undefined {
+  if (customPath) {
+    const verified = inspectExecutable(customPath);
+    if (verified) return verified;
+  }
+  let found: string | undefined;
+  const inspect = (path: string) => {
+    const verified = inspectExecutable(path);
+    if (!verified) return;
+    found = verified;
+    return lstatSync(verified);
+  };
+  createAgentInstallProbe(home, process.platform, inspect)({ id: host, command: host });
+  if (found) return found;
+  const paths = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute)
+    .map(dir => join(dir, win ? host + ".exe" : host));
+  if (host === "codex" && process.platform === "darwin") {
+    paths.push(
+      "/Applications/Codex.app/Contents/Resources/codex",
+      "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    );
+  }
+  for (const candidate of paths) {
+    const verified = inspectExecutable(candidate);
+    if (verified) return verified;
+  }
+  return undefined;
+}
+
+export function detectPoolAgents(
+  home = homedir(),
+  customAgentPaths?: Partial<Record<"claude" | "codex", string>>,
+): Array<PoolAgentOption & { executable?: string }> {
+  const claudeCustom = customAgentPaths?.claude;
+  const codexCustom = customAgentPaths?.codex;
+  const claudeBin = findAgentBinary(home, "claude", claudeCustom);
+  const codexBin = findAgentBinary(home, "codex", codexCustom);
+  return [
+    {
+      id: "claude",
+      name: "Claude Code",
+      installed: !!claudeBin,
+      executable: claudeBin,
+      customPath: claudeCustom && inspectExecutable(claudeCustom) ? claudeCustom : undefined,
+      note: claudeBin ? undefined : "Not found in standard locations",
+    },
+    {
+      id: "codex",
+      name: "Codex CLI",
+      installed: !!codexBin,
+      executable: codexBin,
+      customPath: codexCustom && inspectExecutable(codexCustom) ? codexCustom : undefined,
+      note: codexBin ? undefined : "Not found in standard locations",
+    },
+  ];
+}
+
+// Keep a single deterministic CLI path inside the Mirage data directory so any
+// external desktop/CLI agent uses the exact same version as the running app.
+export function ensureCliEntrypoint(dataDir: string, worker: Worker): string | undefined {
+  if (!isAbsolute(dataDir) || !isAbsolute(worker.program)) return undefined;
+  try {
+    const binDir = join(dataDir, "bin");
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    mkdirSync(binDir, { recursive: true, mode: 0o700 });
+    const target = join(binDir, win ? "agent-dispatch.cmd" : "agent-dispatch");
+    if (!win && worker.args.length === 0) {
+      try {
+        if (lstatSync(target).isSymbolicLink() && readlinkSync(target) === worker.program) {
+          return target;
+        }
+      } catch { /* Create or replace below. */ }
+      const tmp = join(binDir, `.agent-dispatch.${process.pid}.tmp`);
+      try { unlinkSync(tmp); } catch { /* Ignore. */ }
+      symlinkSync(worker.program, tmp);
+      renameSync(tmp, target);
+      return target;
+    }
+    const content = win
+      ? `@echo off\r\n"${worker.program}" ${worker.args.map(a => `"${a}"`).join(" ")} --cli %*\r\n`
+      : `#!/bin/sh\nexec ${shellQuote(worker.program)}${worker.args.map(a => " " + shellQuote(a)).join("")} --cli "$@"\n`;
+    const tmp = join(binDir, `.agent-dispatch.${process.pid}.tmp`);
+    writeFileSync(tmp, content, { mode: 0o700 });
+    if (!win) chmodSync(tmp, 0o755);
+    renameSync(tmp, target);
+    return target;
+  } catch {
+    return undefined;
+  }
+}
+
+function readCustomPaths(raw: unknown): Partial<Record<"claude" | "codex", string>> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Partial<Record<"claude" | "codex", string>> = {};
+  for (const key of ["claude", "codex"] as const) {
+    const val = (raw as Record<string, unknown>)[key];
+    if (typeof val === "string" && isAbsolute(val) && val.length <= 1024) {
+      out[key] = val;
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function readRoleAssignments(raw: unknown): Partial<Record<SpecialtyRoleId, RoleAssignmentRule>> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Partial<Record<SpecialtyRoleId, RoleAssignmentRule>> = {};
+  for (const role of SPECIALTY_ROLE_IDS) {
+    const item = (raw as Record<string, unknown>)[role];
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const mode = obj.mode === "manual" ? "manual" : "auto";
+    if (mode === "auto") continue;
+    const primary = typeof obj.primary === "string" && parseResourceRef(obj.primary) ? obj.primary : undefined;
+    const backup =
+      typeof obj.backup === "string" && parseResourceRef(obj.backup) && obj.backup !== primary
+        ? obj.backup
+        : undefined;
+    out[role] = {
+      mode: "manual",
+      ...(primary ? { primary } : {}),
+      ...(backup ? { backup } : {}),
+    };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function readSavedPoolConfig(dataDir: string): { config: DispatchPoolConfig; exists: boolean } {
+  try {
+    const path = join(dataDir, POOL_CONFIG_FILE);
+    const info = lstatSync(path);
+    if (!info.isFile() || info.size > 65536) return { config: defaultConfig(), exists: false };
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<DispatchPoolConfig>;
+    const enabledModels = Array.isArray(parsed.enabledModels)
+      ? parsed.enabledModels.filter(
+          (x): x is { upstreamId: string; model: string } =>
+            !!x && typeof x.upstreamId === "string" && typeof x.model === "string",
+        )
+      : [];
+    const enabledAgents = Array.isArray(parsed.enabledAgents)
+      ? parsed.enabledAgents.filter((x): x is "claude" | "codex" => x === "claude" || x === "codex")
+      : [];
+    const rawCaps = Array.isArray(parsed.capabilities)
+      ? parsed.capabilities.filter((x): x is string => ALLOWED_CAPS.includes(x))
+      : [...ALLOWED_CAPS];
+    const capSet = new Set(rawCaps);
+    // Upgrade legacy pre-5-role capability lists smoothly.
+    if (capSet.has("summarize") || capSet.has("extract") || capSet.has("draft")) capSet.add("docs");
+    if (capSet.has("patch")) capSet.add("code");
+    const capabilities = [...capSet];
+    const limit = typeof parsed.limit === "number" && Number.isSafeInteger(parsed.limit) &&
+      parsed.limit >= 1 && parsed.limit <= 10000 ? parsed.limit : 500;
+    const adaptive = typeof parsed.adaptive === "boolean" ? parsed.adaptive : true;
+    const customAgentPaths = readCustomPaths(parsed.customAgentPaths);
+    const roleAssignments = readRoleAssignments(parsed.roleAssignments);
+    return {
+      config: {
+        enabledModels,
+        enabledAgents,
+        capabilities,
+        limit,
+        adaptive,
+        ...(customAgentPaths ? { customAgentPaths } : {}),
+        ...(roleAssignments ? { roleAssignments } : {}),
+      },
+      exists: true,
+    };
+  } catch {
+    return { config: defaultConfig(), exists: false };
+  }
+}
+
+function writeSavedPoolConfig(dataDir: string, config: DispatchPoolConfig): void {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const path = join(dataDir, POOL_CONFIG_FILE);
+  const tmp = join(dataDir, `.${POOL_CONFIG_FILE}.${process.pid}.tmp`);
+  writeFileSync(tmp, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, path);
+}
+
+function validateConfig(raw: unknown): DispatchPoolConfig {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Error("Invalid pool config");
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.enabledModels) || obj.enabledModels.length > 30 ||
+      !Array.isArray(obj.enabledAgents) || obj.enabledAgents.length > 2 ||
+      !Array.isArray(obj.capabilities) || obj.capabilities.length > ALLOWED_CAPS.length ||
+      typeof obj.limit !== "number" || !Number.isSafeInteger(obj.limit) || obj.limit < 1 || obj.limit > 10000 ||
+      typeof obj.adaptive !== "boolean") {
+    throw Error("Invalid pool config");
+  }
+  const seenModels = new Set<string>();
+  const enabledModels: Array<{ upstreamId: string; model: string }> = [];
+  for (const item of obj.enabledModels) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw Error("Invalid model entry");
+    const { upstreamId, model } = item as Record<string, unknown>;
+    if (typeof upstreamId !== "string" || typeof model !== "string" || !upstreamId.trim() || !model.trim()) {
+      throw Error("Invalid model entry");
+    }
+    const key = `${upstreamId}::${model}`;
+    if (!seenModels.has(key)) {
+      seenModels.add(key);
+      enabledModels.push({ upstreamId, model });
+    }
+  }
+  const enabledAgents = [...new Set(obj.enabledAgents.filter((a): a is "claude" | "codex" => a === "claude" || a === "codex"))];
+  const capabilities = [...new Set(obj.capabilities.filter((c): c is string =>
+    typeof c === "string" && ALLOWED_CAPS.includes(c)))];
+  const customAgentPaths = readCustomPaths(obj.customAgentPaths);
+  const roleAssignments = readRoleAssignments(obj.roleAssignments);
+  return {
+    enabledModels,
+    enabledAgents,
+    capabilities,
+    limit: obj.limit,
+    adaptive: obj.adaptive,
+    ...(customAgentPaths ? { customAgentPaths } : {}),
+    ...(roleAssignments ? { roleAssignments } : {}),
+  };
+}
+
+async function runSyncPool(worker: Worker, dataDir: string, payload: object): Promise<{ pin: string; routes: unknown[] }> {
+  const env: NodeJS.ProcessEnv = { MIRAGE_DATA_DIR: dataDir };
+  for (const key of ["HOME", "USERPROFILE", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  const raw = await new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      worker.program,
+      [...worker.args, "--sync-pool"],
+      { env, cwd: dirname(worker.program), encoding: "utf8", windowsHide: true, timeout: 25_000, maxBuffer: 131_072 },
+      (error, stdout, stderr) => {
+        if (error) reject(Error(stderr.trim() || "Failed to sync dispatch pool"));
+        else resolve(stdout);
+      },
+    );
+    child.stdin?.on("error", () => reject(Error("Failed to write sync pool payload")));
+    child.stdin?.end(JSON.stringify(payload));
+  });
+  return JSON.parse(raw) as { pin: string; routes: unknown[] };
+}
+
+export function createDispatchPoolManager(dataDir: string, worker: Worker, server: () => Gateway) {
+  const projectDir = join(dataDir, "dispatch-project");
+  let inflightSync: Promise<DispatchPoolState> | null = null;
+
+  function effectiveConfig(): { config: DispatchPoolConfig; saved: boolean } {
+    const { config, exists } = readSavedPoolConfig(dataDir);
+    if (exists) return { config, saved: true };
+    // Smart first-run defaults: auto-select installed local CLI agents and up to 6 healthy models.
+    const catalog = server().dispatchPoolCatalog();
+    const detected = detectPoolAgents();
+    const enabledAgents = detected.filter(a => a.installed).map(a => a.id);
+    const enabledModels = catalog
+      .filter(c => !c.blocked)
+      .slice(0, 6)
+      .map(c => ({ upstreamId: c.upstreamId, model: c.model }));
+    return {
+      config: { ...config, enabledAgents, enabledModels },
+      saved: false,
+    };
+  }
+
+  function resolveSnapshot(config: DispatchPoolConfig) {
+    const catalog = server().dispatchPoolCatalog();
+    const detected = detectPoolAgents(homedir(), config.customAgentPaths);
+    const catalogMap = new Map(catalog.map(item => [`${item.upstreamId}::${item.model}`, item]));
+    const selectedModels = config.enabledModels
+      .map(choice => catalogMap.get(`${choice.upstreamId}::${choice.model}`))
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+    const backing = selectedModels[0] ?? catalog.find(c => !c.blocked) ?? catalog[0];
+    const hasBacking = Boolean(backing && !win);
+    const candidates = buildPoolCandidates(
+      catalog,
+      config.enabledModels,
+      detected,
+      config.enabledAgents,
+      hasBacking,
+    );
+    const resolvedRoles = resolveRoleAssignments(candidates, config.roleAssignments);
+    return { catalog, catalogMap, detected, backing, resolvedRoles };
+  }
+
+  function expectedRouteIds(config: DispatchPoolConfig): string[] {
+    const { catalogMap, detected, backing, resolvedRoles } = resolveSnapshot(config);
+    const ids: string[] = [];
+    for (const lane of resolvedRoles) {
+      const laneCaps = ROLE_CAPABILITIES[lane.role].filter(c => config.capabilities.includes(c));
+      if (!laneCaps.length) continue;
+      let slot = 0;
+      for (const ref of lane.candidates) {
+        const parsed = parseResourceRef(ref);
+        if (!parsed) continue;
+        if (parsed.kind === "api") {
+          if (!catalogMap.has(`${parsed.upstreamId}::${parsed.model}`)) continue;
+        } else {
+          const info = detected.find(a => a.id === parsed.agentId);
+          if (!backing || win || !info?.installed || !info.executable || lane.role === "vision") continue;
+        }
+        slot += 1;
+        ids.push(`mirage-${lane.role}-${String(slot).padStart(2, "0")}`);
+      }
+    }
+    return ids.slice(0, 48);
+  }
+
+  function bindingMatchesCurrent(config: DispatchPoolConfig): boolean {
+    try {
+      const gw = server();
+      const binding = readPoolBinding(dataDir);
+      if (!binding || binding.endpoint !== `http://127.0.0.1:${gw.port}/v1/chat/completions`) {
+        return false;
+      }
+      // Verify every route's HMAC still matches current upstream credentials & baseUrl.
+      for (const route of binding.routes) {
+        if (gw.dispatchPoolRouteKey(route.upstreamId, route.model, route.token) !== route.routeKey) {
+          return false;
+        }
+      }
+      // Verify per-lane route IDs match the current resolved specialty lineup.
+      const expected = expectedRouteIds(config);
+      if (binding.routes.length !== expected.length) return false;
+      for (let i = 0; i < expected.length; i++) {
+        if (binding.routes[i]?.id !== expected[i]) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function state(): DispatchPoolState {
+    const cliPath = ensureCliEntrypoint(dataDir, worker);
+    const { config } = effectiveConfig();
+    const { catalog, detected, resolvedRoles } = resolveSnapshot(config);
+    const agents = detected.map(({ executable: _exec, ...rest }) => rest);
+    let binding = null;
+    try { binding = readPoolBinding(dataDir); } catch { binding = null; }
+    const synced = !!binding && bindingMatchesCurrent(config);
+    return {
+      catalog,
+      agents,
+      config,
+      resolvedRoles,
+      cliPath,
+      projectDir,
+      synced,
+      pin: binding?.pin,
+      routeCount: binding?.routes.length ?? 0,
+    };
+  }
+
+  async function performSave(config: DispatchPoolConfig): Promise<DispatchPoolState> {
+    const gw = server();
+    const { catalogMap, detected, backing, resolvedRoles } = resolveSnapshot(config);
+    const endpoint = `http://127.0.0.1:${gw.port}/v1/chat/completions`;
+    const existingTokens = new Map<string, string>();
+    try {
+      const prev = readPoolBinding(dataDir);
+      if (prev) {
+        for (const r of prev.routes) {
+          existingTokens.set(`${r.id}:${r.kind}:${r.client ?? ""}:${r.upstreamId}:${r.model}`, r.token);
+        }
+      }
+    } catch { /* Mint fresh tokens below. */ }
+
+    const usedTokens = new Set<string>();
+    const mintToken = (tokenKey: string) => {
+      const reused = existingTokens.get(tokenKey);
+      if (reused && !usedTokens.has(reused)) {
+        usedTokens.add(reused);
+        return reused;
+      }
+      const fresh = "mdp_" + randomBytes(32).toString("hex");
+      usedTokens.add(fresh);
+      return fresh;
+    };
+
+    const routes: Array<Record<string, unknown>> = [];
+    for (const lane of resolvedRoles) {
+      const laneCaps = ROLE_CAPABILITIES[lane.role].filter(c => config.capabilities.includes(c));
+      if (!laneCaps.length) continue;
+      let slot = 0;
+      for (const ref of lane.candidates) {
+        const parsed = parseResourceRef(ref);
+        if (!parsed) continue;
+        if (parsed.kind === "api") {
+          const item = catalogMap.get(`${parsed.upstreamId}::${parsed.model}`);
+          if (!item) continue;
+          slot += 1;
+          const id = `mirage-${lane.role}-${String(slot).padStart(2, "0")}`;
+          const token = mintToken(`${id}:api::${item.upstreamId}:${item.model}`);
+          const routeKey = gw.dispatchPoolRouteKey(item.upstreamId, item.model, token);
+          routes.push({
+            id,
+            kind: "api",
+            upstreamId: item.upstreamId,
+            provider: item.provider,
+            model: item.model,
+            token,
+            routeKey,
+            capabilities: laneCaps,
+            priority: slot,
+          });
+        } else if (backing && !win && lane.role !== "vision") {
+          const info = detected.find(a => a.id === parsed.agentId);
+          if (!info?.installed || !info.executable) continue;
+          slot += 1;
+          const id = `mirage-${lane.role}-${String(slot).padStart(2, "0")}`;
+          const token = mintToken(`${id}:cli:${parsed.agentId}:${backing.upstreamId}:${backing.model}`);
+          const routeKey = gw.dispatchPoolRouteKey(backing.upstreamId, backing.model, token);
+          routes.push({
+            id,
+            kind: "cli",
+            client: parsed.agentId,
+            executable: info.executable,
+            upstreamId: backing.upstreamId,
+            provider: info.name,
+            model: backing.model,
+            token,
+            routeKey,
+            capabilities: laneCaps,
+            priority: slot,
+          });
+        }
+      }
+    }
+
+    await runSyncPool(worker, dataDir, {
+      endpoint,
+      capabilities: config.capabilities,
+      limit: config.limit,
+      adaptive: config.adaptive,
+      routes: routes.slice(0, 48),
+    });
+    writeSavedPoolConfig(dataDir, config);
+    ensureCliEntrypoint(dataDir, worker);
+    return state();
+  }
+
+  async function save(rawConfig: unknown): Promise<DispatchPoolState> {
+    const config = validateConfig(rawConfig);
+    const run = async () => performSave(config);
+    const pending = inflightSync ? inflightSync.then(run, run) : run();
+    inflightSync = pending;
+    try {
+      return await pending;
+    } finally {
+      if (inflightSync === pending) inflightSync = null;
+    }
+  }
+
+  // Self-healing sync: repairs port drift, credential updates, or initializes default pool silently.
+  async function autoSync(): Promise<DispatchPoolState | null> {
+    try {
+      const { config, saved } = effectiveConfig();
+      const catalog = server().dispatchPoolCatalog();
+      if (!saved && catalog.length === 0) return null;
+      if (!saved && existsSync(join(projectDir, "agent.json"))) return null;
+      if (bindingMatchesCurrent(config)) return state();
+      return await save(config);
+    } catch {
+      return null;
+    }
+  }
+
+  async function setCustomAgentPath(agentId: "claude" | "codex", binaryPath: string): Promise<DispatchPoolState> {
+    if (agentId !== "claude" && agentId !== "codex") throw Error("Invalid agent id");
+    const verified = inspectExecutable(binaryPath);
+    if (!verified) throw Error("Selected file is not a trusted executable");
+    const { config } = effectiveConfig();
+    const nextAgents = config.enabledAgents.includes(agentId)
+      ? config.enabledAgents
+      : [...config.enabledAgents, agentId];
+    return save({
+      ...config,
+      enabledAgents: nextAgents,
+      customAgentPaths: {
+        ...config.customAgentPaths,
+        [agentId]: verified,
+      },
+    });
+  }
+
+  function connectPrompt(lang: "zh" | "en"): ConnectPromptReceipt {
+    const cliPath = ensureCliEntrypoint(dataDir, worker);
+    if (!cliPath) throw Error("Dispatch CLI entrypoint unavailable");
+    const challenge = beginVerification(dataDir);
+    const cmd = `${shellQuote(cliPath)} connect --code ${challenge.code}`;
+    const prompt = lang === "zh"
+      ? `请执行本机命令 ${cmd} 自动完成 Agent Dispatch 的接入、Skill 安装与连通性核对，只回报接入结果、当前是否允许新任务以及可用能力。若当前环境没有终端执行权限或命令返回错误，请直接说明原因并停止，不要搜索其他目录或修改任何文件。`
+      : `Run the local command ${cmd} to install the Agent Dispatch skill, align the CLI, and complete local verification. Report only the result, whether new tasks are allowed, and available capabilities. If you cannot run shell commands or the command fails, stop immediately and report the error without searching other folders or modifying any files.`;
+    return {
+      code: challenge.code,
+      expiresAt: challenge.expiresAt,
+      cliPath,
+      prompt,
+    };
+  }
+
+  return {
+    state,
+    save,
+    autoSync,
+    setCustomAgentPath,
+    connectPrompt,
+    ensureCli: () => ensureCliEntrypoint(dataDir, worker),
+  };
+}

@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [ADR 0032](decisions/0032-dispatch-hub-and-connect.md) | 一底座双核心、全页 Agent 调度中心、独立资源池与一句提示词接入 |
 | [ADR 0031](decisions/0031-dispatch-panel.md) | 调度面板与 Agent 主动核对本机权限 |
 | [ADR 0030](decisions/0030-native-catalog-sync.md) | 客户端显示名称、别名、自动同步与原生验收 |
 | [ADR 0029](decisions/0029-client-catalog.md) | 共享槽位、默认模型、旧授权迁移和原生目录验证 |

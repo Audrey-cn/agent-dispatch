@@ -29,8 +29,9 @@ const UpstreamsVault = lazy(() => import('./components/UpstreamsVault'));
 import { ConfigImportDialog, type ImportOptions, type PendingImport } from './components/ConfigImportDialog';
 const LiveInspector = lazy(() => import('./components/LiveInspector'));
 const EcosystemDeck = lazy(() => import('./components/EcosystemDeck'));
-const TaskCenter = lazy(() => import('./components/TaskCenter'));
-const DispatchTools = lazy(() => import('./components/DispatchTools'));
+const DispatchHub = lazy(() => import('./components/DispatchHub'));
+const DispatchPoolView = lazy(() => import('./components/DispatchPoolView'));
+const DispatchLogsView = lazy(() => import('./components/DispatchLogsView'));
 const DispatchDeck = lazy(() => import('./components/DispatchDeck'));
 const ConfigLibrary=lazy(()=>import('./components/ConfigLibrary').then(module=>({default:module.ConfigLibrary})));
 const SettingsDeck = lazy(() => import('./components/SettingsDeck'));
@@ -52,7 +53,12 @@ export default function App() {
   const [token, setToken] = useState(query.get('token') || '');
   const [settingsRequest, requestSettings] = useState<'backups' | 'about'>();
   const desk = window.mirageDesktop?.dispatch;
-  const [page, setPage] = useState<Page>(window.mirageDesktop?.agents ? 'ecosystem' : 'routing');
+  const [page, setPage] = useState<Page>(() => {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('mirage-start-page') : null;
+    if (saved === 'home' && desk) return 'home';
+    if (saved === 'ecosystem' && window.mirageDesktop?.agents) return 'ecosystem';
+    return window.mirageDesktop?.agents ? 'ecosystem' : desk ? 'home' : 'routing';
+  });
   const [dispatchOpen, showDispatch] = useState(false);
   const draftMemory = useRef<Partial<Record<DispatchKind, string>>>({});
   const [editorDraft, setEditorDraft] = useState<{ kind: DispatchKind; text?: string }>();
@@ -187,6 +193,13 @@ export default function App() {
       .getPrefs?.()
       .then((p) => {
         if (p?.skippedUpdateVersion) setSkippedUpdate(p.skippedUpdateVersion);
+        if (p?.startPage === 'home' && desk) {
+          localStorage.setItem('mirage-start-page', 'home');
+          setPage((cur) => (cur === 'ecosystem' || cur === 'home' ? 'home' : cur));
+        } else if (p?.startPage === 'ecosystem' && desktop.agents) {
+          localStorage.setItem('mirage-start-page', 'ecosystem');
+          setPage((cur) => (cur === 'ecosystem' || cur === 'home' ? 'ecosystem' : cur));
+        }
       })
       .catch(() => {});
     return desktop.onUpdateAvailable?.((info) => setAvailableUpdate(info));
@@ -308,6 +321,8 @@ export default function App() {
       pauseGuide();
       if (
         [
+          'home',
+          'dispatch-pool',
           'routing',
           'orchestrator',
           'capabilities',
@@ -315,7 +330,6 @@ export default function App() {
           'inspector',
           'dispatch',
           'queue',
-          'dispatch-tools',
           'ecosystem',
           'settings',
         ].includes(p)
@@ -796,9 +810,10 @@ export default function App() {
     if (action === 'back') return goGuide('welcome','modal');
     if (action === 'later') return goGuide(guide.path, 'minimized');
     if (action === 'dispatch' || action === 'return-dispatch') {
-      goGuide('dispatch','minimized');
-      window.dispatchEvent(new CustomEvent('mirage-connect-agent',
-        action === 'return-dispatch' ? {detail:{resume:true}} : undefined));
+      localStorage.setItem('mirage-start-page', 'home');
+      void window.mirageDesktop?.setPrefs?.({ startPage: 'home' }).catch(() => {});
+      goGuide('welcome', 'hidden');
+      setPage('home');
       return;
     }
     if (action === 'import') {
@@ -807,7 +822,11 @@ export default function App() {
       setAddingProvider('import');
       return;
     }
-    if (action === 'models') return startModels('models');
+    if (action === 'models') {
+      localStorage.setItem('mirage-start-page', 'ecosystem');
+      void window.mirageDesktop?.setPrefs?.({ startPage: 'ecosystem' }).catch(() => {});
+      return startModels('models');
+    }
     if (action === 'test' && progress.slot) {
       // Only open the route's normal confirmation, never issue a probe here.
       goGuide(guide.path, 'minimized');
@@ -1121,14 +1140,23 @@ export default function App() {
           </>
         }
       >
-        {(page === 'dispatch' || page === 'queue' || page === 'dispatch-tools') && (
+        {(page === 'home' || page === 'dispatch-pool' || page === 'queue' || page === 'dispatch' || page === 'dispatch-tools') && (
           <Suspense key={page} fallback={<p role="status">{L('正在载入…', 'Loading…')}</p>}>
             <div className="main-view-stage">
-              {desk && page === 'dispatch-tools' ? (
-                <DispatchTools api={desk} navigate={setPage} />
+              {desk && (page === 'home' || page === 'dispatch-tools') ? (
+                <DispatchHub api={desk} />
+              ) : desk && page === 'dispatch-pool' ? (
+                <DispatchPoolView
+                  api={desk}
+                  openProviders={() => setPage('upstreams')}
+                />
               ) : desk && page === 'queue' ? (
-                <TaskCenter key={(queueTarget?.filter ?? 'all') + (queueTarget?.id ?? '')} api={desk} filter={queueTarget?.filter ?? 'all'} taskId={queueTarget?.id}
-                  compose={compose} showStats={() => setPage('inspector')} />
+                <DispatchLogsView
+                  key={(queueTarget?.filter ?? 'all') + (queueTarget?.id ?? '')}
+                  api={desk}
+                  initialFilter={queueTarget?.filter ?? 'all'}
+                  initialTaskId={queueTarget?.id}
+                />
               ) : (
                 <DispatchDeck key={editorDraft?.kind} api={desk} configure={configureModels} hasProviders={upstreams.length > 0} showStats={() => setPage('inspector')} showQueue={showQueue}
                   initialKind={editorDraft?.kind} initialText={editorDraft?.text} draftMemory={draftMemory} />
@@ -1136,7 +1164,7 @@ export default function App() {
             </div>
           </Suspense>
         )}
-        {page !== 'dispatch' && page !== 'queue' && page !== 'dispatch-tools' && (
+        {page !== 'home' && page !== 'dispatch-pool' && page !== 'queue' && page !== 'dispatch' && page !== 'dispatch-tools' && (
           <>
             {(!client || (!status && offline)) && connectionBar(t.shell.connectTitle, t.shell.connectHint)}
             {client && status && (

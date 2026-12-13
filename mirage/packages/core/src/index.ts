@@ -2,6 +2,7 @@ export * from "./types.js";
 export * from "./sanitizer/index.js";
 export * from "./adapters/index.js";
 export * from "./router/topology.js";
+export * from "./router/dispatch-specialty.js";
 export * from "./router/circuit-breaker.js";
 export * from "./router/key-pool.js";
 export * from "./router/store.js";
@@ -32,4 +33,4 @@ export { beginVerification, readVerification, cancelVerification } from "./confi
 export { readImage as readClientImage, writeImage as writeClientImage, privateFile as privateClientFile } from "./config/agent-files.js";
 export { parse as parseClientToml } from "smol-toml";
 export { modify as modifyClientJson, applyEdits as editClientJson, parseTree as readClientJsonTree } from "jsonc-parser";
-export { readPersonalBinding } from "./config/dispatch-personal.js";
+export { readPersonalBinding, readPoolBinding, findPoolRouteByToken } from "./config/dispatch-personal.js";

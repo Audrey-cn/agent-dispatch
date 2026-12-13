@@ -5,24 +5,44 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import sys
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from . import access
 from .agent_commands import add_agent_commands
+from .inheritance import ContextProfile
+from .local_tools import LOCAL_TYPES
 from .private_files import encode_json, read_regular, write_new
+from .project import SCHEMA as PROJECT_SCHEMA
 from .project import Project, initialize_project, load_project
 from .providers import model_identifier
-from .worker import _unique_fields
+from .registry import compile_registry
+from .routing import identifier
+from .worker import _unique_fields, parse_binding
 
 _PERSONAL_ENV = "MIRAGE_DISPATCH_PERSONAL_TOKEN"
+_POOL_KEY_PREFIX = "MIRAGE_DISPATCH_POOL_KEY_"
 _KEY = "dispatch-personal-key.json"
 _POOL = "mirage-personal"
+_SYNC_POOL = "mirage-pool"
 _ROUTE = _POOL + "-01"
 _CAPABILITIES = {"summarize", "review", "extract"}
+_POOL_CAPABILITIES = {
+    "docs",
+    "summarize",
+    "extract",
+    "draft",
+    "frontend",
+    "code",
+    "patch",
+    "review",
+    "vision",
+}
 _FIELDS = {"endpoint", "model", "routeKey", "token"}
 _INVALID = "personal_project_invalid"
 _CONFLICT = "personal_project_conflict"
@@ -162,22 +182,464 @@ def _personal_request(project: Project, pin: str) -> dict[str, Any]:
         raise ValueError(_INVALID) from None
 
 
-def authorize_personal(project: Project, pin: str) -> None:
+def _validate_pool_v2(project: Project, pin: str, record: dict[str, Any]) -> dict[str, str]:
+    """Validate a v2 multi-route Mirage pool binding and return {key_env: token}."""
+    reg = project.registry
+    if (
+        record.keys() != {"version", "endpoint", "pin", "routes"}
+        or record.get("version") != 2
+        or record.get("pin") != pin
+        or not isinstance(record.get("endpoint"), str)
+        or not re.fullmatch(
+            r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1/chat/completions", record["endpoint"]
+        )
+        or not isinstance(record.get("routes"), list)
+        or len(record["routes"]) > 32
+    ):
+        raise ValueError(_INVALID)
+    routes = record["routes"]
+    if not routes:
+        if reg is not None or project.grants:
+            raise ValueError(_INVALID)
+        return {}
+    if not reg or len(reg.entries) != len(routes):
+        raise ValueError(_INVALID)
+    tokens: dict[str, str] = {}
+    base_url = record["endpoint"].removesuffix("/v1/chat/completions")
+    codex_base_url = record["endpoint"].removesuffix("/chat/completions")
+    for idx, entry in enumerate(routes, 1):
+        if (
+            not isinstance(entry, dict)
+            or not {"id", "kind", "upstreamId", "provider", "model", "token", "routeKey", "keyEnv"}
+            <= entry.keys()
+            or not entry.keys()
+            <= {
+                "id",
+                "kind",
+                "upstreamId",
+                "provider",
+                "model",
+                "token",
+                "routeKey",
+                "keyEnv",
+                "client",
+            }
+        ):
+            raise ValueError(_INVALID)
+        route_id = entry["id"]
+        key_env = entry["keyEnv"]
+        token = entry["token"]
+        kind = entry["kind"]
+        model = entry["model"]
+        if (
+            not isinstance(route_id, str)
+            or route_id not in reg.entries
+            or not isinstance(key_env, str)
+            or key_env != f"{_POOL_KEY_PREFIX}{idx:02}"
+            or not isinstance(token, str)
+            or not re.fullmatch("mdp_[a-f0-9]{64}", token)
+            or not isinstance(entry["routeKey"], str)
+            or not re.fullmatch("[a-f0-9]{64}", entry["routeKey"])
+            or not isinstance(model, str)
+            or not model_identifier(model)
+            or token in model
+        ):
+            raise ValueError(_INVALID)
+        binding = reg.resolve(route_id)
+        if binding.pool != _SYNC_POOL or binding.model != model:
+            raise ValueError(_INVALID)
+        if kind == "api":
+            if (
+                binding.kind != "api"
+                or binding.endpoint != record["endpoint"]
+                or binding.key_env != key_env
+            ):
+                raise ValueError(_INVALID)
+        elif kind == "cli":
+            client = entry.get("client")
+            expected_base = codex_base_url if client == "codex" else base_url
+            if (
+                client not in ("claude", "codex")
+                or binding.kind != "cli"
+                or not binding.session
+                or binding.session.client != client
+                or binding.session.base_url != expected_base
+                or binding.session.key_env != key_env
+            ):
+                raise ValueError(_INVALID)
+        else:
+            raise ValueError(_INVALID)
+        tokens[key_env] = token
+    return tokens
+
+
+def authorize_personal(project: Project, pin: str) -> list[str]:
     # Never trust a host-supplied value. A detached child only gets its binding's
     # credential through the existing private stdin packet after scope checks.
     os.environ.pop(_PERSONAL_ENV, None)
+    for k in [key for key in os.environ if key.startswith(_POOL_KEY_PREFIX)]:
+        os.environ.pop(k, None)
     base = access.directory()
     if project.root != base.resolve() / "dispatch-project":
-        return
+        return []
     key = base / _KEY
     if not key.exists() and not key.is_symlink():
-        # Legacy terminal projects use their own credentials, never the reserved name.
-        if project.registry and _ROUTE in project.registry.entries:
-            if project.registry.resolve(_ROUTE).key_env == _PERSONAL_ENV:
-                raise ValueError(_INVALID)
-        return
-    _trusted_path(base, directory=True)
+        # Legacy terminal projects use their own credentials, never reserved names.
+        if project.registry:
+            for name in project.registry.entries:
+                binding = project.registry.resolve(name)
+                env_name = binding.session.key_env if binding.session else binding.key_env
+                if env_name and (
+                    env_name == _PERSONAL_ENV or env_name.startswith(_POOL_KEY_PREFIX)
+                ):
+                    raise ValueError(_INVALID)
+        return []
+    try:
+        _trusted_path(base, directory=True)
+        _trusted_path(key)
+        if os.name == "posix" and (
+            stat.S_IMODE(key.lstat().st_mode) != 0o600 or project.root.lstat().st_mode & 0o077
+        ):
+            raise ValueError
+        raw = read_regular(key, 65536, _INVALID)
+        record = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+        if not isinstance(record, dict) or encode_json(record) != raw:
+            raise ValueError
+    except (OSError, ValueError, RecursionError):
+        raise ValueError(_INVALID) from None
+    if record.get("version") == 2:
+        tokens = _validate_pool_v2(project, pin, record)
+        for env_name, value in tokens.items():
+            os.environ[env_name] = value
+        return list(tokens)
     os.environ[_PERSONAL_ENV] = _personal_request(project, pin)["token"]
+    return [_PERSONAL_ENV]
+
+
+def authorize_project_env(project_root: Path) -> list[str]:
+    """Best-effort strict credential binding when CLI targets the Mirage dispatch-project."""
+    base = access.directory()
+    try:
+        resolved_base = base.resolve(strict=True)
+        resolved_root = project_root.resolve(strict=True)
+    except OSError:
+        return []
+    if resolved_root != resolved_base / "dispatch-project":
+        return []
+    if not (resolved_root / "agent.json").exists():
+        return []
+    project, _, pin = bound_project(str(resolved_root), None)
+    return authorize_personal(project, pin)
+
+
+def clear_authorized_env(keys: list[str]) -> None:
+    for key in keys:
+        os.environ.pop(key, None)
+
+
+def _validate_sync_pool(data: object) -> dict[str, Any]:
+    if (
+        not isinstance(data, dict)
+        or data.keys() != {"endpoint", "capabilities", "limit", "adaptive", "routes"}
+        or not isinstance(data["endpoint"], str)
+        or not (
+            match := re.fullmatch(
+                r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1/chat/completions", data["endpoint"]
+            )
+        )
+        or int(match[1]) > 65535
+        or type(data["limit"]) is not int
+        or not 1 <= data["limit"] <= 10000
+        or type(data["adaptive"]) is not bool
+        or not isinstance(data["capabilities"], list)
+        or len(data["capabilities"]) > len(_POOL_CAPABILITIES)
+        or not all(isinstance(c, str) and c in _POOL_CAPABILITIES for c in data["capabilities"])
+        or len(set(data["capabilities"])) != len(data["capabilities"])
+        or not isinstance(data["routes"], list)
+        or len(data["routes"]) > 48
+    ):
+        raise ValueError("invalid_personal_request")
+    cleaned_routes: list[dict[str, Any]] = []
+    seen_tokens: set[str] = set()
+    seen_ids: set[str] = set()
+    for item in data["routes"]:
+        if not isinstance(item, dict):
+            raise ValueError("invalid_personal_request")
+        kind = item.get("kind")
+        if kind not in ("api", "cli"):
+            raise ValueError("invalid_personal_request")
+        required = {"kind", "upstreamId", "provider", "model", "token", "routeKey"}
+        if kind == "cli":
+            required = required | {"client", "executable"}
+        optional = {"id", "capabilities", "priority"}
+        if not required <= item.keys() <= (required | optional):
+            raise ValueError("invalid_personal_request")
+        model = item["model"]
+        token = item["token"]
+        route_key = item["routeKey"]
+        upstream_id = item["upstreamId"]
+        provider = item["provider"]
+        if (
+            not isinstance(model, str)
+            or not model_identifier(model)
+            or not isinstance(token, str)
+            or not re.fullmatch("mdp_[a-f0-9]{64}", token)
+            or token in seen_tokens
+            or token in model
+            or not isinstance(route_key, str)
+            or not re.fullmatch("[a-f0-9]{64}", route_key)
+            or not isinstance(upstream_id, str)
+            or not re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", upstream_id)
+            or not isinstance(provider, str)
+            or not provider.strip()
+            or not provider.isprintable()
+            or len(provider) > 128
+        ):
+            raise ValueError("invalid_personal_request")
+        seen_tokens.add(token)
+        entry: dict[str, Any] = {
+            "kind": kind,
+            "upstreamId": upstream_id,
+            "provider": provider,
+            "model": model,
+            "token": token,
+            "routeKey": route_key,
+        }
+        if "id" in item:
+            custom_id = item["id"]
+            if not isinstance(custom_id, str) or not identifier(custom_id) or custom_id in seen_ids:
+                raise ValueError("invalid_personal_request")
+            seen_ids.add(custom_id)
+            entry["id"] = custom_id
+        if "capabilities" in item:
+            item_caps = item["capabilities"]
+            if (
+                not isinstance(item_caps, list)
+                or not 1 <= len(item_caps) <= len(_POOL_CAPABILITIES)
+                or not all(isinstance(c, str) and c in _POOL_CAPABILITIES for c in item_caps)
+                or len(set(item_caps)) != len(item_caps)
+            ):
+                raise ValueError("invalid_personal_request")
+            entry["capabilities"] = sorted(item_caps)
+        if "priority" in item:
+            priority = item["priority"]
+            if type(priority) is not int or not 1 <= priority <= 1000:
+                raise ValueError("invalid_personal_request")
+            entry["priority"] = priority
+        if kind == "cli":
+            client = item["client"]
+            executable = item["executable"]
+            if (
+                os.name != "posix"
+                or client not in ("claude", "codex")
+                or not isinstance(executable, str)
+                or not os.path.isabs(executable)
+                or not executable.isprintable()
+                or not os.path.isfile(executable)
+                or not os.access(executable, os.X_OK)
+            ):
+                raise ValueError("invalid_personal_request")
+            entry["client"] = client
+            entry["executable"] = executable
+        cleaned_routes.append(entry)
+    return {
+        "endpoint": data["endpoint"],
+        "capabilities": sorted(data["capabilities"]),
+        "limit": data["limit"],
+        "adaptive": data["adaptive"],
+        "routes": cleaned_routes,
+    }
+
+
+def _atomic_write_private(path: Path, payload: object) -> None:
+    encoded = encode_json(payload)
+    tmp = path.parent / f".{path.name}.{uuid4().hex}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        with suppress(OSError):
+            tmp.unlink()
+        raise
+
+
+def sync_pool(data: object) -> dict[str, Any]:
+    """Create or atomically update the Mirage multi-model & local-agent dispatch pool."""
+    req = _validate_sync_pool(data)
+    base = access.directory()
+    if ".." in base.parts or str(base).startswith(("//", "\\")) or base.is_symlink():
+        raise ValueError(_INVALID)
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _trusted_path(base, directory=True)
+    root = base.resolve(strict=True) / "dispatch-project"
+    key_path = root.parent / _KEY
+    if root.is_symlink() or key_path.is_symlink():
+        raise ValueError(_INVALID)
+    root.mkdir(mode=0o700, exist_ok=True)
+    _trusted_path(root, directory=True)
+
+    generation = uuid4().hex
+    folder = root / generation
+    folder.mkdir(mode=0o700)
+    tmp_manifest = root / f"{generation}.tmp"
+    published = False
+    base_url = req["endpoint"].removesuffix("/v1/chat/completions")
+    codex_base_url = req["endpoint"].removesuffix("/chat/completions")
+    capabilities: list[str] = req["capabilities"] if req["routes"] else []
+    try:
+        rows: list[dict[str, Any]] = []
+        refs: list[tuple[Path, Any]] = []
+        key_routes: list[dict[str, Any]] = []
+        for idx, item in enumerate(req["routes"], 1):
+            base_caps = item.get("capabilities", capabilities)
+            row_caps = [
+                c
+                for c in base_caps
+                if c in capabilities and (c != "vision" or item["kind"] == "api")
+            ]
+            if not row_caps:
+                continue
+            route_id = item.get("id") or f"{_SYNC_POOL}-{idx:02}"
+            key_env = f"{_POOL_KEY_PREFIX}{idx:02}"
+            priority = item.get("priority", idx)
+            config: dict[str, Any] = {
+                "version": 1,
+                "kind": item["kind"],
+                "route": route_id,
+                "pool": _SYNC_POOL,
+                "model": item["model"],
+                "timeout": 90,
+                "max_attempts": req["limit"],
+                "max_parallel": 2,
+            }
+            if item["kind"] == "api":
+                config.update(
+                    endpoint=req["endpoint"],
+                    key_env=key_env,
+                    max_tokens=2048,
+                    limit_field="max_tokens",
+                )
+            else:
+                client = item["client"]
+                session_base = codex_base_url if client == "codex" else base_url
+                config.update(
+                    argv=[item["executable"]],
+                    session={"client": client, "base_url": session_base, "key_env": key_env},
+                )
+                if client == "claude":
+                    config["cli_output_tokens"] = 2048
+                profile = ContextProfile.capture(client, "empty")
+                config["context"] = profile.declaration(parse_binding(config, folder).fingerprint)
+            binding = parse_binding(config, folder)
+            binding_path = folder / f"resource-{idx:02}.json"
+            write_new(binding_path, config)
+            rows.append(
+                {
+                    "id": route_id,
+                    "pool": _SYNC_POOL,
+                    "kind": item["kind"],
+                    "enabled": True,
+                    "capabilities": row_caps,
+                    "priority": priority,
+                }
+            )
+            refs.append((binding_path, binding))
+            key_entry: dict[str, Any] = {
+                "id": route_id,
+                "kind": item["kind"],
+                "upstreamId": item["upstreamId"],
+                "provider": item["provider"],
+                "model": item["model"],
+                "token": item["token"],
+                "routeKey": item["routeKey"],
+                "keyEnv": key_env,
+            }
+            if item["kind"] == "cli":
+                key_entry["client"] = item["client"]
+            key_routes.append(key_entry)
+
+        checksum: str | None = None
+        granted_caps = [
+            cap
+            for cap in capabilities
+            if any(
+                cap in row["capabilities"] and (cap != "vision" or row["kind"] == "api")
+                for row in rows
+            )
+        ]
+        if rows and granted_caps:
+            reg_path = folder / "resources.local.json"
+            manifest_reg = compile_registry({"version": 1, "routes": rows}, refs, reg_path)
+            write_new(reg_path, manifest_reg)
+            checksum = hashlib.sha256(encode_json(manifest_reg)).hexdigest()
+            grants = {
+                cap: {"pool": _SYNC_POOL, "scope": "brief", "route": None} for cap in granted_caps
+            }
+        else:
+            grants = {}
+            key_routes = []
+
+        manifest = {
+            "schema": PROJECT_SCHEMA,
+            "registry_sha256": checksum,
+            "generation": generation,
+            "grants": grants,
+            "adaptive": req["adaptive"],
+        }
+        write_new(tmp_manifest, manifest)
+        lock = root / ".config-lock"
+        try:
+            lock.mkdir(mode=0o700)
+        except FileExistsError:
+            raise ValueError("project_busy") from None
+        try:
+            os.replace(tmp_manifest, root / "agent.json")
+            published = True
+        finally:
+            lock.rmdir()
+        project, _, pin = bound_project(str(root), None)
+        if project.root != root or project.generation != generation:
+            raise ValueError(_INVALID)
+        _atomic_write_private(
+            key_path,
+            {
+                "version": 2,
+                "endpoint": req["endpoint"],
+                "pin": pin,
+                "routes": key_routes,
+            },
+        )
+        external_grants = sorted(project.grants)
+        return {
+            "root": str(root),
+            "pin": pin,
+            "capabilities": [*LOCAL_TYPES, *external_grants],
+            "external": external_grants,
+            "adaptive": project.adaptive,
+            "limit": req["limit"],
+            "routes": [
+                {
+                    "id": r["id"],
+                    "kind": r["kind"],
+                    "upstreamId": r["upstreamId"],
+                    "provider": r["provider"],
+                    "model": r["model"],
+                    **({"client": r["client"]} if "client" in r else {}),
+                }
+                for r in key_routes
+            ],
+        }
+    except BaseException:
+        tmp_manifest.unlink(missing_ok=True)
+        if not published:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
 
 
 def _init_options(*flags: str) -> argparse.Namespace:

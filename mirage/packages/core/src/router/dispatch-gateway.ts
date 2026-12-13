@@ -1,16 +1,21 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { executeAdapter, UpstreamError } from "../adapters/index.js";
-import { genAIFrameToAnthropicMessage, genAIFrameToOpenAIChat } from "../adapters/inbound.js";
+import {
+  genAIFrameToAnthropicMessage,
+  genAIFrameToOpenAIChat,
+  genAIFrameToOpenAIResponses,
+  openaiResponsesToGenAI,
+} from "../adapters/inbound.js";
 import type { AdapterReceipt } from "../adapters/shared.js";
 import { readHeadlessAccess } from "../config/headless-access.js";
-import { readPersonalBinding } from "../config/dispatch-personal.js";
+import { findPoolRouteByToken, readPersonalBinding } from "../config/dispatch-personal.js";
 import { object } from "../config/atomic.js";
-import type { DispatchRoute } from "../config/dispatch-api.js";
+import type { DispatchRoute, PoolModelOption } from "../config/dispatch-api.js";
 import { BudgetDeclined, type UsageBudgetStore } from "../inspector/usage-budget.js";
 import type { UsageCall } from "../inspector/usage-budget-types.js";
 import { parseModelEffort } from "../sanitizer/effort.js";
-import type { GenAIStreamFrame, InspectorRecord, ModelSlot, UpstreamProfile } from "../types.js";
+import type { GenAIPart, GenAIStreamFrame, InspectorRecord, ModelSlot, UpstreamProfile } from "../types.js";
 import type { UpstreamCircuitBreaker } from "./circuit-breaker.js";
 import { keysOfUpstream, type UpstreamKeyPool } from "./key-pool.js";
 import type { BridgeStore } from "./store.js";
@@ -40,9 +45,13 @@ function measured(receipt: AdapterReceipt) {
     .every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
 }
 
-function authorized(req: IncomingMessage, claude: boolean) {
+function authorized(req: IncomingMessage, claude: boolean, codex = false) {
   if (req.method !== "POST" || req.headers.origin !== undefined) return false;
   const extra = Object.keys(req.headers).filter(h => h.startsWith("x-"));
+  if (codex) {
+    return (req.url === "/v1/responses" || req.url === "/responses") &&
+      req.headersDistinct.authorization?.length === 1;
+  }
   return claude
     ? req.url === "/v1/messages" && !req.headersDistinct.authorization &&
       req.headersDistinct["x-api-key"]?.length === 1 && extra.length === 1 &&
@@ -57,25 +66,66 @@ function containsCredential(upstream: UpstreamProfile, text: string): boolean {
     (value.length >= 6 || text === value || text.split(/[^\w-]+/).includes(value)));
 }
 
-// Only the worker's single text turn is supported. Do not forward arbitrary OpenAI extensions.
-function turn(raw: unknown, selection: Selection) {
+// Only the worker's single text turn (or bounded pool single-image vision turn) is supported.
+// Do not forward arbitrary OpenAI extensions.
+function turn(raw: unknown, selection: Selection, maxCap = MAX_OUTPUT, allowVision = false): {
+  system?: string;
+  parts: GenAIPart[];
+  textForScan: string;
+  limit: number;
+  imageCount: number;
+} {
   const { slot, upstream, route } = selection;
   const input = object(raw);
-  const max = input.max_tokens === undefined ? MAX_OUTPUT : input.max_tokens;
+  const max = input.max_tokens === undefined ? maxCap : input.max_tokens;
   if (input.model !== route.model || (input.stream !== undefined && input.stream !== false) ||
-      typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0 || max > MAX_OUTPUT ||
+      typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0 || max > maxCap ||
       Object.keys(input).some(field => !["model", "stream", "max_tokens", "messages"].includes(field)) ||
-      !Array.isArray(input.messages) || input.messages.length !== 1) {
+      !Array.isArray(input.messages)) {
     throw new UpstreamError(400, "Invalid Dispatch request");
-  }
-  const message = object(input.messages[0]);
-  if (Object.keys(message).length !== 2 || message.role !== "user" ||
-      typeof message.content !== "string" || !message.content.trim()) {
-    throw new UpstreamError(400, "Expected a single user message");
   }
   const limit = Math.min(max, slot.maxOutputTokens, slot.targets[0]?.maxOutputTokensCap ?? max,
     upstream.sanitizer.maxOutputTokensCap ?? max);
-  return { text: message.content, limit };
+
+  if (input.messages.length === 1) {
+    const message = object(input.messages[0]);
+    if (Object.keys(message).length !== 2 || message.role !== "user" ||
+        typeof message.content !== "string" || !message.content.trim()) {
+      throw new UpstreamError(400, "Expected a single user message");
+    }
+    return { parts: [{ text: message.content }], textForScan: message.content, limit, imageCount: 0 };
+  }
+
+  if (allowVision && input.messages.length === 2) {
+    const sys = object(input.messages[0]);
+    const user = object(input.messages[1]);
+    if (Object.keys(sys).length !== 2 || sys.role !== "system" ||
+        typeof sys.content !== "string" || !sys.content.trim() || sys.content.length > 8192 ||
+        Object.keys(user).length !== 2 || user.role !== "user" ||
+        !Array.isArray(user.content) || user.content.length !== 2) {
+      throw new UpstreamError(400, "Invalid Dispatch vision request");
+    }
+    const textPart = object(user.content[0]);
+    const imgPart = object(user.content[1]);
+    if (Object.keys(textPart).length !== 2 || textPart.type !== "text" ||
+        typeof textPart.text !== "string" || !textPart.text.trim() ||
+        Object.keys(imgPart).length !== 2 || imgPart.type !== "image_url") {
+      throw new UpstreamError(400, "Invalid Dispatch vision request");
+    }
+    const imgUrl = object(imgPart.image_url);
+    const url = Object.keys(imgUrl).length === 1 && typeof imgUrl.url === "string" ? imgUrl.url : "";
+    const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(url);
+    if (!match) throw new UpstreamError(400, "Invalid Dispatch vision image");
+    return {
+      system: sys.content,
+      parts: [{ text: textPart.text }, { inlineData: { mimeType: match[1]!, data: match[2]! } }],
+      textForScan: sys.content + "\n" + textPart.text,
+      limit,
+      imageCount: 1,
+    };
+  }
+
+  throw new UpstreamError(400, "Invalid Dispatch request");
 }
 
 export function createDispatchGateway(deps: {
@@ -144,6 +194,97 @@ export function createDispatchGateway(deps: {
     throw new UpstreamError(403, "Personal project unavailable");
   }
 
+  function poolUpstream(upstreamId: string, model: string): { upstream: UpstreamProfile; model: string } {
+    const found = store.getUpstreams().upstreams.find(u => u.id === upstreamId);
+    if (!found || !found.enabled || found.repair) throw new UpstreamError(403, "Dispatch pool provider unavailable");
+    const keys = keysOfUpstream(found);
+    if (!keys.length && !found.allowUnauthenticated) throw new UpstreamError(403, "Dispatch pool provider unavailable");
+    if (!/^[!-~]{1,256}$/.test(model) || parseModelEffort(model).effort ||
+        [found.name, model].some(value => containsCredential(found, value))) {
+      throw new UpstreamError(403, "Dispatch pool model invalid");
+    }
+    return { upstream: { ...found, apiKey: keys[0] ?? "", continuationMode: "off" as const }, model };
+  }
+
+  function poolCatalog(): PoolModelOption[] {
+    const out: PoolModelOption[] = [];
+    const slotModelsByUpstream = new Map<string, string[]>();
+    for (const slot of store.getRoutes().slots) {
+      for (const target of slot.targets) {
+        if (!target.upstreamId || !target.model?.trim()) continue;
+        const list = slotModelsByUpstream.get(target.upstreamId) ?? [];
+        list.push(target.model.trim());
+        slotModelsByUpstream.set(target.upstreamId, list);
+      }
+    }
+    for (const upstream of store.getUpstreams().upstreams) {
+      if (!upstream.enabled || upstream.repair) continue;
+      const keys = keysOfUpstream(upstream);
+      if (!keys.length && !upstream.allowUnauthenticated) continue;
+      const seen = new Set<string>();
+      const candidates = [
+        upstream.defaultModel,
+        ...(upstream.enabledModels ?? []),
+        ...(slotModelsByUpstream.get(upstream.id) ?? []),
+      ];
+      for (const rawModel of candidates) {
+        const model = rawModel?.trim();
+        if (!model || seen.has(model)) continue;
+        if (!/^[!-~]{1,256}$/.test(model) || parseModelEffort(model).effort) continue;
+        if ([upstream.name, model].some(value => containsCredential(upstream, value))) continue;
+        seen.add(model);
+        const blocked = !circuitBreaker.canTry(upstream.id) ||
+          keyPool.remainingMs(upstream, model, keys[0] ?? "") > 0 ? "unavailable" as const : undefined;
+        out.push({
+          id: `${upstream.id}::${model}`,
+          upstreamId: upstream.id,
+          provider: upstream.name,
+          protocol: upstream.protocol,
+          model,
+          supportsImages: !upstream.sanitizer.downgradeImagesToText,
+          ...(blocked ? { blocked } : {}),
+        });
+      }
+    }
+    return out;
+  }
+
+  function poolRouteKey(upstreamId: string, model: string, token: string): string {
+    const { upstream } = poolUpstream(upstreamId, model);
+    return createHmac("sha256", token).update(JSON.stringify([upstream.id, upstream, model])).digest("hex");
+  }
+
+  function poolSelection(token: string, port: number): { selection: Selection; claude: boolean; codex: boolean } | null {
+    let matched;
+    try { matched = findPoolRouteByToken(store.dataDir, token); }
+    catch { return null; }
+    if (!matched) return null;
+    const { binding, route } = matched;
+    if (binding.endpoint !== "http://127.0.0.1:" + port + PATH) throw new UpstreamError(403, "Personal project unavailable");
+    const access = readHeadlessAccess(store.dataDir);
+    if (!access.enabled || (route.kind === "cli" ? !access.agents : !access.api)) {
+      throw new UpstreamError(403, "Personal project unavailable");
+    }
+    const { upstream } = poolUpstream(route.upstreamId, route.model);
+    if (poolRouteKey(upstream.id, route.model, token) !== route.routeKey) {
+      throw new UpstreamError(403, "Personal project unavailable");
+    }
+    const slot: ModelSlot = {
+      slotId: "dispatch-pool:" + upstream.id,
+      displayName: route.provider,
+      maxTokens: 128_000,
+      maxOutputTokens: 2048,
+      supportsImages: true,
+      targets: [{ upstreamId: upstream.id, model: route.model }],
+    };
+    const selection: Selection = {
+      route: { id: route.id, slot: slot.slotId, displayName: route.provider, provider: upstream.name, model: route.model },
+      slot,
+      upstream,
+    };
+    return { selection, claude: route.kind === "cli" && route.client === "claude", codex: route.kind === "cli" && route.client === "codex" };
+  }
+
   function routes(): DispatchRoute[] {
     return selections().map(({ route, upstream }) => {
       const poolId = createHmac("sha256", salt).update(upstream.id).digest("hex");
@@ -170,12 +311,40 @@ export function createDispatchGateway(deps: {
     return { endpoint: "http://127.0.0.1:" + port + PATH, key, model: route.model, close };
   }
 
-  async function run(selection: Selection, raw: unknown, key: string, client: AbortSignal, claude: boolean) {
-    const { text, limit } = turn(raw, selection);
-    if (text.includes(key)) throw new UpstreamError(400, "Invalid Dispatch request");
+  async function run(
+    selection: Selection,
+    raw: unknown,
+    key: string,
+    client: AbortSignal,
+    claude: boolean,
+    opts: { maxCap?: number; codex?: boolean; poolDirect?: boolean } = {},
+  ) {
+    let system: string | undefined;
+    let parts: GenAIPart[];
+    let textForScan: string;
+    let limit: number;
+    let imageCount = 0;
+    if (opts.codex) {
+      const parsed = openaiResponsesToGenAI(raw);
+      const userParts = (parsed.body.contents ?? []).flatMap(c => c.parts.map(p => p.text ?? "")).join("\n").trim();
+      if (!userParts) throw new UpstreamError(400, "Invalid Dispatch request");
+      parts = [{ text: userParts }];
+      textForScan = userParts;
+      limit = Math.min(parsed.body.generationConfig?.maxOutputTokens ?? 2048, 2048);
+    } else {
+      ({ system, parts, textForScan, limit, imageCount } = turn(
+        raw,
+        selection,
+        opts.maxCap ?? MAX_OUTPUT,
+        Boolean(opts.poolDirect && !claude && !opts.codex),
+      ));
+    }
+    if (textForScan.includes(key)) throw new UpstreamError(400, "Invalid Dispatch request");
     const { upstream, slot, route: { model } } = selection;
     // A replacement account may reuse the same provider ID while this POST is in flight.
-    const stillCurrent = () => selections().some(s => s.route.id === selection.route.id);
+    const stillCurrent = () => opts.poolDirect
+      ? store.getUpstreams().upstreams.some(u => u.id === upstream.id && u.enabled && !u.repair)
+      : selections().some(s => s.route.id === selection.route.id);
     if (!circuitBreaker.canTry(upstream.id)) throw new UpstreamError(503, "Dispatch provider unavailable");
     const cooldown = keyPool.remainingMs(upstream, model, upstream.apiKey);
     if (cooldown > 0) throw new UpstreamError(429, "Dispatch provider rate limited", cooldown);
@@ -194,7 +363,11 @@ export function createDispatchGateway(deps: {
     try {
       const result = await executeAdapter({
         upstream, model, keyIndex: 0, billingRole: "primary", backup: false,
-        body: { contents: [{ role: "user", parts: [{ text }] }], generationConfig: { maxOutputTokens: limit } },
+        body: {
+          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+          contents: [{ role: "user", parts }],
+          generationConfig: { maxOutputTokens: limit },
+        },
         // Leave room for visible text within the fixed one-turn cap. The adapter
         // emits only the disable-thinking dialect a supported provider understands.
         options: { maxOutputTokensCap: limit, disableThinking: upstream.protocol === "openai" }, extra: { used: true },
@@ -237,6 +410,7 @@ export function createDispatchGateway(deps: {
       statusCode = 200;
       // The worker receives only validated text. A truncated reply isn't a complete answer.
       responseState = candidate?.finishReason === "STOP" ? "answer" : "incomplete";
+      if (opts.codex) return genAIFrameToOpenAIResponses(frame, model);
       if (!claude) return genAIFrameToOpenAIChat(frame, model);
       const message = genAIFrameToAnthropicMessage(frame, model);
       // The shared meter includes both cache reads and writes in promptTokenCount.
@@ -266,7 +440,7 @@ export function createDispatchGateway(deps: {
         source: "dispatch", responseState, ...(diagnostic && {errorMessage: diagnostic}),
         id: randomUUID(), timestamp: new Date().toISOString(), slotId: slot.slotId,
         upstreamId: upstream.id, upstreamName: upstream.name, protocol: upstream.protocol, targetModel: model,
-        isStream: false, statusCode, totalMs: performance.now() - start, hasImages: false, imageCount: 0, toolCount: 0,
+        isStream: false, statusCode, totalMs: performance.now() - start, hasImages: imageCount > 0, imageCount, toolCount: 0,
         usage: billing[0]?.usage, billing, sanitizations: [], failoverAttempts: [],
       });
     }
@@ -274,6 +448,20 @@ export function createDispatchGateway(deps: {
 
   async function handle(req: IncomingMessage, key: string, client: AbortSignal, read: () => Promise<unknown>, port?: number) {
     if (key.startsWith("mdp_") && port) {
+      const poolMatch = poolSelection(key, port);
+      if (poolMatch) {
+        if (!authorized(req, poolMatch.claude, poolMatch.codex)) throw new UpstreamError(403, "Invalid project request");
+        const raw = await read();
+        const recheck = poolSelection(key, port);
+        if (!recheck || recheck.selection.route.id !== poolMatch.selection.route.id) {
+          throw new UpstreamError(409, "Dispatch route changed");
+        }
+        return run(recheck.selection, raw, key, client, recheck.claude, {
+          maxCap: 2048,
+          codex: recheck.codex,
+          poolDirect: true,
+        });
+      }
       if (!authorized(req, false)) throw new UpstreamError(403, "Invalid project request");
       const routeId = personalRoute(key, port);
       const raw = await read();
@@ -301,7 +489,7 @@ export function createDispatchGateway(deps: {
   }
 
   return {
-    routes, routeKey, personalKey, open, handle,
+    routes, routeKey, personalKey, poolCatalog, poolRouteKey, open, handle,
     clear() { for (const lease of leases.values()) lease.close(); },
   };
 }

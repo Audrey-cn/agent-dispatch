@@ -66,13 +66,14 @@ _FIELDS = {
     "stats": {"fromMs", "toMs"},
     "overview": {"fromMs", "toMs"},
     "quality": {"fromMs", "toMs"},
+    "pool_report": {"days"},
     "get": {"id"},
     "review": {"id", "accept", "artifactSha256"},
     "cancel": {"id"},
     "page": {"offset", "filter"},
     "run": {"requestId", "kind", "text"},
 }
-_FIELD_TYPES = {"accept": bool, "fromMs": int, "toMs": int, "offset": int}
+_FIELD_TYPES = {"accept": bool, "days": int, "fromMs": int, "toMs": int, "offset": int}
 _ERRORS = {
     "key_conflict",
     "cannot_cancel",
@@ -114,16 +115,21 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _database(value: str) -> Path:
+    from agent_dispatch import access
+
     path = Path(value)
     if (
         not path.is_absolute()
-        or path.name != "mirage-dispatch.sqlite3"
         or ".." in path.parts
         or value.startswith(("//", "\\"))
         or path.parent.is_symlink()
         or not path.parent.is_dir()
     ):
         raise ValueError("invalid_db_path")
+    if path.name != "mirage-dispatch.sqlite3":
+        expected = access.directory().resolve() / "dispatch-project" / "jobs.sqlite3"
+        if path.name != "jobs.sqlite3" or path.parent.resolve() != expected.parent:
+            raise ValueError("invalid_db_path")
     info = path.parent.stat()
     if os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
         raise ValueError("unsafe_db_permissions")
@@ -277,7 +283,9 @@ def _run(queue: Queue, job: Job, binding: Binding | None, data: dict[str, Any]) 
     return task
 
 
-def _task(db: sqlite3.Connection, task: str, *, detail: bool = True) -> dict[str, Any]:
+def _task(
+    db: sqlite3.Connection, task: str, *, detail: bool = True, pool_mode: bool = False
+) -> dict[str, Any]:
     record = Queue._inspect(db, task, show_artifact=detail, with_gate=True)
     # A verifying event normally settles in the same transaction as its result.
     info = receipt({**record, "state": "running"} if record["state"] == "verifying" else record)
@@ -311,8 +319,20 @@ def _task(db: sqlite3.Connection, task: str, *, detail: bool = True) -> dict[str
         result["model"] = info["requested_model"]
         if info["kind"] == "cli":
             result["executor"] = "claude"
+        if pool_mode:
+            if info.get("route"):
+                result["route"] = info["route"]
+            if info.get("pool"):
+                result["pool"] = info["pool"]
         if record["attempts"]:
-            observation = record["attempts"][-1]["observation"] or {}
+            last_attempt = record["attempts"][-1]
+            if (
+                pool_mode
+                and isinstance(last_attempt.get("elapsed_ns"), int)
+                and last_attempt["elapsed_ns"] >= 0
+            ):
+                result["elapsedMs"] = last_attempt["elapsed_ns"] // 1_000_000
+            observation = last_attempt["observation"] or {}
             usage = validated_executor_usage(info["kind"], observation.get("usage")) or {}
             for source, dest in (
                 ("prompt_tokens", "inputTokens"),
@@ -320,11 +340,21 @@ def _task(db: sqlite3.Connection, task: str, *, detail: bool = True) -> dict[str
             ):
                 if source in usage:
                     result[dest] = usage[source]
+    if pool_mode and detail and record["state"] in ("failed", "uncertain", "review"):
+        from agent_dispatch.recovery import guidance
+
+        result["recovery"] = guidance(record)
     return result
 
 
 def _page(
-    queue: Queue, category: str, offset: int, limit: int = 20, *, task: str | None = None
+    queue: Queue,
+    category: str,
+    offset: int,
+    limit: int = 20,
+    *,
+    task: str | None = None,
+    pool_mode: bool = False,
 ) -> dict[str, Any]:
     # Read the count, membership and receipts from one consistent snapshot.
     predicate = _FILTERS[category]
@@ -346,7 +376,10 @@ def _page(
             f"SELECT task_id FROM jobs WHERE {predicate} ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?",
             (limit, offset),
         ).fetchall()
-        result = {"items": [_task(db, row[0], detail=False) for row in rows], "total": total}
+        result = {
+            "items": [_task(db, row[0], detail=False, pool_mode=pool_mode) for row in rows],
+            "total": total,
+        }
         if task is not None:
             result["offset"] = offset
         return result
@@ -425,6 +458,113 @@ def _quality(db: sqlite3.Connection, start_ms: int, end_ms: int) -> list[dict[st
     return [dict(row) for row in rows]
 
 
+def _pool_report(path: Path, days: int) -> dict[str, Any]:
+    from agent_dispatch import evidence, model_profiles, recovery, remedies, savings
+
+    if not path.is_file():
+        return {
+            "hasQueue": False,
+            "days": days,
+            "savings": {
+                "tasks": 0,
+                "firstPass": 0,
+                "verified": 0,
+                "manualApproved": 0,
+                "failed": 0,
+                "cancelled": 0,
+                "unsettled": 0,
+                "jsonRepairs": 0,
+                "reworkRecovered": 0,
+                "rateLimited": 0,
+                "totalTokens": 0,
+                "attempts": 0,
+            },
+            "profiles": [],
+            "errors": [],
+            "remedies": {"active": [], "rules": remedies.catalog()["rules"]},
+        }
+    queue = Queue(path, headless=False)
+    queue.recover()
+    activity = savings._activity(path, days)
+    rec = activity["recovery"]
+    usage = activity["usage"]
+    ev = evidence.report(queue, limit=200)
+    profiles = []
+    for group in ev["groups"]:
+        adv = group.get("advice") or {}
+        ver = group.get("verification") or {}
+        samples = ver.get("quality_samples", 0)
+        first_ok = ver.get("first_verified", 0)
+        reason_code = str(adv.get("reason", "hold"))
+        profiles.append(
+            {
+                "capability": group["capability"],
+                "route": group["route"],
+                "pool": group["pool"],
+                "kind": group["kind"],
+                "attempts": group["attempts"],
+                "accepted": group["accepted"],
+                "failed": group["failed"],
+                "review": group["review"],
+                "uncertain": group["uncertain"],
+                "firstPassRate": round(first_ok / samples, 4) if samples else None,
+                "medianMs": ver.get("verified_task_median_ms"),
+                "totalTokens": (group.get("tokens") or {}).get("total_tokens", 0),
+                "priorityDelta": adv.get("priority_delta", 0),
+                "adviceCode": reason_code,
+                "explanation": model_profiles._EXPLANATIONS.get(reason_code, ""),
+                "diagnostics": group.get("diagnostics", [])[:3],
+            }
+        )
+    errors = []
+    with queue._connect() as db:
+        rows = db.execute(
+            """SELECT task_id, created_at FROM jobs
+               WHERE state IN ('failed', 'uncertain', 'review')
+               ORDER BY created_at DESC, rowid DESC LIMIT 15"""
+        ).fetchall()
+        for row in rows:
+            record = Queue._inspect(db, row["task_id"], show_artifact=False, with_gate=True)
+            info = receipt(record)
+            guide = recovery.guidance(record)
+            errors.append(
+                {
+                    "id": info["task_id"],
+                    "kind": record["capability"],
+                    "state": record["state"],
+                    "route": info.get("route"),
+                    "model": info.get("requested_model"),
+                    "reason": info.get("blocked_by") or info["reason"],
+                    "category": guide["category"],
+                    "action": guide["action"],
+                    "hint": guide["hint"],
+                    "createdAt": int(row["created_at"] * 1000),
+                }
+            )
+    active_remedies = remedies.history(queue, limit=25, active=True).get("patches", [])
+    return {
+        "hasQueue": True,
+        "days": days,
+        "savings": {
+            "tasks": activity["tasks"],
+            "firstPass": activity["first_pass"],
+            "verified": activity["verified"],
+            "manualApproved": activity["manual_approved"],
+            "failed": activity["failed"],
+            "cancelled": activity["cancelled"],
+            "unsettled": activity["unsettled"],
+            "jsonRepairs": rec["json_repairs"],
+            "reworkRecovered": rec["verified_after_retry"],
+            "rateLimited": rec["rate_limited"],
+            "totalTokens": usage["total_tokens"],
+            "attempts": usage["attempts"],
+        },
+        "profiles": profiles,
+        "errors": errors,
+        "remedies": {"active": active_remedies, "rules": remedies.catalog()["rules"]},
+    }
+
+
 def _dispatch(data: Any) -> object:
     if not isinstance(data, dict) or not isinstance(data.get("op"), str):
         raise ValueError
@@ -451,6 +591,10 @@ def _dispatch(data: Any) -> object:
     if op == "review" and not re.fullmatch(r"[0-9a-f]{64}", data["artifactSha256"]):
         raise ValueError
     path = _database(data["db"])
+    if op == "pool_report":
+        if not 1 <= data["days"] <= 365:
+            raise ValueError
+        return _pool_report(path, data["days"])
     if op == "demo":
         if data["scenario"] not in ("ok", "recover", "exhausted"):
             raise ValueError
@@ -460,6 +604,9 @@ def _dispatch(data: Any) -> object:
         return {"version": version("agent-dispatch"), "protocol": 2}
     if "id" in data and not re.fullmatch(r"[0-9a-f]{32}", data["id"]):
         raise ValueError
+    pool_mode = path.name == "jobs.sqlite3"
+    if pool_mode and not path.is_file() and op in ("list", "page"):
+        return [] if op == "list" else {"items": [], "total": 0}
     if op == "run":
         job, binding = _prepare(data, path.parent)
     # Desktop jobs have their own IPC permissions, independent from external projects.
@@ -481,12 +628,14 @@ def _dispatch(data: Any) -> object:
             return {
                 "today": counts,
                 "waiting": waiting,
-                "tasks": [_task(db, row[0], detail=False) for row in rows],
+                "tasks": [_task(db, row[0], detail=False, pool_mode=pool_mode) for row in rows],
             }
     if op == "list":
-        return _page(queue, "all", 0, 30)["items"]
+        return _page(queue, "all", 0, 30, pool_mode=pool_mode)["items"]
     if op == "page":
-        return _page(queue, data["filter"], data["offset"], task=data.get("id"))
+        return _page(
+            queue, data["filter"], data["offset"], task=data.get("id"), pool_mode=pool_mode
+        )
     if op == "run":
         task = _run(queue, job, binding, data)
     else:
@@ -496,7 +645,7 @@ def _dispatch(data: Any) -> object:
         elif op == "cancel":
             _cancel(queue, task)
     with queue._connect(write=True) as db:
-        return _task(db, task)
+        return _task(db, task, pool_mode=pool_mode)
 
 
 def _bound_project(value: str, pin: str | None) -> tuple["Project", tuple[str, ...], str]:
@@ -506,6 +655,20 @@ def _bound_project(value: str, pin: str | None) -> tuple["Project", tuple[str, .
     if pin is not None:
         authorize_personal(project, pin)
     return project, allowed, fingerprint
+
+
+def _sync_pool() -> None:
+    from agent_dispatch.mirage_setup import sync_pool
+    from agent_dispatch.private_files import encode_json
+
+    raw = sys.stdin.buffer.read(65537)
+    try:
+        if len(raw) > 65536:
+            raise ValueError
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    except (ValueError, RecursionError):
+        raise ValueError("invalid_personal_request") from None
+    sys.stdout.buffer.write(encode_json(sync_pool(data)) + b"\n")
 
 
 def _create_personal() -> None:
@@ -709,6 +872,12 @@ def _stdio(args: list[str]) -> None:
 def main() -> None:
     os.umask(0o077)
     args = sys.argv[1:]
+    invoked = Path(sys.argv[0]).name.lower() if sys.argv else ""
+    if invoked.startswith("agent-dispatch") or (args and args[0] == "--cli"):
+        from agent_dispatch.cli import main as cli_main
+
+        cli_args = args[1:] if (args and args[0] == "--cli") else args
+        raise SystemExit(cli_main(cli_args))
     if args == ["--init-project"]:
         from agent_dispatch.mirage_setup import initialize_here
 
@@ -718,6 +887,9 @@ def main() -> None:
         try:
             if args == ["--create-personal"]:
                 _create_personal()
+                return
+            if args == ["--sync-pool"]:
+                _sync_pool()
                 return
             if len(args) == 2 and args[0] == "--inspect-project":
                 _inspect_project(args[1])

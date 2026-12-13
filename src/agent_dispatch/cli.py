@@ -68,6 +68,17 @@ def _parser() -> argparse.ArgumentParser:
     check = commands.add_parser("verify", help="回传 Mirage 本机一次性验证，不访问项目或执行任务")
     check.add_argument("code", metavar="CODE")
     check.add_argument("--agent", default="", help="可选的自报客户端标识（如 codex、claude）")
+    conn = commands.add_parser(
+        "connect", help="一键完成 Agent Dispatch 接入：对齐 CLI、安装宿主 Skill 并回传验证"
+    )
+    conn.add_argument(
+        "--code", default=None, metavar="CODE", help="Mirage 生成的一次性 24 位验证码"
+    )
+    conn.add_argument("--agent", default="", help="可选的自报客户端标识（如 claude、codex）")
+    conn.add_argument("--no-skills", action="store_true", help="跳过自动安装宿主 Skill")
+    conn.add_argument(
+        "--no-cli-link", action="store_true", help="跳过对齐 ~/.local/bin/agent-dispatch"
+    )
     add_agent_commands(commands)
     add_tokens(commands)
     add_savings(commands)
@@ -225,6 +236,18 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
         from .verification import verify
 
         return verify(args.code, args.agent), True
+    if cmd == "connect":
+        from .connect import connect
+
+        return (
+            connect(
+                code=args.code,
+                agent=args.agent,
+                install_skills=not args.no_skills,
+                align_cli=not args.no_cli_link,
+            ),
+            True,
+        )
     if cmd == "access-status":
         from .access import status
 
@@ -417,7 +440,12 @@ def main(argv: list[str] | None = None) -> int:
         # Limit the process setting to operator CLI invocations. Ed25519 does
         # not use the optional legacy OpenSSL provider.
         os.environ.setdefault("CRYPTOGRAPHY_OPENSSL_NO_LEGACY", "1")
+    authorized_env: list[str] = []
     try:
+        if args.command not in ("connect", "verify", "access-status", "demo", "skill"):
+            from .mirage_setup import authorize_project_env
+
+            authorized_env = authorize_project_env(args.project)
         if args.command == "serve":
             agent_command(args, _submission_input)
             return 0
@@ -444,6 +472,11 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, sqlite3.Error):
         print('{"error": "storage_unavailable"}', file=sys.stderr)
         return 2
+    finally:
+        if authorized_env:
+            from .mirage_setup import clear_authorized_env
+
+            clear_authorized_env(authorized_env)
     if args.command == "tokens" and not args.json:
         assert isinstance(result, dict)
         print(render(result, args.by_model))

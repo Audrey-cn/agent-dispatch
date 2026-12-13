@@ -27,11 +27,12 @@ it('does not expose desktop commands in the browser', () => {
   const sidebar = view(true).match(/<nav .*?<\/nav>/)?.[0] ?? '';
   expect([...sidebar.matchAll(/data-page="([^"]+)"/g)].map(match => match[1]))
     .toEqual(['ecosystem','routing','upstreams','inspector','home','settings']);
-  expect(view(false)).not.toMatch(/data-page="(?:home|dispatch|queue|dispatch-tools)"/);
+  expect(view(false)).not.toMatch(/data-page="(?:home|dispatch|dispatch-pool|queue)"/);
   expect(view(true)).not.toContain('data-page="queue"');
-  expect(view(true,'queue')).toContain('data-page="dispatch-tools"');
+  expect(view(true,'queue')).toContain('data-page="dispatch-pool"');
   expect(view(true,'queue')).toContain('data-page="home" aria-current="page"');
-  expect(view(true,'queue')).toContain('data-page="dispatch"');
+  expect(view(true,'queue')).toContain('data-home-action="commands"');
+  expect(view(true,'queue')).not.toContain('data-page="dispatch-tools"');
   expect(view(false)).toContain('data-page="routing"');
 });
 
@@ -40,12 +41,21 @@ const last = {source:'cli' as const, agent:'claude', verifiedAt:Date.now(), stal
 const panel = (props: Partial<Parameters<typeof PanelContent>[0]> = {}, lang: Lang = 'zh') =>
   render(h(PanelContent, {view:'main',policy,receipt:{},waiting:0,busy:false,action:vi.fn(),...props}),lang);
 
-it('opens a dialog from the sidebar while retaining the selected work page', () => {
-  const markup = render(h(Workspace,{page:'routing',desktop:true,setPage:vi.fn(),lang:'zh',issue:false,
+it('renders Agent Dispatch as a 3-tab full workspace with CLI reference modal trigger', () => {
+  const onRouting = render(h(Workspace,{page:'routing',desktop:true,setPage:vi.fn(),lang:'zh',issue:false,
     diagnose:vi.fn(),children:null,mac:false,notice:null}));
-  expect(markup).toMatch(/data-page="home"[^>]*aria-haspopup="dialog"/);
-  expect(markup).toContain('data-page="routing" aria-current="page"');
-  expect(markup).not.toContain('调度概览');
+  expect(onRouting).toContain('data-page="home"');
+  expect(onRouting).not.toMatch(/data-page="home"[^>]*aria-haspopup="dialog"/);
+  expect(onRouting).toContain('data-page="routing" aria-current="page"');
+  const onHome = render(h(Workspace,{page:'home',desktop:true,setPage:vi.fn(),lang:'zh',issue:false,
+    diagnose:vi.fn(),children:null,mac:false,notice:null}));
+  expect(onHome).toContain('data-page="home" aria-current="page"');
+  expect(onHome).toContain('data-section-page="home" aria-current="page"');
+  expect(onHome).toContain('data-section-page="dispatch-pool"');
+  expect(onHome).toContain('data-section-page="queue"');
+  expect(onHome).toContain('data-home-action="commands"');
+  expect(onHome).not.toContain('data-section-page="dispatch-tools"');
+  expect(onHome).not.toContain('data-section-page="dispatch"');
 });
 
 it.each(['zh','en'] as const)('keeps only the master control visible and never treats enabled as verified in %s', lang => {

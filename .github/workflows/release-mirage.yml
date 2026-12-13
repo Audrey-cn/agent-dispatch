@@ -1,0 +1,154 @@
+name: Release Mirage & Agent Dispatch
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    name: Package Desktop (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS arm64
+            os: macos-15
+            artifact: mirage-macos-arm64
+            args: "--mac --arm64"
+          - label: macOS x64
+            os: macos-15-intel
+            artifact: mirage-macos-x64
+            args: "--mac --x64"
+          - label: Windows x64
+            os: windows-latest
+            artifact: mirage-windows-x64
+            args: "--win --x64"
+          - label: Linux x64
+            os: ubuntu-latest
+            artifact: mirage-linux-x64
+            args: "--linux --x64"
+    defaults:
+      run:
+        working-directory: mirage
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mirage/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Confirm version matches release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          test "$GITHUB_REF_NAME" = "v$version"
+      - name: Install uv and lock Python environment
+        shell: bash
+        run: |
+          python -m pip install uv
+          uv sync --project .. --locked --python 3.11
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Typecheck & unit tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Package desktop artifacts with native Dispatch worker
+        shell: bash
+        run: node scripts/package-desktop.mjs ${{ matrix.args }}
+      - name: Collect release artifacts
+        shell: bash
+        run: |
+          mkdir -p dist-upload
+          find release -maxdepth 1 -type f \( \
+            -name "*.dmg" -o -name "*.zip" -o -name "*.exe" -o -name "*.AppImage" -o -name "*.deb" \
+          \) -exec cp {} dist-upload/ \;
+          ls -lh dist-upload/
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: mirage/dist-upload/*
+
+  headless:
+    name: Package Headless Agent Dispatch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build & verify standalone wheel and source archive
+        shell: bash
+        run: |
+          python -m pip install uv
+          uv sync --locked --python 3.11
+          pyver=$(uv run --no-sync python -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')
+          mkdir -p dist-headless
+          git archive --format=zip --prefix=agent-dispatch/ -o "dist-headless/agent-dispatch-${pyver}-source.zip" HEAD -- \
+            . ':(exclude)mirage' ':(exclude)integrations/mirage_worker.py' ':(exclude)tests/test_mirage_worker.py' ':(exclude).github/workflows/mirage.yml' ':(exclude).github/workflows/release-mirage.yml'
+          uv build --wheel --out-dir dist-headless
+          uv run --no-sync python -I integrations/check_candidate.py \
+            "dist-headless/agent-dispatch-${pyver}-source.zip" \
+            "dist-headless/agent_dispatch-${pyver}-py3-none-any.whl"
+          ls -lh dist-headless/
+      - name: Upload headless artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-dispatch-headless
+          path: dist-headless/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: [desktop, headless]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate bilingual release notes
+        shell: bash
+        run: |
+          pyver=$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')
+          node mirage/scripts/release-notes.mjs "$GITHUB_REF_NAME" > release-notes.md
+          printf '\n独立无头 CLI 包 · Standalone headless wheel: `agent_dispatch-%s-py3-none-any.whl`.\n' "$pyver" >> release-notes.md
+          cat release-notes.md
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Verify artifacts and generate SHA256SUMS
+        shell: bash
+        run: |
+          cd artifacts
+          version="${GITHUB_REF_NAME#v}"
+          pyver=$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("../pyproject.toml").read_text())["project"]["version"])')
+          for file in \
+            "Mirage-$version.dmg" \
+            "Mirage-$version-arm64.dmg" \
+            "Mirage-$version-mac.zip" \
+            "Mirage-$version-arm64-mac.zip" \
+            "Mirage.Setup.$version.exe" \
+            "Mirage.$version.exe" \
+            "Mirage-$version-linux-amd64.deb" \
+            "Mirage-$version-linux-x86_64.AppImage" \
+            "agent_dispatch-$pyver-py3-none-any.whl" \
+            "agent-dispatch-$pyver-source.zip"; do
+            test -s "$file"
+          done
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: release-notes.md
+          files: artifacts/*

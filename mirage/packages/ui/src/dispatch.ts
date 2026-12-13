@@ -41,8 +41,9 @@ export function executorReady(runtime: Runtime | undefined, executor: Executor =
     : executor === 'claude' && runtime.dispatchClaude !== false && runtime.claudeAvailable === true);
 }
 
-export function executorName(executor: Executor | undefined, lang: Lang) {
+export function executorName(executor: Executor | 'codex' | undefined, lang: Lang) {
   if (executor === 'claude') return lang === 'zh' ? '受管 Claude Code' : 'Managed Claude Code';
+  if (executor === 'codex') return lang === 'zh' ? '受管 Codex CLI' : 'Managed Codex CLI';
   return lang === 'zh' ? '直连 API' : 'Direct API';
 }
 
@@ -97,15 +98,24 @@ export async function runOnce(api: DispatchAPI, input: Submission, active: () =>
   }));
 }
 
-const tasks = {
+const tasks: Record<string, [string, string]> = {
   prompt: ['自定义任务', 'Custom task'],
+  docs: ['文档与文本', 'Docs & text'],
+  frontend: ['前端与视觉 UI', 'Frontend & UI'],
+  code: ['工程与修复', 'Engineering & fixes'],
   review: ['文本审阅', 'Review text'],
+  vision: ['视觉读图', 'Vision'],
   count: ['非空行计数', 'Count lines'],
   json: ['规范化 JSON', 'Normalize JSON'],
   summarize: ['模型摘要', 'Summarize'],
+  extract: ['信息提取', 'Extract'],
+  draft: ['文本起草', 'Draft'],
+  patch: ['补丁任务', 'Patch'],
+  sha256: ['摘要校验', 'SHA-256'],
+  'unique-lines': ['行去重', 'Unique lines'],
 };
-export function taskName(kind: DispatchKind, lang: Lang) {
-  return tasks[kind][lang === 'zh' ? 0 : 1]!;
+export function taskName(kind: string, lang: Lang) {
+  return tasks[kind]?.[lang === 'zh' ? 0 : 1] ?? kind;
 }
 
 const states: Record<string, [string, string]> = {

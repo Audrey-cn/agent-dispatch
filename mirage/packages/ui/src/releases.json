@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.6.0",
+    "zh": [
+      "「Agent 调度」重构为 3 Tab 一级主面板（调度中心 / 调度资源池 / 任务日志），与模型编排共用供应商但完全解耦。",
+      "支持一句提示词无感接入任意桌面或 CLI Agent（CLI + Skill 自动对齐与校验），移除桌面端专项 MCP 入口。",
+      "推出 5 大固定工程岗位分工（文档、前端 UI、工程修复、架构审阅、视觉读图），内置专长自动排兵并支持零文本微调。",
+      "新增多模态 vision 调度转发与后端漂移自愈，并统一全软件跨页面的开关、分段栏、卡片圆角与弹窗规范。"
+    ],
+    "en": [
+      "Redesigned Agent Dispatch into a 3-tab primary workspace (Hub, Dispatch pool, Task logs) sharing Providers independently.",
+      "Added one-prompt CLI + Skill onboarding with live verification and removed desktop-specific MCP UI.",
+      "Added 5 fixed engineering specialty roles (Docs, Frontend UI, Code, Review, Vision) with built-in priors and route pinning.",
+      "Added multimodal vision dispatch routing, automatic pool self-healing, and unified UI controls across all pages."
+    ]
+  },
+  {
     "version": "0.5.16",
     "zh": [
       "首次打开可直接配置模型或接入 Agent。中途关闭后，可以从上次的步骤继续。",

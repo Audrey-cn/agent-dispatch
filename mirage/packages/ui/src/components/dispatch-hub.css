@@ -1,0 +1,1038 @@
+/* Full-page 3-tab Agent Dispatch Hub — native Mirage tokens & calm hierarchy */
+.dispatch-hub {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dispatch-hub .text-button,
+.dispatch-hub .job-detail h4 button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* Strict 1:1 equal-width & equal-height grids */
+.dh-hero-equal,
+.dh-pool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+@media (max-width: 860px) {
+  .dh-hero-equal,
+  .dh-pool-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.dh-card {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dh-compact-card {
+  padding: 14px 18px;
+  gap: 12px;
+}
+
+.dh-equal-card {
+  justify-content: space-between;
+}
+
+.dh-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dh-card-head > div:first-child {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.dh-card-head > .dh-badge,
+.dh-card-head > .dh-status-dot {
+  flex-shrink: 0;
+}
+
+.dh-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.dh-card-title svg {
+  color: var(--accent);
+  flex: none;
+}
+
+.dh-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+/* Calm neutral status dot matching Mirage's sidebar & Clients rows */
+.dh-status-dot,
+.dh-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dh-status-inline {
+  font-size: 11.5px;
+  font-weight: 450;
+}
+
+.dh-status-dot::before,
+.dh-status-inline::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.65;
+  flex: none;
+}
+
+.dh-status-dot[data-tone='active'],
+.dh-status-inline[data-tone='active'] {
+  color: var(--muted);
+}
+
+.dh-status-dot[data-tone='active']::before,
+.dh-status-inline[data-tone='active']::before {
+  background: var(--ok);
+  opacity: 1;
+}
+
+/* Balanced neutral action well used on both Hub cards (no loud green box) */
+.dh-action-well {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 76px;
+  padding: 13px 15px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+}
+
+.dh-well-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.dh-well-copy strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dh-well-copy small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.dh-copy-btn {
+  flex: none;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Native Mirage toggle switch matching .agent-switch / .pill-switch */
+.dh-switch {
+  width: 36px;
+  height: 21px;
+  min-height: 21px;
+  position: relative;
+  border: 0;
+  border-radius: 999px;
+  background: light-dark(#818999, #525c6b);
+  box-shadow: inset 0 0 0 1px var(--line);
+  padding: 0;
+  cursor: pointer;
+  flex: none;
+  transition: background 0.16s ease;
+}
+
+.dh-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dh-switch::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 24%);
+  transition: transform 0.16s ease;
+}
+
+.dh-switch[aria-checked='true'] {
+  background: var(--brand, var(--accent));
+  box-shadow: none;
+}
+
+.dh-switch[aria-checked='true']::after {
+  transform: translateX(15px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dh-switch,
+  .dh-switch::after {
+    transition: none;
+  }
+}
+
+.dh-channel-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+.dh-channel-label {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dh-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 560;
+  background: var(--soft);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dh-badge[data-tone='ok'] {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+}
+
+.dh-badge[data-tone='warn'] {
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  color: var(--warn);
+}
+
+.dh-badge[data-tone='danger'] {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+
+.dh-badge[data-tone='accent'] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+}
+
+/* Prompt preview box after copying */
+.dh-prompt-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+}
+
+.dh-prompt-box textarea {
+  width: 100%;
+  min-height: 66px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--text);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 8px 10px;
+}
+
+/* Dispatch Pool toolbar */
+.dh-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dh-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dh-tool-btn {
+  min-height: 33px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 520;
+  border-radius: 8px;
+}
+
+/* Native Mirage flat-row panels (matches .agent-panel in Clients) */
+.dh-pool-panel {
+  min-width: 0;
+  min-height: 240px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.dh-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.dh-panel-heading {
+  min-width: 0;
+  flex: 1;
+}
+
+.dh-panel-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 18px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+
+.dh-panel-notice[data-tone='warn'] {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+
+.dh-panel-notice[data-tone='danger'] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+.dh-panel-notice-foot {
+  margin-top: auto;
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+
+.dh-panel-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dh-panel-scroll {
+  max-height: 440px;
+  overflow-y: auto;
+}
+
+.dh-panel-body[data-dimmed='true'] {
+  opacity: 0.48;
+  transition: opacity 0.16s ease;
+}
+
+.dh-panel-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px 18px;
+}
+
+.dh-group-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.dh-group-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 18px;
+  font-size: 11px;
+  font-weight: 640;
+  color: var(--muted);
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+
+.dh-flat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  transition: background 0.14s ease;
+}
+
+.dh-flat-row-clickable {
+  cursor: pointer;
+}
+
+.dh-flat-row:hover {
+  background: var(--soft);
+}
+
+.dh-flat-row[data-checked='true'] {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.dh-flat-row[data-checked='true']:hover {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+.dh-flat-row[data-disabled='true'] {
+  opacity: 0.62;
+}
+
+.dh-flat-main {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+label.dh-flat-main {
+  cursor: pointer;
+}
+
+/* Standalone brand icons inside Dispatch Pool so they render even before Clients is opened */
+.dh-pool-panel .agent-logo {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  background: var(--agent-art, none) center/contain no-repeat;
+}
+
+.dh-pool-panel .agent-logo[data-brand='claude'] {
+  --agent-art: url('./agent-icons/claude-color.svg');
+}
+
+.dh-pool-panel .agent-logo[data-brand='codex'] {
+  --agent-art: url('./agent-icons/codex-color.svg');
+}
+
+.dh-flat-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dh-flat-text strong {
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dh-flat-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.dh-flat-end .mini-tag[data-tone='warn'] {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.dh-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 520;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.dh-ghost-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.dh-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--brand, var(--accent));
+  cursor: pointer;
+  flex: none;
+}
+
+.dh-checkbox:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* Specialty Roles Assignment Panel (5 fixed orthogonal lanes, zero free text) */
+.dh-roles-panel {
+  min-height: 0;
+}
+
+.dh-role-entry {
+  border-bottom: 1px solid var(--line);
+}
+
+.dh-role-entry:last-child {
+  border-bottom: 0;
+}
+
+.dh-role-entry[data-disabled='true'] {
+  opacity: 0.56;
+}
+
+.dh-role-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.dh-role-trigger:hover {
+  background: var(--soft);
+}
+
+.dh-role-meta {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.dh-role-meta small {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dh-role-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.dh-route-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 190px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 540;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dh-route-chip-sub {
+  color: var(--muted);
+  font-weight: 480;
+  background: transparent;
+}
+
+.dh-role-chevron {
+  color: var(--muted);
+  flex: none;
+  transition: transform 0.16s ease;
+}
+
+.dh-role-chevron[data-open='true'] {
+  transform: rotate(180deg);
+}
+
+.dh-role-editor {
+  padding: 12px 18px 14px;
+  background: var(--soft);
+  border-top: 1px solid var(--line);
+}
+
+.dh-role-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.dh-role-hint {
+  margin: 0;
+  flex: 1 1 260px;
+}
+
+.dh-role-selects {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+}
+
+.dh-role-select-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.dh-role-select-field span {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 520;
+  white-space: nowrap;
+}
+
+.dh-role-select-field select {
+  flex: 1;
+  min-width: 0;
+  height: 33px;
+  padding: 4px 28px 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background-color: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16'%3E%3Cpath d='M4 6 L8 10 L12 6' fill='none' stroke='%238094af' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.65'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 13px;
+}
+
+/* Native Mirage Policy Modal (.modal-backdrop + .modal-card) */
+.dh-policy-dialog {
+  width: min(540px, 100%);
+}
+
+.dh-modal-section {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.dh-modal-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+}
+
+.dh-modal-section-head strong {
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--text);
+}
+
+.dh-modal-section-head small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dh-modal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 14px;
+}
+
+.dh-modal-row-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.dh-modal-row-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dh-modal-row-copy strong svg {
+  color: var(--accent);
+  flex: none;
+}
+
+.dh-modal-row-copy small {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.dh-cap-list {
+  display: grid;
+}
+
+.dh-cap-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.dh-cap-item:last-child {
+  border-bottom: 0;
+}
+
+.dh-cap-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.dh-limit-input {
+  width: 88px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-modal-hint {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Task Logs KPI strip & optimization drawer */
+.dh-section-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dh-kpi-strip {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.dh-kpi-inline {
+  display: grid;
+  gap: 2px;
+}
+
+.dh-kpi-inline small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.dh-kpi-inline strong {
+  font-size: 18px;
+  font-weight: 660;
+  line-height: 1.2;
+}
+
+.dh-opt-drawer {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.dh-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  border: 0;
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  gap: 2px;
+}
+
+.dh-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 5px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.dh-seg button[aria-pressed='true'] {
+  background: var(--segment, var(--surface));
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #101d3721;
+}
+
+.dh-recovery-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, var(--line));
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  display: grid;
+  gap: 4px;
+}
+
+.dh-recovery-box strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--warn);
+}
+
+.dh-recovery-box p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dh-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.dh-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.dh-table th,
+.dh-table td {
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.dh-table th {
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--soft);
+  white-space: nowrap;
+}
+
+.dh-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.dh-errors-list {
+  display: grid;
+  gap: 8px;
+}
+
+.dh-error-item {
+  display: grid;
+  gap: 4px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  font-size: 12px;
+}
+
+.dh-error-item header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* CLI Command Reference modal */
+.dh-pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 540;
+  cursor: pointer;
+}
+
+.dh-pill-toggle[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+}
+
+.dh-cmd-modal {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.dh-cmd-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--input);
+  min-width: 0;
+}
+
+.dh-cmd-search input {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  outline: none;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  padding: 0;
+}
+
+.dh-cmd-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dh-cmd-list {
+  display: grid;
+  gap: 6px;
+  max-height: 320px;
+  overflow: auto;
+  min-width: 0;
+}
+
+.dh-cmd-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  min-width: 0;
+}
+
+.dh-cmd-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dh-cmd-row code {
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}

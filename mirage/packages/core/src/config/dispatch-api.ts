@@ -25,14 +25,22 @@ export interface DispatchQuality {
 }
 export type DispatchKind = "count" | "json" | "summarize" | "prompt" | "review";
 export type DispatchFilter = "all" | "active" | "review" | "accepted" | "problems";
+export interface DispatchRecovery {
+  category: string;
+  action: string;
+  hint: string;
+}
 export interface DispatchTask {
   id: string;
-  kind: DispatchKind;
+  kind: string;
   state: string;
   createdAt: number; // Unix milliseconds
-  executor?: "claude";
+  executor?: "claude" | "codex";
   slot?: string;
   provider?: string;
+  route?: string;
+  pool?: string;
+  elapsedMs?: number;
   // The task list carries no input or output. Review the exact artifact shown in detail.
   input?: string;
   artifact?: string;
@@ -42,6 +50,116 @@ export interface DispatchTask {
   reason?: string;
   inputTokens?: number;
   outputTokens?: number;
+  recovery?: DispatchRecovery;
+}
+export type SpecialtyRoleId = "docs" | "frontend" | "code" | "review" | "vision";
+/** "api:<upstreamId>::<model>" or "cli:claude" | "cli:codex". */
+export type PoolResourceRef = string;
+export interface RoleAssignmentRule {
+  mode: "auto" | "manual";
+  primary?: PoolResourceRef;
+  backup?: PoolResourceRef;
+}
+export interface ResolvedRoleAssignment {
+  role: SpecialtyRoleId;
+  mode: "auto" | "manual";
+  candidates: PoolResourceRef[];
+  source: "auto" | "manual" | "none";
+}
+export interface PoolModelOption {
+  id: string;
+  upstreamId: string;
+  provider: string;
+  protocol: string;
+  model: string;
+  supportsImages?: boolean;
+  blocked?: "budget" | "exhausted" | "unavailable";
+}
+export interface PoolAgentOption {
+  id: "claude" | "codex";
+  name: string;
+  installed: boolean;
+  customPath?: string;
+  note?: string;
+}
+export interface DispatchPoolConfig {
+  enabledModels: Array<{ upstreamId: string; model: string }>;
+  enabledAgents: Array<"claude" | "codex">;
+  capabilities: string[];
+  limit: number;
+  adaptive: boolean;
+  customAgentPaths?: Partial<Record<"claude" | "codex", string>>;
+  roleAssignments?: Partial<Record<SpecialtyRoleId, RoleAssignmentRule>>;
+}
+export interface DispatchPoolState {
+  catalog: PoolModelOption[];
+  agents: PoolAgentOption[];
+  config: DispatchPoolConfig;
+  resolvedRoles?: ResolvedRoleAssignment[];
+  cliPath?: string;
+  projectDir?: string;
+  synced: boolean;
+  pin?: string;
+  routeCount: number;
+  error?: string;
+}
+export interface DispatchPoolReport {
+  hasQueue: boolean;
+  days: number;
+  savings: {
+    tasks: number;
+    firstPass: number;
+    verified: number;
+    manualApproved: number;
+    failed: number;
+    cancelled: number;
+    unsettled: number;
+    jsonRepairs: number;
+    reworkRecovered: number;
+    rateLimited: number;
+    totalTokens: number;
+    attempts: number;
+  };
+  profiles: Array<{
+    capability: string;
+    route: string;
+    pool: string | null;
+    kind: string;
+    attempts: number;
+    accepted: number;
+    failed: number;
+    review: number;
+    uncertain: number;
+    firstPassRate: number | null;
+    medianMs: number | null;
+    totalTokens: number;
+    priorityDelta: number;
+    adviceCode: string;
+    explanation: string;
+    diagnostics: Array<{ code: string; count: number; action: string }>;
+  }>;
+  errors: Array<{
+    id: string;
+    kind: string;
+    state: string;
+    route?: string | null;
+    model?: string | null;
+    reason: string;
+    category: string;
+    action: string;
+    hint: string;
+    createdAt: number;
+  }>;
+  remedies: {
+    active: Array<Record<string, unknown>>;
+    rules: Array<{ code: string; kind: string; seconds_from_failure: number; recovery: string }>;
+  };
+}
+export interface ConnectPromptReceipt {
+  code: string;
+  expiresAt: number;
+  cliPath: string;
+  prompt: string;
 }
 export type DispatchStats = Record<
   "total" | "count" | "json" | "summarize" | "prompt" | "reviewText" | "accepted" | "review" | "pending" | "running" | "uncertain" | "other", number
@@ -80,6 +198,15 @@ export interface DispatchAPI {
   registration?(host: "claude" | "codex", action: "status" | "add" | "remove", pin?: string): Promise<RegistrationState>;
   connectionSetup?(): Promise<DispatchSetup>;
   projectSetup?(choice: "personal" | "choose"): Promise<DispatchSetup | null>;
+  poolState?(): Promise<DispatchPoolState>;
+  savePool?(config: DispatchPoolConfig): Promise<DispatchPoolState>;
+  pickAgentBinary?(agent: "claude" | "codex"): Promise<DispatchPoolState | null>;
+  poolReport?(days: number): Promise<DispatchPoolReport>;
+  poolPage?(filter: DispatchFilter, offset: number, id?: string): Promise<{items: DispatchTask[]; total: number; offset?: number | null}>;
+  poolGet?(id: string): Promise<DispatchTask>;
+  poolReview?(id: string, accept: boolean, artifactSha256: string): Promise<DispatchTask>;
+  poolCancel?(id: string): Promise<DispatchTask>;
+  connectPrompt?(lang: "zh" | "en"): Promise<ConnectPromptReceipt>;
   beginVerification?(project?: string): Promise<DispatchChallenge>;
   verification?(): Promise<DispatchVerification>;
   cancelVerification?(code: string): Promise<void>;

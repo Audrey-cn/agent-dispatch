@@ -364,7 +364,7 @@ async function searchGoogleNewsRss(query: string, maxResults: number, signal: Ab
       method: "GET",
       redirect: "follow",
       headers: {
-        "User-Agent": "MirageGateway/0.3 (+https://github.com/Audrey-cn/agy-mirage)",
+        "User-Agent": "MirageGateway/0.6 (+https://github.com/Audrey-cn/agent-dispatch)",
         Accept: "application/rss+xml, application/xml, text/xml, */*",
       },
       signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
@@ -405,7 +405,7 @@ async function searchWikipedia(query: string, maxResults: number, signal: AbortS
     {
       method: "GET",
       headers: {
-        "User-Agent": "MirageGateway/0.3 (+https://github.com/Audrey-cn/agy-mirage)",
+        "User-Agent": "MirageGateway/0.6 (+https://github.com/Audrey-cn/agent-dispatch)",
         Accept: "application/json",
       },
       signal: AbortSignal.any([signal, AbortSignal.timeout(6_000)]),

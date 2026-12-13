@@ -17,13 +17,14 @@ import {
   Server,
   Settings2,
   Stethoscope,
+  Terminal,
   Route,
   X,
 } from 'lucide-react';
 import dispatchArt from '../../../../../docs/assets/dispatch.jpg';
 import { QuickJump, type JumpItem } from './QuickJump';
+import { DispatchCommandsModal } from './DispatchCommandsModal';
 import { auxiliaryRoles, isGroup } from '../orchestration';
-import { DispatchPanel } from './DispatchPanel';
 import { MirageLogo } from './MirageLogo';
 import { gatewayLabel } from '../gateway-state';
 import { useI18n, type Lang } from '../i18n';
@@ -36,12 +37,12 @@ const navigation = [
   ['capabilities', Puzzle, '扩展能力', 'Capabilities'],
   ['inspector', FileClock, '请求与用量', 'Usage & logs'],
   ['home', Workflow, 'Agent 调度', 'Agent Dispatch'],
-  ['queue', ListChecks, '任务与验收', 'Tasks & review'],
-  ['dispatch-tools', Box, '调度工具', 'Tools'],
+  ['dispatch-pool', Layers, '调度资源池', 'Dispatch pool'],
+  ['queue', ListChecks, '任务日志', 'Task logs'],
   ['dispatch', SlidersHorizontal, '手动调试', 'Manual test'],
   ['settings', Settings2, '设置', 'Settings'],
 ] as const;
-export type Page = (typeof navigation)[number][0] | 'orchestrator' | 'cc-switch' | 'client-manual';
+export type Page = (typeof navigation)[number][0] | 'orchestrator' | 'cc-switch' | 'client-manual' | 'dispatch-tools';
 export function Workspace({
   slotCount,
   page,
@@ -87,28 +88,24 @@ export function Workspace({
   };
 }) {
   const zh = lang === 'zh',
-    current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' || page === 'client-manual' ? 'ecosystem' : page;
-  const group = ['dispatch','queue','dispatch-tools'].includes(current) ? 'home' :
+    current = page === 'orchestrator' ? 'routing' : page === 'cc-switch' || page === 'client-manual' ? 'ecosystem' : page === 'dispatch-tools' ? 'home' : page;
+  const group = ['home', 'dispatch-pool', 'queue', 'dispatch'].includes(current) ? 'home' :
     current === 'capabilities' ? 'routing' : current;
-  const childrenOf: Page[] = group === 'home' ? ['queue','dispatch-tools'] :
-    group === 'routing' ? ['routing','capabilities'] : [];
+  const childrenOf: Page[] = group === 'home' ? ['home', 'dispatch-pool', 'queue'] :
+    group === 'routing' ? ['routing', 'capabilities'] : [];
   const item = navigation.find((x) => x[0] === group)!;
-  const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch', 'queue', 'dispatch-tools'].includes(id) || desktop || page === id;
-  const anchor = useRef<HTMLButtonElement>(null);
-  const [waiting,setWaiting] = useState<number>();
-  const [reload,refreshQueue] = useState(0);
+  const visible = ([id]: (typeof navigation)[number]) => !['home', 'dispatch-pool', 'queue', 'dispatch'].includes(id) || desktop || page === id;
+  const [waiting, setWaiting] = useState<number>();
+  const [commandsOpen, setCommandsOpen] = useState(false);
   const api = dispatch?.api;
-  const [connect, setConnect] = useState<'help' | 'personal'>();
   useEffect(() => {
     if (!dispatch) return;
-    const launch = (event: Event) => {
-      setConnect((event as CustomEvent).detail?.resume ? 'personal' : 'help');
-      dispatch.show(true);
+    const launch = () => {
+      setPage('home');
     };
     window.addEventListener('mirage-connect-agent', launch);
     return () => window.removeEventListener('mirage-connect-agent', launch);
-  }, [dispatch]);
-  useEffect(() => { if (!dispatch?.open) setConnect(undefined); }, [dispatch?.open]);
+  }, [dispatch, setPage]);
   useEffect(() => {
     if (!api) return;
     let invalid = false;
@@ -126,9 +123,8 @@ export function Workspace({
     });
     update();
     return () => { invalid = true; window.clearTimeout(timer); unsubscribe(); };
-  },[api,reload]);
+  }, [api]);
   const navigate = (id: Page) => {
-    if(id === 'home') {dispatch?.show(true); return;}
     setPage(id);
   };
   const [searching, showSearch] = useState(false);
@@ -158,12 +154,12 @@ export function Workspace({
   const action = zh ? '操作' : 'Action';
   const items = (): JumpItem[] => {
     const terms = {
-      home: 'overview dashboard 总览 工作台 无头 调度 开关 接入权限 验证 headless dispatch verify MCP 安装',
-      queue: 'execution history queue jobs 审批 验收 运行 取消 队列 任务历史',
+      home: 'overview dashboard 总览 工作台 无头 调度 开关 接入权限 验证 headless dispatch verify 安装',
+      'dispatch-pool': 'pool agents models 调度资源池 模型资源池 资源池 模型库 本机 勾选 claude codex 策略 adaptive vision',
+      queue: 'execution history queue jobs logs report 日志 报告 审批 验收 运行 取消 队列 任务历史 优化',
       routing: 'route mapping 路由 模型路由 全部槽位 model routing all slots',
       upstreams: 'api 服务商 provider endpoint 渠道 密钥 key',
       inspector: 'inspector 日志 logs history latency 费用 统计 请求记录 tokens 耗时 错误',
-      'dispatch-tools': 'demo doctor supervisor 演练 委派 终端 命令 工具 CLI 重试 预算 恢复',
       dispatch: 'agent dispatch 需求 目标 材料 条件 格式 新建任务 调度 计数 JSON 摘要 验收 count lines summarize review',
       capabilities: '思考 搜索 生图 reasoning search image',
       ecosystem: '接入 claude code codex gemini cli api 手动配置 manual 接管 hermes pi kimi openclaw opencode grok copilot codebuddy workbuddy qoder zcode dsh omp mcode',
@@ -259,10 +255,6 @@ export function Workspace({
       type="button"
       data-page={id}
       aria-current={group === id ? 'page' : undefined}
-      ref={id==='home'?anchor:undefined}
-      aria-haspopup={id==='home'?'dialog':undefined}
-      aria-controls={id==='home' && dispatch?.open?'dispatch-panel':undefined}
-      aria-expanded={id==='home'?!!dispatch?.open:undefined}
       aria-label={
         id === 'home' && waiting ? (zh ? cn+'，'+waiting+' 项待验收' : en+', '+waiting+' awaiting review') :
         id === 'settings' && hasUpdate
@@ -375,16 +367,20 @@ export function Workspace({
                   <button key={id} type="button" data-section-page={id} data-page={id === group ? undefined : id}
                     aria-current={id === current ? 'page' : undefined} onClick={() => setPage(id)}>
                     <Icon size={15} />
-                    {id === 'routing' ? (zh ? '全部槽位' : 'All slots') : (zh ? cn : en)}
+                    {id === 'routing'
+                      ? (zh ? '全部槽位' : 'All slots')
+                      : id === 'home'
+                        ? (zh ? '调度中心' : 'Dispatch hub')
+                        : (zh ? cn : en)}
                     {count !== undefined && <span>{count}</span>}
+                    {id === 'queue' && !!waiting && <i aria-hidden="true" data-review-dot className="signal caution" style={{ marginLeft: 4 }} />}
                   </button>
                 );
               })}
             </div>
             {group === 'home' && <button type="button" className="text-button dispatch-manual-link"
-              data-page="dispatch" data-section-page="dispatch" data-home-action="create"
-              aria-current={current === 'dispatch' ? 'page' : undefined} onClick={() => setPage('dispatch')}>
-              <SlidersHorizontal size={14}/>{zh ? '手动调试' : 'Manual test'}
+              data-home-action="commands" aria-haspopup="dialog" onClick={() => setCommandsOpen(true)}>
+              <Terminal size={14}/>{zh ? '命令参考' : 'CLI reference'}
             </button>}
             {group === 'routing' && <div className="model-actions">
               <button type="button" className="secondary-button connect-clients" data-connect-clients
@@ -398,9 +394,8 @@ export function Workspace({
         <main ref={main}>
           <div className="desk-content">{children}</div>
         </main>
-        {dispatch?.open && <DispatchPanel initial={connect} api={dispatch.api} anchor={anchor.current} waiting={waiting}
-          close={()=>dispatch.show(false)} open={dispatch.select} reloadQueue={()=>refreshQueue(n=>n+1)}/>}
         {searching && <QuickJump items={items()} close={() => showSearch(false)} />}
+        {commandsOpen && <DispatchCommandsModal close={() => setCommandsOpen(false)} />}
       </div>
     </div>
   );
