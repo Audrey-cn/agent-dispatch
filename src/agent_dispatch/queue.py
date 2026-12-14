@@ -307,6 +307,10 @@ def _verdict(
         and obs.error in {"permission_required", "cli_failed"}
     ):
         return "uncertain", obs.error
+    if job.kind == "api" and obs.confirmed_http_429 and (cancelling or obs.error == "cancelled"):
+        # The upstream rejected this request. Local cancellation can settle the
+        # attempt without holding a slot; Retry-After is accounted separately.
+        return "cancelled", "cancel_requested"
     # With no transport acknowledgement a remote effect may already have happened.
     if job.pool and obs.error in {
         "cancelled",
@@ -730,7 +734,10 @@ class Queue:
             seconds = observed.retry_after
             if (
                 job.kind in ("api", "cli")
-                and observed.error == "rate_limited"
+                and (
+                    observed.error == "rate_limited"
+                    or (job.kind == "api" and observed.confirmed_http_429)
+                )
                 and type(seconds) is int
                 and 0 < seconds <= 86400
             ):

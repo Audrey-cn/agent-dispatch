@@ -468,3 +468,69 @@ def test_invalid_config_missing_credential_or_precancelled_never_sends(api, monk
     api.url += "?invalid"
     assert run(api).error == "invalid_config"
     assert not api.requests
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["plain", "stream"])
+@pytest.mark.parametrize(("header", "expected_wait"), [("60", 60), ("0", 0), ("invalid", None)])
+def test_cancel_after_http_429_keeps_task_receipt_and_pool_cooldown(
+    api, tmp_path, monkeypatch, stream, header, expected_wait
+):
+    from agent_dispatch import http_api, streaming
+    from agent_dispatch.queue import Job, Pool, Queue
+
+    api.status = 429
+    api.headers = [("Retry-After", header)]
+    api.parts = [b"fixture rejected"]
+    store = Queue(tmp_path / "queue.db")
+    limits = Pool(1, 5)
+
+    def submit(key, pool="fixture-pool"):
+        return store.submit(Job(key, "test", "summarize", "fixture", "api", pool, "d" * 64))
+
+    first = submit("first")
+    next_same = submit("next")
+    independent = submit("independent", "other-pool")
+    claim = store.claim(first, limits, timeout=2)
+    transport = streaming if stream else http_api
+    request = transport._request
+
+    def cancel_on_return(*args, **kwargs):
+        received = request(*args, **kwargs)
+        assert received.http_status == 429
+        store.cancel(first)
+        return received
+
+    monkeypatch.setattr(transport, "_request", cancel_on_return)
+
+    def cancelled():
+        return store.cancelled(claim)
+
+    if stream:
+        result = run(api, cancelled=cancelled)
+    else:
+        result = run_api(
+            api.url, "fixture", KEY, "test", timeout=2, max_tokens=8, cancelled=cancelled
+        )
+
+    assert not store.finish(claim, result, 1)
+    record = store.inspect(first, show_artifact=True)
+    assert record["state"] == record["attempts"][0]["state"] == "cancelled"
+    assert record["events"][-1]["reason"] == record["attempts"][0]["reason"] == "cancel_requested"
+    assert record["artifact"] is None
+    receipt = record["attempts"][0]["observation"]
+    assert receipt["error"] == "cancelled"
+    assert receipt["http_status"] == 429 and receipt["retry_after"] == expected_wait
+    assert receipt["reported_success"] is False
+
+    pool = store.pool_status("fixture-pool", limits)
+    assert pool["held"] == 0
+    if expected_wait:
+        assert pool["reason"] == "pool_cooldown"
+        with pytest.raises(ValueError, match="^pool_cooldown$"):
+            store.claim(next_same, limits, timeout=2)
+        assert store.inspect(next_same)["attempts"] == []
+    else:
+        assert pool["reason"] is None
+        assert store.claim(next_same, limits, timeout=2).task_id == next_same
+    assert store.claim(independent, limits, timeout=2).task_id == independent
+    assert len(api.requests) == 1

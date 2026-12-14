@@ -455,3 +455,22 @@ def test_portable_inline_api_delivery_across_restart(api, tmp_path):
     Queue(db).review(task, hashlib.sha256(b"2").hexdigest(), accept=True)
     assert other.inspect_task(task)["state"] == "accepted"
     assert len(api.requests) == 1 and TOKEN.encode() not in db.read_bytes()
+
+
+@pytest.mark.parametrize("content", ["\u200b\u200c\u200d", "\ufeff", " \t\u200b\ufeff\n"])
+def test_invisible_api_content_is_empty_without_discarding_metadata(api, content):
+    usage = {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}
+    api.body = response(content, usage=usage)
+    result = execute(api)
+    assert result.reported_success is True
+    assert result.error is None and result.artifact is None
+    assert result.model == "fixture-actual" and result.usage == usage
+
+
+@pytest.mark.parametrize("content", ["  中文，原样保留。\n", "\ufeff 👩🏽‍💻 e\u0301 🇨🇳 \n"])
+def test_visible_api_content_preserves_original_text_including_composed_emoji(api, content):
+    usage = {"prompt_tokens": 1, "completion_tokens": 4, "total_tokens": 5}
+    api.body = response(content, usage=usage)
+    result = execute(api)
+    assert result.reported_success is True and result.artifact == content
+    assert result.model == "fixture-actual" and result.usage == usage
