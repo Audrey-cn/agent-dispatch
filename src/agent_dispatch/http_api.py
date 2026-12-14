@@ -91,6 +91,24 @@ def _decode_json(body: bytes) -> object:
     )
 
 
+def _has_visible_text(text: str) -> bool:
+    """Classify only; never strip or normalize the original output."""
+    return any(char.isprintable() and not char.isspace() for char in text)
+
+
+def _cancelled_after_response(result: Execution) -> Execution:
+    """Drop the artifact but keep an authoritative 429 already read from upstream."""
+    limited = result.confirmed_http_429
+    return Execution(
+        error="cancelled",
+        usage=result.usage,
+        model=result.model,
+        reported_success=False if limited else None,
+        retry_after=result.retry_after if limited else None,
+        http_status=result.http_status if limited else None,
+    )
+
+
 def _parse(body: bytes, secret: str) -> Execution:
     if not body.strip():
         return Execution(reported_success=True)
@@ -136,7 +154,7 @@ def _parse(body: bytes, secret: str) -> Execution:
         return Execution(error="output_limit", usage=usage, model=model)
     if finish == "length":
         return Execution(error="truncated", usage=usage, model=model)
-    artifact = content if content and content.strip() else None
+    artifact = content if content and _has_visible_text(content) else None
     return Execution(artifact=artifact, reported_success=True, usage=usage, model=model)
 
 
@@ -267,7 +285,7 @@ def run_api(
     received = _request(endpoint, secret, timeout=timeout, cancelled=cancelled, payload=payload)
     result = _parse(received, secret) if isinstance(received, bytes) else received
     if result.error not in ("cancelled", "timeout") and cancelled():
-        return Execution(error="cancelled", usage=result.usage, model=result.model)
+        return _cancelled_after_response(result)
     return result
 
 

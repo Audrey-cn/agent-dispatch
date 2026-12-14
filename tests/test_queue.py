@@ -130,3 +130,17 @@ def test_last_budget_taken_between_rejection_and_reclaim(tmp_path):
     assert snapshot["events"][-1]["reason"] == "retry_budget_exhausted"
     assert len(task_ledger(snapshot)["attempts"]) == 1
     assert q.pools()[0]["reserved_total"] == 2
+
+
+def test_api_cancellation_without_upstream_receipt_keeps_uncertain_slot(tmp_path):
+    store = Queue(tmp_path / "db")
+    limits = Pool(1, 5)
+    task = store.submit(Job("fixture", "try", "summarize", "fixture", "api", "pool", "d" * 64))
+    claim = store.claim(task, limits, timeout=2)
+    store.cancel(task)
+    assert not store.finish(claim, Execution(error="cancelled"), 1)
+    record = store.inspect(task)
+    assert record["state"] == "uncertain"
+    assert record["attempts"][0]["observation"]["http_status"] is None
+    pool = store.pool_status("pool", limits)
+    assert pool["held"] == 1 and pool["reason"] == "pool_busy"

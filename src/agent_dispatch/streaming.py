@@ -7,7 +7,15 @@ from dataclasses import replace
 from time import monotonic
 
 from .execution import Execution
-from .http_api import _MAX_ARTIFACT, _decode_json, _prepare_api, _request, _usage
+from .http_api import (
+    _MAX_ARTIFACT,
+    _cancelled_after_response,
+    _decode_json,
+    _has_visible_text,
+    _prepare_api,
+    _request,
+    _usage,
+)
 from .sse import events
 
 
@@ -91,7 +99,7 @@ class _Reader:
         self.parts.append(content)
         self.metrics["output_chars"] = self.metrics.get("output_chars", 0) + len(content)
         # Standalone zero-width format controls are not visible text either.
-        if any(char.isprintable() and not char.isspace() for char in content):
+        if _has_visible_text(content):
             self.last = self._now()
             elapsed = int((self.last - self.start) * 1000)
             self.metrics.setdefault("first_output_ms", elapsed)
@@ -223,7 +231,7 @@ def run_stream_api(
     )
     assert isinstance(result, Execution)
     if result.error not in ("cancelled", "timeout", "progress_timeout") and cancelled():
-        result = Execution(error="cancelled")
+        result = _cancelled_after_response(result)
     return replace(
         result, progress=reader.metrics.copy() or None, usage=reader.usage, model=reader.model
     )
