@@ -149,6 +149,8 @@ def test_connect_installs_skills_aligns_cli_and_verifies(
     )
     assert str(managed_cli) in skill_text
     assert str(data_dir / "dispatch-project") in skill_text
+    assert "--workspace <dir> --brief" in skill_text
+    assert "inspect <task_id> --show-artifact" in skill_text
 
     if os.name == "posix":
         assert receipt["cli_linked"] is True
@@ -438,3 +440,34 @@ def test_sync_pool_per_lane_route_capabilities_and_priorities(
     assert "frontend" not in project.registry.routes["mirage-docs-01"]["capabilities"]
     assert "vision" not in project.grants
     assert "review" not in project.grants
+
+
+def test_sync_pool_updates_existing_queue_limits_without_pool_limits_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from agent_dispatch.queue import Queue
+
+    data_dir = tmp_path / "mirage-data"
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    payload = _sample_pool_payload(tmp_path, with_cli=False)
+    mirage_setup.sync_pool(payload)
+
+    project_dir = data_dir / "dispatch-project"
+    db_path = project_dir / "jobs.sqlite3"
+    # Seed an older queue DB carrying legacy max_parallel=2, max_attempts=500.
+    Queue(db_path)
+    with closing(sqlite3.connect(db_path)) as db:
+        db.execute("INSERT INTO pools VALUES ('mirage-pool', 2, 500)")
+        db.commit()
+
+    # Re-syncing with an updated operator limit must align pools cleanly.
+    payload["limit"] = 900
+    mirage_setup.sync_pool(payload)
+    with closing(sqlite3.connect(db_path)) as db:
+        row = db.execute(
+            "SELECT max_parallel, max_attempts FROM pools WHERE pool='mirage-pool'"
+        ).fetchone()
+    assert row == (6, 900)

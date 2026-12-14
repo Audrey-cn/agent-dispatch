@@ -688,6 +688,10 @@ class Queue:
                 elif state not in ("review", "uncertain"):
                     state = "uncertain"
             artifact = observed.artifact if state in ("accepted", "review") else None
+            if job.vision is not None and artifact is not None:
+                from .vision import unwrap_json_fence
+
+                artifact = unwrap_json_fence(artifact)
             raw = evidence.pop("artifact")
             evidence["artifact_sha256"] = digest(raw) if raw is not None else None
             if (

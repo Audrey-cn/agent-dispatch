@@ -4,6 +4,8 @@ import {
   buildPoolCandidates,
   cliResourceRef,
   resolveRoleAssignments,
+  selectCliBackingModel,
+  selectDefaultPoolModels,
 } from "../src/router/dispatch-specialty.js";
 import type { PoolAgentOption, PoolModelOption } from "../src/config/dispatch-api.js";
 
@@ -112,5 +114,66 @@ describe("dispatch-specialty 5-lane matching", () => {
     const resolved = new Map(resolveRoleAssignments(candidates).map((r) => [r.role, r]));
     expect(resolved.get("vision")?.candidates).toEqual([]);
     expect(resolved.get("frontend")?.candidates).toEqual([apiResourceRef("mm", "MiniMax-M4")]);
+  });
+
+  it("selects specialty-appropriate CLI backing models per role without leaking MiMo into frontend", () => {
+    const mimoAndAgnes: PoolModelOption[] = [
+      catalog[0]!, // MiMo
+      { id: "agnes::agnes-2.5-flash", upstreamId: "agnes", provider: "Agnes AI", protocol: "openai", model: "agnes-2.5-flash", supportsImages: true },
+    ];
+    // Even though MiMo is first in the pool, frontend CLI picks Agnes rather than MiMo.
+    expect(selectCliBackingModel("frontend", mimoAndAgnes)?.model).toBe("agnes-2.5-flash");
+    // Docs CLI picks MiMo.
+    expect(selectCliBackingModel("docs", mimoAndAgnes)?.model).toBe("mimo-v2.6-pro");
+    // With full catalog, frontend CLI picks MiniMax M4, review CLI picks DeepSeek Pro, code CLI picks DeepSeek Flash/Pro.
+    expect(selectCliBackingModel("frontend", catalog)?.model).toBe("MiniMax-M4");
+    expect(selectCliBackingModel("review", catalog)?.model).toBe("deepseek-v4-pro");
+    expect(selectCliBackingModel("code", catalog)?.upstreamId).toBe("ds");
+    // Vision never backs CLI routes.
+    expect(selectCliBackingModel("vision", catalog)).toBeUndefined();
+    // When ONLY MiMo is enabled, frontend auto refuses to sneak MiMo in, while manual pin allows explicit fallback.
+    expect(selectCliBackingModel("frontend", [catalog[0]!], catalog, false)).toBeUndefined();
+    expect(selectCliBackingModel("frontend", [catalog[0]!], catalog, true)?.model).toBe("mimo-v2.6-pro");
+  });
+
+  it("balances first-run default pool models round-robin across healthy upstreams", () => {
+    const multi: PoolModelOption[] = [
+      { id: "mimo::p1", upstreamId: "mimo", provider: "MiMo", protocol: "openai", model: "mimo-1" },
+      { id: "mimo::p2", upstreamId: "mimo", provider: "MiMo", protocol: "openai", model: "mimo-2" },
+      { id: "mimo::p3", upstreamId: "mimo", provider: "MiMo", protocol: "openai", model: "mimo-3" },
+      { id: "agnes::a1", upstreamId: "agnes", provider: "Agnes", protocol: "openai", model: "agnes-1" },
+      { id: "mm::m1", upstreamId: "mm", provider: "MiniMax", protocol: "anthropic", model: "MiniMax-M4" },
+      { id: "ds::d1", upstreamId: "ds", provider: "DeepSeek", protocol: "openai", model: "deepseek-flash" },
+      { id: "blocked::b1", upstreamId: "blocked", provider: "Down", protocol: "openai", model: "down-1", blocked: "unavailable" },
+    ];
+    const picked = selectDefaultPoolModels(multi, 4);
+    expect(picked).toEqual([
+      { upstreamId: "mimo", model: "mimo-1" },
+      { upstreamId: "agnes", model: "agnes-1" },
+      { upstreamId: "mm", model: "MiniMax-M4" },
+      { upstreamId: "ds", model: "deepseek-flash" },
+    ]);
+  });
+
+  it("hard-excludes image/video/audio/embedding generation models from defaults and all 5 auto roles", () => {
+    const mixed: PoolModelOption[] = [
+      { id: "agnes::agnes-image-2.1-flash", upstreamId: "agnes", provider: "Agnes AI", protocol: "openai", model: "agnes-image-2.1-flash", supportsImages: true },
+      { id: "agnes::agnes-video-v2.0", upstreamId: "agnes", provider: "Agnes AI", protocol: "openai", model: "agnes-video-v2.0", supportsImages: true },
+      { id: "agnes::agnes-2.5-flash", upstreamId: "agnes", provider: "Agnes AI", protocol: "openai", model: "agnes-2.5-flash", supportsImages: true },
+    ];
+    expect(selectDefaultPoolModels(mixed, 6)).toEqual([
+      { upstreamId: "agnes", model: "agnes-2.5-flash" },
+    ]);
+    const candidates = buildPoolCandidates(
+      mixed,
+      mixed.map((c) => ({ upstreamId: c.upstreamId, model: c.model })),
+      [],
+      [],
+      false,
+    );
+    const resolved = new Map(resolveRoleAssignments(candidates).map((r) => [r.role, r]));
+    for (const role of ["docs", "frontend", "code", "review", "vision"] as const) {
+      expect(resolved.get(role)?.candidates).toEqual([apiResourceRef("agnes", "agnes-2.5-flash")]);
+    }
   });
 });

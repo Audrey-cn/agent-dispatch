@@ -562,7 +562,7 @@ it("builds an independent v2 dispatch pool catalog directly from upstreams with 
   const claudeBody = await claudeRes.json();
   expect(claudeBody.content[0].text).toBe("ok");
 
-  // 3. Codex CLI route via /v1/responses
+  // 3. Codex CLI route via /v1/responses (both non-streaming JSON and streaming SSE required by codex exec)
   const codexRes = await fetch(base + "/v1/responses", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: "Bearer " + codexToken },
@@ -571,6 +571,30 @@ it("builds an independent v2 dispatch pool catalog directly from upstreams with 
   expect(codexRes.status).toBe(200);
   const codexBody = await codexRes.json();
   expect(JSON.stringify(codexBody)).toContain("ok");
+
+  const codexSseRes = await fetch(base + "/v1/responses", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "text/event-stream",
+      authorization: "Bearer " + codexToken,
+    },
+    body: JSON.stringify({ model: "pool-pro", input: prompt, stream: true }),
+  });
+  expect(codexSseRes.status).toBe(200);
+  expect(codexSseRes.headers.get("content-type")).toContain("text/event-stream");
+  const codexSseText = await codexSseRes.text();
+  expect(codexSseText).toContain("event: response.output_text.delta");
+  expect(codexSseText).toContain("event: response.completed");
+  expect(codexSseText).toContain('"text":"ok"');
+
+  // Codex rejects mismatched model names
+  const codexWrongModel = await fetch(base + "/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + codexToken },
+    body: JSON.stringify({ model: "other-model", input: prompt, stream: true }),
+  });
+  expect(codexWrongModel.status).toBe(400);
 
   // 4. Global kill switch & scope switches immediately reject requests
   await writeFile(join(dir, "dispatch-access.json"), JSON.stringify({ version: 1, enabled: false, api: true, agents: true }));
@@ -625,6 +649,6 @@ it("builds an independent v2 dispatch pool catalog directly from upstreams with 
   expect(Array.isArray(visionHit?.messages?.[1]?.content)).toBe(true);
   expect(mirage.inspector.list().at(-1)).toMatchObject({ hasImages: true, imageCount: 1 });
 
-  expect(hits).toHaveLength(5);
+  expect(hits).toHaveLength(6);
   for (const hit of hits) expect(hit.headers.authorization).toBe("Bearer " + account);
 });

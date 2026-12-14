@@ -68,9 +68,71 @@ def _snapshot(workspace: Path, parts: tuple[str, ...], kind: _Input) -> bytes:
         os.close(fd)
 
 
+def _is_windows_reparse_or_link(info: os.stat_result) -> bool:
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    attrs = getattr(info, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return bool(attrs & reparse_flag)
+
+
+def _snapshot_windows(workspace: Path, parts: tuple[str, ...], kind: _Input) -> bytes:
+    """Safe bounded workspace file snapshot on Windows without POSIX dir_fd."""
+    limit = {"brief": MAX_BRIEF_BYTES, "context": MAX_CONTEXT_BYTES, "image": MAX_IMAGE_BYTES}[kind]
+    ws_info = os.lstat(workspace)
+    if _is_windows_reparse_or_link(ws_info) or not stat.S_ISDIR(ws_info.st_mode):
+        raise ValueError(f"{kind}_unavailable")
+    ws_real = str(workspace.resolve(strict=True))
+    cur = workspace
+    for part in parts[:-1]:
+        cur = cur / part
+        st = os.lstat(cur)
+        if _is_windows_reparse_or_link(st) or not stat.S_ISDIR(st.st_mode):
+            raise ValueError(f"{kind}_unavailable")
+    target = cur / parts[-1]
+    before = os.lstat(target)
+    if (
+        _is_windows_reparse_or_link(before)
+        or not stat.S_ISREG(before.st_mode)
+        or before.st_nlink != 1
+    ):
+        raise ValueError(f"{kind}_unavailable")
+    target_real = str(target.resolve(strict=True))
+    if os.path.commonpath([ws_real, target_real]) != ws_real:
+        raise ValueError(f"{kind}_unavailable")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    fd = os.open(target, flags)
+    try:
+        opened = os.fstat(fd)
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or opened.st_nlink != 1
+            or not os.path.samestat(before, opened)
+        ):
+            raise ValueError(f"{kind}_changed")
+        if opened.st_size > limit:
+            raise ValueError(f"{kind}_too_large")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(limit + 1)
+        after = os.fstat(fd)
+        if len(data) > limit:
+            raise ValueError(f"{kind}_too_large")
+        if (
+            len(data) != opened.st_size
+            or opened.st_mtime_ns != after.st_mtime_ns
+            or opened.st_ctime_ns != after.st_ctime_ns
+            or after.st_nlink != 1
+        ):
+            raise ValueError(f"{kind}_changed")
+        return data
+    finally:
+        os.close(fd)
+
+
 def _read_file(workspace: Path, relative_path: str, kind: _Input) -> bytes:
     """Snapshot a bounded regular file, never following child links."""
-    if not _HAS_SAFE_OPEN:
+    use_windows = os.name == "nt" and not _HAS_SAFE_OPEN
+    if not _HAS_SAFE_OPEN and not use_windows:
         raise ValueError("unsupported_platform")
     if (
         not isinstance(relative_path, str)
@@ -86,7 +148,11 @@ def _read_file(workspace: Path, relative_path: str, kind: _Input) -> bytes:
     if ".." in parts:
         raise ValueError(f"invalid_{kind}_path")
     try:
-        return _snapshot(workspace, parts, kind)
+        return (
+            _snapshot_windows(workspace, parts, kind)
+            if use_windows
+            else _snapshot(workspace, parts, kind)
+        )
     except (OSError, UnicodeError):
         raise ValueError(f"{kind}_unavailable") from None
 

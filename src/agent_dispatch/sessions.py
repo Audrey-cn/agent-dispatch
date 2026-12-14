@@ -3,11 +3,81 @@
 import json
 import os
 import re
+import shutil
+import stat
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from .environment import credential_value
 from .http_api import validate_api
+
+
+def _trusted_bin_dir(directory: str) -> str | None:
+    if not directory or not os.path.isabs(directory):
+        return None
+    try:
+        info = os.lstat(directory)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode):
+        return None
+    if os.name == "posix" and (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o002):
+        return None
+    return directory
+
+
+def _trusted_node_dirs(executable: str) -> list[str]:
+    """Locate trusted directories containing `node` for npm-wrapped launchers."""
+    found: list[str] = []
+
+    def consider_binary(candidate: str | None) -> None:
+        if not candidate or not os.path.isabs(candidate):
+            return
+        try:
+            info = os.stat(candidate)
+        except OSError:
+            return
+        if not stat.S_ISREG(info.st_mode) or not (info.st_mode & 0o111):
+            return
+        for path in (os.path.dirname(candidate), os.path.dirname(os.path.realpath(candidate))):
+            trusted = _trusted_bin_dir(path)
+            if trusted and trusted not in found:
+                found.append(trusted)
+
+    consider_binary(shutil.which("node"))
+    # Handle realpath-resolved npm packages like `<prefix>/lib/node_modules/@openai/codex/bin/codex.js`
+    # even when launched from macOS GUI apps where PATH is minimal (`/usr/bin:/bin`).
+    current = os.path.dirname(executable)
+    for _ in range(6):
+        consider_binary(os.path.join(current, "bin", "node"))
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    home = os.path.expanduser("~")
+    for fallback in (
+        os.path.join(home, ".local", "bin", "node"),
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+    ):
+        consider_binary(fallback)
+    return found
+
+
+def _codex_path(executable: str) -> str:
+    """Build a minimal trusted PATH so npm/node-wrapped Codex launchers resolve `node`."""
+    entries: list[str] = []
+
+    def add(directory: str | None) -> None:
+        if directory and directory not in entries:
+            entries.append(directory)
+
+    add(os.path.dirname(executable))
+    for directory in _trusted_node_dirs(executable):
+        add(directory)
+    for part in os.defpath.split(os.pathsep):
+        add(part)
+    return os.pathsep.join(entries)
 
 
 @dataclass(frozen=True)
@@ -87,6 +157,8 @@ class ClientSession:
                 "-c",
                 provider,
                 "-c",
+                'approval_policy="never"',
+                "-c",
                 'web_search="disabled"',
                 "-c",
                 "analytics.enabled=false",
@@ -113,7 +185,7 @@ class ClientSession:
             {
                 "DISPATCH_PROVIDER_KEY": token,
                 # npm's launcher uses /usr/bin/env node. Search only the trusted
-                # install directory in addition to the system path.
-                "PATH": os.path.dirname(executable) + os.pathsep + os.defpath,
+                # install/node directories in addition to the system path.
+                "PATH": _codex_path(executable),
             },
         )

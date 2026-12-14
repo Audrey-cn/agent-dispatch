@@ -187,8 +187,28 @@ def _source(path: Path, window: Window, metric: str = FIRST) -> Iterator[Observa
             yield Observation(window.scope, epoch, task, int(started), hit)
 
 
+def _automated_host() -> bool:
+    for key in ("CI", "AGENT_DISPATCH_NONINTERACTIVE"):
+        if os.environ.get(key, "").strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    from .connect import detect_agent
+
+    return bool(detect_agent())
+
+
+def _is_mirage_managed_project(root: Path) -> bool:
+    try:
+        from . import access
+
+        return root.resolve() == (access.directory() / "dispatch-project").resolve()
+    except OSError:
+        return False
+
+
 def _interactive() -> bool:
-    return sys.stdin.isatty() and sys.stderr.isatty() and sys.stdout.isatty()
+    return (
+        not _automated_host() and sys.stdin.isatty() and sys.stderr.isatty() and sys.stdout.isatty()
+    )
 
 
 def _progress(lab: Lab, path: Path) -> dict[str, Any]:
@@ -238,8 +258,9 @@ def _choose(root: Path, path: Path) -> dict[str, Any]:
 
 
 def first_use(root: Path, path: Path) -> None:
-    # Called only on the interactive operator path, never while reading a task.
-    if _off() or not _interactive():
+    # Called only on the interactive operator path, never while reading a task
+    # or when driving Mirage's headless managed dispatch-project.
+    if _off() or not _interactive() or _is_mirage_managed_project(root):
         return
     try:
         lab = _lab(root, path)

@@ -11,7 +11,7 @@ constraints = [{ name = "cryptography", marker = "platform_machine == 'x86_64' a
 
 [[package]]
 name = "agent-dispatch"
-version = "0.10.0rc6"
+version = "0.10.0rc7"
 source = { directory = "../../../" }
 
 [package.optional-dependencies]

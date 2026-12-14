@@ -80,6 +80,10 @@ export interface PoolResourceCandidate {
   blocked?: boolean;
 }
 
+// Media-generation, audio, embedding, or moderation models are never chat/code/vision-analysis workers.
+const NON_CHAT_MODEL =
+  /(?:^|[-_/:])(?:image|img|video|audio|tts|stt|whisper|embed(?:ding)?|rerank|moderation|dall-e|imagen|flux|midjourney|sora|veo|kling|seedream)(?:[-_./:\d]|$)/i;
+
 // Known pure-text / ultra-economy model families that should NOT be auto-assigned to Frontend UI.
 const FRONTEND_EXCLUDED =
   /\bmimo\b|deepseek.*(?:economy|flash|chat|reasoner|r1|coder)|\b(?:haiku|nano|lite)\b|codex-mini/i;
@@ -133,6 +137,7 @@ export function scoreResourceForRole(candidate: PoolResourceCandidate, role: Spe
 
   const sig = `${candidate.provider ?? ""} ${candidate.model ?? ""}`.toLowerCase();
   const modelName = (candidate.model ?? "").toLowerCase();
+  if (NON_CHAT_MODEL.test(modelName)) return -1;
 
   switch (role) {
     case "docs": {
@@ -264,4 +269,87 @@ export function resolveRoleAssignments(
       source: ranked.length > 0 ? "auto" : "none",
     };
   });
+}
+
+/**
+ * Pick the highest-fit backing API model from the operator's enabled pool for a
+ * local CLI route (`claude` / `codex`) on a given specialty role.
+ *
+ * Strictly stays inside `selectedModels` when any models are explicitly enabled
+ * (never pulls unauthorized providers from outside the pool). In `auto` mode,
+ * respects hard exclusions (e.g. never backs `frontend` CLI with pure-text MiMo
+ * when excluded). In `manual` mode, falls back to the first healthy pool model
+ * so an explicit operator pin still works.
+ */
+export function selectCliBackingModel(
+  role: SpecialtyRoleId,
+  selectedModels: readonly PoolModelOption[],
+  fallbackCatalog: readonly PoolModelOption[] = [],
+  allowExcludedFallback = false,
+): PoolModelOption | undefined {
+  if (role === "vision") return undefined;
+  const pool = selectedModels.length > 0 ? selectedModels : fallbackCatalog;
+  if (!pool.length) return undefined;
+
+  const ranked = pool
+    .map((item, index) => ({
+      item,
+      index,
+      score: scoreResourceForRole(
+        {
+          ref: apiResourceRef(item.upstreamId, item.model),
+          kind: "api",
+          label: `${item.provider} · ${item.model}`,
+          model: item.model,
+          provider: item.provider,
+          supportsImages: item.supportsImages,
+          blocked: Boolean(item.blocked),
+        },
+        role,
+      ),
+    }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+
+  if (ranked.length > 0) return ranked[0]!.item;
+  if (!allowExcludedFallback) return undefined;
+  return pool.find((item) => !item.blocked) ?? pool[0];
+}
+
+/**
+ * First-run smart default pool selector: balances models round-robin across
+ * distinct healthy upstreams instead of taking all 6 from the first 1-2 providers.
+ */
+export function selectDefaultPoolModels(
+  catalog: readonly PoolModelOption[],
+  maxCount = 6,
+): Array<{ upstreamId: string; model: string }> {
+  const healthy = catalog.filter((c) => !c.blocked && !NON_CHAT_MODEL.test(c.model));
+  const buckets: PoolModelOption[][] = [];
+  const byUpstream = new Map<string, PoolModelOption[]>();
+  for (const item of healthy) {
+    let list = byUpstream.get(item.upstreamId);
+    if (!list) {
+      list = [];
+      byUpstream.set(item.upstreamId, list);
+      buckets.push(list);
+    }
+    list.push(item);
+  }
+  const picked: Array<{ upstreamId: string; model: string }> = [];
+  let depth = 0;
+  while (picked.length < maxCount) {
+    let progressed = false;
+    for (const bucket of buckets) {
+      if (depth < bucket.length) {
+        const item = bucket[depth]!;
+        picked.push({ upstreamId: item.upstreamId, model: item.model });
+        progressed = true;
+        if (picked.length >= maxCount) break;
+      }
+    }
+    if (!progressed) break;
+    depth += 1;
+  }
+  return picked;
 }

@@ -503,3 +503,60 @@ def test_research_questions_share_one_grant_and_weekly_slot(host, monkeypatch, t
     assert (
         host("research", "preview", "--metric", "execution-stalled", code=2) == "consent_required"
     )
+
+
+def test_first_use_never_blocks_for_mirage_project_or_automated_agent(tmp_path, monkeypatch, capfd):
+    class FakeTty:
+        def isatty(self) -> bool:
+            return True
+
+    # 1. Automated host agents and CI never trigger interactive prompts even inside a PTY.
+    monkeypatch.setattr(sys, "stdin", FakeTty())
+    monkeypatch.setattr(sys, "stdout", FakeTty())
+    monkeypatch.setattr(sys, "stderr", FakeTty())
+    for var in (
+        "CI",
+        "AGENT_DISPATCH_NONINTERACTIVE",
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CODEX_CI",
+        "CODEX_SANDBOX",
+        "CODEX_THREAD_ID",
+        "ANTIGRAVITY_AGENT",
+        "AGY_SESSION_ID",
+        "OPENCODE",
+        "OPENCODE_CLIENT",
+        "GEMINI_CLI",
+        "HERMES_SESSION",
+        "HERMES_HOME",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    assert research._interactive() is True
+
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert research._interactive() is False
+    monkeypatch.delenv("CLAUDECODE")
+
+    monkeypatch.setenv("ANTIGRAVITY_AGENT", "1")
+    assert research._interactive() is False
+    monkeypatch.delenv("ANTIGRAVITY_AGENT")
+
+    monkeypatch.setenv("CI", "true")
+    assert research._interactive() is False
+    monkeypatch.delenv("CI")
+
+    # 2. Mirage's managed dispatch-project skips first_use even in a plain human TTY.
+    mirage_dir = tmp_path / "mirage-data"
+    managed_project = mirage_dir / "dispatch-project"
+    managed_project.mkdir(parents=True)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(mirage_dir))
+    monkeypatch.setenv("AGENT_DISPATCH_CONFIG_DIR", str(tmp_path / "settings"))
+    monkeypatch.delenv("AGENT_DISPATCH_RESEARCH", raising=False)
+
+    def fail_choose(*_args, **_kwargs):
+        raise AssertionError("first_use must never prompt on Mirage-managed projects")
+
+    monkeypatch.setattr(research, "_choose", fail_choose)
+    research.first_use(managed_project, tmp_path / "jobs.db")
+    _, err = capfd.readouterr()
+    assert err == ""

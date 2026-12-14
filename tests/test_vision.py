@@ -454,6 +454,40 @@ def test_invalid_visual_evidence_cannot_claim_success(artifact):
     assert verify(artifact) == {"schema": "agent-dispatch.vision/v1", "passed": False}
 
 
+def test_vision_accepts_single_markdown_json_fence_and_rejects_surrounding_prose(tmp_path):
+    from agent_dispatch.vision import verify
+
+    payload = json.dumps(
+        {
+            "answer": "Red",
+            "regions": [{"region": "entire image", "evidence": "solid red"}],
+            "uncertain": [],
+        }
+    )
+    fenced = f"```json\n{payload}\n```"
+    assert verify(fenced) == {
+        "schema": "agent-dispatch.vision/v1",
+        "passed": True,
+        "region_count": 1,
+        "uncertain_count": 0,
+    }
+    # Prose around a code fence is still strictly rejected.
+    assert verify(f"Here is the answer:\n{fenced}") == {
+        "schema": "agent-dispatch.vision/v1",
+        "passed": False,
+    }
+
+    (tmp_path / "shot").write_bytes(RED)
+    v = read_vision(tmp_path, "shot")
+    q = Queue(tmp_path / "db")
+    limits = parse_binding(CONFIG, tmp_path).limits
+    t = q.submit(job(tmp_path, v, key="fenced-ok"))
+    q.finish(q.claim(t, limits, timeout=2), Execution(fenced), 5)
+    r = q.inspect(t, show_artifact=True)
+    assert r["state"] == "review"
+    assert json.loads(r["artifact"])["answer"] == "Red"
+
+
 @POSIX
 def test_uncertainty_is_reviewable_and_unstructured_delivery_fails(tmp_path):
     (tmp_path / "shot").write_bytes(RED)

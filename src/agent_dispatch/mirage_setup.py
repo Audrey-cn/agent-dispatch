@@ -6,9 +6,10 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import sys
-from contextlib import suppress
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -30,6 +31,9 @@ _POOL_KEY_PREFIX = "MIRAGE_DISPATCH_POOL_KEY_"
 _KEY = "dispatch-personal-key.json"
 _POOL = "mirage-personal"
 _SYNC_POOL = "mirage-pool"
+_SYNC_MAX_PARALLEL = 6
+_SYNC_MAX_TOKENS = 8192
+_SYNC_TIMEOUT = 120
 _ROUTE = _POOL + "-01"
 _CAPABILITIES = {"summarize", "review", "extract"}
 _POOL_CAPABILITIES = {
@@ -469,6 +473,33 @@ def _atomic_write_private(path: Path, payload: object) -> None:
         raise
 
 
+def _sync_pool_queue_limits(root: Path, max_parallel: int, max_attempts: int) -> None:
+    """Keep the Mirage-managed queue's pool limits aligned after operator pool updates."""
+    db_path = root / "jobs.sqlite3"
+    try:
+        info = db_path.lstat()
+    except OSError:
+        return
+    if not stat.S_ISREG(info.st_mode):
+        return
+    with suppress(sqlite3.Error, OSError):
+        with closing(sqlite3.connect(db_path, timeout=5, isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                if db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pools'"
+                ).fetchone():
+                    db.execute(
+                        "UPDATE pools SET max_parallel=?, max_attempts=? WHERE pool=?",
+                        (max_parallel, max_attempts, _SYNC_POOL),
+                    )
+                db.execute("COMMIT")
+            except BaseException:
+                with suppress(sqlite3.Error):
+                    db.execute("ROLLBACK")
+                raise
+
+
 def sync_pool(data: object) -> dict[str, Any]:
     """Create or atomically update the Mirage multi-model & local-agent dispatch pool."""
     req = _validate_sync_pool(data)
@@ -514,15 +545,15 @@ def sync_pool(data: object) -> dict[str, Any]:
                 "route": route_id,
                 "pool": _SYNC_POOL,
                 "model": item["model"],
-                "timeout": 90,
+                "timeout": _SYNC_TIMEOUT,
                 "max_attempts": req["limit"],
-                "max_parallel": 2,
+                "max_parallel": _SYNC_MAX_PARALLEL,
             }
             if item["kind"] == "api":
                 config.update(
                     endpoint=req["endpoint"],
                     key_env=key_env,
-                    max_tokens=2048,
+                    max_tokens=_SYNC_MAX_TOKENS,
                     limit_field="max_tokens",
                 )
             else:
@@ -533,7 +564,7 @@ def sync_pool(data: object) -> dict[str, Any]:
                     session={"client": client, "base_url": session_base, "key_env": key_env},
                 )
                 if client == "claude":
-                    config["cli_output_tokens"] = 2048
+                    config["cli_output_tokens"] = _SYNC_MAX_TOKENS
                 profile = ContextProfile.capture(client, "empty")
                 config["context"] = profile.declaration(parse_binding(config, folder).fingerprint)
             binding = parse_binding(config, folder)
@@ -615,6 +646,7 @@ def sync_pool(data: object) -> dict[str, Any]:
                 "routes": key_routes,
             },
         )
+        _sync_pool_queue_limits(root, _SYNC_MAX_PARALLEL, req["limit"])
         external_grants = sorted(project.grants)
         return {
             "root": str(root),

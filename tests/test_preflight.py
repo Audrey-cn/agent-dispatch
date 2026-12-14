@@ -139,3 +139,23 @@ def test_platform_without_directory_descriptors_fails_closed(tmp_path, monkeypat
     monkeypatch.setattr(preflight, "_HAS_SAFE_OPEN", False)
     with pytest.raises(ValueError, match="^unsupported_platform$"):
         read_brief(tmp_path, "brief")
+
+
+def test_windows_snapshot_reads_regular_file_and_rejects_links(tmp_path):
+    sub = tmp_path / "nested"
+    sub.mkdir()
+    doc = sub / "brief.txt"
+    doc.write_text("hello windows", encoding="utf-8")
+    assert (
+        preflight._snapshot_windows(tmp_path, ("nested", "brief.txt"), "brief") == b"hello windows"
+    )
+
+    outside = tmp_path.parent / f"outside-{tmp_path.name}.txt"
+    outside.write_text("secret", encoding="utf-8")
+    try:
+        link = sub / "link.txt"
+        link.symlink_to(outside)
+        with pytest.raises(ValueError, match="^brief_unavailable$"):
+            preflight._snapshot_windows(tmp_path, ("nested", "link.txt"), "brief")
+    finally:
+        outside.unlink(missing_ok=True)

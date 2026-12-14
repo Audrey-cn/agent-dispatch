@@ -24,6 +24,84 @@ import { isRetryableStatus, resolveRouteTarget } from "./topology.js";
 const PATH = "/v1/chat/completions";
 const TTL = 120_000;
 const MAX_OUTPUT = 1024;
+const POOL_MAX_OUTPUT = 8192;
+const POOL_COMPLETION_TIMEOUT_MS = 110_000;
+
+export interface DispatchSseResult {
+  readonly __dispatchSse: string;
+}
+
+export function isDispatchSseResult(value: unknown): value is DispatchSseResult {
+  return typeof value === "object" && value !== null && typeof (value as { __dispatchSse?: unknown }).__dispatchSse === "string";
+}
+
+function openAIResponsesToSse(resp: ReturnType<typeof genAIFrameToOpenAIResponses>): string {
+  const events: Array<[string, Record<string, unknown>]> = [
+    ["response.created", { type: "response.created", response: { ...resp, status: "in_progress", output: [] } }],
+  ];
+  const output = Array.isArray(resp.output) ? resp.output : [];
+  output.forEach((rawItem, outputIndex) => {
+    const item = rawItem as Record<string, unknown>;
+    const itemId = typeof item.id === "string" ? item.id : `msg_${outputIndex}`;
+    events.push([
+      "response.output_item.added",
+      { type: "response.output_item.added", output_index: outputIndex, item: { ...item, status: "in_progress", content: [] } },
+    ]);
+    const content = Array.isArray(item.content) ? item.content : [];
+    content.forEach((rawPart, contentIndex) => {
+      const part = rawPart as Record<string, unknown>;
+      const text = typeof part.text === "string" ? part.text : "";
+      events.push([
+        "response.content_part.added",
+        {
+          type: "response.content_part.added",
+          item_id: itemId,
+          output_index: outputIndex,
+          content_index: contentIndex,
+          part: { type: "output_text", text: "", annotations: [] },
+        },
+      ]);
+      if (text) {
+        events.push([
+          "response.output_text.delta",
+          {
+            type: "response.output_text.delta",
+            item_id: itemId,
+            output_index: outputIndex,
+            content_index: contentIndex,
+            delta: text,
+          },
+        ]);
+      }
+      events.push([
+        "response.output_text.done",
+        {
+          type: "response.output_text.done",
+          item_id: itemId,
+          output_index: outputIndex,
+          content_index: contentIndex,
+          text,
+        },
+      ]);
+      events.push([
+        "response.content_part.done",
+        {
+          type: "response.content_part.done",
+          item_id: itemId,
+          output_index: outputIndex,
+          content_index: contentIndex,
+          part: { type: "output_text", text, annotations: [] },
+        },
+      ]);
+    });
+    events.push([
+      "response.output_item.done",
+      { type: "response.output_item.done", output_index: outputIndex, item },
+    ]);
+  });
+  events.push(["response.completed", { type: "response.completed", response: resp }]);
+  return events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+}
 
 interface Selection {
   route: DispatchRoute;
@@ -273,7 +351,7 @@ export function createDispatchGateway(deps: {
       slotId: "dispatch-pool:" + upstream.id,
       displayName: route.provider,
       maxTokens: 128_000,
-      maxOutputTokens: 2048,
+      maxOutputTokens: POOL_MAX_OUTPUT,
       supportsImages: true,
       targets: [{ upstreamId: upstream.id, model: route.model }],
     };
@@ -324,13 +402,19 @@ export function createDispatchGateway(deps: {
     let textForScan: string;
     let limit: number;
     let imageCount = 0;
+    let codexStream = false;
     if (opts.codex) {
       const parsed = openaiResponsesToGenAI(raw);
+      if (parsed.model && parsed.model !== selection.route.model) {
+        throw new UpstreamError(400, "Invalid Dispatch request");
+      }
+      codexStream = parsed.isStream;
       const userParts = (parsed.body.contents ?? []).flatMap(c => c.parts.map(p => p.text ?? "")).join("\n").trim();
       if (!userParts) throw new UpstreamError(400, "Invalid Dispatch request");
       parts = [{ text: userParts }];
       textForScan = userParts;
-      limit = Math.min(parsed.body.generationConfig?.maxOutputTokens ?? 2048, 2048);
+      const codexCap = opts.maxCap ?? POOL_MAX_OUTPUT;
+      limit = Math.min(parsed.body.generationConfig?.maxOutputTokens ?? codexCap, codexCap);
     } else {
       ({ system, parts, textForScan, limit, imageCount } = turn(
         raw,
@@ -353,7 +437,8 @@ export function createDispatchGateway(deps: {
     const billing: UsageCall[] = [];
     const meter = usageBudget.meter(slot.slotId, limit, billing);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(new UpstreamError(504)), upstream.ttfbTimeoutMs ?? 30_000);
+    const timeoutMs = upstream.ttfbTimeoutMs ?? (opts.poolDirect ? POOL_COMPLETION_TIMEOUT_MS : 30_000);
+    const timeout = setTimeout(() => controller.abort(new UpstreamError(504)), timeoutMs);
     const signal = AbortSignal.any([client, controller.signal]);
     let attempted = false;
     let diagnostic: string | undefined;
@@ -394,7 +479,13 @@ export function createDispatchGateway(deps: {
         throw new UpstreamError(502);
       }
       const usage = billing[0]?.usage;
-      if (claude && (receipt.model !== model || !usage || candidate?.finishReason !== "STOP" ||
+      const stripCtx = (name: string) => name.replace(/\[\d+[kKmM]\]$/, "").trim();
+      const modelOk =
+        receipt.model === model ||
+        (typeof receipt.model === "string" &&
+          receipt.model.length > 0 &&
+          stripCtx(receipt.model) === stripCtx(model));
+      if (claude && (!modelOk || !usage || candidate?.finishReason !== "STOP" ||
           candidate.content?.parts.some(part => part.functionCall))) {
         diagnostic ??= "Dispatch could not verify the managed model response";
         throw new UpstreamError(502, "Unverified model response");
@@ -410,7 +501,10 @@ export function createDispatchGateway(deps: {
       statusCode = 200;
       // The worker receives only validated text. A truncated reply isn't a complete answer.
       responseState = candidate?.finishReason === "STOP" ? "answer" : "incomplete";
-      if (opts.codex) return genAIFrameToOpenAIResponses(frame, model);
+      if (opts.codex) {
+        const response = genAIFrameToOpenAIResponses(frame, model);
+        return codexStream ? { __dispatchSse: openAIResponsesToSse(response) } : response;
+      }
       if (!claude) return genAIFrameToOpenAIChat(frame, model);
       const message = genAIFrameToAnthropicMessage(frame, model);
       // The shared meter includes both cache reads and writes in promptTokenCount.
@@ -457,7 +551,7 @@ export function createDispatchGateway(deps: {
           throw new UpstreamError(409, "Dispatch route changed");
         }
         return run(recheck.selection, raw, key, client, recheck.claude, {
-          maxCap: 2048,
+          maxCap: POOL_MAX_OUTPUT,
           codex: recheck.codex,
           poolDirect: true,
         });

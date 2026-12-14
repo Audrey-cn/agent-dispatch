@@ -456,3 +456,43 @@ def test_client_normalizes_only_auxiliary_canonical_name():
         encode_json(RESPONSE | {"model": name.lower()}), name, KEY, 256
     )
     assert wrong_server.error == "invalid_response"
+
+
+def test_context_window_suffix_stripped_by_claude_cli_is_accepted():
+    requested = "deepseek-flash[1M]"
+    wire = "deepseek-flash"
+    req_body = encode_json(
+        {
+            "model": wire,
+            "stream": True,
+            "messages": [{"role": "user", "content": [{"type": "text", "text": PROMPT}]}],
+        }
+    )
+    assert managed_cli._allowed(req_body, requested, PROMPT) is True
+    # Different model name is still strictly rejected.
+    bad_body = encode_json(
+        {
+            "model": "other-model",
+            "stream": True,
+            "messages": [{"role": "user", "content": [{"type": "text", "text": PROMPT}]}],
+        }
+    )
+    assert managed_cli._allowed(bad_body, requested, PROMPT) is False
+
+    # Upstream response using stripped model name still passes provider & receipt verification.
+    proof, counters = managed_cli._provider(
+        encode_json(RESPONSE | {"model": wire}), requested, KEY, 256
+    )
+    assert proof.error is None and proof.model == requested and proof.artifact == "17"
+    for usage_key in (wire, "deepseek-flash[1m]", requested):
+        usage = {usage_key: RECEIPT["modelUsage"][MODEL] | {"canonicalModel": wire}}
+        client = Execution(
+            json.dumps(RECEIPT | {"modelUsage": usage}), exit_code=0, reported_success=True
+        )
+        assert managed_cli._receipt(client, proof, counters).artifact == "17"
+    # Base model casing mismatch is still strictly rejected even when suffix matches.
+    bad_usage = {"DEEPSEEK-FLASH[1m]": RECEIPT["modelUsage"][MODEL] | {"canonicalModel": wire}}
+    bad_client = Execution(
+        json.dumps(RECEIPT | {"modelUsage": bad_usage}), exit_code=0, reported_success=True
+    )
+    assert managed_cli._receipt(bad_client, proof, counters).error == "invalid_output"

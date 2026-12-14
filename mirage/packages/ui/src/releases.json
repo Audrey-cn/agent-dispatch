@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.6.1",
+    "zh": [
+      "修复 Codex CLI 在最小 PATH 下找不到 node 及 /v1/responses 缺少 SSE 事件流导致的失败，跨协议（Anthropic/Gemini/OpenAI）稳定运行。",
+      "修复 Claude CLI 使用 [1M] 上下文后缀模型、PTY 终端首次 status 交互阻塞，以及 Windows 下 vision/工作区读文件报错。",
+      "岗位分工 CLI 底座按专长选模并硬排除文生图/视频等非对话模型，同时补齐底座漂移自动重同步与 Gemini 读图 JSON 代码块解析。",
+      "多供应商调度池并发度提升至 6、输出上限提升至 8192 tokens、非流式超时提升至 110s，并支持热改累计上限同步更新队列。"
+    ],
+    "en": [
+      "Fixed Codex CLI PATH resolution for node launchers and added OpenAI Responses SSE streaming across Anthropic, Gemini, and OpenAI upstreams.",
+      "Fixed Claude CLI [1M] context-suffix matching, PTY interactive status blocking, and Windows workspace/vision file snapshots.",
+      "Added specialty-aware CLI backing model selection, non-chat media model exclusions, full pool drift detection, and fenced JSON vision parsing.",
+      "Raised multi-provider pool concurrency to 6, output cap to 8192 tokens, non-streaming timeout to 110s, and live queue limit syncing."
+    ]
+  },
+  {
     "version": "0.6.0",
     "zh": [
       "「Agent 调度」重构为 3 Tab 一级主面板（调度中心 / 调度资源池 / 任务日志），与模型编排共用供应商但完全解耦。",

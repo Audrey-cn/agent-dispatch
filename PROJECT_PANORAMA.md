@@ -1,5 +1,9 @@
 # 项目全景与对话交接
 
+## 2026-12-14 · Mirage 0.6.1 与 Agent Dispatch 0.10.0rc7（三端真机 + 6 维度压测 10 项根修加固）
+
+围绕 macOS Apple Silicon、macOS Intel `x86_64`（`sv9`）与 Windows 11 `AMD64`（`sv1-win`）三端真机及 4 种上游协议（`openai`/`anthropic`/`openai-responses`/`google-native`）完成 6 维度并发、混沌故障、安全边界与重负载实测，集中修复 10 类真实生产问题：`sessions.py` 为 npm 包装的 Codex 自动解析受信任 `node` 目录并附加 `approval_policy="never"`；`dispatch-gateway.ts`/`server.ts` 为 Codex `/v1/responses` 输出标准 SSE 事件流并补模型一致校验；`research.py` 跳过 Mirage 托管项目及自动宿主的 PTY 交互提示；`dispatch-specialty.ts`/`dispatch-pool.ts` 改为逐岗位专长挑选 CLI 底座模型、硬排除文生图/视频等非对话模型、均衡首次默认池并补全 `bindingMatchesCurrent()` 漂移校验；`managed_cli.py`/`dispatch-gateway.ts` 兼容 CC Switch `[1M]`/`[1m]` 后缀；`vision.py`/`queue.py` 安全剥离单层外围 JSON 代码块；`mirage_setup.py`/`dispatch-gateway.ts` 将并发度提至 `6`、输出上限提至 `8192`、非流式超时提至 `110s` 并同步更新 `jobs.sqlite3` 限额；`preflight.py` 新增 Windows 原生安全文件快照 `_snapshot_windows()` 解除 Windows `vision`/工作区限制；`connect.py` 补全 `SKILL.md` 读图与验收示例。
+
 ## 2026-12-14 · Mirage 0.6.0 与 Agent Dispatch 0.10.0rc6（一底座双核心 + 5 岗位专长分工 + 全站视觉统一）
 
 将「Agent 调度」重构为与「模型编排 / 客户端接入」解耦的 3 Tab 极简主面板（**调度中心 / 调度资源池 / 任务日志**），共用同一「供应商」库并完成了全软件跨页面的原生设计规范统一（开关、分段标签、面板圆角、弹窗、次级按钮、复选框与状态圆点）。`调度中心` 采用 1:1 等宽等高双卡（「调度开关」正向引导与原生品牌蓝开关、「接入方式」纯 CLI + Skill 一句提示词无感接入，彻底移除桌面端专项 MCP 入口与底部重复卡片）；`调度资源池` 上半区采用与「客户端接入」一致的等高平铺双栏面板与右侧复选框、静默自动重扫本机 Agent，下半区引入 **5 大正交工程岗位「岗位分工」**（`文档与文本` / `前端与视觉 UI` / `工程与修复` / `架构与审阅` / `视觉读图`），通过共享先验引擎（`dispatch-specialty.ts`）自动排兵并硬隔离不适配模型，支持点击任意岗位零文本微调主力/备援；后端按岗位生成独立优先级路由并同步到 `SKILL.md` 供主模型显式派工；`任务日志` 将队列、验收、报错诊断与产出优化明细三合一，移除离线演练并将命令参考收为顶栏小弹窗。详见[架构决策 0032](docs/decisions/0032-dispatch-hub-and-connect.md)与[桌面指南](docs/58-mirage.md)。

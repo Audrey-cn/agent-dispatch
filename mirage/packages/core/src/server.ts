@@ -60,7 +60,7 @@ import {
 } from "./router/topology.js";
 import { UpstreamCircuitBreaker, type CircuitBreakerOptions } from "./router/circuit-breaker.js";
 import { UpstreamKeyPool } from "./router/key-pool.js";
-import { createDispatchGateway } from "./router/dispatch-gateway.js";
+import { createDispatchGateway, isDispatchSseResult } from "./router/dispatch-gateway.js";
 import { parseModelEffort } from "./sanitizer/effort.js";
 import {
   DEFAULT_SANITIZER_FLAGS, type AuxiliaryRole, type GenAIPart, type GenAIRequestBody, type GenAIStreamFrame,
@@ -1261,6 +1261,11 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       if (taskKey) {
         const bodyLimit = taskKey.startsWith("mdp_") ? 6 * 1024 * 1024 : 1024 * 1024;
         const result = await dispatchGateway.handle(req, taskKey, signal, () => readBody(req, bodyLimit), listeningPort());
+        if (isDispatchSseResult(result)) {
+          res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" });
+          res.end(result.__dispatchSse);
+          return;
+        }
         return json(res, 200, result);
       }
       applyLocalCors(req, res);

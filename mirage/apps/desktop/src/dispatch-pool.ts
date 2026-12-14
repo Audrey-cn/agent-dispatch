@@ -24,6 +24,8 @@ import {
   parseResourceRef,
   readPoolBinding,
   resolveRoleAssignments,
+  selectCliBackingModel,
+  selectDefaultPoolModels,
   type ConnectPromptReceipt,
   type createMirageServer,
   type DispatchPoolConfig,
@@ -325,14 +327,11 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
   function effectiveConfig(): { config: DispatchPoolConfig; saved: boolean } {
     const { config, exists } = readSavedPoolConfig(dataDir);
     if (exists) return { config, saved: true };
-    // Smart first-run defaults: auto-select installed local CLI agents and up to 6 healthy models.
+    // Smart first-run defaults: auto-select installed local CLI agents and up to 6 balanced healthy models.
     const catalog = server().dispatchPoolCatalog();
     const detected = detectPoolAgents();
     const enabledAgents = detected.filter(a => a.installed).map(a => a.id);
-    const enabledModels = catalog
-      .filter(c => !c.blocked)
-      .slice(0, 6)
-      .map(c => ({ upstreamId: c.upstreamId, model: c.model }));
+    const enabledModels = selectDefaultPoolModels(catalog, 6);
     return {
       config: { ...config, enabledAgents, enabledModels },
       saved: false,
@@ -346,8 +345,8 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
     const selectedModels = config.enabledModels
       .map(choice => catalogMap.get(`${choice.upstreamId}::${choice.model}`))
       .filter((item): item is NonNullable<typeof item> => Boolean(item));
-    const backing = selectedModels[0] ?? catalog.find(c => !c.blocked) ?? catalog[0];
-    const hasBacking = Boolean(backing && !win);
+    const fallbackBacking = selectedModels[0] ?? catalog.find(c => !c.blocked) ?? catalog[0];
+    const hasBacking = Boolean(fallbackBacking && !win);
     const candidates = buildPoolCandidates(
       catalog,
       config.enabledModels,
@@ -355,13 +354,37 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
       config.enabledAgents,
       hasBacking,
     );
-    const resolvedRoles = resolveRoleAssignments(candidates, config.roleAssignments);
-    return { catalog, catalogMap, detected, backing, resolvedRoles };
+    const rawResolvedRoles = resolveRoleAssignments(candidates, config.roleAssignments);
+    const backingForRole = (role: SpecialtyRoleId, mode: "auto" | "manual") =>
+      win ? undefined : selectCliBackingModel(role, selectedModels, catalog, mode === "manual");
+    const resolvedRoles = rawResolvedRoles.map((lane) => {
+      const roleBacking = backingForRole(lane.role, lane.mode);
+      if (roleBacking) return lane;
+      const filtered = lane.candidates.filter((ref) => !ref.startsWith("cli:"));
+      return {
+        ...lane,
+        candidates: filtered,
+        source: filtered.length > 0 ? lane.source : ("none" as const),
+      };
+    });
+    return { catalog, catalogMap, detected, selectedModels, backingForRole, resolvedRoles };
   }
 
-  function expectedRouteIds(config: DispatchPoolConfig): string[] {
-    const { catalogMap, detected, backing, resolvedRoles } = resolveSnapshot(config);
-    const ids: string[] = [];
+  function expectedRoutes(config: DispatchPoolConfig): Array<{
+    id: string;
+    kind: "api" | "cli";
+    client?: "claude" | "codex";
+    upstreamId: string;
+    model: string;
+  }> {
+    const { catalogMap, detected, backingForRole, resolvedRoles } = resolveSnapshot(config);
+    const out: Array<{
+      id: string;
+      kind: "api" | "cli";
+      client?: "claude" | "codex";
+      upstreamId: string;
+      model: string;
+    }> = [];
     for (const lane of resolvedRoles) {
       const laneCaps = ROLE_CAPABILITIES[lane.role].filter(c => config.capabilities.includes(c));
       if (!laneCaps.length) continue;
@@ -370,16 +393,31 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
         const parsed = parseResourceRef(ref);
         if (!parsed) continue;
         if (parsed.kind === "api") {
-          if (!catalogMap.has(`${parsed.upstreamId}::${parsed.model}`)) continue;
+          const item = catalogMap.get(`${parsed.upstreamId}::${parsed.model}`);
+          if (!item) continue;
+          slot += 1;
+          out.push({
+            id: `mirage-${lane.role}-${String(slot).padStart(2, "0")}`,
+            kind: "api",
+            upstreamId: item.upstreamId,
+            model: item.model,
+          });
         } else {
           const info = detected.find(a => a.id === parsed.agentId);
-          if (!backing || win || !info?.installed || !info.executable || lane.role === "vision") continue;
+          const roleBacking = backingForRole(lane.role, lane.mode);
+          if (!roleBacking || win || !info?.installed || !info.executable || lane.role === "vision") continue;
+          slot += 1;
+          out.push({
+            id: `mirage-${lane.role}-${String(slot).padStart(2, "0")}`,
+            kind: "cli",
+            client: parsed.agentId,
+            upstreamId: roleBacking.upstreamId,
+            model: roleBacking.model,
+          });
         }
-        slot += 1;
-        ids.push(`mirage-${lane.role}-${String(slot).padStart(2, "0")}`);
       }
     }
-    return ids.slice(0, 48);
+    return out.slice(0, 48);
   }
 
   function bindingMatchesCurrent(config: DispatchPoolConfig): boolean {
@@ -395,11 +433,21 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
           return false;
         }
       }
-      // Verify per-lane route IDs match the current resolved specialty lineup.
-      const expected = expectedRouteIds(config);
+      // Verify per-lane route IDs, executors, upstreams, and backing models match the resolved lineup.
+      const expected = expectedRoutes(config);
       if (binding.routes.length !== expected.length) return false;
       for (let i = 0; i < expected.length; i++) {
-        if (binding.routes[i]?.id !== expected[i]) return false;
+        const cur = binding.routes[i];
+        const exp = expected[i]!;
+        if (
+          cur?.id !== exp.id ||
+          cur.kind !== exp.kind ||
+          (cur.client ?? undefined) !== exp.client ||
+          cur.upstreamId !== exp.upstreamId ||
+          cur.model !== exp.model
+        ) {
+          return false;
+        }
       }
       return true;
     } catch {
@@ -430,7 +478,7 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
 
   async function performSave(config: DispatchPoolConfig): Promise<DispatchPoolState> {
     const gw = server();
-    const { catalogMap, detected, backing, resolvedRoles } = resolveSnapshot(config);
+    const { catalogMap, detected, backingForRole, resolvedRoles } = resolveSnapshot(config);
     const endpoint = `http://127.0.0.1:${gw.port}/v1/chat/completions`;
     const existingTokens = new Map<string, string>();
     try {
@@ -480,21 +528,22 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
             capabilities: laneCaps,
             priority: slot,
           });
-        } else if (backing && !win && lane.role !== "vision") {
+        } else if (!win && lane.role !== "vision") {
           const info = detected.find(a => a.id === parsed.agentId);
-          if (!info?.installed || !info.executable) continue;
+          const roleBacking = backingForRole(lane.role, lane.mode);
+          if (!roleBacking || !info?.installed || !info.executable) continue;
           slot += 1;
           const id = `mirage-${lane.role}-${String(slot).padStart(2, "0")}`;
-          const token = mintToken(`${id}:cli:${parsed.agentId}:${backing.upstreamId}:${backing.model}`);
-          const routeKey = gw.dispatchPoolRouteKey(backing.upstreamId, backing.model, token);
+          const token = mintToken(`${id}:cli:${parsed.agentId}:${roleBacking.upstreamId}:${roleBacking.model}`);
+          const routeKey = gw.dispatchPoolRouteKey(roleBacking.upstreamId, roleBacking.model, token);
           routes.push({
             id,
             kind: "cli",
             client: parsed.agentId,
             executable: info.executable,
-            upstreamId: backing.upstreamId,
+            upstreamId: roleBacking.upstreamId,
             provider: info.name,
-            model: backing.model,
+            model: roleBacking.model,
             token,
             routeKey,
             capabilities: laneCaps,

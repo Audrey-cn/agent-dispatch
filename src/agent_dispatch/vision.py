@@ -19,7 +19,8 @@ _INSTRUCTION = (
     '{"answer":"short answer","regions":[{"region":"location","evidence":"visible '
     'text or description"}],"uncertain":["what cannot be confirmed"]}. '
     "Return up to 32 entries per array. If no evidence is visible, return an empty "
-    "regions array and at least one item in uncertain. Use [] if nothing is uncertain."
+    "regions array and at least one item in uncertain. Use [] if nothing is uncertain. "
+    "Do not wrap the JSON in markdown code fences."
 )
 
 
@@ -181,6 +182,21 @@ def _text(value: object, limit: int) -> bool:
     )
 
 
+def unwrap_json_fence(artifact: str) -> str:
+    """Strip a single outer markdown JSON code fence if it wraps the entire reply."""
+    stripped = artifact.strip()
+    if not (stripped.startswith("```") and stripped.endswith("```")):
+        return artifact
+    lines = stripped.splitlines()
+    if (
+        len(lines) < 3
+        or lines[0].strip() not in ("```", "```json", "```JSON")
+        or lines[-1].strip() != "```"
+    ):
+        return artifact
+    return "\n".join(lines[1:-1]).strip()
+
+
 def verify(artifact: str) -> dict[str, Any]:
     """Check shape only. Correctness always requires independent review."""
     from .http_api import _decode_json
@@ -190,7 +206,8 @@ def verify(artifact: str) -> dict[str, Any]:
         raw = artifact.encode()
         if len(raw) > MAX_BRIEF_BYTES:
             return invalid
-        data = _decode_json(raw)
+        unwrapped = unwrap_json_fence(artifact)
+        data = _decode_json(unwrapped.encode())
     except (ValueError, RecursionError):
         return invalid
     if not isinstance(data, dict) or data.keys() != {"answer", "regions", "uncertain"}:

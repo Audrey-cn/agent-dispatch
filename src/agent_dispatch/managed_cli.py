@@ -4,6 +4,7 @@ The child gets a single-use local capability, never the upstream credential. No
 part of the client's system prompt, metadata or tools becomes an upstream input.
 """
 
+import re
 import secrets
 import socket
 import threading
@@ -72,6 +73,27 @@ def _usage(raw: object) -> dict[str, int]:
     )
 
 
+_CONTEXT_SUFFIX = re.compile(r"\[\d+[kKmM]\]$")
+
+
+def _wire_model(model: str) -> str:
+    return _CONTEXT_SUFFIX.sub("", model).strip()
+
+
+def _model_matches(actual: object, expected: str) -> bool:
+    if not isinstance(actual, str) or not actual:
+        return False
+    if actual == expected:
+        return True
+    wire = _wire_model(expected)
+    if wire == expected:
+        return False
+    # Claude Code strips `[1M]` on the wire and lowercases only the `[1m]` tag in modelUsage.
+    return actual == wire or (
+        _wire_model(actual) == wire and actual[len(wire) :].lower() == expected[len(wire) :].lower()
+    )
+
+
 def _provider(data: bytes, requested: str, secret: str, cap: int) -> tuple[Execution, Json]:
     """No supplied headers, tool calls, reasoning or untrusted IDs can reach the CLI."""
     invalid = Execution(error="invalid_response", http_status=200)
@@ -84,7 +106,7 @@ def _provider(data: bytes, requested: str, secret: str, cap: int) -> tuple[Execu
         if (
             d.get("type") != "message"
             or d.get("role") != "assistant"
-            or d.get("model") != requested
+            or not _model_matches(d.get("model"), requested)
             or secret in requested
             or counts["completion_tokens"] > cap
         ):
@@ -169,16 +191,21 @@ def _receipt(client: Execution, upstream: Execution, raw: Json) -> Execution:
         ):
             raise ValueError
         models = d.get("modelUsage")
-        if not isinstance(models, dict) or list(models) != [upstream.model]:
+        if (
+            not isinstance(models, dict)
+            or len(models) != 1
+            or not upstream.model
+            or not _model_matches(next(iter(models)), upstream.model)
+        ):
             raise ValueError
-        detail = models[upstream.model]
+        usage_key = next(iter(models))
+        detail = models[usage_key]
+        wire = _wire_model(upstream.model)
         if (
             not isinstance(detail, dict)
-            or not upstream.model
-            # Some CLI builds lowercase only this auxiliary field. The server
-            # response and the modelUsage key must both match exactly.
-            or detail.get("canonicalModel", upstream.model)
-            not in (upstream.model, upstream.model.lower())
+            # Some CLI builds lowercase or strip trailing `[1M]` context tags.
+            or detail.get("canonicalModel", usage_key)
+            not in (upstream.model, upstream.model.lower(), wire, wire.lower())
             or type(detail.get("webSearchRequests", 0)) is not int
             or detail.get("webSearchRequests", 0) != 0
             or any(
@@ -195,7 +222,7 @@ def _allowed(data: bytes, model: str, prompt: str) -> bool:
     d = _decode_json(data)
     if (
         not isinstance(d, dict)
-        or d.get("model") != model
+        or not _model_matches(d.get("model"), model)
         or d.get("stream") is not True
         or d.get("tools", []) != []
         or d.get("tool_choice")

@@ -219,3 +219,32 @@ def test_existing_bindings_keep_fingerprint(name, expected):
     assert binding.fingerprint == expected
     if binding.kind == "cli" and binding.session is None:
         assert binding.session_info()["native_history"] == "unknown"
+
+
+def test_codex_launcher_resolves_sibling_node_even_with_minimal_path(tmp_path, monkeypatch):
+    prefix = tmp_path / "prefix"
+    bin_dir = prefix / "bin"
+    pkg_bin = prefix / "lib" / "node_modules" / "@openai" / "codex" / "bin"
+    bin_dir.mkdir(parents=True, mode=0o755)
+    pkg_bin.mkdir(parents=True, mode=0o755)
+
+    # Fake `node` executable living in `<prefix>/bin/node` (outside pkg_bin & outside os.defpath)
+    fake_node = bin_dir / "node"
+    fake_node.write_text(f"#!{sys.executable}\nimport sys\nprint('codex-ok:' + sys.argv[1])\n")
+    fake_node.chmod(0o755)
+
+    launcher = pkg_bin / "codex.js"
+    launcher.write_text("#!/usr/bin/env node\n")
+    launcher.chmod(0o755)
+
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv(KEY, SECRET)
+    session = ClientSession("codex", "http://127.0.0.1:18765/v1", KEY, "test-model")
+    argv, extra = session.launch(str(launcher), SECRET)
+    assert str(bin_dir) in extra["PATH"].split(os.pathsep)
+    assert 'approval_policy="never"' in argv
+
+    result = run_cli((str(launcher),), "hello", timeout=5, cancelled=lambda: False, session=session)
+    assert result.reported_success
+    assert result.exit_code == 0
+    assert f"codex-ok:{launcher}" in (result.artifact or "")

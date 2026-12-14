@@ -89,9 +89,13 @@ def _skill_markdown(cli_path: str, project_dir: Path) -> str:
         "> - `frontend`：前端页面设计、CSS 样式、组件审美与交互动效\n"
         "> - `code`：后端逻辑、前后端联调、Bug 修复、补丁与单元测试（兼容 `patch`）\n"
         "> - `review`：代码审查、方案比选、安全/并发边界核查与独立验收\n"
-        "> - `vision`：截图、界面与图片识别分析（配合 `--image <path>`，仅限多模态 API）\n"
-        f"> 调用示例：`'{cli_path}' --project '{project_dir}' status` 或 "
+        "> - `vision`：截图、界面与图片识别分析（仅限多模态 API，需用 `--workspace <dir> --brief <file> --image <rel_path>`，勿同时传 stdin）\n"
+        f"> 文本示例：`'{cli_path}' --project '{project_dir}' status` 或 "
         f"`printf '任务正文' | '{cli_path}' --project '{project_dir}' ask --type code --preview`。\n"
+        f"> 读图示例：`'{cli_path}' --project '{project_dir}' ask --type vision "
+        "--workspace <dir> --brief brief.txt --image shot.png --preview`。\n"
+        f'> 验收读取：`ask` 返回 `state: "review"` 表示候选已就绪，用 '
+        f"`'{cli_path}' --project '{project_dir}' inspect <task_id> --show-artifact` 查看产出并独立核验。\n"
         "> 收到 `dispatch_disabled` 或其他错误码时立刻停止并回报原因，严禁搜寻其他目录或修改配置文件。\n"
     )
     if marker in base:
