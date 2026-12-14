@@ -548,3 +548,116 @@ def test_preflight_never_announces_an_endpoint_as_a_model():
         assert "模型 未知" in notice["summary"]
         assert "synthetic-only" not in json.dumps(notice)
     assert brief("extract", "api", "demo", "vendor/flash-1", "sample")["model"] == "vendor/flash-1"
+
+
+@pytest.mark.parametrize("entry", ["ask", "resume", "run"])
+def test_cli_returns_original_terminal_receipt_when_last_retry_budget_is_taken(
+    call, monkeypatch, entry
+):
+    from agent_dispatch.project import load_project
+
+    call("init", *API, "--max-attempts", "2")
+    queue = Queue(call.home / "jobs.sqlite3")
+    project = load_project(call.home)
+    policy = project.policy("extract")
+    sibling = policy.submit(queue, key="other", text="separate task")
+    binding = policy.binding_for(queue.get_job(sibling))
+
+    original_finish = Queue.finish
+
+    def take_last_slot(self, claim, observed, elapsed_ns):
+        retry = original_finish(self, claim, observed, elapsed_ns)
+        if retry:
+            self.claim(sibling, binding.limits, timeout=2, credential_refs=binding.credential_refs)
+        return retry
+
+    monkeypatch.setattr(Queue, "finish", take_last_slot)
+    options = (
+        "--type",
+        "extract",
+        "--key",
+        "original",
+        "--expect-sha256",
+        hashlib.sha256(b"expected").hexdigest(),
+        "--retry-on-reject",
+    )
+    with patch("agent_dispatch.worker.run_api", return_value=Execution("rejected")) as transport:
+        if entry == "ask":
+            response = call("ask", *options, code=1)
+        else:
+            submitted = call("ask", *options, "--submit-only")
+            if entry == "resume":
+                response = call("resume", submitted["task_id"], code=1)
+            else:
+                response = call(
+                    "run", submitted["task_id"], "--registry", str(project.registry.path), code=1
+                )
+            assert response["task_id"] == submitted["task_id"]
+    assert transport.call_count == 1
+    persisted = queue.inspect(response["task_id"])
+    assert response["state"] == persisted["state"] == "failed"
+    assert persisted["events"][-1]["reason"] == "retry_budget_exhausted"
+    assert len(persisted["attempts"]) == 1
+    if entry == "run":
+        assert response["events"][-1]["reason"] == "retry_budget_exhausted"
+    else:
+        assert response["reason"] == "retry_budget_exhausted" and response["attempts"] == 1
+
+
+@pytest.mark.parametrize("limit", ["4096", "0", "32"])
+def test_plain_cli_rejects_explicit_output_token_limit_before_discovery(call, monkeypatch, limit):
+    monkeypatch.setattr("shutil.which", lambda _: pytest.fail("must reject before CLI lookup"))
+    assert (
+        call("init", "--client", "codex", "--max-tokens", limit, code=2)["error"]
+        == "max_tokens_requires_metered_cli"
+    )
+    assert not (call.home / "agent.json").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX managed CLI")
+@pytest.mark.parametrize(
+    ("kind", "explicit", "expected"),
+    [
+        ("plain", (), 0),
+        ("metered", (), 4096),
+        ("metered", ("--max-tokens", "128"), 128),
+        ("api", (), 4096),
+    ],
+)
+def test_cli_token_cap_defaults_preserve_enforceable_paths(
+    call, monkeypatch, kind, explicit, expected
+):
+    from agent_dispatch.project import load_project
+
+    monkeypatch.setattr("shutil.which", lambda _: sys.executable)
+    options = ("--pool", "desk", "--model", "sample", "--type", "draft", "--key-env", "EXAMPLE_KEY")
+    source = (
+        ("--endpoint", "https://example.invalid/v1/chat/completions")
+        if kind == "api"
+        else ("--client", "claude", "--base-url", "https://example.invalid/v1")
+    )
+    if kind == "metered":
+        source += ("--metered-cli",)
+    call("init", *options, *source, *explicit)
+    registry = load_project(call.home).registry
+    (route,) = registry.entries
+    binding = registry.resolve(route)
+    assert binding.max_tokens == expected and binding.metered_cli == (kind == "metered")
+
+
+def test_exhausted_pool_on_first_run_still_errors_without_terminalizing_task(call):
+    from agent_dispatch.project import load_project
+    from agent_dispatch.queue import Pool
+
+    call("init", *API, "--max-attempts", "1")
+    project = load_project(call.home)
+    queue = Queue(call.home / "jobs.sqlite3")
+    task = call("ask", "--type", "extract", "--key", "never-run", "--submit-only")["task_id"]
+    other = call("ask", "--type", "extract", "--key", "takes-budget", "--submit-only")["task_id"]
+    queue.claim(other, Pool(1, 1), timeout=2)
+    assert (
+        call("run", task, "--registry", str(project.registry.path), code=2)["error"]
+        == "pool_exhausted"
+    )
+    assert queue.inspect(task)["state"] == "pending"
+    assert not queue.inspect(task)["attempts"]

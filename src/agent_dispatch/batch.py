@@ -343,6 +343,7 @@ def _registered_plan(
             and info.get("project") == project_id
             and info.get("manifest_sha256") == manifest
             and info.get("id") == batch
+            and info.get("queue_sha256") == Queue.database_identity(db)
             and _hash({k: v for k, v in info.items() if k != "plan_sha256"})
             == info.get("plan_sha256"),
             "stale_batch_plan",
@@ -361,6 +362,7 @@ def plan_batch(project: Project, q: Queue, path: Path, approved: str | None = No
     manifest = _hash(spec)
     project_id = _project_key(project)
     with q._connect() as db:
+        queue_sha = q.database_identity(db)
         previous = _registered_plan(db, spec, project_id, approved)
         if previous is not None:
             return previous
@@ -371,6 +373,7 @@ def plan_batch(project: Project, q: Queue, path: Path, approved: str | None = No
         id=batch,
         manifest_sha256=manifest,
         project=project_id,
+        queue_sha256=queue_sha,
         tasks=[r.summary for r in entries],
     )
     info["plan_sha256"] = _hash(info)
@@ -379,11 +382,10 @@ def plan_batch(project: Project, q: Queue, path: Path, approved: str | None = No
     _require(info["plan_sha256"] == approved, "stale_batch_plan")
     project.require_current()
     with q._connect(write=True) as db:
-        old = db.execute("SELECT plan FROM batches WHERE id=?", (batch,)).fetchone()
-        if old:
-            _require(json.loads(old[0]) == info, "batch_conflict")
-            _verify_registration(db, spec, info)
-            return dict(info, registered=True)
+        _require(q.database_identity(db) == queue_sha, "stale_batch_plan")
+        previous = _registered_plan(db, spec, project_id, approved)
+        if previous is not None:
+            return previous
         db.execute(
             "INSERT INTO batches VALUES(?,?,?,?,?)",
             (batch, manifest, json.dumps(info), project_id, time.time()),

@@ -7,6 +7,9 @@ from pathlib import Path
 from .private_files import read_regular
 
 _INVALID = "dispatch_access_invalid"
+DENIALS = frozenset(
+    {_INVALID, "dispatch_disabled", "dispatch_api_disabled", "dispatch_agents_disabled"}
+)
 
 
 def directory() -> Path:
