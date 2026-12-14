@@ -1,5 +1,19 @@
 # 验收场景与试点评估
 
+## 2026-12-14 · Mirage 0.6.1 与 Agent Dispatch 0.10.0rc7（三端真机 + 6 维度压测加固）
+
+- **全量离线门禁**：macOS arm64、Python 3.11（含 MCP）通过 **2,566** 项 `pytest`；Ruff 检查、格式化、`mypy`（110 文件 0 错）、`demo --scenario recover`、`release_contracts.py`（8/8）与 `check_candidate.py`（`0.10.0rc7`，113 payloads / 116 records 一致）全部通过；Mirage 通过 `typecheck`、`build` 与 **991** 项 `vitest`（含 `release-notes.test.ts`）。
+- **三端真机与 6 维度压测**：在隔离环境与真实设备覆盖 macOS Apple Silicon（本机）、macOS Intel `x86_64`（`sv9`，4 路并发 4/4 通过，1.79s）与 Windows 11 `AMD64`（`sv1-win`，5/5 通过，13s），验证 `openai` / `anthropic` / `openai-responses` / `google-native` 四种上游协议，以及直连 API、`claude` CLI 与 `codex` CLI 三类执行器：
+  - 跨协议 6 路并发（6/6，4.34s）、16 路过载队列排空、4 路后台守护进程 `wait` + `review --accept`、7.6 KB 代码评审重负载、400×300 四象限视觉读图（含 Gemini JSON 代码块剥离）与 5 次配置热重载均通过。
+  - 8 项混沌故障注入（429 / 502 / 连接重置 / 超时 / 空正文 / 截断 / 密钥回显 / 错误模型名 / 取消）与安全模糊测试（目录穿越、符号链接逃逸、URL 图片拒绝、坏 CRC PNG、Shell 注入与 38 KB 负载，SQLite/Inspector 零凭据泄露）均按合同拦截。
+  - 基于实测完成 10 项根修：Codex `node` 路径与 `approval_policy="never"`、`/v1/responses` 标准 SSE 流、`status` 非交互跳过 PTY 提示、逐岗位专长 CLI 底座与非对话媒体模型硬排除、CC Switch `[1M]`/`[1m]` 后缀兼容、单层 JSON 围栏剥离、并发度 6 / 输出 8192 / 非流式超时 110s 与队列限额同步、Windows 原生安全文件快照 `_snapshot_windows()`、`SKILL.md` 读图与验收示例补齐。
+- **云端三平台发布与真机覆盖**：GitHub Actions `Release Mirage & Agent Dispatch`（#49185606050）6 项构建任务全绿，发布 `v0.6.1`（11 份官方资产 + `SHA256SUMS.txt`）；校验 SHA-256 后覆盖升级本机 Mac、`sv9` 与 `sv1-win`，三端均重启新进程、`/health` 返回 `{"status":"ok"}`，本机 SQLite 队列限额自动迁移为 `max_parallel=6` 且已刷新 4 处 `SKILL.md`。
+
+## 2026-12-14 · Mirage 0.6.0 与 Agent Dispatch 0.10.0rc6（一底座双核心 + 5 岗位分工）
+
+- 完成「Agent 调度」3 Tab 原生面板（调度中心 / 调度资源池 / 任务日志）、全站视觉与组件规范统一、纯 CLI + Skill 一句提示词无感接入（移除桌面专项 MCP 入口）以及 5 大固定工程岗位专长自动排兵与硬隔离；详见[架构决策 0032](decisions/0032-dispatch-hub-and-connect.md)与[桌面指南](58-mirage.md)。
+- GitHub Release `v0.6.0` 三平台构建发布并通过本机 Mac、`sv9` 与 `sv1-win` 首次官方升级验收；旧独立仓库 `Audrey-cn/agy-mirage` 已下线归档。
+
 ## 2026-12-12 · 0.10.0rc1 总工派工与复核成本
 
 macOS arm64、Python 3.11、MCP 和 Feedback Lab 共 2,447 项离线测试通过，行覆盖率 95%。以下演练使用临时目录、回环服务和合成任务，未调用真实模型。没有用来推算独立工程的实际收益。

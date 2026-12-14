@@ -2,7 +2,7 @@
 
 [使用指南](../../11-ACCOUNTS-AND-RECOVERY.md) · [原始审查](README.md) · [修改前](evidence.json) · [修改后](after.json) · [复跑脚本](replay.mjs)
 
-2026-12-12 · [正式版及校验清单](https://github.com/Audrey-cn/agy-mirage/releases/tag/v0.4.0) · [提交 33a3d89](https://github.com/Audrey-cn/agy-mirage/commit/33a3d89f0cd20277d092846ce0b8af33c3b9c47f) · [三平台 CI](https://github.com/Audrey-cn/agy-mirage/actions/runs/48956648719) · [打包与发布](https://github.com/Audrey-cn/agy-mirage/actions/runs/48956833577)
+2026-12-12 · 原独立仓库 `agy-mirage` `v0.4.0`（提交 `33a3d89`，CI `#48956648719`，发布 `#48956833577`；原仓已合并归档至本仓库 `mirage/`，最新版本见 [Releases](https://github.com/Audrey-cn/agent-dispatch/releases/latest)）
 
 ## 客户端接入
 

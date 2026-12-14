@@ -10,16 +10,18 @@
 </p>
 
 <p align="center">
-  <a href="#怎么组合"><strong>怎么组合</strong></a> · <a href="#出错怎么办">出错怎么办</a> · <a href="#实测账单">实测账单</a> · <a href="#三步上手">上手</a>
+  <a href="#下载桌面版"><strong>下载 Mirage 桌面版</strong></a> · <a href="#怎么组合">怎么组合</a> · <a href="#出错怎么办">出错怎么办</a> · <a href="#实测账单">实测账单</a> · <a href="#三步上手">无头 CLI 上手</a>
 </p>
+
+> **桌面开箱即用**：[下载 Mirage 最新正式版](https://github.com/Audrey-cn/agent-dispatch/releases/latest)（macOS Apple 芯片 & Intel · Windows x64 · Linux x64，内置 Agent Dispatch CLI）。一个软件提供**双核心**：**模型编排与多客户端网关** + **独立 Agent 调度中心**。[Mirage 桌面版说明](mirage/README.md) · [English](mirage/README_EN.md)
 
 > “Codex，你当总工。方案和验收你来，简单活分出去，别把主力额度都用完。优先用订阅池，周期额度先查再用，按量付费的等我指定。每次开工前告诉我，谁来做、用哪个模型、走哪个池、要多久。”
 
 换个项目，开个新对话，还要把这段话再说一遍吗？
 
-把常用模型、任务分工和额度限制存进一份私有配置。让常用 Agent 接入 [MCP](docs/04-mcp.md)，或用 [CLI 和 Skill](docs/57-supervisor.md) 复用同一份配置。即使宿主没有跨对话记忆，也能查到允许使用的路线，接着处理原来的工单。
+把常用模型、岗位分工和额度限制存进一份私有配置。任意桌面端或 CLI Agent（Claude Code、Codex、Claude Desktop、Cursor 等）通过 **[CLI + Skill](docs/57-supervisor.md) 一句提示词即可无感接入**（无头场景也保留可选 [MCP](docs/04-mcp.md) 扩展）。即使宿主没有跨对话记忆，也能查到允许使用的路线，接着处理原来的工单。
 
-首次打开 Mirage 时选择「让 Agent 在对话里派工」。可沿用已有项目，或用已配置的模型创建个人项目，限定任务类型和调用次数。选中 Claude Code 或 Codex 后点击「一键接入」，在新对话中发送验证指令。日后可从「Agent 调度」→「接入 Agent」管理连接。[查看接入步骤](docs/58-mirage.md)
+首次打开 Mirage 可选择从「Agent 调度」或「模型编排 / 客户端接入」起步。侧栏「Agent 调度」包含 3 个极简标签页：**调度中心**（全局总开关 + 一键复制接入提示词）、**调度资源池**（自动扫描本机 Agent、复用供应商模型库、按 **文档与文本 / 前端与视觉 UI / 工程与修复 / 架构与审阅 / 视觉读图** 5 大工程岗位自动排兵并硬隔离不适配模型）、**任务日志**（任务回执、产物验收、报错诊断与路线优化明细）。[查看桌面接入与架构说明](docs/58-mirage.md)
 
 **下次只说「帮我准备这次发版」。** 主模型拆解任务，开工前给你一份分工说明。以下型号、额度池和时间均为虚构。
 
@@ -32,9 +34,22 @@
 
 [如何一次配置、跨项目复用](docs/57-supervisor.md) · [一条命令跑通本机演练](#三步上手)
 
+## 下载桌面版
+
+从 [GitHub Releases](https://github.com/Audrey-cn/agent-dispatch/releases/latest) 获取 **Mirage 桌面版**（含 `SHA256SUMS.txt` 与独立无头 Wheel `agent_dispatch-*.whl`）：
+
+| 平台 | 安装包 |
+| --- | --- |
+| macOS · Apple 芯片 | `Mirage-*-arm64.dmg` |
+| macOS · Intel | `Mirage-*.dmg`（不含 `arm64`） |
+| Windows · x64 | `Mirage.Setup.*.exe`（安装版）或 `Mirage.*.exe`（便携版） |
+| Linux · x64 | `Mirage-*-linux-x86_64.AppImage` 或 `Mirage-*-linux-amd64.deb` |
+
+安装后添加供应商，在侧栏「Agent 调度 → 调度中心」开启总开关并复制接入提示词发给常用 Agent，即可零配置开始派工。[完整桌面指南](mirage/README.md) · [详细架构与策略说明](docs/58-mirage.md)
+
 ## 怎么组合
 
-**谁发任务、谁来执行，可以分开选。** 你可以在常用的 Agent 里提需求，让它通过 [MCP](docs/04-mcp.md) 派工，也可以从终端或脚本直接调用 Agent Dispatch。
+**谁发任务、谁来执行，可以分开选。** 你可以在常用的桌面或终端 Agent 里提需求，让它通过 **CLI + Skill** 无感派工（无头环境也支持可选 [MCP](docs/04-mcp.md) 扩展），也可以从终端或脚本直接调用 Agent Dispatch。
 
 **01　独立调用模型 API**\
 从变更记录里提取版本号和修复项，直接把任务书发给[指定模型](docs/07-providers.md)就够了，省去启动 Agent 客户端和加载个人指令的开销。主模型看不了图？也可以让[视觉 API](docs/13-vision.md) 读一张获准外发的截图，交回可核对的证据。
@@ -171,7 +186,7 @@ uv run --no-sync python integrations/supervisor_rehearsal.py
 | --- | --- |
 | 接入常用 API 和 CLI | [初始化向导](docs/18-agent.md) · [供应商与额度](docs/07-providers.md) · [会话隔离](docs/05-sessions.md) |
 | 先看谁能接，再决定是否发出 | [自动委派预览](docs/47-optimize.md) · [同池选路](docs/06-routing.md) · [模型画像](docs/31-model-profiles.md) |
-| 让宿主跨会话取回结果 | [MCP 接入](docs/04-mcp.md) · [后台任务](docs/12-background.md) · [按需回收](docs/30-batch-results.md) |
+| 让宿主跨会话取回结果 | [CLI + Skill 接入](docs/57-supervisor.md) · [后台任务](docs/12-background.md) · [按需回收](docs/30-batch-results.md) · [可选 MCP](docs/04-mcp.md) |
 | 分步骤验收，只返工失败部分 | [工作流](docs/50-workflow.md) · [批次](docs/22-batch.md) · [主模型接管](docs/36-cascade.md) |
 
 调度器先核对权限、资料范围、能力和预算，再估算执行、协调、复核和可能的返工成本。可比记录不足、验收条件不完整或预计无法减少 Token 时，自动委派策略返回 `retain_main`，交给主模型处理。现在也能[指定最低预期节省比例](docs/56-economy.md)，把历史上偏高的协调和复核开销算进去。
@@ -189,7 +204,7 @@ printf '提取版本号和修复项。v1.2 修复了重复计数。' | uv run --
 
 `--preview` 只看路由，不把任务发给模型。核对执行器、型号和额度池，确认允许外发后再去掉它。API 可从目录选型号，也可以手填模型 ID。查不到的余额保留未知。配置中只放凭据引用。
 
-受管客户端使用单独配置的 API 凭据，不沿用日常登录。Codex 和继承模式需显式指定。[受管 Claude Code 自动委派](docs/49-managed-optimization.md)需单独开启，仅支持空状态、无工具、单轮可验收文本。原生 Windows 可使用本地工具、管道、直连 API 和后台回收，受管客户端与文件工作区请用 WSL。
+受管客户端使用单独配置的 API 凭据，不沿用日常登录。Codex 和继承模式需显式指定。[受管 Claude Code 自动委派](docs/49-managed-optimization.md)需单独开启，仅支持空状态、无工具、单轮可验收文本。原生 Windows 现已支持本地工具、管道、直连 API、后台回收以及受限工作区文件与视觉读图快照（`--workspace` / `vision`）；POSIX 专属受管 CLI 进程隔离建议使用 WSL 或 macOS/Linux。
 
 </details>
 

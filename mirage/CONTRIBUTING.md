@@ -1,4 +1,4 @@
-# Contributing to Mirage (`agy-mirage`) · 贡献指南
+# Contributing to Mirage (`agent-dispatch/mirage`) · 贡献指南
 
 Welcome! We warmly welcome issues, provider presets, protocol fixes, UI refinements, and upstream Pull Requests.  
 欢迎任何形式的 Issue、供应商预设、协议兼容修复、UI 体验打磨与上游 PR！
@@ -8,8 +8,8 @@ Welcome! We warmly welcome issues, provider presets, protocol fixes, UI refineme
 Mirage ships with a zero-risk local sandbox that **never touches** your real `~/.gemini/config/config.json`:
 
 ```bash
-git clone https://github.com/Audrey-cn/agy-mirage.git
-cd agy-mirage
+git clone https://github.com/Audrey-cn/agent-dispatch.git
+cd agent-dispatch/mirage
 npm install
 npm run dev:sandbox
 ```

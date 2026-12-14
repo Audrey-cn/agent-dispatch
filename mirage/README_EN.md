@@ -6,11 +6,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Audrey-cn/agy-mirage/releases/latest"><img src="./docs/assets/mirage/cta-download-en.svg" width="150" align="middle" alt="Download Mirage for desktop"></a><br>
-  <sub><a href="#quick-start">Quick&nbsp;start</a>&ensp;·&ensp;<a href="#live-demos">Demos</a>&ensp;·&ensp;<a href="#connect-other-clients">Clients</a>&ensp;·&ensp;<a href="./README.md">简体中文</a></sub>
+  <a href="https://github.com/Audrey-cn/agent-dispatch/releases/latest"><img src="./docs/assets/mirage/cta-download-en.svg" width="150" align="middle" alt="Download Mirage for desktop"></a><br>
+  <sub><a href="#quick-start">Quick&nbsp;start</a>&ensp;·&ensp;<a href="#live-demos">Demos</a>&ensp;·&ensp;<a href="#connect-other-clients">Clients</a>&ensp;·&ensp;<a href="../README.md">Agent&nbsp;Dispatch</a>&ensp;·&ensp;<a href="./README.md">简体中文</a></sub>
 </p>
 
-**Mirage is an open-source local gateway for multiple models.** Connect OpenAI, Anthropic, Google Gemini, or compatible services. Put a single model or a team of models from different providers in the Antigravity model menu.
+**Mirage is an open-source local multi-model gateway and Agent Dispatch control deck.** One shared provider catalog powers two independent cores: **Model Routing & Client Gateway** (connect OpenAI, Anthropic, Google Gemini, or compatible APIs into Antigravity, Claude, Codex, and more) and **Agent Dispatch Hub** (a streamlined 3-tab workspace with 5 engineering specialty roles so any desktop or CLI agent can delegate tasks via a single prompt).
 
 <p align="center">
   <picture>
@@ -141,7 +141,7 @@ The request returned HTTP 200. Its report shows **one integer conversion and fou
 
 ## Quick start
 
-Choose a file from [GitHub Releases](https://github.com/Audrey-cn/agy-mirage/releases/latest). The `*` below stands for the version number.
+Choose a file from [GitHub Releases](https://github.com/Audrey-cn/agent-dispatch/releases/latest). The `*` below stands for the version number.
 
 | Platform | Download |
 | --- | --- |
@@ -174,7 +174,7 @@ Start with the [Agnes AI console](https://platform.agnes-ai.com/). When we check
 
 The desktop app opens on **Clients**. Use **Routes** above the client list to change models. **Health** is at the bottom of the sidebar. If another program changes the Antigravity configuration, use **Review changes** to compare the current gateway with the proposed one before choosing whether to reconnect.
 
-In the sidebar, choose **Agent Dispatch → Connect an agent**. Choose a project or create a personal one with an existing provider and model. Set allowed tasks and a total attempt limit. Add Dispatch to Claude Code or Codex, then send the verification request in a new chat. No separate Dispatch install is required. Use the panel to pause new work, limit access or review desktop results. [Setup](../docs/58-mirage.md)
+Open **Agent Dispatch** in the sidebar for a standalone 3-tab workspace decoupled from client routing: **Dispatch Hub** (global kill switch plus a one-prompt CLI + Skill setup that works with any desktop or terminal agent), **Dispatch Pool** (auto-scans local Claude Code / Codex CLIs, reuses your provider catalog, and assigns primary/fallback routes across **Docs & Text / Frontend & UI / Coding & Fixes / Architecture & Review / Vision** with non-chat media models excluded), and **Task Logs** (live receipts, artifact verification, recovery hints, and adaptive routing stats). [Setup & architecture (Chinese)](../docs/58-mirage.md)
 
 Screenshots from earlier versions use sample data. Usage and latency figures are for illustration only.
 
@@ -232,7 +232,7 @@ One-click installation requires default launch settings and a writable macOS ins
 
 Mirage retries a release check up to twice after a connection interruption, timeout or temporary GitHub outage. Rate limits, certificate errors and missing files have separate messages. The local data folder retains one `last-update-issue.json` with the time, app version, error codes and recovery status of the most recent check that encountered an error.
 
-If your build lacks the update button, use the [latest release](https://github.com/Audrey-cn/agy-mirage/releases/latest). The checksum manifest and installer share a release channel. Review the operating system’s signing prompts as well.
+If your build lacks the update button, use the [latest release](https://github.com/Audrey-cn/agent-dispatch/releases/latest). The checksum manifest and installer share a release channel. Review the operating system’s signing prompts as well.
 
 </details>
 
@@ -253,8 +253,8 @@ Paired Macs can opt in separately to automatic delivery. The designated Mac coll
 Use Node.js 22 or later. The sandbox uses temporary settings and mock providers. Its preview URL contains a temporary admin token. Keep that URL private.
 
 ```bash
-git clone https://github.com/Audrey-cn/agy-mirage.git
-cd agy-mirage
+git clone https://github.com/Audrey-cn/agent-dispatch.git
+cd agent-dispatch/mirage
 npm ci
 npm run dev:sandbox
 ```
@@ -273,5 +273,5 @@ The desktop app and CLI share a default port. Run one at a time or choose a diff
 </details>
 
 <p align="center">
-  <a href="./CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/Audrey-cn/agy-mirage/issues">Report a problem</a> · <a href="./LICENSE">MIT license</a> · <a href="https://github.com/Audrey-cn/agy-mirage/actions/workflows/ci.yml">CI</a> · <a href="https://github.com/Audrey-cn/agy-mirage/releases/latest">Latest release</a>
+  <a href="./CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/issues">Report a problem</a> · <a href="./LICENSE">MIT license</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/actions/workflows/mirage.yml">CI</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/releases/latest">Latest release</a>
 </p>

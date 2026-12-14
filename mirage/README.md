@@ -6,11 +6,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Audrey-cn/agy-mirage/releases/latest"><img src="./docs/assets/mirage/cta-download.svg" width="150" align="middle" alt="下载 Mirage 桌面版"></a><br>
-  <sub><a href="#快速开始">快速开始</a>&ensp;·&ensp;<a href="#实录演示">实录演示</a>&ensp;·&ensp;<a href="#接入其他客户端">客户端</a>&ensp;·&ensp;<a href="./README_EN.md">English</a></sub>
+  <a href="https://github.com/Audrey-cn/agent-dispatch/releases/latest"><img src="./docs/assets/mirage/cta-download.svg" width="150" align="middle" alt="下载 Mirage 桌面版"></a><br>
+  <sub><a href="#快速开始">快速开始</a>&ensp;·&ensp;<a href="#实录演示">实录演示</a>&ensp;·&ensp;<a href="#接入其他客户端">客户端</a>&ensp;·&ensp;<a href="../README.md">Agent Dispatch</a>&ensp;·&ensp;<a href="./README_EN.md">English</a></sub>
 </p>
 
-**Mirage 是开源的本地多模型网关。** 接入 OpenAI、Anthropic、Google Gemini 及兼容服务，把单个模型或一整套跨供应商的编排，放进 Antigravity 的模型菜单。
+**Mirage 是开源的本地多模型网关与 Agent 调度控制台。** 一套供应商库同时驱动两大独立核心：**模型编排与多客户端网关**（接入 OpenAI、Anthropic、Google Gemini 及兼容服务，把单模型或协同编排槽位接入 Antigravity / Claude / Codex 等客户端）与 **Agent 调度中心**（3 Tab 极简工作区、5 大工程岗位专长自动分工，一句话让任意 Agent 无感调用本机 Agent 与 API 池）。
 
 <p align="center">
   <picture>
@@ -141,7 +141,7 @@ node docs/examples/vision-fallback.mjs
 
 ## 快速开始
 
-从 [GitHub Releases](https://github.com/Audrey-cn/agy-mirage/releases/latest) 下载对应文件。下表中的 `*` 代表版本号。
+从 [GitHub Releases](https://github.com/Audrey-cn/agent-dispatch/releases/latest) 下载对应文件。下表中的 `*` 代表版本号。
 
 | 平台 | 安装包 |
 | --- | --- |
@@ -174,7 +174,7 @@ macOS 构建未经 Apple 公证。请核对发布来源及 `SHA256SUMS.txt`，�
 
 桌面端打开后先显示「客户端接入」。需要调整模型时，点客户端列表上方的「模型路由」。在侧栏左下角打开「体检」。如果 Antigravity 配置在外部被修改，点「核对变更」比较当前配置，再决定保留还是备份并重新接管。
 
-在侧栏打开「Agent 调度」→「接入 Agent」。选择已有项目，或直接复用供应商和模型创建个人项目。确认任务类型与次数上限后，可为 Claude Code 或 Codex 一键添加派工工具。在新对话中发送验证指令，收到回执后即可派工。面板可暂停新任务、限制调用范围或查看待验收的桌面结果。[接入说明](../docs/58-mirage.md)
+在侧栏打开「Agent 调度」可进入与「模型编排 / 客户端接入」完全解耦的 3 Tab 调度工作区：**调度中心**（开启全局总开关并复制一句提示词，通过 CLI + Skill 让任意桌面端或终端 Agent 无感接入）、**调度资源池**（自动扫描本机 Claude Code / Codex CLI、按需勾选共享供应商模型，并按 **文档与文本 / 前端与视觉 UI / 工程与修复 / 架构与审阅 / 视觉读图** 5 大工程岗位自动分配主力与备援）、**任务日志**（统一查看任务回执、产物验收、报错恢复建议与路线优化明细）。[接入与架构说明](../docs/58-mirage.md)
 
 以下截图来自早期界面，使用示例数据。用量和延迟仅用于演示。
 
@@ -232,7 +232,7 @@ Mirage 默认检查 GitHub 正式版。网关连续空闲 3 分钟后，后台�
 
 如果检查时连接中断、超时或 GitHub 暂时不可用，Mirage 会自动重试最多两次。遇到限流、证书错误或缺失的发布文件时，请按界面提示处理。最近一次检查异常的时间、版本、错误码和重试恢复情况保存在本机数据目录的 `last-update-issue.json`。
 
-没有更新按钮的旧版本请从 [最新发布页](https://github.com/Audrey-cn/agy-mirage/releases/latest) 安装。校验清单和安装包来自同一发布渠道，仍需留意操作系统的签名提示。
+没有更新按钮的旧版本请从 [最新发布页](https://github.com/Audrey-cn/agent-dispatch/releases/latest) 安装。校验清单和安装包来自同一发布渠道，仍需留意操作系统的签名提示。
 
 </details>
 
@@ -253,8 +253,8 @@ Mirage 默认检查 GitHub 正式版。网关连续空闲 3 分钟后，后台�
 需要 Node.js 22 或更高版本。沙盒使用临时配置和模拟供应商，终端打印的预览地址包含临时管理令牌，请勿分享。
 
 ```bash
-git clone https://github.com/Audrey-cn/agy-mirage.git
-cd agy-mirage
+git clone https://github.com/Audrey-cn/agent-dispatch.git
+cd agent-dispatch/mirage
 npm ci
 npm run dev:sandbox
 ```
@@ -273,5 +273,5 @@ npm run dev:sandbox
 </details>
 
 <p align="center">
-  <a href="./CONTRIBUTING.md">贡献指南</a> · <a href="https://github.com/Audrey-cn/agy-mirage/issues">反馈问题</a> · <a href="./LICENSE">MIT 许可证</a> · <a href="https://github.com/Audrey-cn/agy-mirage/actions/workflows/ci.yml">CI</a> · <a href="https://github.com/Audrey-cn/agy-mirage/releases/latest">最新版本</a>
+  <a href="./CONTRIBUTING.md">贡献指南</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/issues">反馈问题</a> · <a href="./LICENSE">MIT 许可证</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/actions/workflows/mirage.yml">CI</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/releases/latest">最新版本</a>
 </p>
