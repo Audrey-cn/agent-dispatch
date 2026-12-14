@@ -114,6 +114,28 @@ def test_partial_api_usage_does_not_assume_a_cache_miss(tmp_path):
     assert row["status"] == "failed"
 
 
+@pytest.mark.parametrize("n", [None, 0])
+def test_api_usage_distinguishes_missing_from_zero(retry_snapshot, n):
+    observation = retry_snapshot["attempts"][1]["observation"]
+    observation["usage"] = (
+        None
+        if n is None
+        else {
+            "total_tokens": 0,
+            "prompt_tokens": 0,
+            "cached_tokens": 0,
+            "completion_tokens": 0,
+            "reasoning_tokens": 0,
+        }
+    )
+    assert task_ledger(retry_snapshot)["attempts"][1]["usage"] == {
+        "input_tokens": n,
+        "cache_read_input_tokens": n,
+        "cache_creation_input_tokens": None,
+        "output_tokens": n,
+    }
+
+
 @pytest.mark.parametrize(
     "usage",
     [
@@ -121,6 +143,8 @@ def test_partial_api_usage_does_not_assume_a_cache_miss(tmp_path):
         {"cached_tokens": True},
         {"prompt_tokens": -1},
         {"cached_tokens": 10, "prompt_tokens": 5},
+        {"total_tokens": 5, "prompt_tokens": 3, "completion_tokens": 3},
+        {"completion_tokens": 3, "reasoning_tokens": 4},
         "private-invalid-value",
     ],
 )

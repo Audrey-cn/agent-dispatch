@@ -24,12 +24,12 @@ def _usage(kind: str, observation: dict[str, Any] | None) -> dict[str, int | Non
     if observation is not None and not isinstance(observation, dict):
         raise ValueError("ledger_invalid_snapshot")
     raw = observation.get("usage") if observation and kind in ("api", "cli") else None
+    values = validated_executor_usage(kind, raw)
+    if values is None:
+        raise ValueError("ledger_invalid_usage")
+    if not values or not isinstance(raw, dict):
+        return usage
     if kind == "cli":
-        values = validated_executor_usage(kind, raw)
-        if values is None:
-            raise ValueError("ledger_invalid_usage")
-        if not values or not isinstance(raw, dict):
-            return usage
         created = raw["cache_creation_input_tokens"]
         return dict(
             input_tokens=values["prompt_tokens"] - values["cached_tokens"] - created,
@@ -37,20 +37,14 @@ def _usage(kind: str, observation: dict[str, Any] | None) -> dict[str, int | Non
             cache_creation_input_tokens=created,
             output_tokens=values["completion_tokens"],
         )
-    if raw is None:
-        return usage
-    if not isinstance(raw, dict):
-        raise ValueError("ledger_invalid_usage")
 
     # API prompt counts include cache reads. A missing breakdown is not a cache miss.
-    prompt = _count(raw.get("prompt_tokens"))
-    cached = _count(raw.get("cached_tokens"))
+    prompt = values.get("prompt_tokens")
+    cached = values.get("cached_tokens")
     if prompt is not None and cached is not None:
-        if cached > prompt:
-            raise ValueError("ledger_invalid_usage")
         usage["input_tokens"] = prompt - cached
     usage["cache_read_input_tokens"] = cached
-    usage["output_tokens"] = _count(raw.get("completion_tokens"))
+    usage["output_tokens"] = values.get("completion_tokens")
     return usage
 
 
