@@ -107,6 +107,9 @@ def load_project(root: Path) -> Project:
 def _generate(args: argparse.Namespace, folder: Path) -> list[tuple[Path, Binding, list[str], int]]:
     if args.metered_cli and (args.client != "claude" or args.mode not in (None, "empty")):
         raise ValueError("invalid_metered_cli")
+    if args.client and not args.metered_cli and args.max_tokens is not None:
+        raise ValueError("max_tokens_requires_metered_cli")
+    max_tokens = 4096 if args.max_tokens is None else args.max_tokens
     if not any((args.provider, args.client, args.endpoint)):
         if any(
             (
@@ -120,6 +123,7 @@ def _generate(args: argparse.Namespace, folder: Path) -> list[tuple[Path, Bindin
                 args.prefix,
                 args.progress_timeout is not None,
                 args.reasoning_limit is not None,
+                args.max_tokens is not None,
             )
         ):
             raise ValueError("source_required")
@@ -186,13 +190,11 @@ def _generate(args: argparse.Namespace, folder: Path) -> list[tuple[Path, Bindin
                 session=dict(client=args.client, base_url=args.base_url, key_env=args.key_env),
             )
             if args.metered_cli:
-                config["cli_output_tokens"] = args.max_tokens
+                config["cli_output_tokens"] = max_tokens
             config["context"] = profile.declaration(parse_binding(config, folder).fingerprint)
         else:
             check_tier(endpoint)
-            config.update(
-                endpoint=endpoint, key_env=key, max_tokens=args.max_tokens, limit_field=field
-            )
+            config.update(endpoint=endpoint, key_env=key, max_tokens=max_tokens, limit_field=field)
             if args.progress_timeout is not None or args.reasoning_limit is not None:
                 config["supervision"] = dict(
                     progress_timeout=args.progress_timeout, reasoning_limit=args.reasoning_limit

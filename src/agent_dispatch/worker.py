@@ -18,7 +18,7 @@ from .local_tools import LOCAL_TYPES, transform
 from .preferences import render_preferences
 from .preflight import read_brief, read_context
 from .process import run_cli, validate_cli
-from .queue import TRANSIENT_GATES, Job, Pool, Queue, digest
+from .queue import TRANSIENT_GATES, Job, Pool, Queue, RetryBudgetExhausted, digest
 from .routing import identifier, plan
 from .sessions import ClientSession
 
@@ -428,14 +428,18 @@ def prepare_text(
 
 
 def run_job(queue: Queue, task: str, binding: Binding | None = None) -> None:
-    if not _attempt(queue, task, binding):
+    try:
+        retry = _attempt(queue, task, binding)
+    except RetryBudgetExhausted:
+        # An already-scheduled retry can be the first claim of this invocation.
+        return
+    if not retry:
         return
     try:
         _attempt(queue, task, binding)
     except ValueError as exc:
-        # A sibling may have taken the last slot or tripped the route breaker
-        # after the first attempt settled. Return the original id and its gate.
-        if str(exc) not in TRANSIENT_GATES:
+        # The queue either saved a terminal receipt or left this exact job gated.
+        if not isinstance(exc, RetryBudgetExhausted) and str(exc) not in TRANSIENT_GATES:
             raise
 
 

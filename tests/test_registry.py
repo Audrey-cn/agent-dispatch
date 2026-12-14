@@ -491,3 +491,31 @@ def test_mcp_registry_change_requires_restart_but_permits_recovery(lab):
         asyncio.run(tools.run_task(task))
     assert tools.inspect_task(task)["state"] == "pending" and not queue.pools()
     assert tools.cancel_task(task)["state"] == "cancelled"
+
+
+@pytest.mark.parametrize(
+    ("flag", "excluded_route", "reason"),
+    [
+        ("api", "mock-api", "dispatch_api_disabled"),
+        ("agents", "mock-cli", "dispatch_agents_disabled"),
+        ("enabled", "mock-cli", "dispatch_disabled"),
+    ],
+)
+def test_headless_selection_excludes_disabled_route_but_desktop_keeps_its_policy(
+    lab, monkeypatch, flag, excluded_route, reason
+):
+    from agent_dispatch import access
+
+    monkeypatch.setenv("API_SAMPLE_TOKEN", "fixture-credential")
+    policy = replace(build(), route=excluded_route)
+    queue = Queue(lab / "db")
+    directory = access.directory()
+    directory.mkdir()
+    switches = dict(version=1, enabled=True, api=True, agents=True)
+    switches[flag] = False
+    (directory / "dispatch-access.json").write_text(json.dumps(switches))
+    preview, binding = policy.choose(queue, allow_wait=True)
+    assert binding is None and preview["selected"] is None
+    assert {"id": excluded_route, "reason": reason} in preview["excluded"]
+    assert not queue.recent()
+    assert policy.choose(Queue(queue.path, headless=False))[1].route == excluded_route

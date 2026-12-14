@@ -465,3 +465,50 @@ def test_mcp_host_pin_and_stdio_recovery(call):
                     assert refused.isError
 
     asyncio.run(scenario())
+
+
+def test_batch_approval_cannot_resume_against_a_different_queue_or_copy(call):
+    import shutil
+
+    call("init")
+    project = load_project(Path("app"))
+    original = Queue(Path("app/jobs.sqlite3"))
+    other = Queue(Path("app/other.sqlite3"))
+    path = spec(local("fix"))
+    plan = plan_batch(project, original, path)
+    with pytest.raises(ValueError, match="^stale_batch_plan$"):
+        plan_batch(project, other, path, plan["plan_sha256"])
+    assert not other.recent()
+
+    plan_batch(project, original, path, plan["plan_sha256"])
+    assert plan_batch(project, Queue(original.path), path, plan["plan_sha256"])["registered"]
+    copied = original.path.with_name("copied.sqlite3")
+    shutil.copy2(original.path, copied)
+    with pytest.raises(ValueError, match="^stale_batch_plan$"):
+        plan_batch(project, Queue(copied), path, plan["plan_sha256"])
+
+
+def test_batch_approval_rejects_same_path_replacement_and_unbound_registered_plan(call):
+    from agent_dispatch.batch import _hash
+
+    call("init")
+    project = load_project(Path("app"))
+    queue = Queue(Path("app/jobs.sqlite3"))
+    path = spec(local("fix"))
+    approved = plan_batch(project, queue, path)["plan_sha256"]
+    queue.path.rename(queue.path.with_suffix(".original"))
+    queue = Queue(queue.path)
+    with pytest.raises(ValueError, match="^stale_batch_plan$"):
+        plan_batch(project, queue, path, approved)
+
+    approved = plan_batch(project, queue, path)["plan_sha256"]
+    plan_batch(project, queue, path, approved)
+    with queue._connect(write=True) as db:
+        info = json.loads(db.execute("SELECT plan FROM batches").fetchone()[0])
+        info.pop("queue_sha256")
+        del info["plan_sha256"]
+        info["plan_sha256"] = _hash(info)
+        db.execute("UPDATE batches SET plan=?", (json.dumps(info),))
+    with pytest.raises(ValueError, match="^stale_batch_plan$"):
+        plan_batch(project, queue, path, info["plan_sha256"])
+    assert call("batch-status", "one")["attempts"] == 0

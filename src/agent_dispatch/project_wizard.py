@@ -225,10 +225,13 @@ def wizard(args: argparse.Namespace, previous: "Project | None") -> None:
             or args.prefix
             or args.progress_timeout is not None
             or args.reasoning_limit is not None
+            or args.max_tokens is not None
         ):
             raise ValueError("source_required")
         return
     if source in clients:
+        if not args.metered_cli and args.max_tokens is not None:
+            raise ValueError("max_tokens_requires_metered_cli")
         _client(args, source)
         catalog: list[str] = []
     else:

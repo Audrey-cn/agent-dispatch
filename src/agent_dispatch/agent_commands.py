@@ -60,7 +60,9 @@ def add_agent_commands(commands: "argparse._SubParsersAction[argparse.ArgumentPa
     init.add_argument("--timeout", type=int, default=60)
     init.add_argument("--max-attempts", type=int, default=5)
     init.add_argument("--max-parallel", type=int, default=1)
-    init.add_argument("--max-tokens", type=int, default=4096)
+    init.add_argument(
+        "--max-tokens", type=int, help="仅 API 或 --metered-cli 可限制输出；省略时为 4096"
+    )
     init.add_argument("--progress-timeout", type=float)
     init.add_argument("--reasoning-limit", type=int)
     init.add_argument(
@@ -165,6 +167,19 @@ def preview(
 ) -> dict[str, Any]:
     policy = project.policy(kind, route)
     if not policy:
+        try:
+            queue.require_executor_access("local")
+        except ValueError as exc:
+            return dict(
+                preview=True,
+                type=kind,
+                scope="local",
+                kind="local",
+                selected=None,
+                pool=None,
+                model=None,
+                excluded=[dict(id="local-" + kind, reason=str(exc))],
+            )
         return dict(
             preview=True,
             type=kind,

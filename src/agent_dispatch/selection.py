@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
+from .access import DENIALS
 from .briefing import timing
 from .evidence import report
 from .model_profiles import profile_for
@@ -201,7 +202,10 @@ class Selection:
         if not selected:
             if task := existing():
                 return task
-            raise ValueError("no_eligible_route")
+            denied = next(
+                (item["reason"] for item in preview["excluded"] if item["reason"] in DENIALS), None
+            )
+            raise ValueError(denied or "no_eligible_route")
         job = prepare_text(
             key=key,
             text=text,

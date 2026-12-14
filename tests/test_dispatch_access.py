@@ -190,11 +190,13 @@ def test_ask_and_batch_preview_remain_read_only_while_execution_is_disabled(caps
         monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"local")))
         assert main(list(args)) == code
         out, err = capsys.readouterr()
-        return json.loads(err if code else out)
+        return json.loads(err if code == 2 else out)
 
     call("init")
     change(enabled=False)
-    assert call("ask", "--type", "count", "--preview")["preview"]
+    preview = call("ask", "--type", "count", "--preview", code=1)
+    assert preview["preview"] and preview["selected"] is None
+    assert preview["excluded"][0]["reason"] == "dispatch_disabled"
     assert call("ask", "--type", "count", "--key", "k", code=2)["error"] == "dispatch_disabled"
     manifest = dict(schema=SCHEMA, id="sample", tasks=[dict(id="a", type="count", text="text")])
     Path("batch.json").write_text(json.dumps(manifest))

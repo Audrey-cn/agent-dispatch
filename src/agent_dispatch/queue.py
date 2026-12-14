@@ -20,6 +20,11 @@ from .routing import identifier
 
 TRANSIENT_GATES = frozenset({"pool_busy", "pool_cooldown", "route_cooldown", "window_refreshing"})
 
+
+class RetryBudgetExhausted(ValueError):
+    """A pending retry was terminalized and committed before claim returned."""
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     task_id TEXT PRIMARY KEY, submit_key TEXT UNIQUE NOT NULL,
@@ -439,6 +444,33 @@ class Queue:
                     "BEGIN SELECT RAISE(ABORT,'unsupported_db_version'); END"
                 )
                 db.execute("PRAGMA user_version=5")
+            # An additive, transaction-local identity also covers existing v5 queues.
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS queue_identity("
+                "singleton INTEGER PRIMARY KEY CHECK(singleton=1), nonce TEXT NOT NULL)"
+            )
+            if db.execute("SELECT 1 FROM queue_identity WHERE singleton=1").fetchone() is None:
+                db.execute("INSERT INTO queue_identity VALUES (1,?)", (uuid4().hex,))
+
+    @staticmethod
+    def database_identity(db: sqlite3.Connection) -> str:
+        """Bind authorization to this SQLite queue instance without exposing its path."""
+        path = Path(next(row[2] for row in db.execute("PRAGMA database_list") if row[1] == "main"))
+        info = path.stat()
+        nonce = db.execute("SELECT nonce FROM queue_identity WHERE singleton=1").fetchone()
+        if nonce is None or not isinstance(nonce[0], str) or len(nonce[0]) != 32:
+            raise ValueError("invalid_queue_identity")
+        return digest(
+            json.dumps(
+                [
+                    "queue/v1",
+                    os.path.normcase(str(path.resolve())),
+                    info.st_dev,
+                    info.st_ino,
+                    nonce[0],
+                ]
+            )
+        )
 
     @contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -456,9 +488,12 @@ class Queue:
         with self._connect(write=True) as db:
             return self._submit(db, job, decision=decision)
 
-    def require_access(self, job: Job) -> None:
+    def require_executor_access(self, kind: str) -> None:
         if self._headless:
-            access.require(job.kind)
+            access.require(kind)
+
+    def require_access(self, job: Job) -> None:
+        self.require_executor_access(job.kind)
 
     def _submit(
         self, db: sqlite3.Connection, job: Job, *, decision: dict[str, object] | None = None
@@ -561,6 +596,7 @@ class Queue:
         permit: str | None = None,
         credential_refs: tuple[str, ...] | None = None,
     ) -> Claim:
+        retry_budget_exhausted = False
         if not 0 < timeout <= 3600:
             raise ValueError("invalid_timeout")
         with self._connect(write=True) as db:
@@ -616,6 +652,7 @@ class Queue:
                 if db.execute("SELECT 1 FROM attempts WHERE task_id=?", (task,)).fetchone():
                     code = "retry_budget_exhausted" if reason == "pool_exhausted" else reason
                     _event(db, task, "failed", code)
+                    retry_budget_exhausted = code == "retry_budget_exhausted"
             else:
                 admission.check_claim(db, task, job.pool, permit, capacity)
                 feedback = ""
@@ -645,6 +682,8 @@ class Queue:
                 )
                 _event(db, task, "running", "reserved")
                 return claim
+        if retry_budget_exhausted:
+            raise RetryBudgetExhausted("pool_exhausted")
         raise ValueError(reason)
 
     def cancelled(self, claim: Claim) -> bool:

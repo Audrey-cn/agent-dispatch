@@ -89,7 +89,13 @@ class Registry:
             info.update(model=ref.model, scope=ref.scope)
         if not row["enabled"]:
             info["reason"] = "disabled"
-        elif row["kind"] == "local":
+            return info, None
+        try:
+            queue.require_executor_access(row["kind"])
+        except ValueError as exc:
+            info["reason"] = str(exc)
+            return info, None
+        if row["kind"] == "local":
             if not any(
                 row["id"] == f"local-{c}" and row["capabilities"] == [c] for c in LOCAL_TYPES
             ):
