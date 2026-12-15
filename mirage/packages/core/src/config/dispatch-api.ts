@@ -207,6 +207,7 @@ export interface DispatchAPI {
   projectSetup?(choice: "personal" | "choose"): Promise<DispatchSetup | null>;
   poolState?(): Promise<DispatchPoolState>;
   savePool?(config: DispatchPoolConfig): Promise<DispatchPoolState>;
+  savePoolLimit?(limit: number): Promise<DispatchPoolState>;
   pickAgentBinary?(agent: "claude" | "codex"): Promise<DispatchPoolState | null>;
   poolReport?(days: number): Promise<DispatchPoolReport>;
   poolPage?(filter: DispatchFilter, offset: number, id?: string): Promise<{items: DispatchTask[]; total: number; offset?: number | null}>;

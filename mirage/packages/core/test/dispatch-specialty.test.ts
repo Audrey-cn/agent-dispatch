@@ -199,3 +199,29 @@ it('requires selected live models, pauses a backup-only lane and keeps explicit 
   expect(lane()).toEqual([]);
   expect(lane('api:missing::gone')).toEqual([backup]);
 });
+
+
+it("shares hard vision eligibility while honoring manual order among actual multimodal models", () => {
+  const extra: PoolModelOption = {
+    id: "demo::custom-multimodal", upstreamId: "demo", provider: "Fixture",
+    protocol: "openai", model: "custom-multimodal", supportsImages: true,
+  };
+  const models = [...catalog, extra];
+  const config = {enabledModels: models, enabledAgents: ["codex" as const],
+    capabilities: ["vision"], limit: 7, adaptive: true};
+  const textPrimary = apiResourceRef("mimo", "mimo-v2.6-pro");
+  const textBackup = apiResourceRef("ds", "deepseek-flash");
+  const preferred = apiResourceRef("mm", "MiniMax-M4");
+  const manualFirst = apiResourceRef("demo", extra.model);
+  const auto = poolPlan(models, agents, config, false);
+  expect(auto.eligible("vision", false).map(c => c.ref)).toEqual([preferred, manualFirst]);
+  expect(auto.eligible("vision", true).map(c => c.ref)).toEqual([preferred, manualFirst]);
+  expect(auto.resolvedRoles[4]?.candidates).toEqual([preferred, manualFirst]);
+  const vision = (primary: typeof preferred, backup: typeof preferred) =>
+    poolPlan(models, agents, {...config, roleAssignments: {vision: {mode: "manual", primary, backup}}}, false)
+      .resolvedRoles[4]?.candidates;
+  expect(vision(textPrimary, textBackup)).toEqual([]);
+  expect(vision(textPrimary, preferred)).toEqual([preferred]);
+  expect(vision(manualFirst, textBackup)).toEqual([manualFirst]);
+  expect(vision(manualFirst, preferred)).toEqual([manualFirst, preferred]);
+});

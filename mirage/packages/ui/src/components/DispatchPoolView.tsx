@@ -98,7 +98,7 @@ export type DispatchPoolInitial = {
   poolState?: DispatchPoolState;
 };
 
-const sessions = new WeakMap<DispatchAPI, {pending?: Promise<boolean>; dirty?: DispatchPoolConfig}>();
+const sessions = new WeakMap<DispatchAPI, {pending?: Promise<boolean>; dirty?: DispatchPoolConfig; failedFull?: boolean}>();
 function sessionFor(api: DispatchAPI) {
   let session = sessions.get(api);
   if (!session) { session = {}; sessions.set(api, session); }
@@ -137,22 +137,33 @@ export default function DispatchPoolView({
   const session = sessionFor(api);
   const local = useRef(draft);
   const revision = useRef(0);
-  const commitPool = useCallback((next: DispatchPoolConfig) => {
+  // Typing edits a draft, not the live safety limit.
+  const editing = useRef<string | null>(null);
+  const commitPool = useCallback((next: DispatchPoolConfig, limitOnly = false) => {
     const rev = ++revision.current;
     session.dirty = next;
     setSyncStatus('saving');
     const write = async () => {
+      // A quota-only commit must never replay old paths or permissions, even
+      // when a preceding full save failed. Retry that edit only on explicit Retry.
       try {
-        if (!api.savePool) throw Error();
-        const saved = await api.savePool(next);
+        const saved = limitOnly ? await api.savePoolLimit?.(next.limit) : await api.savePool?.(next);
+
         const actual = await api.poolState?.();
-        if (!actual?.synced || saved.pin !== actual.pin || fingerprint(actual.config) !== fingerprint(next)) throw Error();
-        if (session.dirty === next) session.dirty = undefined;
+        if (!saved?.synced || !actual?.synced || saved.pin !== actual.pin || actual.config.limit !== next.limit ||
+            fingerprint(actual.config) !== fingerprint(limitOnly ? saved.config : next)) throw Error();
+        if (!limitOnly) session.failedFull = false;
+        if (session.dirty === next && !session.failedFull) session.dirty = undefined;
         if (rev !== revision.current) return false;
+        const shown = session.failedFull ? next : actual.config;
+        local.current = shown;
+        setDraft(shown);
+        if (editing.current === null) setLimitText(String(shown.limit));
         setPoolState(actual);
-        setSyncStatus('saved');
-        return true;
+        setSyncStatus(session.failedFull ? 'error' : 'saved');
+        return !session.failedFull;
       } catch {
+        if (!limitOnly) session.failedFull = true;
         if (rev === revision.current) setSyncStatus('error');
         return false;
       }
@@ -161,6 +172,22 @@ export default function DispatchPoolView({
     session.pending = pending;
     return pending;
   }, [api, session]);
+
+  const flushLimit = useCallback(() => {
+    const raw = editing.current;
+    const prev = local.current;
+    if (raw === null || !prev) return false;
+    editing.current = null; // blur, click and cleanup may run in the same turn
+    const n = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+    const limit = Number.isSafeInteger(n) && n >= 1 && n <= 10000 ? n : prev.limit;
+    setLimitText(String(limit));
+    if (limit === prev.limit) return false;
+    const next = { ...prev, limit };
+    local.current = next;
+    setDraft(next);
+    void commitPool(next, true);
+    return true;
+  }, [commitPool]);
 
   useEffect(() => {
     let epoch = 0;
@@ -173,28 +200,30 @@ export default function DispatchPoolView({
         if (n !== epoch || rev !== revision.current || !state) return;
         setPolicy(acc);
         setPoolState(state);
-        const next = session.dirty ?? state.config;
+        const next = session.dirty && !session.failedFull
+          ? { ...state.config, limit: session.dirty.limit } : session.dirty ?? state.config;
         local.current = next;
         setDraft(next);
-        setLimitText(String(next.limit));
+        if (editing.current === null) setLimitText(String(next.limit));
         setSyncStatus(session.dirty ? 'error' : state.synced ? 'saved' : 'idle');
       } catch { if (n === epoch && rev === revision.current) setSyncStatus('error'); }
     };
     void refresh();
     window.addEventListener('focus', refresh);
-    return () => { ++epoch; window.removeEventListener('focus', refresh); };
-  }, [api, session]);
+    return () => { ++epoch; window.removeEventListener('focus', refresh); flushLimit(); };
+  }, [api, session, flushLimit]);
 
   useEffect(() => {
     if (!policyOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPolicyOpen(false);
+      if (e.key === 'Escape') { flushLimit(); setPolicyOpen(false); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [policyOpen]);
+  }, [policyOpen, flushLimit]);
 
   const updateDraft = (fn: (prev: DispatchPoolConfig) => DispatchPoolConfig) => {
+    flushLimit();
     const prev = local.current;
     if (!prev) return;
     const next = normalizePool(fn(prev));
@@ -204,13 +233,14 @@ export default function DispatchPoolView({
     void commitPool(next);
   };
   const finish = async () => {
-    const rev = revision.current;
-    if (session.dirty && syncStatus === 'error') {
-      if (await commitPool(session.dirty)) setPolicyOpen(false);
+    const sent = flushLimit();
+    if (!sent && session.dirty && syncStatus === 'error') {
+      if (await commitPool(local.current ?? session.dirty, !session.failedFull) && editing.current === null) setPolicyOpen(false);
       return;
     }
+    const rev = revision.current;
     await session.pending;
-    if (rev === revision.current && !session.dirty) setPolicyOpen(false);
+    if (rev === revision.current && !session.dirty && editing.current === null) setPolicyOpen(false);
   };
 
   const toggleChannel = async (key: HeadlessControl) => {
@@ -347,7 +377,9 @@ export default function DispatchPoolView({
     draft?.roleAssignments &&
       Object.values(draft.roleAssignments).some((rule) => rule?.mode === 'manual'),
   );
-
+  const editingLimit = draft && limitText !== String(draft.limit);
+  const validLimit = /^[0-9]+$/.test(limitText) && Number.isSafeInteger(Number(limitText)) &&
+    Number(limitText) >= 1 && Number(limitText) <= 10000;
 
   return (
     <div className="dispatch-hub" data-dispatch-pool="ready">
@@ -361,10 +393,10 @@ export default function DispatchPoolView({
         <div className="dh-toolbar-actions">
           <span
             className="dh-badge"
-            data-pool-sync={syncStatus}
+            data-pool-sync={editingLimit ? 'editing' : syncStatus}
             data-tone={syncStatus === 'saved' ? 'accent' : syncStatus === 'error' ? 'danger' : undefined}
           >
-            {syncStatus === 'saving'
+            {editingLimit ? t('待确认', 'Pending edit') : syncStatus === 'saving'
               ? t('正在同步…', 'Syncing…')
               : syncStatus === 'saved'
                 ? t('已自动同步', 'Auto-synced')
@@ -373,7 +405,9 @@ export default function DispatchPoolView({
                   : t('待配置', 'Ready')}
           </span>
           {syncStatus === 'error' && draft && (
-            <button type="button" className="secondary-button dh-tool-btn" onClick={() => void commitPool(draft)}>
+            <button type="button" className="secondary-button dh-tool-btn" onClick={() => session.dirty
+              ? void commitPool(local.current ?? session.dirty, !session.failedFull)
+              : window.dispatchEvent(new Event('focus'))}>
               <RefreshCw size={13} />
               {t('重试', 'Retry')}
             </button>
@@ -822,7 +856,7 @@ export default function DispatchPoolView({
           className="modal-backdrop"
           role="presentation"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setPolicyOpen(false);
+            if (e.target === e.currentTarget) { flushLimit(); setPolicyOpen(false); }
           }}
         >
           <div
@@ -839,7 +873,7 @@ export default function DispatchPoolView({
                 type="button"
                 className="icon-button"
                 aria-label={t('关闭', 'Close')}
-                onClick={() => setPolicyOpen(false)}
+                onClick={() => { flushLimit(); setPolicyOpen(false); }}
               >
                 <X size={16} />
               </button>
@@ -926,15 +960,13 @@ export default function DispatchPoolView({
                     min={1}
                     max={10000}
                     value={limitText}
+                    aria-invalid={!validLimit}
                     onChange={(e) => {
-                      const raw = e.target.value;
-                      setLimitText(raw);
-                      const n = Number(raw);
-                      if (raw.trim() !== '' && Number.isSafeInteger(n) && n >= 1 && n <= 10000) {
-                        updateDraft((prev) => ({ ...prev, limit: n }));
-                      }
+                      editing.current = e.target.value;
+                      setLimitText(e.target.value);
                     }}
-                    onBlur={() => setLimitText(String(draft.limit))}
+                    onBlur={flushLimit}
+                    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                   />
                 </div>
               </section>
@@ -942,7 +974,8 @@ export default function DispatchPoolView({
 
             <div className="modal-footer">
               <span className="dh-modal-hint">
-                {syncStatus === 'saving'
+                {!validLimit ? t('请输入 1–10000 的整数，否则保留原值', 'Enter 1–10000 or keep the previous limit')
+                  : editingLimit ? t('离开输入框时保存', 'Saves on leaving the field') : syncStatus === 'saving'
                   ? t('正在同步设置…', 'Syncing changes…')
                   : t('修改将自动保存并同步生效', 'Changes save and sync automatically')}
               </span>

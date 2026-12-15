@@ -167,8 +167,7 @@ export function scoreResourceForRole(candidate: PoolResourceCandidate, role: Spe
       return Math.max(1, 55 - blockedPenalty);
     }
     case "vision": {
-      if (candidate.supportsImages !== true) return -1;
-      if (VISION_TEXT_ONLY.test(sig)) return -1;
+      if (!hardVisionFit(candidate)) return -1;
       if (VISION_TOP.test(sig)) return Math.max(1, 92 - blockedPenalty);
       // Unknown/custom provider endpoints remain eligible fallback unless explicitly marked non-vision.
       return Math.max(1, 45 - blockedPenalty);
@@ -356,10 +355,14 @@ export function selectDefaultPoolModels(
 }
 
 
-export function manualFit(item: PoolResourceCandidate, role: SpecialtyRoleId) {
-  if (role === 'vision') return item.kind === 'api' && item.supportsImages === true
-    && !NON_CHAT_MODEL.test(item.model ?? '');
-  return !NON_CHAT_MODEL.test(item.model ?? '');
+function hardVisionFit(item: PoolResourceCandidate): boolean {
+  const signature = `${item.provider ?? ""} ${item.model ?? ""}`.toLowerCase();
+  return item.kind === "api" && item.supportsImages === true &&
+    !NON_CHAT_MODEL.test(item.model ?? "") && !VISION_TEXT_ONLY.test(signature);
+}
+
+export function manualFit(item: PoolResourceCandidate, role: SpecialtyRoleId): boolean {
+  return role === "vision" ? hardVisionFit(item) : !NON_CHAT_MODEL.test(item.model ?? "");
 }
 
 export function normalizePool(config: DispatchPoolConfig): DispatchPoolConfig {
@@ -381,7 +384,7 @@ export function poolPlan(catalog: readonly PoolModelOption[], agents: readonly P
     win ? undefined : selectCliBackingModel(role, selectedModels, [], mode === 'manual');
   const eligible = (role: SpecialtyRoleId, manual: boolean) => candidates.filter(i =>
     ROLE_CAPABILITIES[role].some(k => config.capabilities.includes(k)) &&
-    (!manual || manualFit(i, role)) && (i.kind === 'api' || !!backingForRole(role, manual ? 'manual' : 'auto')));
+    ((!manual && role !== "vision") || manualFit(i, role)) && (i.kind === 'api' || !!backingForRole(role, manual ? 'manual' : 'auto')));
   const resolvedRoles = SPECIALTY_ROLE_IDS.map((role, i) =>
     resolveRoleAssignments(eligible(role, config.roleAssignments?.[role]?.mode === 'manual'), config.roleAssignments)[i]!);
   return {selectedModels, candidates, backingForRole, eligible, resolvedRoles};

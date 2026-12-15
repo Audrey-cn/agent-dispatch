@@ -252,8 +252,12 @@ def update_pool_limits(
         raise ValueError("pool_transaction_required")
     row = db.execute("SELECT max_attempts FROM pools WHERE pool=?", (pool,)).fetchone()
     if row is None:
-        return
-    if explicit or row[0] != max_attempts:
+        # Legacy managed pools initialized on first claim. A grant can carry
+        # forward only when its chain was created for the same base limit.
+        row = db.execute(
+            "SELECT min(previous_limit) FROM pool_extensions WHERE pool=?", (pool,)
+        ).fetchone()
+    if explicit or (row[0] is not None and row[0] != max_attempts):
         db.execute(
             "CREATE TABLE IF NOT EXISTS pool_extension_history("
             "pool TEXT, previous_limit INTEGER, new_limit INTEGER, granted_at REAL, "
@@ -266,8 +270,10 @@ def update_pool_limits(
         )
         db.execute("DELETE FROM pool_extensions WHERE pool=?", (pool,))
     db.execute(
-        "UPDATE pools SET max_parallel=?,max_attempts=? WHERE pool=?",
-        (max_parallel, max_attempts, pool),
+        "INSERT INTO pools(pool,max_parallel,max_attempts) VALUES (?,?,?) "
+        "ON CONFLICT(pool) DO UPDATE SET max_parallel=excluded.max_parallel,"
+        "max_attempts=excluded.max_attempts",
+        (pool, max_parallel, max_attempts),
     )
 
 

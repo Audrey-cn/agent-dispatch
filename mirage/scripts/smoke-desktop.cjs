@@ -225,12 +225,21 @@ async function smoke() {
   const evidence = line => appendFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'native-evidence'), line + '\n');
   evidence('Fresh Electron profile and session storage verified');
   let delayedDetail;
+  const poolWrites = [];
+  let refuseNextLimit = false;
   const registeredHandle = ipcMain.handle;
   // Only the test runner can hold a genuine worker receipt in transit. Writes
   // still go through the unmodified native IPC handlers.
   ipcMain.handle = function (channel, handler) {
     if (channel !== 'mirage:dispatch') return registeredHandle.call(this, channel, handler);
     return registeredHandle.call(this, channel, async (event, op, ...args) => {
+      if (op === 'save-pool' || op === 'save-pool-limit') {
+        poolWrites.push(op === 'save-pool' ? args[0].limit : args[0]);
+        if (op === 'save-pool-limit' && refuseNextLimit) {
+          refuseNextLimit = false;
+          return null; // fixture refusal: the worker must not see this write
+        }
+      }
       const block = op === 'get' && delayedDetail?.id === args[0] ? delayedDetail : undefined;
       if (!block) return handler(event, op, ...args);
       const receipt = await handler(event, op, ...args);
@@ -771,12 +780,16 @@ async function smoke() {
       document.querySelector('[data-section-page=queue]').click();
     }
   })()`);
+  poolWrites.length = 0;
+  const savedLimit = () => JSON.parse(readFileSync(join(canonical,'dispatch-pool.json'),'utf8')).limit;
   assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'500');
   await setLimit(7,true);
   await wait('[data-dispatch-logs=ready]');
   await click('[data-section-page=dispatch-pool]');
   await wait('[data-pool-sync=saved]');
   assert.equal(await evaluate('window.mirageDesktop.dispatch.poolState().then(p=>p.config.limit)'),7);
+  assert.deepEqual(poolWrites,[7]);
+  assert.equal(savedLimit(),7);
   evidence('880×580 Policy: five switch hit targets, labeled limit, and 500→7 persisted across navigation');
   if (process.platform === 'win32') {
     const state = await evaluate('window.mirageDesktop.dispatch.poolState()');
@@ -789,9 +802,68 @@ async function smoke() {
   }
   await click('[data-open-policy]');
   await wait('[data-pool-limit]');
+  const focusLimit = () => evaluate("document.querySelector('[data-pool-limit]').focus()");
+  const blurLimit = () => evaluate("document.querySelector('[data-pool-limit]').blur()");
+  const refreshPolicy = () => evaluate("window.dispatchEvent(new Event('focus'))");
+  await focusLimit();
+  for (const value of [1,10,100]) await setLimit(value,false);
+  await refreshPolicy();
+  await delay(450);
+  assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'100');
+  assert.deepEqual(poolWrites,[7]);
+  assert.equal(savedLimit(),7);
+  await blurLimit();
+  await wait('[data-pool-sync=saved]');
+  assert.deepEqual(poolWrites,[7,100]);
+  assert.equal(savedLimit(),100);
+  await focusLimit();
+  await setLimit(10001,false);
+  await wait('[data-pool-limit][aria-invalid=true]');
+  await blurLimit();
+  await wait('[data-pool-sync=saved]');
+  assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'100');
+  assert.deepEqual(poolWrites,[7,100]);
+  refuseNextLimit = true;
+  await setLimit(101,false);
+  await click('[data-policy-modal] .primary-button');
+  await wait('[data-pool-sync=error]');
+  assert.equal(savedLimit(),100);
+  assert.equal(await evaluate('(async()=>{const api=window.mirageDesktop.dispatch;const s=await api.poolState();return (await api.savePool({...s.config,adaptive:false})).synced})()'),true);
+  await refreshPolicy();
+  await wait('[data-pool-adaptive][aria-checked=false]');
+  await wait('[data-pool-sync=error]');
+  assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'101');
+  await click('[data-policy-modal] .primary-button');
+  await wait('body:not(:has([data-policy-modal]))');
+  await wait('[data-pool-sync=saved]');
+  assert.equal(savedLimit(),101);
+  assert.equal(await evaluate('window.mirageDesktop.dispatch.poolState().then(p=>p.config.adaptive)'),false);
+  assert.deepEqual(poolWrites,[7,100,101,100,101]);
+  await click('[data-open-policy]');
+  await click('[data-pool-adaptive][aria-checked=false]');
   await setLimit(500,false);
   await click('[data-policy-modal] .primary-button');
   await wait('[data-pool-sync=saved]');
+  assert.deepEqual(poolWrites,[7,100,101,100,101,101,500]);
+  assert.equal(savedLimit(),500);
+  assert.equal(await evaluate('window.mirageDesktop.dispatch.poolState().then(p=>p.config.adaptive)'),true);
+  await click('[data-open-policy]');
+  await wait('[data-pool-limit]');
+  await setLimit(499,false);
+  await click('[data-section-page=queue]');
+  await wait('[data-dispatch-logs=ready]');
+  await click('[data-section-page=dispatch-pool]');
+  await wait('[data-pool-sync=saved]');
+  assert.equal(savedLimit(),499);
+  await click('[data-open-policy]');
+  await wait('[data-pool-limit]');
+  await setLimit(500,false);
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  await wait('body:not(:has([data-policy-modal]))');
+  await wait('[data-pool-sync=saved]');
+  assert.equal(savedLimit(),500);
+  assert.deepEqual(poolWrites.slice(7),[499,500]);
+  evidence('Pool limit IPC & disk: one final blur write; invalid ignored; retry preserved adaptive edit; Done, unmount and Escape persisted once');
   await wait('[data-pool-section=roles]');
   await click('[data-role-row=frontend] .dh-role-trigger');
   await wait('[data-role-editor=frontend]');

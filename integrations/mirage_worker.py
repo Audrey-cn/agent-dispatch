@@ -505,6 +505,7 @@ def _pool_report(path: Path, days: int) -> dict[str, Any]:
         samples = ver.get("quality_samples", 0)
         first_ok = ver.get("first_verified", 0)
         reason_code = str(adv.get("reason", "hold"))
+        external = group["kind"] in ("api", "cli")
         profiles.append(
             {
                 "capability": group["capability"],
@@ -520,8 +521,8 @@ def _pool_report(path: Path, days: int) -> dict[str, Any]:
                 "medianMs": ver.get("verified_task_median_ms"),
                 "totalTokens": group["usage"]["total_tokens"],
                 "knownTokens": group["observed"].get("total_tokens"),
-                "meteredAttempts": group["coverage"].get("total_tokens", 0),
-                "externalAttempts": group["attempts"],
+                "meteredAttempts": group["coverage"].get("total_tokens", 0) if external else 0,
+                "externalAttempts": group["attempts"] if external else 0,
                 "priorityDelta": adv.get("priority_delta", 0),
                 "adviceCode": reason_code,
                 "explanation": model_profiles._EXPLANATIONS.get(reason_code, ""),

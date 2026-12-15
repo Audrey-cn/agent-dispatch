@@ -576,21 +576,32 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
     }).catch(() => null);
   }
 
+  async function saveLimit(limit: unknown): Promise<DispatchPoolState> {
+    if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 10000) {
+      throw Error("Invalid cumulative attempt limit");
+    }
+    return serialize(async () => {
+      const { config } = effectiveConfig();
+      if (config.limit === limit) {
+        const current = await state();
+        if (current.synced) return current;
+      }
+      return performSave(validateConfig({ ...config, limit }), config.limit !== limit);
+    });
+  }
+
   async function setCustomAgentPath(agentId: "claude" | "codex", binaryPath: string): Promise<DispatchPoolState> {
     if (agentId !== "claude" && agentId !== "codex") throw Error("Invalid agent id");
-    const verified = inspectExecutable(binaryPath);
-    if (!verified) throw Error("Selected file is not a trusted executable");
-    const { config } = effectiveConfig();
-    const nextAgents = config.enabledAgents.includes(agentId)
-      ? config.enabledAgents
-      : [...config.enabledAgents, agentId];
-    return save({
-      ...config,
-      enabledAgents: nextAgents,
-      customAgentPaths: {
-        ...config.customAgentPaths,
-        [agentId]: verified,
-      },
+    return serialize(() => {
+      const verified = inspectExecutable(binaryPath);
+      if (!verified) throw Error("Selected file is not a trusted executable");
+      // Read only after earlier writes have committed; a path change is not a quota edit.
+      const { config } = effectiveConfig();
+      return performSave(validateConfig({
+        ...config,
+        enabledAgents: [...new Set([...config.enabledAgents, agentId])],
+        customAgentPaths: { ...config.customAgentPaths, [agentId]: verified },
+      }), false);
     });
   }
 
@@ -614,6 +625,7 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
   return {
     state,
     save,
+    saveLimit,
     autoSync,
     setCustomAgentPath,
     connectPrompt,

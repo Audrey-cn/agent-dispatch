@@ -460,7 +460,7 @@ def test_sync_pool_updates_existing_queue_limits_without_pool_limits_changed(
     # Seed an older queue DB carrying legacy max_parallel=2, max_attempts=500.
     Queue(db_path)
     with closing(sqlite3.connect(db_path)) as db:
-        db.execute("INSERT INTO pools VALUES ('mirage-pool', 2, 500)")
+        db.execute("UPDATE pools SET max_parallel=2,max_attempts=500 WHERE pool='mirage-pool'")
         db.commit()
 
     # Re-syncing with an updated operator limit must align pools cleanly.
@@ -495,8 +495,8 @@ def test_desktop_sync_transaction(tmp_path, monkeypatch):
         return connect(path, **dict(kwargs, timeout=0.01))
 
     with closing(connect(root / "jobs.sqlite3")) as db:
-        db.execute("INSERT INTO pools VALUES ('mirage-pool', 6, 150)")
-        db.commit()
+        row = db.execute("SELECT max_parallel,max_attempts FROM pools").fetchone()
+        assert row == (6, 150)
         db.execute("BEGIN IMMEDIATE")
         with monkeypatch.context() as patch:
             patch.setattr(sqlite3, "connect", fast)
@@ -558,3 +558,92 @@ def test_managed_parent_alias_preserves_canonical_pin_and_rejects_linked_project
     leaf.symlink_to(root, target_is_directory=True)
     with pytest.raises(ValueError, match="^invalid_project$"):
         mirage_setup.bound_project(str(leaf), pin)
+
+
+def test_fresh_pool_fences_both_previously_authorized_claims(tmp_path, monkeypatch):
+    import asyncio
+    from threading import Barrier
+
+    from agent_dispatch import worker
+    from agent_dispatch.execution import Execution
+    from agent_dispatch.project_bridge import ProjectTools
+    from agent_dispatch.queue import Queue
+
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(tmp_path / "private"))
+    payload = dict(_sample_pool_payload(tmp_path, with_cli=False), limit=5)
+    desktop = {k: payload[k] for k in ("adaptive", "limit", "capabilities")}
+    sync = mirage_setup.sync_pool
+    first = sync(dict(payload, desktop=desktop))
+    root = first["root"]
+    queue = Queue(Path(root) / "jobs.sqlite3")
+    latest = {}
+    calls = []
+
+    def fake_api(endpoint, model, key_env, prompt, **kwargs):
+        calls.append(prompt)
+        return Execution("ok", reported_success=True, model=model)
+
+    def lower_limit():
+        updated = dict(desktop, limit=1)
+        latest.update(sync(dict(payload, desktop=updated, limit=1, explicit=True)))
+        assert sync(dict(verify=latest["pin"], desktop=updated))["effectiveLimit"] == 1
+
+    # Both calls have completed binding preflight. Neither has entered the writer lock.
+    barrier = Barrier(2, action=lower_limit, timeout=15)
+    original = queue.claim
+
+    def gated(task, limits, **kwargs):
+        assert limits.max_attempts == 5
+        barrier.wait()
+        return original(task, limits, **kwargs)
+
+    def prepare(receipt, prefix):
+        project, _, pin = mirage_setup.bound_project(root, receipt["pin"])
+        keys = mirage_setup.authorize_personal(project, pin)
+        tools = ProjectTools(project, queue, ("summarize",))
+        ids = [tools.submit_task("summarize", prefix + k, k)["task_id"] for k in ("a", "b")]
+        return keys, tools, ids
+
+    monkeypatch.setattr(worker, "run_api", fake_api)
+    keys, old, tasks = prepare(first, "old")
+
+    async def race():
+        return await asyncio.gather(*(old.run_task(t) for t in tasks), return_exceptions=True)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(queue, "claim", gated)
+            errors = asyncio.run(race())
+        for error in errors:
+            assert isinstance(error, ValueError) and str(error) == "pool_limits_changed"
+        assert not calls and all(not queue.inspect(t)["attempts"] for t in tasks)
+        assert queue.pools()[0]["reserved_total"] == 0
+        keys, new, (a, b) = prepare(latest, "new")
+        assert asyncio.run(new.run_task(a))["state"] == "review"
+        with pytest.raises(ValueError, match="^pool_exhausted$"):
+            asyncio.run(new.run_task(b))
+        assert calls == ["a"]
+        row = queue.pools()[0]
+        assert row["max_attempts"] == row["reserved_total"] == 1
+        check = dict(verify=latest["pin"], desktop=dict(desktop, limit=1))
+        assert sync(check)["effectiveLimit"] == 1
+    finally:
+        mirage_setup.clear_authorized_env(keys)
+
+
+def test_legacy_missing_pool_is_not_verified_until_resync(tmp_path, monkeypatch):
+    from agent_dispatch.queue import Queue
+
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(tmp_path / "private"))
+    payload = _sample_pool_payload(tmp_path, with_cli=False)
+    sync = mirage_setup.sync_pool
+    first = sync(payload)
+    queue = Queue(Path(first["root"]) / "jobs.sqlite3")
+    with queue._connect(write=True) as db:
+        assert db.execute("DELETE FROM pools WHERE pool='mirage-pool'").rowcount == 1
+    with pytest.raises(ValueError, match="^personal_project_invalid$"):
+        sync({"verify": first["pin"]})
+    assert not queue.pools()
+    result = sync(payload)
+    assert sync({"verify": result["pin"]})["effectiveLimit"] == 150
+    assert queue.pools()[0]["reserved_total"] == 0

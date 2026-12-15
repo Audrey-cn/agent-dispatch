@@ -535,7 +535,7 @@ def _verify(root: Path, db: sqlite3.Connection, pin: str, config: Any) -> dict[s
     limits = db.execute(
         "SELECT max_parallel,max_attempts FROM pools WHERE pool=?", (_SYNC_POOL,)
     ).fetchone()
-    if limits and tuple(limits) != (_SYNC_MAX_PARALLEL, limit):
+    if limits is None or tuple(limits) != (_SYNC_MAX_PARALLEL, limit):
         raise ValueError(_INVALID)
     if project.registry:
         for ref in project.registry.entries.values():

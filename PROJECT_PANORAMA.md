@@ -2,7 +2,7 @@
 
 ## 2026-12-15 · Mirage 0.6.2 / Dispatch 0.10.0rc8（Draft 候选）
 
-参见[恢复边界、批次批准与验收方法](docs/decisions/0033-mirage-preflight.md)。仅使用合成夹具核查；没有发布或部署。
+参见[恢复边界、批次批准与验收方法](docs/decisions/0033-mirage-preflight.md)。本轮进一步锁定首次额度与同步事务、代理路径与配置写入顺序、视觉主备授权、本地计量及限额编辑提交边界。仅使用合成夹具核查；没有发布或部署。
 
 ## 2026-12-14 · Mirage 0.6.1 与 Agent Dispatch 0.10.0rc7（三端真机 + 6 维度压测 10 项根修加固）
 

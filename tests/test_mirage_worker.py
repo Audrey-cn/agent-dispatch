@@ -1262,3 +1262,23 @@ def test_report_preserves_exact_total(db, gateway, total):
     for row in (report["savings"], report["profiles"][0]):
         assert row["totalTokens"] == total
         assert row["meteredAttempts"] == row["externalAttempts"] == 1
+
+
+def test_local_pool_report_keeps_attempts_and_zero_tokens_without_external_metering(db, gateway):
+    success(db, **run("count"))
+    report = success(db, op="pool_report", days=7)
+    for row in (report["savings"], report["profiles"][0]):
+        assert row["attempts"] == 1 and row["totalTokens"] == 0
+        assert row["meteredAttempts"] == row["externalAttempts"] == 0
+
+    request, _, response, *_ = gateway
+    response["usage"] = {"total_tokens": 81}
+    success(db, **request)
+    report = success(db, op="pool_report", days=7)
+    local = next(row for row in report["profiles"] if row["kind"] == "local")
+    external = next(row for row in report["profiles"] if row["kind"] == "api")
+    assert local["attempts"] == 1 and local["totalTokens"] == 0
+    assert local["meteredAttempts"] == local["externalAttempts"] == 0
+    for row in (report["savings"], external):
+        assert row["totalTokens"] == 81
+        assert row["meteredAttempts"] == row["externalAttempts"] == 1
