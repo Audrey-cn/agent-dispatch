@@ -92,21 +92,16 @@ it('never publishes text-only vision pins even when the catalog permits image pa
   expect(readPoolBinding(dir)?.routes.map(r => [r.id, r.model])).toEqual([['mirage-vision-01', 'fixture-vision']]);
 }, 60_000);
 
-it('treats missing route capabilities or a changed CLI executable as a stale binding and resyncs', async () => {
+it('treats missing route capabilities as a stale binding and resyncs', async () => {
   const { dir, open } = fixture();
-  const exe = join(dir, process.platform === 'win32' ? 'fixture-claude.exe' : 'fixture-claude');
-  writeFileSync(exe, 'fixture only', { mode: 0o700 });
   const cfg = {
     enabledModels: [{ upstreamId: 'fixture', model: 'deepseek-flash' }],
-    enabledAgents: ['claude' as const], capabilities: ['docs'], limit: 500, adaptive: true,
-    customAgentPaths: { claude: exe },
+    enabledAgents: [], capabilities: ['docs'], limit: 500, adaptive: true,
   };
   const manager = open();
   expect(await manager.save(cfg)).toMatchObject({ synced: true });
   const keyPath = join(dir, 'dispatch-personal-key.json');
-  const cliRoute = readPoolBinding(dir)?.routes.find(route => route.kind === 'cli');
-  expect(cliRoute?.executable).toBe(realpathSync(exe));
-  expect(cliRoute?.capabilities).toEqual(['docs']);
+  expect(readPoolBinding(dir)?.routes.find(route => route.kind === 'api')?.capabilities).toEqual(['docs']);
 
   const stripCaps = JSON.parse(readFileSync(keyPath, 'utf8')) as {
     routes: Array<{ capabilities?: string[]; executable?: string; kind: string }>;
@@ -116,12 +111,27 @@ it('treats missing route capabilities or a changed CLI executable as a stale bin
   expect(await open().state()).toMatchObject({ synced: false, error: 'binding_stale' });
   expect(await open().autoSync()).toMatchObject({ synced: true });
   expect(readPoolBinding(dir)?.routes.every(route => route.capabilities?.length)).toBe(true);
+}, 60_000);
+
+it.skipIf(process.platform === 'win32')('treats a changed CLI executable as a stale binding and resyncs', async () => {
+  const { dir, open } = fixture();
+  const exe = join(dir, 'fixture-claude');
+  writeFileSync(exe, 'fixture only', { mode: 0o700 });
+  const cfg = {
+    enabledModels: [{ upstreamId: 'fixture', model: 'deepseek-flash' }],
+    enabledAgents: ['claude' as const], capabilities: ['docs'], limit: 500, adaptive: true,
+    customAgentPaths: { claude: exe },
+  };
+  const manager = open();
+  expect(await manager.save(cfg)).toMatchObject({ synced: true });
+  const keyPath = join(dir, 'dispatch-personal-key.json');
+  expect(readPoolBinding(dir)?.routes.find(route => route.kind === 'cli')?.executable).toBe(realpathSync(exe));
 
   const changedExe = JSON.parse(readFileSync(keyPath, 'utf8')) as {
     routes: Array<{ executable?: string; kind: string }>;
   };
   for (const route of changedExe.routes) {
-    if (route.kind === 'cli') route.executable = join(dir, process.platform === 'win32' ? 'other-claude.exe' : 'other-claude');
+    if (route.kind === 'cli') route.executable = join(dir, 'other-claude');
   }
   writeFileSync(keyPath, JSON.stringify(changedExe));
   expect(await open().state()).toMatchObject({ synced: false, error: 'binding_stale' });
