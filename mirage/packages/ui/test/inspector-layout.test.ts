@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { RecordEntry } from '../src/api/client';
 import LiveInspector, { RecordManager } from '../src/components/LiveInspector';
-import { BillingDetails } from '../src/components/UsageBudgetPanel';
+import { BillingDetails, SpendingTable } from '../src/components/UsageBudgetPanel';
 import GuardStats from '../src/components/GuardStats';
 import { I18nContext, type Lang } from '../src/i18n';
 
@@ -191,4 +191,37 @@ it.each(['zh', 'en'] as const)('separates skipped, unknown and free calls in %s'
   expect(html).toContain(lang === 'zh' ? '该备援池未获允许' : 'Backup pool excluded');
   expect(html).toContain(lang === 'zh' ? '最终线路' : 'Final route');
   expect(html.match(/\$0\.00/g)).toHaveLength(1);
+});
+
+it('counts only unpriced successes as unknown cost in the spending table', () => {
+  const html = renderToStaticMarkup(
+    h(
+      I18nContext.Provider,
+      { value: 'en' },
+      h(SpendingTable, {
+        rows: [{
+          slotId: 'group',
+          upstreamId: 'account',
+          upstreamName: 'Provider',
+          keyAlias: 'K-123456789abc',
+          model: 'shared',
+          role: 'primary',
+          backup: false,
+          calls: 3,
+          failures: 1,
+          skipped: 1,
+          measured: 1,
+          priced: 1,
+          unpricedSuccesses: 1,
+          input: 10,
+          output: 5,
+          cached: 0,
+          estimatedUsd: 0.01,
+        }],
+      }),
+    ),
+  );
+  expect(html).toContain('1 calls with unknown cost');
+  expect(html).not.toContain('2 calls with unknown cost');
+  expect(html).toContain('1 unknown');
 });

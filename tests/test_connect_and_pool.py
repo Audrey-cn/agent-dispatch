@@ -128,7 +128,11 @@ def test_connect_installs_skills_aligns_cli_and_verifies(
     # Create managed CLI entrypoint under MIRAGE_DATA_DIR/bin/agent-dispatch.
     bin_dir = data_dir / "bin"
     bin_dir.mkdir(mode=0o700)
-    managed_cli = _make_fake_cli(bin_dir / "agent-dispatch")
+    if os.name == "nt":
+        managed_cli = bin_dir / "agent-dispatch.cmd"
+        managed_cli.write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+    else:
+        managed_cli = _make_fake_cli(bin_dir / "agent-dispatch")
 
     _issue_challenge(CODE)
     rc = main(["connect", "--code", CODE])
@@ -213,6 +217,7 @@ def test_connect_frozen_worker_fallback_keeps_cli_flag(
     assert f"{shlex.quote(str(exe.resolve()))} --cli" in result["usage"]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX control characters in path")
 def test_connect_rejects_control_characters_in_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -229,6 +234,7 @@ def test_connect_rejects_control_characters_in_paths(
         connect.connect(install_skills=True, align_cli=False)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX shell quoting")
 def test_connect_quotes_posix_paths_with_single_quotes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -286,6 +292,34 @@ def test_connect_rejects_writable_home_and_skill_symlinks(
     assert result["skills_installed"] == []
     assert victim.read_text(encoding="utf-8") == "safe"
     assert not (outside / "skills" / "agent-dispatch" / "SKILL.md").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_connect_rejects_symlinked_local_bin_and_file_skill_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "mirage-data"
+    data_dir.mkdir(mode=0o700)
+    (data_dir / "bin").mkdir(mode=0o700)
+    _make_fake_cli(data_dir / "bin" / "agent-dispatch")
+    home = tmp_path / "user-home"
+    home.mkdir(mode=0o700)
+    outside = tmp_path / "outside-bin"
+    outside.mkdir(mode=0o700)
+    (home / ".local").mkdir(mode=0o700)
+    (home / ".local" / "bin").symlink_to(outside, target_is_directory=True)
+    skill_target = home / ".claude" / "skills" / "agent-dispatch"
+    skill_target.parent.mkdir(parents=True, mode=0o700)
+    skill_target.write_text("not a directory", encoding="utf-8")
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AGENT_DISPATCH_CONNECT_HOME", str(home))
+
+    result = connect.connect(install_skills=True, align_cli=True)
+
+    assert result["cli_linked"] is False
+    assert result["skills_installed"] == []
+    assert not (outside / "agent-dispatch").exists()
+    assert skill_target.read_text(encoding="utf-8") == "not a directory"
 
 
 def test_connect_respects_host_config_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -28,6 +29,7 @@ def test_mcp_does_not_expose_cli_jobs_or_allow_scope_escalation(tmp_path):
         tools.submit_task("new", " ")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX CLI bindings")
 def test_mcp_trusted_cli_binding_pending_review(tmp_path):
     examples = Path(__file__).resolve().parents[1] / "examples"
     config = json.loads((examples / "cli.binding.json").read_bytes())

@@ -1,4 +1,4 @@
-# Agent Dispatch 0.10.0rc5 使用指南
+# Agent Dispatch 0.10.0rc8 使用指南
 
 你在主模型里说清目标、能外发的材料和验收条件。派工 Agent 在本机维护队列和额度，按已经授权的任务类型选择执行方。外部返回值默认只作为候选，独立检查通过后才交付。
 
@@ -20,7 +20,7 @@
 
 ## 一次安装，一次配置
 
-从源代码安装时在仓库根目录执行。需要 Python 3.11 或以上。Windows 可直接用 `uv run --no-sync agent-dispatch` 替换下文的 `"$D"`，文件工作区和受管 CLI 请使用 WSL。
+从源代码安装时在仓库根目录执行。需要 Python 3.11 或以上。Windows 可直接用 `uv run --no-sync agent-dispatch` 替换下文的 `"$D"`；原生 Windows 支持本地工具、管道、直连 API、后台回收和受限工作区文件与视觉读图快照（`--workspace` / `vision`），POSIX 专属资料继承与受管 CLI 进程控制请使用 WSL。
 
 ```bash
 uv sync --locked --extra mcp
@@ -34,7 +34,7 @@ printf '{"b":2,"a":1}' | "$D" ask --type json --key demo-1
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python './agent_dispatch-0.10.0rc5-py3-none-any.whl[mcp]'
+uv pip install --python .venv/bin/python './agent_dispatch-0.10.0rc8-py3-none-any.whl[mcp]'
 D=.venv/bin/agent-dispatch
 "$D" init
 ```

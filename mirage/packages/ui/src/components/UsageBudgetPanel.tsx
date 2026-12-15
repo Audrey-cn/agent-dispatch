@@ -104,14 +104,14 @@ export function BillingDetails({ calls }: { calls: UsageCall[] }) {
   );
 }
 
-function SpendingTable({ rows }: { rows: ChargeRow[] }) {
+export function SpendingTable({ rows }: { rows: ChargeRow[] }) {
   const { lang } = useI18n();
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
   if (!rows.length) return <p>{L('本周期暂无分账记录。', 'No itemized calls in this period.')}</p>;
   const subtotal = rows.some(r => r.priced > 0)
     ? rows.reduce((sum, row) => sum + (row.estimatedUsd ?? 0), 0)
     : undefined;
-  const unknown = rows.reduce((count, row) => count + row.calls - row.priced, 0);
+  const unknown = rows.reduce((count, row) => count + row.unpricedSuccesses, 0);
   return (
     <div className="budget-table" tabIndex={0} role="region" aria-label={L('分账明细', 'Cost breakdown')}>
       <table>
@@ -170,9 +170,9 @@ function SpendingTable({ rows }: { rows: ChargeRow[] }) {
               </td>
               <td>
                 {r.calls ? money(r.estimatedUsd, lang) : '—'}
-                {r.calls > r.priced && (
+                {r.unpricedSuccesses > 0 && (
                   <small>
-                    {r.calls - r.priced}
+                    {r.unpricedSuccesses}
                     {L(' 次费用未知', ' unknown')}
                   </small>
                 )}

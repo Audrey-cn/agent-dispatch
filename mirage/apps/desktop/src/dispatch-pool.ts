@@ -36,7 +36,7 @@ import {
 } from "@agy-mirage/core";
 import { createAgentInstallProbe } from "./agent-install.js";
 import { trustedExecutable } from "./dispatch-executable.js";
-import { cliInvocation, shellQuote } from "./dispatch-setup.js";
+import { cliInvocation, safePath, shellQuote } from "./dispatch-setup.js";
 
 type Worker = { program: string; args: string[] };
 type Gateway = Pick<
@@ -607,8 +607,15 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
     const cliPath = ensureCliEntrypoint(dataDir, worker);
     if (!cliPath) throw Error("Dispatch CLI entrypoint unavailable");
     const invocation = cliInvocation(process.platform, cliPath);
+    const customDataDir = process.env.MIRAGE_DATA_DIR;
+    if (customDataDir && !safePath(customDataDir, win)) throw Error("Invalid connection path");
     const challenge = beginVerification(dataDir);
-    const cmd = `${invocation} connect --code ${challenge.code}`;
+    const env = customDataDir
+      ? win
+        ? `$env:MIRAGE_DATA_DIR = ${shellQuote(customDataDir, true)}; `
+        : `MIRAGE_DATA_DIR=${shellQuote(customDataDir)} `
+      : "";
+    const cmd = `${env}${invocation} connect --code ${challenge.code}`;
     const shell = win ? "PowerShell" : "POSIX shell";
     const prompt = lang === "zh"
       ? `请在 ${shell} 执行本机命令 ${cmd} 自动完成 Agent Dispatch 的接入、Skill 安装与连通性核对，只回报接入结果、当前是否允许新任务以及可用能力。若当前环境没有终端执行权限或命令返回错误，请直接说明原因并停止，不要搜索其他目录或修改任何文件。`

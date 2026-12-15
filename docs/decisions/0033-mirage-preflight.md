@@ -68,6 +68,29 @@ npm run build
 
 定向回归还包括 `tests/test_connect_and_pool.py`、`tests/test_verification.py`、`tests/test_sessions.py`、`tests/test_vision.py`、`tests/test_batch.py`、`tests/test_cascade.py`、`tests/test_mirage_worker.py`，以及 Mirage 的 `midstream-errors.test.ts`、`protocol-completion.test.ts`、`dispatch-gateway.test.ts`、`dispatch-specialty.test.ts`、`dispatch-hub.test.ts`、`dispatch-host.test.ts`、`dispatch-pool-manager.test.ts`、`executable-trust.test.ts`。以上均为本地隔离夹具；真实 Electron 窗口、Windows 原生流程与 GitHub Actions 运行未在本机执行。
 
+## 审查修复：P2 边界、文档与 Windows CI
+
+- 自定义 `MIRAGE_DATA_DIR` 时，复制的一句话接入提示词会带上对应的 POSIX 或 PowerShell 环境变量赋值；不安全的数据目录路径会在签发验证码前拒绝。桌面只接受本地 UI 文件或配置的开发地址加载、导航和 `get-connection` 调用，拒绝同窗跳转到外部页面并把 HTTP(S) 链接交给系统浏览器。
+- 用量分账的“费用未知”改为统计后端的 `unpricedSuccesses`，不把失败或跳过调用算入未知费用；构建后端固定为 `hatchling==1.33.0`。
+- 版本指南、速查页与发布候选说明统一为 `0.10.0rc8`；Windows 支持范围与 README 对齐（原生支持受限工作区文件/视觉快照，POSIX 资料继承与受管 CLI 进程控制使用 WSL）；更新 `docs/58-mirage.md` 中已移除的旧面板入口说明。
+- 持续集成新增 Windows 原生 Python job；便携测试补齐 POSIX-only 分支的平台跳过，Windows 下的接入入口使用 `.cmd`，集成脚本子进程保留 `USERPROFILE`，并新增接入软链/目录拒绝回归。
+- 尚未处理：安装包/安装器实际启动冒烟未纳入持续集成（一次性 macOS 实包探针仍见下节）；派工池日预算槽位映射仍待独立设计。
+
+复现验收：
+
+```sh
+cd mirage
+npm run typecheck
+npx vitest run packages/ui/test/dispatch-pool-manager.test.ts packages/ui/test/inspector-layout.test.ts packages/ui/test/local-ui.test.ts
+npm run build
+CI=true node scripts/smoke-desktop.cjs
+cd ..
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync mypy src modules/feedback-lab/src
+uv run --no-sync pytest -q
+```
+
 ## 合成验证
 
 补修后的[一次性 macOS ARM64 实包探针](https://github.com/Audrey-cn/agent-dispatch/actions/runs/49526847011/job/152480526600)（`ff53a2a`）同样构建临时 `Mirage.app`，检查 arm64、`app.asar` 与包内 CLI 0.10.0rc8；没有上传、发布或使用发布签名，本轮探针也已移除。

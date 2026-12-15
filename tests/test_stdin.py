@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import subprocess
 import sys
 
@@ -59,6 +60,7 @@ def test_real_stdin_preserves_exact_limit_and_newlines(tmp_path):
     assert Queue(db).get_job(task).brief == text
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor fallback")
 def test_file_without_safe_descriptors_still_fails_closed(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("agent_dispatch.preflight._HAS_SAFE_OPEN", False)
     db = tmp_path / "queue.db"

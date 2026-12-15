@@ -93,3 +93,18 @@ jobs:
           git archive --format=zip --prefix=agent-dispatch/ -o "$RUNNER_TEMP/source.zip" HEAD -- . ':(exclude)mirage' ':(exclude)integrations/mirage_worker.py' ':(exclude)tests/test_mirage_worker.py' ':(exclude).github/workflows/mirage.yml' ':(exclude).github/workflows/release-mirage.yml'
           uv build --wheel --out-dir "$RUNNER_TEMP/candidate"
           uv run --no-sync python -I integrations/check_candidate.py "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP"/candidate/*.whl
+
+  windows:
+    name: Windows Python tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install locked environment
+        run: |
+          python -m pip install uv
+          uv sync --locked --extra mcp --python 3.11
+      - name: Pytest
+        run: uv run --no-sync pytest -q

@@ -1,3 +1,4 @@
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -31,7 +32,8 @@ def test_duplicate_submission_and_conflict_across_connections(tmp_path):
     assert store.submit(job(key="new")) != ids[0]
     with pytest.raises(ValueError, match="key_conflict"):
         store.submit(job(body="other"))
-    assert db.stat().st_mode & 0o077 == 0
+    if os.name == "posix":
+        assert db.stat().st_mode & 0o077 == 0
     assert "brief" not in store.inspect(ids[0])
 
 
@@ -89,6 +91,7 @@ def test_cancel_before_or_during_work_cannot_be_undone(tmp_path):
     assert store.inspect(task, show_artifact=True)["artifact"] is None
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
 def test_database_permissions_and_identity(tmp_path):
     import sqlite3
 

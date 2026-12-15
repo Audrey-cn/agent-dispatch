@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +20,9 @@ def _json(name):
 
 @pytest.fixture
 def bound(tmp_path):
+    if os.name != "posix":
+        pytest.skip("POSIX CLI bindings")
+
     def build(source, **overrides):
         config = _json("cli.binding.json")
         config.update(argv=[sys.executable, "-I", "-c", source], **overrides)
@@ -179,7 +183,7 @@ def test_cli_echoed_env_never_reaches_db_or_inspect(tmp_path, bound, monkeypatch
 
 
 def test_doctor_only_checks_presence(tmp_path, monkeypatch, capsys):
-    binary = tmp_path / "codex"
+    binary = tmp_path / ("codex.exe" if os.name == "nt" else "codex")
     binary.write_text("#!/bin/sh\nexit 99\n")
     binary.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path))

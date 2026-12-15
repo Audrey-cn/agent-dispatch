@@ -7,7 +7,7 @@ import type { DispatchSetup } from "@agy-mirage/core";
 // Only the installed executable and the native picker supply paths. No shell execution or
 // edits to the calling agent's profile. Each project has a distinct MCP server name.
 type Project = NonNullable<DispatchSetup["project"]> & { root: string };
-const safePath = (s: string, windows: boolean) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s) &&
+export const safePath = (s: string, windows: boolean) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s) &&
   !(windows && /[\u2018-\u201f]/u.test(s));
 
 export function shellQuote(value: string, windows = process.platform === "win32"): string {
