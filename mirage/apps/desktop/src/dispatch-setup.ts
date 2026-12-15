@@ -10,13 +10,24 @@ type Project = NonNullable<DispatchSetup["project"]> & { root: string };
 const safePath = (s: string, windows: boolean) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s) &&
   !(windows && /[\u2018-\u201f]/u.test(s));
 
+export function shellQuote(value: string, windows = process.platform === "win32"): string {
+  return "'" + value.replaceAll("'", windows ? "''" : "'\\''") + "'";
+}
+
+export function cliInvocation(platform: NodeJS.Platform, program: string): string {
+  const windows = platform === "win32";
+  if (!safePath(program, windows)) throw Error("Invalid connection path");
+  return (windows ? "& " : "") + shellQuote(program, windows);
+}
+
 export function setupSnippets(
   platform: NodeJS.Platform, arch: string, temporary: boolean, program?: string, wheel?: string, project?: Project,
 ): DispatchSetup {
   const windows = platform === "win32";
-  const quote = (value: string) => "'" + value.replaceAll("'", windows ? "''" : "'\\''") + "'";
+  const quote = (value: string) => shellQuote(value, windows);
   const setup: DispatchSetup = {terminal: windows ? "powershell" : "shell", temporary};
   if (!temporary && program && safePath(program, windows)) {
+    const invocation = cliInvocation(platform, program);
     const args = ["--mcp"];
     let name = "mirage-dispatch";
     let command = quote(program) + " --mcp";
@@ -28,9 +39,9 @@ export function setupSnippets(
       args.push("--project", root, "--pin", project.pin);
       const binding = " --project " + quote(root) + " --pin " + project.pin;
       command += binding;
-      setup.call = (windows ? "& " : "") + quote(program) + " --call" + binding;
+      setup.call = invocation + " --call" + binding;
     }
-    setup.wizard = (windows ? "& " : "") + quote(program) + " --init-project";
+    setup.wizard = invocation + " --init-project";
     setup.mcp = {
       claude: "claude mcp add -s user " + name + " -- " + command,
       codex: "codex mcp add " + name + " -- " + command,

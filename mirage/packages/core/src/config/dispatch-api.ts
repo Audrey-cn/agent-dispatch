@@ -35,7 +35,7 @@ export interface DispatchTask {
   kind: string;
   state: string;
   createdAt: number; // Unix milliseconds
-  executor?: "claude" | "codex";
+  executor?: "claude" | "codex" | "cli";
   slot?: string;
   provider?: string;
   route?: string;
@@ -99,6 +99,7 @@ export interface DispatchPoolState {
   cliPath?: string;
   projectDir?: string;
   synced: boolean;
+  effectiveLimit?: number;
   pin?: string;
   routeCount: number;
   error?: string;
@@ -117,7 +118,10 @@ export interface DispatchPoolReport {
     jsonRepairs: number;
     reworkRecovered: number;
     rateLimited: number;
-    totalTokens: number;
+    totalTokens: number | null;
+    knownTokens?: number | null;
+    meteredAttempts?: number;
+    externalAttempts?: number;
     attempts: number;
   };
   profiles: Array<{
@@ -132,7 +136,10 @@ export interface DispatchPoolReport {
     uncertain: number;
     firstPassRate: number | null;
     medianMs: number | null;
-    totalTokens: number;
+    totalTokens: number | null;
+    knownTokens?: number | null;
+    meteredAttempts?: number;
+    externalAttempts?: number;
     priorityDelta: number;
     adviceCode: string;
     explanation: string;
@@ -200,6 +207,7 @@ export interface DispatchAPI {
   projectSetup?(choice: "personal" | "choose"): Promise<DispatchSetup | null>;
   poolState?(): Promise<DispatchPoolState>;
   savePool?(config: DispatchPoolConfig): Promise<DispatchPoolState>;
+  savePoolLimit?(limit: number): Promise<DispatchPoolState>;
   pickAgentBinary?(agent: "claude" | "codex"): Promise<DispatchPoolState | null>;
   poolReport?(days: number): Promise<DispatchPoolReport>;
   poolPage?(filter: DispatchFilter, offset: number, id?: string): Promise<{items: DispatchTask[]; total: number; offset?: number | null}>;

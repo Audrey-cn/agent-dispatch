@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { DispatchAPI, DispatchPoolReport, DispatchPoolState, DispatchTask } from '../src/api/client';
 import DispatchHub, { type DispatchHubInitial } from '../src/components/DispatchHub';
 import DispatchPoolView, { type DispatchPoolInitial } from '../src/components/DispatchPoolView';
-import DispatchLogsView, { type DispatchLogsInitial } from '../src/components/DispatchLogsView';
+import DispatchLogsView, { LogReader, type DispatchLogsInitial } from '../src/components/DispatchLogsView';
 import { I18nContext, type Lang } from '../src/i18n';
 
 const stubApi = {
@@ -278,3 +278,33 @@ it.each(['zh', 'en'] as const)(
     expect(html).toContain('Provider throttled requests.');
   },
 );
+
+
+it('drops late details and rejects the previous decision across sources or rows', async () => {
+  const reader = new LogReader(), shown = vi.fn(), acted = vi.fn();
+  const a = {...sampleTask,id:'a'}, b = {...sampleTask,id:'b'};
+  let finish!: (row: DispatchTask) => void;
+  const old = reader.read('pool',a.id,() => new Promise<DispatchTask>(res => { finish=res; }),shown);
+  await reader.read('desktop',b.id,async () => b,shown);
+  finish(a); await old;
+  expect(shown.mock.calls).toEqual([[b]]);
+  for (const task of [a,b]) if (reader.owns('desktop',b.id,task)) acted(task.id);
+  expect(acted.mock.calls).toEqual([['b']]);
+  expect(reader.owns('pool',b.id,b)).toBe(false);
+  reader.clear();
+  expect(reader.owns('desktop',b.id,b)).toBe(false);
+  await reader.read('desktop',a.id,async () => b,shown);
+  expect(shown).toHaveBeenCalledTimes(1);
+});
+
+it('never renders missing route totals as zero or fabricates a managed CLI', () => {
+  for (const n of [null, 0, 81]) {
+    const reading = {totalTokens:null,knownTokens:n,externalAttempts:2,meteredAttempts:n===null?0:1};
+    const detail = {...sampleTask,executor:'cli' as const};
+    const html = renderLogs({tasks:[detail],detail,showProfiles:true,report:{...sampleReport,
+      savings:{...sampleReport.savings,...reading},profiles:[{...sampleReport.profiles[0]!,...reading}]}}, 'en');
+    expect(html.split(n === null ? 'Unknown · Metered 0/2' : 'Partial ' + n + ' · Metered 1/2')).toHaveLength(3);
+    expect(html).toContain('CLI');
+    expect(html).not.toContain('Claude Code');
+  }
+});

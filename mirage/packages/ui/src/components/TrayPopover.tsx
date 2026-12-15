@@ -1,6 +1,7 @@
+import { useEffect, useState } from 'react';
 import { gatewayLabel } from '../gateway-state';
 import { Activity, Box, Layers, ExternalLink } from 'lucide-react';
-import type { RecordEntry, Routes, Takeover, Upstream } from '../api/client';
+import type { MirageAdminClient, Routes, Takeover, Upstream } from '../api/client';
 import { getDict, useLang, type Lang } from '../i18n';
 import { isGroup } from '../orchestration';
 import { MirageLogo } from './MirageLogo';
@@ -8,7 +9,7 @@ import { MirageLogo } from './MirageLogo';
 export interface TrayPopoverProps {
   routes: Routes;
   upstreams: Upstream[];
-  records: RecordEntry[];
+  client?: MirageAdminClient | null;
   takeover: Takeover | null;
   port?: number;
   selectPrimary: (slot: Routes['slots'][number], upstreamId: string) => Promise<void>;
@@ -21,7 +22,7 @@ export interface TrayPopoverProps {
 export default function TrayPopover({
   routes,
   upstreams,
-  records,
+  client,
   takeover,
   port,
   selectPrimary,
@@ -35,8 +36,27 @@ export default function TrayPopover({
   const t = getDict(activeLang);
   const L = (zh: string, en: string) => (activeLang === 'zh' ? zh : en);
   const bridged = takeover?.status === 'bridged';
-  const recent = records.filter((r) => Date.now() - new Date(r.timestamp).getTime() < 300_000);
-  const tt = recent.filter((r) => r.ttfbMs !== undefined);
+  const [metrics, setMetrics] = useState<Awaited<ReturnType<MirageAdminClient['inspectorWindow']>>>();
+  useEffect(() => {
+    setMetrics(undefined);
+    if (!client || !port) return;
+    let disposed = false, pending = false;
+    const update = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      const next = await client.inspectorWindow().catch(() => undefined);
+      if (!disposed) setMetrics(next);
+      pending = false;
+    };
+    void update();
+    const timer = window.setInterval(update, 2000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [client, port]);
   const toggleAction = onToggleTakeover ?? restore;
 
   return (
@@ -65,7 +85,7 @@ export default function TrayPopover({
               </span>
               <div>
                 <strong title={s.displayName}>{s.displayName}</strong>
-                <small>{s.targets[0]?.model || s.slotId}</small>
+                <small title={s.targets[0]?.model || s.slotId}>{s.targets[0]?.model || s.slotId}</small>
               </div>
               <select
                 aria-label={`${s.displayName} ${t.tray.primaryUpstream}`}
@@ -100,14 +120,14 @@ export default function TrayPopover({
             <Activity size={13} /> {t.tray.last5min}
           </span>
           <strong>
-            {recent.length} <small>{t.tray.requests}</small>
+            {metrics?.requests ?? '—'} <small>{t.tray.requests}</small>
           </strong>
           <strong>
-            {tt.length ? Math.round(tt.reduce((a, r) => a + (r.ttfbMs || 0), 0) / tt.length) : '—'}{' '}
-            <small>{t.tray.ttft}</small>
+            {metrics?.firstOutputMs == null ? '—' : metrics.firstOutputMs + ' ms'}{' '}
+            <small>{L('平均首输出', 'Avg output')} · n={metrics?.samples ?? '—'}</small>
           </strong>
           <strong>
-            {recent.reduce((a, r) => a + r.sanitizations.length, 0)} <small>{t.tray.sanitizations}</small>
+            {metrics?.fixes ?? '—'} <small>{t.tray.sanitizations}</small>
           </strong>
         </div>
         <div className="tray-actions" style={{ alignItems: 'center' }}>

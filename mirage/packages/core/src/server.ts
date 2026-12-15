@@ -818,7 +818,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         if (!upstream || !upstream.enabled) throw new UpstreamError(409, "Upstream unavailable");
         const target = slot.targets.find(t => t.upstreamId === upstream.id) ??
           { upstreamId: upstream.id, model: upstream.defaultModel || slot.targets[0]?.model || slot.slotId };
-        slot.targets = [target, ...slot.targets.filter(t => t.upstreamId !== upstream.id)];
+        slot.targets = [target, ...slot.targets.filter(t => t !== target)];
         store.setRoutes(routes);
         return json(res, 200, routesView());
       }
@@ -949,6 +949,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
         const headers = validateCustomHeaders(customHeaders);
         return json(res, 200, await fetchUpstreamModels({ protocol, baseUrl, apiKey, customHeaders: headers, anthropicVersion, networkMode }, signal));
       }
+      case "GET /admin/inspector/window": return json(res, 200, inspector.fiveMinutes());
       case "GET /admin/inspector": return json(res, 200, inspector.list());
       case "GET /admin/capabilities": return json(res, 200, { records: capabilities.list() });
       case "PUT /admin/capabilities": {

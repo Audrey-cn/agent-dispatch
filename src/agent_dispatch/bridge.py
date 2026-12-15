@@ -131,6 +131,18 @@ class DispatchTools:
             }
         job = self.template
         assert job is not None
+        try:
+            self.queue.require_access(job)
+        except ValueError as exc:
+            return {
+                **extra,
+                "capability": job.capability,
+                "route": None,
+                "kind": None,
+                "requested_model": None,
+                "reason": str(exc),
+                "excluded": [{"id": job.route, "reason": str(exc)}],
+            }
         return {
             **extra,
             "capability": job.capability,

@@ -1,5 +1,5 @@
 // Run the compiled Electron app with isolated gateway, config and Chromium profiles.
-const { mkdtempSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
+const { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { once } = require('node:events');
@@ -44,6 +44,104 @@ async function checkDock(deck) {
   await eventually(visible, 'relaunch should bring back the Dock icon');
   await delay(1250);
   assert.ok(visible(), 'delayed hide must not remove a reopened Dock icon');
+}
+
+async function checkTrayGeometry(deck) {
+  const { app, BrowserWindow } = require('electron');
+  const connection = await deck.webContents.executeJavaScript('window.mirageDesktop.getConnection()');
+  const headers = { Authorization: 'Bearer ' + connection.adminToken, 'Content-Type': 'application/json' };
+  const put = async (path, body) => {
+    const result = await fetch(connection.baseUrl + '/admin/' + path, {
+      method: 'PUT', headers, body: JSON.stringify(body),
+    });
+    assert.equal(result.status, 200, path);
+  };
+  const { DEFAULT_SANITIZER_FLAGS } = await import('@agy-mirage/core');
+  await put('upstreams', { version: 1, upstreams: ['fixture-a', 'fixture-b'].map(id => ({
+    id, name: 'Synthetic provider for the miniature tray ' + id, enabled: true,
+    protocol: 'openai', networkMode: 'direct', sanitizer: DEFAULT_SANITIZER_FLAGS,
+    apiKey: 'synthetic-fixture', baseUrl: 'http://127.0.0.1:1',
+  })) });
+  const existing = BrowserWindow.getAllWindows().find(item => item !== deck &&
+    new URL(item.webContents.getURL()).searchParams.get('mode') === 'tray');
+  const created = existing ? null : once(app, 'browser-window-created');
+  if (!existing?.isVisible()) await deck.webContents.executeJavaScript('window.mirageDesktop.showTray()');
+  const panel = existing ?? (await created)[1];
+  if (panel.webContents.isLoading() || !panel.webContents.getURL()) await once(panel.webContents, 'did-finish-load');
+  const contents = panel.webContents;
+  contents.setBackgroundThrottling(false);
+  assert.deepEqual(panel.getContentSize(), [368, 460]);
+  for (const count of [4, 14]) {
+    await put('routes', { version: 1, defaultSlotId: 'fixture-0',
+      slots: Array.from({length: count}, (_, i) => ({
+        slotId: 'fixture-' + i, displayName: '合成槽位 / Synthetic miniature tray fixture ' + i,
+        maxTokens: 8192, maxOutputTokens: 512, supportsImages: false,
+        targets: [{upstreamId: 'fixture-a', model: 'deepseek-v4-1-flash-economy-261017-fixture-' + i},
+          {upstreamId: 'fixture-b', model: 'fixture-backup-' + i}],
+      })) });
+    contents.send('mirage:refresh-state');
+    for (const lang of ['zh', 'en']) for (const theme of ['light', 'dark']) {
+      await contents.executeJavaScript(`(() => {
+        for (const [key, value] of [['mirage-lang', ${JSON.stringify(lang)}], ['mirage-theme', ${JSON.stringify(theme)}]]) {
+          localStorage.setItem(key, value);
+          dispatchEvent(new StorageEvent('storage', {key, newValue: value}));
+        }
+      })()`);
+      let result;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        result = await contents.executeJavaScript(`(() => {
+          const body = document.querySelector('.tray-body');
+          const list = document.querySelector('.tray-slots');
+          const rows = [...document.querySelectorAll('.tray-slot')];
+          if (!body || !list || rows.length !== ${count} ||
+              document.documentElement.lang !== ${JSON.stringify(lang === 'zh' ? 'zh-CN' : 'en')} ||
+              document.documentElement.dataset.theme !== ${JSON.stringify(theme)}) return null;
+          // checkDock can leave a rendered four-row window from an earlier config.
+          // The count alone is not proof that mirage:refresh-state was applied.
+          if (!rows.every((row, index) => {
+            const select = row.querySelector('select');
+            return row.querySelector('small')?.textContent === 'deepseek-v4-1-flash-economy-261017-fixture-' + index &&
+              select && !select.disabled && select.value === 'fixture-a' &&
+              ['fixture-a', 'fixture-b'].every(id => [...select.options].some(option =>
+                option.value === id && !option.disabled && option.textContent === 'Synthetic provider for the miniature tray ' + id));
+          })) return null;
+          const box = list.getBoundingClientRect();
+          const hit = el => {
+            const b = el.getBoundingClientRect();
+            return b.width > 0 && b.height > 0 && el.contains(document.elementFromPoint(b.x + b.width/2, b.y+b.height/2));
+          };
+          const inside = el => {
+            const b = el.getBoundingClientRect();
+            return b.width > 0 && b.left >= box.left && b.right <= box.right;
+          };
+          const first = rows[0].querySelector('small');
+          body.scrollTop = 0;
+          const firstHit = hit(rows[0].querySelector('select'));
+          body.scrollTop = body.scrollHeight;
+          const lastHit = hit(rows.at(-1).querySelector('select'));
+          return {
+            overflow: document.documentElement.scrollWidth > innerWidth ||
+              body.scrollWidth > body.clientWidth || list.scrollWidth > list.clientWidth,
+            fits: rows.every(row => inside(row) && inside(row.querySelector('select'))),
+            named: rows.every((row, index) => row.querySelector('small').title ===
+              'deepseek-v4-1-flash-economy-261017-fixture-' + index),
+            ellipsis: getComputedStyle(first).textOverflow === 'ellipsis',
+            firstHit, lastHit,
+            buttons: [...document.querySelectorAll('.tray-actions button')].map(hit),
+          };
+        })()`);
+        if (result) break;
+        await delay(50);
+      }
+      assert.ok(result, 'tray did not refresh every fixture model and supplier option: ' + count + ' ' + lang + ' ' + theme);
+      assert.equal(result.overflow, false);
+      for (const check of ['fits', 'named', 'ellipsis', 'firstHit', 'lastHit']) assert.equal(result[check], true, check);
+      assert.equal(result.buttons.length, 2);
+      assert.ok(result.buttons.every(Boolean), 'both bottom actions must have a visible hit target');
+    }
+  }
+  await contents.executeJavaScript('window.mirageDesktop.openDeck()');
+  console.log('Tray geometry: 368×460, 4/14 slots, zh/en, light/dark passed; refresh of existing tray=' + !!existing);
 }
 
 async function launch() {
@@ -99,22 +197,61 @@ async function launch() {
         env: { ...process.env, ...env },
       },
     );
+    const evidence = join(root, 'native-evidence');
+    if (existsSync(evidence)) console.log(readFileSync(evidence, 'utf8').trimEnd());
     const failure = join(root, 'failure');
-    if (require('node:fs').existsSync(failure)) throw Error(readFileSync(failure, 'utf8'));
+    if (existsSync(failure)) throw Error(readFileSync(failure, 'utf8'));
     if (child.error) throw child.error;
     assert.equal(child.status, 0);
     if (env.MIRAGE_SMOKE_RESTORE === '1') assert.deepEqual(JSON.parse(readFileSync(config,'utf8')), {gateway:{enabled:true,url:'http://127.0.0.1:2222',wireProtocol:'genai'},sampleSetting:2});
     else assert.equal(readFileSync(config, 'utf8'), '{}');
-    assert.equal(readFileSync(join(root, 'passed'), 'utf8'), process.platform);
-    console.log('Desktop smoke passed on', process.platform, process.arch);
+    const stage = env.MIRAGE_SMOKE_PAGING === '1' ? 'paging:' : '';
+    assert.equal(readFileSync(join(root, 'passed'), 'utf8'), stage + process.platform);
+    console.log(stage ? 'Native paging (30 jobs, rank 21, prev/next, Enter/Escape) passed on' : 'Desktop smoke passed on', process.platform, process.arch);
   } finally {
     rmSync(root, { force: true, recursive: true, maxRetries: 5 });
   }
 }
 
 async function smoke() {
-  const { app } = require('electron');
+  const { app, ipcMain } = require('electron');
   assert.ok(process.env.MIRAGE_CONFIG_PATH && process.env.MIRAGE_DATA_DIR && process.env.MIRAGE_PORT);
+  const chromiumProfile = join(process.env.MIRAGE_DATA_DIR, '..', 'profile');
+  mkdirSync(chromiumProfile, {recursive:true, mode:0o700});
+  app.setPath('userData',chromiumProfile);
+  app.setPath('sessionData',chromiumProfile);
+  assert.equal(app.getPath('userData'),chromiumProfile);
+  assert.equal(app.getPath('sessionData'),chromiumProfile);
+  const evidence = line => appendFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'native-evidence'), line + '\n');
+  evidence('Fresh Electron profile and session storage verified');
+  let delayedDetail;
+  const poolWrites = [];
+  let refuseNextLimit = false;
+  const registeredHandle = ipcMain.handle;
+  // Only the test runner can hold a genuine worker receipt in transit. Writes
+  // still go through the unmodified native IPC handlers.
+  ipcMain.handle = function (channel, handler) {
+    if (channel !== 'mirage:dispatch') return registeredHandle.call(this, channel, handler);
+    return registeredHandle.call(this, channel, async (event, op, ...args) => {
+      if (op === 'save-pool' || op === 'save-pool-limit') {
+        poolWrites.push(op === 'save-pool' ? args[0].limit : args[0]);
+        if (op === 'save-pool-limit' && refuseNextLimit) {
+          refuseNextLimit = false;
+          return null; // fixture refusal: the worker must not see this write
+        }
+      }
+      const block = op === 'get' && delayedDetail?.id === args[0] ? delayedDetail : undefined;
+      if (!block) return handler(event, op, ...args);
+      const receipt = await handler(event, op, ...args);
+      if (delayedDetail !== block) return receipt;
+      delayedDetail = undefined;
+      try {
+        block.arrived = true;
+        await block.gate;
+        return receipt;
+      } finally { block.done = true; }
+    });
+  };
   // This script runs as Electron's entry point, so supply the desktop package version.
   const current = require('../apps/desktop/package.json').version;
   app.getVersion = () => current;
@@ -127,7 +264,8 @@ async function smoke() {
       { recursive: true, verbatimSymlinks: true });
     cpSync(join(__dirname, '../apps/desktop/branding'), join(resources, 'branding'), { recursive: true });
     cpSync(join(__dirname, '../packages/ui/dist'), join(resources, 'ui'), { recursive: true });
-    mkdirSync(process.env.MIRAGE_DATA_DIR, { recursive: true });
+    // Match DesktopDispatch's production owner-only data root contract.
+    mkdirSync(process.env.MIRAGE_DATA_DIR, { recursive: true, mode: 0o700 });
     writeFileSync(join(process.env.MIRAGE_DATA_DIR, 'desktop-prefs.json'), '{"autoCheckUpdates":false}');
     Object.defineProperty(process, 'resourcesPath', { value: resources });
     Object.defineProperty(app, 'isPackaged', { value: true, configurable: true });
@@ -140,6 +278,7 @@ async function smoke() {
   const firstWindow = once(app, 'browser-window-created');
   await import('../apps/desktop/dist/main.js');
   const [, window] = await firstWindow;
+  ipcMain.handle = registeredHandle;
   if (process.platform === 'darwin') {
     Object.defineProperty(app, 'isPackaged', { value: false });
     const expected = join(process.resourcesPath, 'branding', 'MirageDock.png');
@@ -147,8 +286,7 @@ async function smoke() {
     assert.equal(require('electron').nativeImage.createFromPath(expected).isEmpty(), false);
   }
   const wc = window.webContents;
-  // macOS can occlude the test window between async actions. Keep this isolated
-  // renderer painting without stealing focus or changing the installed application.
+  // Keep this isolated renderer painting even when macOS occludes the deck.
   wc.setBackgroundThrottling(false);
   if (wc.isLoading() || !wc.getURL()) await once(wc, 'did-finish-load');
   const evaluate = async (code) => {
@@ -166,9 +304,24 @@ async function smoke() {
     }
     if (process.env.MIRAGE_SMOKE_CAPTURE) writeFileSync(join(process.env.MIRAGE_SMOKE_CAPTURE, 'failure.png'), (await wc.capturePage()).toPNG());
     const visible = await evaluate("Array.from(document.querySelectorAll('[role=dialog], .release-welcome, .notice-bar, [data-page][aria-current], .route-toolbar'),e=>[e.className,e.getAttribute('data-page')])");
+    const state = await evaluate(`({
+      page: document.visibilityState, focused: document.hasFocus(), active: document.activeElement?.tagName,
+      sync: document.querySelector('[data-pool-sync]')?.dataset.poolSync,
+    })`);
     throw Error('Missing desktop control: ' + selector + ' ' + JSON.stringify(visible)
-      + ' visible=' + window.isVisible() + ' page=' + await evaluate("document.visibilityState"));
+      + ' visible=' + window.isVisible() + ' windowFocus=' + window.isFocused()
+      + ' renderer=' + JSON.stringify(state) + ' writes=' + poolWrites.length);
   };
+  // A visible macOS deck can still be in the background. An activeElement
+  // alone doesn't guarantee that Chromium will deliver blur or keyboard events.
+  async function focusControl(selector) {
+    await wait(selector);
+    if (process.platform === 'darwin' && !window.isFocused()) app.focus({ steal: true });
+    window.focus();
+    wc.focus();
+    await evaluate('document.querySelector(' + JSON.stringify(selector) + ').focus()');
+    await wait(selector + ':focus');
+  }
   async function click(selector) {
     // Resolve and click in the same renderer turn. A queue refresh can replace a
     // row or temporarily disable its action between two separate IPC calls.
@@ -489,12 +642,16 @@ async function smoke() {
       assert.equal(await evaluate('document.querySelector(' + JSON.stringify(row) + ').querySelector("code").textContent'), '#' + id.slice(-8));
       if (rank === 21) {
         await capture('queue-page-two');
-        await evaluate('document.querySelector(' + JSON.stringify(row) + ').focus()');
-        await click(row);
-        await delay(150);
-        assert.equal(await evaluate('document.activeElement === document.querySelector(".job-detail h3")'),true,'Keyboard activation should focus the detail heading');
-        await evaluate('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
-        assert.equal(await evaluate('document.activeElement === document.querySelector(' + JSON.stringify(row) + ')'),true,'Escape should return to the selected row');
+        await click('[data-logs-prev]:enabled');
+        await wait('[data-job="' + history[0] + '"][aria-current=true]');
+        await click('[data-logs-next]:enabled');
+        await wait(row);
+        await wait('[data-queue-detail="' + id + '"]');
+        await focusControl(row);
+        for (const keyCode of ['Enter', 'Escape']) {
+          for (const type of ['keyDown','keyUp']) wc.sendInputEvent({type,keyCode});
+          await wait(keyCode === 'Enter' ? '.job-detail h3:focus' : row + ':focus');
+        }
       }
       if (rank === 20) {
         // A new entry should move the rank without changing the selected record.
@@ -505,8 +662,9 @@ async function smoke() {
         await wait('[data-job="' + history[20] + '"]');
       }
     }
+    evidence('Paging: rank 21 verified by ID, previous/next and native Enter/Escape passed');
     app.once('quit', (_event, code) => {
-      if (code === 0) writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), process.platform);
+      if (code === 0) writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), 'paging:' + process.platform);
     });
     app.quit();
     return;
@@ -602,7 +760,123 @@ async function smoke() {
     await wait('[data-cap-group=' + role + '][aria-checked=true]');
   }
   await capture('tab2-policy-modal');
-  await click('[data-policy-modal] .icon-button');
+  const storedPool = await evaluate('window.mirageDesktop.dispatch.poolState()');
+  const {realpathSync, statSync} = require('node:fs');
+  const canonical = realpathSync.native(process.env.MIRAGE_DATA_DIR);
+  const mode = statSync(process.env.MIRAGE_DATA_DIR).mode & 0o777;
+  if (process.platform !== 'win32') assert.equal(mode & 0o077, 0, 'runner data root must be private');
+  assert.equal(storedPool.projectDir,join(canonical,'dispatch-project'));
+  evidence('Pool path handoff verified: parent alias=' + (canonical !== process.env.MIRAGE_DATA_DIR) +
+    '; leaf private=' + (process.platform === 'win32' ? 'Windows ACL path' : (mode & 0o077) === 0) +
+    '; native receipt uses canonical project');
+  const policyDims = window.getSize();
+  window.setContentSize(880,580);
+  const usablePolicy = `(() => {
+    if (innerWidth !== 880 || innerHeight !== 580) return false;
+    const body = document.querySelector('[data-policy-modal] .modal-body');
+    const controls = [...body.querySelectorAll('[data-cap-group]')];
+    const hit = el => { const r=el.getBoundingClientRect();return r.width > 0 && r.height > 0 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); };
+    return body.scrollHeight > body.clientHeight && controls.length === 5 &&
+      controls.every(el => {el.scrollIntoView({block:'center',behavior:'instant'});return !el.disabled && hit(el)}) &&
+      hit(document.querySelector('[data-policy-modal] .primary-button')) && !!body.querySelector('[data-pool-limit][aria-label]');
+  })()`;
+  await delay(300);
+  assert.equal(await evaluate(usablePolicy), true, '880×580 role controls, label and completion button');
+  window.setSize(...policyDims);
+  const setLimit = (limit, leave) => evaluate(`(() => {
+    const input = document.querySelector('[data-pool-limit]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(String(limit))});
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    if (${leave}) {
+      document.querySelector('[data-policy-modal] .icon-button').click();
+      document.querySelector('[data-section-page=queue]').click();
+    }
+  })()`);
+  poolWrites.length = 0;
+  const savedLimit = () => JSON.parse(readFileSync(join(canonical,'dispatch-pool.json'),'utf8')).limit;
+  assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'500');
+  await setLimit(7,true);
+  await wait('[data-dispatch-logs=ready]');
+  await click('[data-section-page=dispatch-pool]');
+  await wait('[data-pool-sync=saved]');
+  assert.equal(await evaluate('window.mirageDesktop.dispatch.poolState().then(p=>p.config.limit)'),7);
+  assert.deepEqual(poolWrites,[7]);
+  assert.equal(savedLimit(),7);
+  evidence('880×580 Policy: five switch hit targets, labeled limit, and 500→7 persisted across navigation');
+  if (process.platform === 'win32') {
+    const state = await evaluate('window.mirageDesktop.dispatch.poolState()');
+    const spaced = join(process.env.MIRAGE_DATA_DIR, 'fixture with spaces.cmd');
+    require('node:fs').copyFileSync(state.cliPath, spaced);
+    const invocation = "& '" + spaced.replaceAll("'", "''") + "' --version";
+    const output = require('node:child_process').execFileSync('powershell.exe',
+      ['-NoProfile','-NonInteractive','-Command',invocation], {encoding:'utf8', timeout:10000});
+    assert.match(output, /^agent-dispatch\s+\S+/i);
+  }
+  await click('[data-open-policy]');
+  await wait('[data-pool-limit]');
+  const focusLimit = () => focusControl('[data-pool-limit]');
+  const blurLimit = () => evaluate("document.querySelector('[data-pool-limit]').blur()");
+  const refreshPolicy = () => evaluate("window.dispatchEvent(new Event('focus'))");
+  await focusLimit();
+  for (const value of [1,10,100]) await setLimit(value,false);
+  await refreshPolicy();
+  await delay(450);
+  assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'100');
+  assert.deepEqual(poolWrites,[7]);
+  assert.equal(savedLimit(),7);
+  await wait('[data-pool-limit]:focus');
+  await blurLimit();
+  await wait('[data-pool-sync=saved]');
+  assert.deepEqual(poolWrites,[7,100]);
+  assert.equal(savedLimit(),100);
+  await focusLimit();
+  await setLimit(10001,false);
+  await wait('[data-pool-limit][aria-invalid=true]');
+  await blurLimit();
+  await wait('[data-pool-sync=saved]');
+  assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'100');
+  assert.deepEqual(poolWrites,[7,100]);
+  refuseNextLimit = true;
+  await setLimit(101,false);
+  await click('[data-policy-modal] .primary-button');
+  await wait('[data-pool-sync=error]');
+  assert.equal(savedLimit(),100);
+  assert.equal(await evaluate('(async()=>{const api=window.mirageDesktop.dispatch;const s=await api.poolState();return (await api.savePool({...s.config,adaptive:false})).synced})()'),true);
+  await refreshPolicy();
+  await wait('[data-pool-adaptive][aria-checked=false]');
+  await wait('[data-pool-sync=error]');
+  assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'101');
+  await click('[data-policy-modal] .primary-button');
+  await wait('body:not(:has([data-policy-modal]))');
+  await wait('[data-pool-sync=saved]');
+  assert.equal(savedLimit(),101);
+  assert.equal(await evaluate('window.mirageDesktop.dispatch.poolState().then(p=>p.config.adaptive)'),false);
+  assert.deepEqual(poolWrites,[7,100,101,100,101]);
+  await click('[data-open-policy]');
+  await click('[data-pool-adaptive][aria-checked=false]');
+  await setLimit(500,false);
+  await click('[data-policy-modal] .primary-button');
+  await wait('[data-pool-sync=saved]');
+  assert.deepEqual(poolWrites,[7,100,101,100,101,101,500]);
+  assert.equal(savedLimit(),500);
+  assert.equal(await evaluate('window.mirageDesktop.dispatch.poolState().then(p=>p.config.adaptive)'),true);
+  await click('[data-open-policy]');
+  await wait('[data-pool-limit]');
+  await setLimit(499,false);
+  await click('[data-section-page=queue]');
+  await wait('[data-dispatch-logs=ready]');
+  await click('[data-section-page=dispatch-pool]');
+  await wait('[data-pool-sync=saved]');
+  assert.equal(savedLimit(),499);
+  await click('[data-open-policy]');
+  await wait('[data-pool-limit]');
+  await setLimit(500,false);
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+  await wait('body:not(:has([data-policy-modal]))');
+  await wait('[data-pool-sync=saved]');
+  assert.equal(savedLimit(),500);
+  assert.deepEqual(poolWrites.slice(7),[499,500]);
+  evidence('Pool limit IPC & disk: one final blur write; invalid ignored; retry preserved adaptive edit; Done, unmount and Escape persisted once');
   await wait('[data-pool-section=roles]');
   await click('[data-role-row=frontend] .dh-role-trigger');
   await wait('[data-role-editor=frontend]');
@@ -1047,17 +1321,78 @@ async function smoke() {
     await click('[data-filter=review]');
     await wait('[data-filter=review][aria-pressed=true]');
     await checkHeader('home', 'queue');
-    await wait('[data-queue=accept]:enabled');
+    const [taskA, taskB] = waiting.items;
+    await wait('[data-dispatch-logs][data-center]:not([data-center=loading])');
+    const origin = await evaluate(`(() => {
+      const logs = document.querySelector('[data-dispatch-logs]');
+      return {source: logs.dataset.logSource, status: logs.dataset.center,
+        listed: logs.querySelectorAll('[data-job]').length};
+    })()`);
+    const desktopReview = await reviews();
+    const poolReview = await evaluate('window.mirageDesktop.dispatch.poolPage("review",0)');
+    for (const task of [taskA, taskB]) {
+      assert.ok(desktopReview.items.some(row => row.id === task.id), 'fixture must belong to desktop');
+      assert.ok(!poolReview.items.some(row => row.id === task.id), 'fixture must not belong to pool');
+    }
+    evidence('Review source before explicit desktop choice: ' + JSON.stringify({
+      ...origin, desktop:desktopReview.total, pool:poolReview.total,
+    }));
+    // These review fixtures were created by the native editor; test the
+    // desktop source explicitly rather than depending on automatic selection.
+    await click('[data-log-source-pick=desktop]');
+    await wait('[data-dispatch-logs][data-log-source=desktop][data-center=ready]');
+    const rowA = '[data-job="' + taskA.id + '"]';
+    const rowB = '[data-job="' + taskB.id + '"]';
+    const detailA = '[data-queue-detail="' + taskA.id + '"]';
+    const detailB = '[data-queue-detail="' + taskB.id + '"]';
+    await click(rowA);
+    await wait(detailA + ' [data-queue=accept]:enabled');
     assert.equal(await evaluate("document.querySelector('[data-queue=input]').textContent"),brief);
+
+    let release;
+    const block = {id:taskB.id, gate:new Promise(resolve => { release=resolve; }), arrived:false, done:false};
+    delayedDetail = block;
+    try {
+      await click(rowB);
+      await eventually(() => block.arrived, 'the synthetic IPC barrier must hold task B');
+      await wait('[data-log-detail=loading]');
+      assert.equal(await evaluate(`!!document.querySelector('[data-queue-detail],[data-queue=accept],[data-queue=reject],[data-queue=cancel],[data-queue=confirm]')`), false);
+      await click(rowA);
+      await wait(detailA + ' [data-queue=accept]:enabled');
+      release();
+      await eventually(() => block.done, 'the delayed task B receipt must be released');
+      await delay(100);
+      await wait(detailA + ' [data-queue=accept]:enabled');
+      assert.equal(await evaluate('!!document.querySelector(' + JSON.stringify(detailB) + ')'),false);
+    } finally {
+      release();
+      if (delayedDetail === block) delayedDetail = undefined;
+    }
+    const readTask = id => evaluate('window.mirageDesktop.dispatch.get(' + JSON.stringify(id) + ')');
+    const verifyDecision = async (task, state, reason) => {
+      let receipt;
+      for (let attempt = 0; attempt < 60; attempt++) {
+        try {
+          receipt = await readTask(task.id);
+          if (receipt.id === task.id && receipt.state === state && (!reason || receipt.reason === reason)) return;
+        } catch { /* The native worker pool can be temporarily busy on Windows. */ }
+        await delay(100);
+      }
+      assert.fail('No persisted ' + state + ' receipt for fixture ' + task.id + ': ' + receipt?.state + ' / ' + receipt?.reason);
+    };
     await click('.job-events summary');
     await checkWidth();
     await capture('tab3-logs-review');
-    await click('[data-queue=accept]:enabled');
-    await wait('[data-queue-detail="' + waiting.items[1].id + '"]');
-    await click('[data-queue=reject]:enabled');
+    await click(detailA + ' [data-queue=accept]:enabled');
+    await verifyDecision(taskA,'accepted');
+    await wait(detailB + ' [data-queue=reject]:enabled');
+    await click(detailB + ' [data-queue=reject]:enabled');
     await click('[data-queue=confirm]');
-    await wait('[data-dispatch-logs] .job-empty');
+    await verifyDecision(taskB,'failed','rejected');
+    await verifyDecision(taskA,'accepted');
+    await wait('[data-dispatch-logs] [data-log-page=empty]');
     assert.equal((await reviews()).total,0);
+    evidence('Delayed A/B receipts held old actions off; native reads confirmed A accepted and B rejected');
     await wait('[data-page=home]:not(:has([data-review-dot]))');
     await reload();
     await wait('[data-agent=access]');
@@ -1662,6 +1997,8 @@ async function smoke() {
     fixture.close();
   }
   if (process.platform === 'darwin') await checkDock(window);
+  await checkTrayGeometry(window);
+  evidence('Tray geometry passed: refreshed all fixture SKUs and supplier options; 368×460; 4/14 slots; zh-CN/en; light/dark');
   app.once('quit', (_event, code) => {
     if (code === 0)
       writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), process.platform);
@@ -1682,7 +2019,16 @@ if (process.versions.electron) {
     require('electron').app.exit(1);
   });
 } else {
-  launch().catch((error) => {
+  (async () => {
+    const errors = [];
+    await launch().catch(error => errors.push(error));
+    if (process.env.CI === 'true' && !Object.keys(process.env).some(key =>
+      key.startsWith('MIRAGE_SMOKE_') && process.env[key] === '1')) {
+      process.env.MIRAGE_SMOKE_PAGING = '1';
+      await launch().catch(error => errors.push(error));
+    }
+    if (errors.length) throw new AggregateError(errors, 'Native smoke failed');
+  })().catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });

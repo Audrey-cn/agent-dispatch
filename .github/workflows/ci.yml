@@ -12,6 +12,7 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python: ["3.11", "3.13"]
     env:
@@ -22,14 +23,22 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install locked environment
+        id: locked
         run: |
           python -m pip install uv
           uv sync --locked --extra mcp --python ${{ matrix.python }}
-      - name: Lint and typecheck
-        run: |
-          uv run --no-sync ruff check .
-          uv run --no-sync ruff format --check .
-          uv run --no-sync mypy src modules/feedback-lab/src
+      - name: Ruff lint
+        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
+        run: uv run --no-sync ruff check .
+      - name: Ruff format
+        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
+        run: uv run --no-sync ruff format --diff .
+      - name: Mypy
+        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
+        run: uv run --no-sync mypy src modules/feedback-lab/src
+      - name: Pytest
+        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
+        run: uv run --no-sync pytest -q --cov=agent_dispatch --cov=feedback_lab --cov-report=term-missing
       - name: Verify standalone lab and host without the lab
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/lab-wheel" modules/feedback-lab
@@ -51,7 +60,6 @@ jobs:
           printf '{"b":2,"a":1}' | "$D" ask --type json --key no-lab | "$PY" -I -c 'import json,sys; assert json.load(sys.stdin)["state"] == "accepted"'
       - name: Test offline behavior
         run: |
-          uv run --no-sync pytest -q --cov=agent_dispatch --cov=feedback_lab --cov-report=term-missing
           uv run --no-sync agent-dispatch plan examples/profile.json --capability summarize
           uv run --no-sync agent-dispatch demo --scenario recover
           uv run --no-sync agent-dispatch check-acceptance --suite examples/contract-cases.json

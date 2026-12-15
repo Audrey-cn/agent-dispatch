@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   readPersonalBinding, type createMirageServer, type DispatchSetup, type PersonalSetup,
 } from "@agy-mirage/core";
+import { managedProjectDirectory, privateDispatchDirectory } from "./dispatch-paths.js";
 import { dispatchSetup, projectSetup } from "./dispatch-setup.js";
 import { registerDispatch } from "./dispatch-registration.js";
 
@@ -22,7 +23,7 @@ function valid(input: unknown): input is PersonalSetup {
 
 async function initialize(dir: string, data: string, payload: object) {
   const program = join(dir, process.platform === "win32" ? "mirage-dispatch.exe" : "mirage-dispatch");
-  const env: NodeJS.ProcessEnv = {MIRAGE_DATA_DIR: data};
+  const env: NodeJS.ProcessEnv = {MIRAGE_DATA_DIR: privateDispatchDirectory(data)};
   for (const key of ["HOME","USERPROFILE","SystemRoot","WINDIR","TEMP","TMP","TMPDIR","LANG","LC_ALL"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
@@ -50,9 +51,10 @@ export function dispatchOnboarding(dir: string, data: string, server: () => Gate
     return setup;
   }
   async function inspect(root = personalDir, personal = root === personalDir) {
-    const setup = await projectSetup(dir, root, personal);
+    const selected = personal ? managedProjectDirectory(data) : root;
+    const setup = await projectSetup(dir, selected, personal);
     const pin = setup.project!.pin;
-    roots.set(pin, {root, personal});
+    roots.set(pin, {root:selected, personal});
     if (personal) {
       try {
         const binding = readPersonalBinding(data);

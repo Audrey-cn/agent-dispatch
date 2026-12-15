@@ -34,7 +34,7 @@ export function JobDetail({ task, compose, disabled, decide }: {
     <div className="job-detail-body">
       <div className="job-facts">
         <span>{dateLabel(task.createdAt,lang)} · <code title={task.id}>#{task.id.slice(-8)}</code></span>
-        <span>{local ? t('本机工具','On device') : [task.executor === 'claude' ? 'Claude Code' : 'API',task.slot,task.provider,task.model].filter(Boolean).join(' · ')}</span>
+        <span>{local ? t('本机工具','On device') : [task.executor === 'claude' ? 'Claude Code' : task.executor === 'codex' ? 'Codex CLI' : task.executor === 'cli' ? 'CLI' : 'API',task.slot,task.provider,task.model].filter(Boolean).join(' · ')}</span>
         {!local && <span>{t('输入 / 输出','In / out')} · {token(task.inputTokens)} / {token(task.outputTokens)} tokens</span>}
       </div>
       {uncertain && <p className="job-caution" role="status">{t(

@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -218,7 +219,7 @@ def test_c_requires_same_authorized_queue_fresh_key_and_final_evidence(pilot, re
     task = pilot.job(ready)
     assert task == open_job
     assert pilot("record", "demo", arm(ready, task))["completed"] == 1
-    with sqlite3.connect(pilot.queue) as db:
+    with closing(sqlite3.connect(pilot.queue)) as db, db:
         db.execute("UPDATE jobs SET artifact_sha256=? WHERE task_id=?", (digest("changed"), task))
     with pytest.raises(ValueError, match="study_evidence_changed"):
         pilot("report")
@@ -310,7 +311,7 @@ def test_no_unrelated_database_opened_and_journal_corruption(pilot, tmp_path):
         pilot("add", case())
     assert before == other.read_bytes()
     pilot.path = path
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         with pytest.raises(sqlite3.IntegrityError, match="study_immutable"):
             conn.execute("DELETE FROM entries")
         conn.execute("DROP TRIGGER no_UPDATE")
@@ -358,7 +359,7 @@ def test_no_substitution_for_verified_artifact(pilot, ready):
     task = pilot.job(ready)
     with pytest.raises(ValueError, match="study_unexpected_manual"):
         pilot("record", "demo", arm(ready, task), "--manual-criterion", digest("2"))
-    with sqlite3.connect(pilot.queue) as conn:
+    with closing(sqlite3.connect(pilot.queue)) as conn, conn:
         conn.execute("UPDATE jobs SET artifact='corrupt' WHERE task_id=?", (task,))
     with pytest.raises(ValueError, match="study_evidence_changed"):
         pilot("record", "demo", arm(ready, task))
@@ -403,7 +404,7 @@ def test_diagnose_keeps_failed_costs_unknown_and_never_exposes_task_ids(pilot):
 def test_diagnose_rechecks_pinned_receipt_even_when_incomplete(pilot, ready):
     task = pilot.job(ready)
     pilot("record", "demo", arm(ready, task))
-    with sqlite3.connect(pilot.queue) as conn:
+    with closing(sqlite3.connect(pilot.queue)) as conn, conn:
         conn.execute("UPDATE jobs SET artifact='corrupt' WHERE task_id=?", (task,))
     with pytest.raises(ValueError, match="study_evidence_changed"):
         pilot("diagnose")

@@ -63,6 +63,13 @@ jobs:
         run: |
           npm run typecheck
           npm test
+      - name: Prepare Linux Electron sandbox for native smoke
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          helper=node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
       - name: Package desktop artifacts with native Dispatch worker
         shell: bash
         run: node scripts/package-desktop.mjs ${{ matrix.args }}

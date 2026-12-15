@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
-import { dispatchSetup, setupSnippets } from '../../../apps/desktop/src/dispatch-setup';
+import { cliInvocation, dispatchSetup, setupSnippets } from '../../../apps/desktop/src/dispatch-setup';
 import { DispatchConnect } from '../src/components/DispatchConnect';
 import { verificationPrompt } from '../src/components/DispatchPanel';
 import { I18nContext } from '../src/i18n';
@@ -13,6 +13,14 @@ import { I18nContext } from '../src/i18n';
 const wheel = 'agent_dispatch-0.10.0rc3-py3-none-any.whl';
 const binary = "/Applications/Jack's Mirage ($HOME) 中文.app/Contents/Resources/dispatch/mirage-dispatch";
 const setup = setupSnippets('darwin', 'arm64', false, binary, '/Applications/Mirage Test/' + wheel);
+
+it('uses the PowerShell call operator and rejects ambiguous command paths', () => {
+  const path = "C:\\Program Files\\A 'B'\\agent-dispatch.cmd";
+  expect(cliInvocation('win32', path)).toBe("& 'C:\\Program Files\\A ''B''\\agent-dispatch.cmd'");
+  expect(cliInvocation('linux', "/tmp/Jack's cli")).toBe("'/tmp/Jack'\\''s cli'");
+  expect(() => cliInvocation('win32', path + '\u2019')).toThrow('Invalid connection path');
+  expect(() => cliInvocation('linux', path + '\n')).toThrow('Invalid connection path');
+});
 
 it('copies only the bundled service, with neither a checkout nor an implicit project', () => {
   const cfg = JSON.parse(setup.mcp!.json);

@@ -555,7 +555,7 @@ def test_demo_never_creates_a_job(db):
 
 
 def test_local_history_and_conflicts(db):
-    assert success(db, op="status") == {"version": "0.10.0rc7", "protocol": 2}
+    assert success(db, op="status") == {"version": "0.10.0rc8", "protocol": 2}
     assert not db.exists()
     request = run("count", "  \n甲\n\t\n乙")
     task = success(db, **request)
@@ -1223,3 +1223,62 @@ def test_only_managed_cli_fields_and_valid_quality_windows(db, gateway):
     ]:
         assert invoke(db, bad)["ok"] is False
     assert not db.exists() and not requests
+
+
+def test_report_distinguishes_zero_unknown_and_partial(db, gateway):
+    request, _, response, *_ = gateway
+    for n, total in enumerate((None, 0, 81)):
+        if total is None:
+            response.pop("usage")
+        else:
+            response["usage"] = {"total_tokens": total}
+        success(db, **dict(request, requestId=str(uuid4())))
+        report = success(db, op="pool_report", days=7)
+        for row in (report["savings"], report["profiles"][0]):
+            assert row["totalTokens"] is None
+            assert row["knownTokens"] == total
+            assert row["meteredAttempts"] == n
+            assert row["externalAttempts"] == n + 1
+
+
+def test_cli_labels_use_recorded_client_only(db, claude):
+    task = success(db, **claude)
+    assert task["executor"] == "claude"
+    for client in ("codex", None):
+        with Queue(db)._connect(write=True) as conn:
+            conn.execute(
+                "UPDATE attempts SET observation=json_set(observation,'$.cli_client',?)",
+                (client,),
+            )
+        assert success(db, op="get", id=task["id"])["executor"] == (client or "cli")
+
+
+@pytest.mark.parametrize("total", [0, 81])
+def test_report_preserves_exact_total(db, gateway, total):
+    request, _, response, *_ = gateway
+    response["usage"] = {"total_tokens": total}
+    success(db, **request)
+    report = success(db, op="pool_report", days=7)
+    for row in (report["savings"], report["profiles"][0]):
+        assert row["totalTokens"] == total
+        assert row["meteredAttempts"] == row["externalAttempts"] == 1
+
+
+def test_local_pool_report_keeps_attempts_and_zero_tokens_without_external_metering(db, gateway):
+    success(db, **run("count"))
+    report = success(db, op="pool_report", days=7)
+    for row in (report["savings"], report["profiles"][0]):
+        assert row["attempts"] == 1 and row["totalTokens"] == 0
+        assert row["meteredAttempts"] == row["externalAttempts"] == 0
+
+    request, _, response, *_ = gateway
+    response["usage"] = {"total_tokens": 81}
+    success(db, **request)
+    report = success(db, op="pool_report", days=7)
+    local = next(row for row in report["profiles"] if row["kind"] == "local")
+    external = next(row for row in report["profiles"] if row["kind"] == "api")
+    assert local["attempts"] == 1 and local["totalTokens"] == 0
+    assert local["meteredAttempts"] == local["externalAttempts"] == 0
+    for row in (report["savings"], external):
+        assert row["totalTokens"] == 81
+        assert row["meteredAttempts"] == row["externalAttempts"] == 1

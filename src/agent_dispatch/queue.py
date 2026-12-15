@@ -1,5 +1,6 @@
 """Single-host job journal. No external calls are made inside a transaction."""
 
+import copy
 import hashlib
 import json
 import os
@@ -242,6 +243,40 @@ def _track_route(db: sqlite3.Connection, key: str | None, obs: Execution) -> Non
         db.execute("DELETE FROM route_health WHERE binding=? AND until<=?", (key, now))
 
 
+def update_pool_limits(
+    db: sqlite3.Connection, pool: str, max_parallel: int, max_attempts: int, explicit: bool
+) -> None:
+    """Rotate active grants on a desktop edit in the caller's write transaction."""
+    Pool(max_parallel, max_attempts)
+    if not db.in_transaction:
+        raise ValueError("pool_transaction_required")
+    row = db.execute("SELECT max_attempts FROM pools WHERE pool=?", (pool,)).fetchone()
+    if row is None:
+        # Legacy managed pools initialized on first claim. A grant can carry
+        # forward only when its chain was created for the same base limit.
+        row = db.execute(
+            "SELECT min(previous_limit) FROM pool_extensions WHERE pool=?", (pool,)
+        ).fetchone()
+    if explicit or (row[0] is not None and row[0] != max_attempts):
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS pool_extension_history("
+            "pool TEXT, previous_limit INTEGER, new_limit INTEGER, granted_at REAL, "
+            "retired_at REAL, replacement_limit INTEGER)"
+        )
+        db.execute(
+            "INSERT INTO pool_extension_history "
+            "SELECT pool,previous_limit,new_limit,granted_at,?,? FROM pool_extensions WHERE pool=?",
+            (time.time(), max_attempts, pool),
+        )
+        db.execute("DELETE FROM pool_extensions WHERE pool=?", (pool,))
+    db.execute(
+        "INSERT INTO pools(pool,max_parallel,max_attempts) VALUES (?,?,?) "
+        "ON CONFLICT(pool) DO UPDATE SET max_parallel=excluded.max_parallel,"
+        "max_attempts=excluded.max_attempts",
+        (pool, max_parallel, max_attempts),
+    )
+
+
 def _extended_limit(db: sqlite3.Connection, name: str, initial: int) -> int:
     row = db.execute("SELECT max(new_limit) FROM pool_extensions WHERE pool=?", (name,)).fetchone()
     return int(row[0]) if row[0] is not None else initial
@@ -381,6 +416,7 @@ def _repair_transport(job: Job, evidence: dict[str, Any]) -> bool:
 class Queue:
     def __init__(self, path: Path, *, headless: bool = True):
         self._headless = headless
+        self._approved_queue: str | None = None
         self.path = path.absolute()
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
@@ -463,7 +499,7 @@ class Queue:
         return digest(
             json.dumps(
                 [
-                    "queue/v1",
+                    "queue/v2",
                     os.path.normcase(str(path.resolve())),
                     info.st_dev,
                     info.st_ino,
@@ -472,6 +508,12 @@ class Queue:
             )
         )
 
+    def for_batch(self, queue_sha: str) -> "Queue":
+        """Use a per-run identity pin without mutating the queue shared by other callers."""
+        bound = copy.copy(self)
+        bound._approved_queue = queue_sha
+        return bound
+
     @contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         db = sqlite3.connect(self.path, isolation_level=None, timeout=5)
@@ -479,6 +521,11 @@ class Queue:
         try:
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            if (
+                self._approved_queue is not None
+                and self.database_identity(db) != self._approved_queue
+            ):
+                raise ValueError("stale_batch_plan")
             yield db
             db.commit()
         finally:
@@ -603,8 +650,16 @@ class Queue:
             row = _row(db, task)
             if row["state"] != "pending":
                 raise ValueError("not_pending")
-            if permit is None and admission.node(db, task):
-                raise ValueError("batch_required")
+            node = admission.node(db, task)
+            if node:
+                if permit is None:
+                    raise ValueError("batch_required")
+                key = (node["batch"],)
+                plan = db.execute("SELECT plan FROM batches WHERE id=?", key).fetchone()
+                info = json.loads(plan[0]) if plan else {}
+                identity = self._approved_queue or self.database_identity(db)
+                if not isinstance(info, dict) or info.get("queue_sha256") != identity:
+                    raise ValueError("stale_batch_plan")
             job = Job(**json.loads(row["spec"]))
             chain = json.loads(row["decision"]).get("cascade") if row["decision"] else None
             if chain is not None and (not permit or permit != chain):
@@ -694,7 +749,9 @@ class Queue:
                 raise ValueError("unknown_task")
             return bool(row["state"] != "running")
 
-    def finish(self, claim: Claim, observed: Execution, elapsed_ns: int) -> bool:
+    def finish(
+        self, claim: Claim, observed: Execution, elapsed_ns: int, *, cli_client: str | None = None
+    ) -> bool:
         """Record this attempt. Return True only for an explicitly replayable rejection."""
         with self._connect(write=True) as db:
             task = claim.task_id
@@ -703,6 +760,8 @@ class Queue:
                 raise ValueError("stale_attempt")
             job = Job(**json.loads(row["spec"]))
             evidence = asdict(observed)
+            if job.kind == "cli" and cli_client in ("claude", "codex"):
+                evidence["cli_client"] = cli_client
             state, reason = _verdict(
                 job,
                 observed,

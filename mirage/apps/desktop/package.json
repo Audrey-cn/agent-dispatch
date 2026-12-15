@@ -1,6 +1,6 @@
 {
   "name": "@agy-mirage/desktop",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Mirage (agy-mirage) — Universal GenAI Gateway & Hot-Switch Control Deck for Antigravity",
   "homepage": "https://github.com/Audrey-cn/agent-dispatch",
   "author": {
@@ -15,7 +15,7 @@
     "build": "tsc -b",
     "typecheck": "tsc -b",
     "start": "electron .",
-    "dist:mac": "electron-builder --mac"
+    "dist:mac": "node ../../scripts/package-desktop.mjs --mac"
   },
   "dependencies": {
     "@agy-mirage/core": "*"
@@ -69,7 +69,6 @@
     },
     "linux": {
       "executableName": "mirage",
-      "syncDesktopName": true,
       "maintainer": "Audrey-cn <audrey-cn@users.noreply.github.com>",
       "artifactName": "Mirage-${version}-linux-${arch}.${ext}",
       "category": "Development",

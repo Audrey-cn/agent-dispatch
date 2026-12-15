@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { readImage } from "./agent-files.js";
 
@@ -34,6 +34,9 @@ const validHex64 = (s: unknown): s is string => typeof s === "string" && /^[a-f0
 const validToken = (s: unknown): s is string => typeof s === "string" && /^mdp_[a-f0-9]{64}$/.test(s);
 
 function readVerifiedManifestPin(directory: string): string {
+  if ([".config-lock", ".pool-pending"].some(name => existsSync(join(directory, "dispatch-project", name)))) {
+    throw Error("Pool update pending");
+  }
   const manifest = readImage(directory, "dispatch-project/agent.json", 65536);
   if (!manifest) throw Error("Missing personal project");
   const root = realpathSync.native(join(directory, "dispatch-project"));

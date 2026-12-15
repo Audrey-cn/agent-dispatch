@@ -275,3 +275,7 @@ The desktop app and CLI share a default port. Run one at a time or choose a diff
 <p align="center">
   <a href="./CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/issues">Report a problem</a> · <a href="./LICENSE">MIT license</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/actions/workflows/mirage.yml">CI</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/releases/latest">Latest release</a>
 </p>
+
+## 0.6.2 preflight candidate
+
+Mirage 0.6.2 and Dispatch 0.10.0rc8 are preflight candidates, not a release. See [pool recovery, invalidated batch approvals and isolated verification](../docs/decisions/0033-mirage-preflight.md). On Windows, run the copied connection command in PowerShell; keep the quotes and call operator (`&`) for paths with spaces.

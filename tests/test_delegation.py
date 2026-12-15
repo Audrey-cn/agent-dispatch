@@ -682,3 +682,22 @@ def test_direct_and_managed_cli_compete_on_the_same_terms(case, tmp_path, monkey
     direct["coordination_tokens"] += 5
     result = decide(project, queue, "extract", policy)
     assert result["selected"] == "earlier-01" and result["candidates"][0]["client"] == "codex"
+
+
+def test_disabled_local_preview_matches_mcp_and_decision(case, tmp_path, monkeypatch):
+    from agent_dispatch.agent_commands import preview
+
+    project, queue, policy = case
+    tools = ProjectTools(project, queue, ("count",))
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(tmp_path))
+    assert tools.dispatch_info("count")["route"] == "local-count"
+    (tmp_path / "dispatch-access.json").write_text(
+        json.dumps(dict(version=1, enabled=False, api=True, agents=True))
+    )
+    decision = decide(project, queue, "count", policy)
+    assert not decision["delegate"] and decision["reason"] == "dispatch_disabled"
+    info = tools.dispatch_info("count")
+    assert info["route"] is None
+    ask = preview(project, queue, "count")
+    assert ask["selected"] is None and ask["excluded"] == info["excluded"]
+    assert not queue.recent()

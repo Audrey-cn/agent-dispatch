@@ -41,7 +41,8 @@ export function executorReady(runtime: Runtime | undefined, executor: Executor =
     : executor === 'claude' && runtime.dispatchClaude !== false && runtime.claudeAvailable === true);
 }
 
-export function executorName(executor: Executor | 'codex' | undefined, lang: Lang) {
+export function executorName(executor: Executor | 'codex' | 'cli' | undefined, lang: Lang) {
+  if (executor === 'cli') return 'CLI';
   if (executor === 'claude') return lang === 'zh' ? '受管 Claude Code' : 'Managed Claude Code';
   if (executor === 'codex') return lang === 'zh' ? '受管 Codex CLI' : 'Managed Codex CLI';
   return lang === 'zh' ? '直连 API' : 'Direct API';

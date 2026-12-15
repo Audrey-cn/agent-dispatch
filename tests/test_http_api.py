@@ -14,6 +14,7 @@ import pytest
 
 from agent_dispatch.cli import main
 from agent_dispatch.http_api import run_api, validate_api
+from agent_dispatch.streaming import run_stream_api
 
 KEY_ENV = "DISPATCH_FIXTURE_API_TOKEN"
 TOKEN = "fixture-credential"
@@ -474,3 +475,92 @@ def test_visible_api_content_preserves_original_text_including_composed_emoji(ap
     result = execute(api)
     assert result.reported_success is True and result.artifact == content
     assert result.model == "fixture-actual" and result.usage == usage
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("response_first", [False, True])
+def test_cancellation_during_transport_settlement(
+    api, monkeypatch, tmp_path, stream, response_first
+):
+    """Keep transport teardown pending even after Retry-After has been parsed."""
+    from agent_dispatch.queue import Job, Pool, Queue
+
+    at_response = threading.Event()
+    release_response = threading.Event()
+    parsed = threading.Event()
+    teardown = threading.Event()
+    closed = threading.Event()
+    headers = http.client.HTTPMessage()
+    headers["Retry-After"] = "60"
+
+    class Limited:
+        status = 429
+
+        def __enter__(self):
+            self.headers = headers
+            return self
+
+        def __exit__(self, *_args):
+            parsed.set()
+            assert teardown.wait(5)
+
+    class Connection:
+        sock = SimpleNamespace(getpeername=lambda: ("127.0.0.1", 80), shutdown=lambda _: None)
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def connect(self):
+            pass
+
+        def request(self, *_args):
+            pass
+
+        def getresponse(self):
+            at_response.set()
+            if not response_first:
+                assert release_response.wait(5)
+            return Limited()
+
+        def close(self):
+            closed.set()
+
+    monkeypatch.setattr(http.client, "HTTPConnection", Connection)
+    cancelled = parsed.is_set if response_first else at_response.is_set
+    try:
+        if stream:
+            result = run_stream_api(
+                api.url,
+                MODEL,
+                KEY_ENV,
+                REQUEST,
+                max_tokens=32,
+                timeout=2.0,
+                progress_timeout=2.0,
+                reasoning_limit=100,
+                cancelled=cancelled,
+            )
+        else:
+            result = execute(api, cancelled=cancelled)
+        assert result.error == "cancelled"
+        assert result.confirmed_http_429 is response_first
+        assert result.retry_after == (60 if response_first else None)
+        assert result.http_status == (429 if response_first else None)
+        assert result.reported_success is (False if response_first else None)
+        q = Queue(tmp_path / "queue.db")
+        limits = Pool(1, 2)
+        first = q.submit(Job("first", "test", "summarize", "fixture", "api", "sample", "d" * 64))
+        claim = q.claim(first, limits, timeout=2)
+        q.cancel(first)
+        assert not q.finish(claim, result, 1)
+        record = q.inspect(first)
+        assert record["state"] == ("cancelled" if response_first else "uncertain")
+        assert record["attempts"][0]["observation"]["retry_after"] == result.retry_after
+        status = q.pool_status("sample", limits)
+        assert bool(status["cooldown_until"]) is response_first
+        if response_first:
+            assert status["reason"] == "pool_cooldown"
+    finally:
+        release_response.set()
+        teardown.set()
+        assert closed.wait(5)

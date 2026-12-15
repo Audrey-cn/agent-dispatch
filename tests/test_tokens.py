@@ -5,6 +5,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from datetime import date, datetime, time, timedelta
 
 import pytest
@@ -184,7 +185,7 @@ def test_no_provision_or_upgrade(tmp_path, capsys):
     capsys.readouterr()
     db = tmp_path / "old"
     db.touch(mode=0o600)
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         conn.executescript("""
         PRAGMA application_id=1094995012;
         PRAGMA user_version=1;

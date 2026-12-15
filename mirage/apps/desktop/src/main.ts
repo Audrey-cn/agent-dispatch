@@ -785,6 +785,7 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
       case "connection-setup": return onboarding.connection();
       case "pool-state": return poolManager.state();
       case "save-pool": return poolManager.save(args[0]);
+      case "save-pool-limit": return poolManager.saveLimit(args[0]);
       case "pick-agent-binary": {
         const agentId = args[0];
         if (agentId !== "claude" && agentId !== "codex") throw Error("Invalid agent id");
