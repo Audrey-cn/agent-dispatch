@@ -393,3 +393,24 @@ it('keeps the desktop overview when the pool overview is unavailable', async () 
   expect(await job.overview()).toMatchObject({ waiting: 1, tasks: [], routeCount: routes.length });
   job.close();
 });
+
+it('keeps desktop and pool overview worker calls sequential', async () => {
+  const { job } = setup('process.exit(1)');
+  const zero = { total:0, count:0, json:0, summarize:0, prompt:0, reviewText:0, accepted:0,
+    review:0, pending:0, running:0, uncertain:0, other:0 };
+  const internal = job as unknown as {
+    call: (op: string, fields?: Record<string, unknown>, usePool?: boolean) => Promise<unknown>;
+  };
+  let active = 0;
+  let peak = 0;
+  internal.call = async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    active -= 1;
+    return { today: zero, waiting: 1, tasks: [] };
+  };
+  expect(await job.overview()).toMatchObject({ waiting: 2 });
+  expect(peak).toBe(1);
+  job.close();
+});

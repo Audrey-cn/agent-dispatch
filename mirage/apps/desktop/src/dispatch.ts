@@ -231,12 +231,7 @@ export class DesktopDispatch implements DispatchAPI {
   async overview() {
     type Overview = Omit<Awaited<ReturnType<DispatchAPI["overview"]>>, "routeCount">;
     const fields = statsWindow("day");
-    const [desktopResult, poolResult] = await Promise.allSettled([
-      this.call<Overview>("overview", fields),
-      this.call<Overview>("overview", fields, true),
-    ]);
-    if (desktopResult.status !== "fulfilled") throw desktopResult.reason;
-    const desktop = desktopResult.value;
+    const desktop = await this.call<Overview>("overview", fields);
     if (!desktop || !Number.isSafeInteger(desktop.waiting) || desktop.waiting < 0 ||
         !Array.isArray(desktop.tasks) || desktop.tasks.length > 4) {
       throw Error("Invalid dispatch overview");
@@ -244,8 +239,10 @@ export class DesktopDispatch implements DispatchAPI {
     const today = this.validateStats(desktop.today);
     const tasks = desktop.tasks.map(row => task(row));
     let waiting = desktop.waiting;
-    if (poolResult.status === "fulfilled") {
-      const pool = poolResult.value;
+    // Sequential reads keep peak worker use bounded while the UI refreshes and jobs run.
+    let pool: Overview | undefined;
+    try { pool = await this.call<Overview>("overview", fields, true); } catch { /* Pool unavailable. */ }
+    if (pool) {
       if (!pool || !Number.isSafeInteger(pool.waiting) || pool.waiting < 0 ||
           !Array.isArray(pool.tasks) || pool.tasks.length > 4) {
         throw Error("Invalid dispatch overview");

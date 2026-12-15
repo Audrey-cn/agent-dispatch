@@ -111,11 +111,19 @@ export function Workspace({
     let invalid = false;
     let timer: number;
     let version = 0;
+    let inflight = false;
+    let queued = false;
     const update = () => {
+      if (inflight) { queued = true; return; }
+      inflight = true;
       const current = ++version;
       void api.overview().then(value => {
         if (!invalid && version === current) setWaiting(value.waiting);
-      }, () => { if (!invalid && version === current) setWaiting(undefined); });
+      }, () => { if (!invalid && version === current) setWaiting(undefined); })
+        .finally(() => {
+          inflight = false;
+          if (!invalid && queued) { queued = false; update(); }
+        });
     };
     const visible = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') update();
