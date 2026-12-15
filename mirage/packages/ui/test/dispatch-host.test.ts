@@ -319,3 +319,39 @@ it('releases the shared status probe after a worker failure', async () => {
   expect((await job.status()).available).toBe(true);
   job.close();
 });
+
+
+it('uses a canonical managed worker directory for an ancestor alias but rejects unsafe leaves', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'mirage-pool-alias-'));
+  paths.push(scratch);
+  const physical = join(scratch, 'physical');
+  mkdirSync(physical, {mode:0o700});
+  const data = join(physical, 'data');
+  mkdirSync(data, {mode:0o700});
+  const alias = join(scratch, 'alias');
+  symlinkSync(physical, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const canonical = realpathSync.native(data);
+  const project = join(canonical, 'dispatch-project');
+  const job = new DesktopDispatch({program: process.execPath, args:['-e', `
+    const fs = require('node:fs');
+    const request = JSON.parse(fs.readFileSync(0,'utf8'));
+    if (process.env.MIRAGE_DATA_DIR !== ${JSON.stringify(canonical)} ||
+        fs.realpathSync.native(process.cwd()) !== ${JSON.stringify(project)} ||
+        request.db !== ${JSON.stringify(join(project,'jobs.sqlite3'))} ||
+        request.op !== 'page' || request.filter !== 'review') process.exit(23);
+    process.stdout.write(JSON.stringify({ok:true,result:{items:[],total:0}}));
+  `]}, scratch, join(alias,'data'), {
+    dispatchRoutes:()=>[], dispatchRouteKey:()=>routeId, openDispatch:()=>{throw Error('not used');},
+  });
+  expect(await job.poolPage('review',0)).toEqual({items:[],total:0});
+  if (process.platform !== 'win32') {
+    chmodSync(canonical,0o755);
+    await expect(job.poolPage('review',0)).rejects.toThrow('Dispatch operation failed');
+    chmodSync(canonical,0o700);
+  }
+  rmSync(project,{recursive:true,force:true});
+  const other = join(physical,'untrusted');
+  mkdirSync(other,{mode:0o700});
+  symlinkSync(other,project,process.platform === 'win32' ? 'junction' : 'dir');
+  await expect(job.poolPage('review',0)).rejects.toThrow('Dispatch operation failed');
+});

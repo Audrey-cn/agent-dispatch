@@ -535,3 +535,26 @@ def test_desktop_sync_transaction(tmp_path, monkeypatch):
         db.commit()
         with pytest.raises(ValueError):
             sync(verified)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory alias fixture")
+def test_managed_parent_alias_preserves_canonical_pin_and_rejects_linked_project(
+    tmp_path, monkeypatch
+):
+    physical = tmp_path / "physical"
+    physical.mkdir(mode=0o700)
+    alias = tmp_path / "alias"
+    alias.symlink_to(physical, target_is_directory=True)
+    data = alias / "data"
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data))
+    receipt = mirage_setup.sync_pool(_sample_pool_payload(tmp_path, with_cli=False))
+    root, pin = receipt["root"], receipt["pin"]
+    assert root == str(physical.resolve() / "data" / "dispatch-project")
+    project, _, actual_pin = mirage_setup.bound_project(root, pin)
+    assert actual_pin == pin and str(project.root) == root
+    with pytest.raises(ValueError, match="^invalid_project$"):
+        mirage_setup.bound_project(str(data / "dispatch-project"), pin)
+    leaf = tmp_path / "linked-project"
+    leaf.symlink_to(root, target_is_directory=True)
+    with pytest.raises(ValueError, match="^invalid_project$"):
+        mirage_setup.bound_project(str(leaf), pin)

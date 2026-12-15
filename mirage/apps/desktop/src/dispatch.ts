@@ -1,3 +1,4 @@
+import { privateDispatchDirectory } from "./dispatch-paths.js";
 import { execFile, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from "node:fs";
@@ -152,18 +153,19 @@ export class DesktopDispatch implements DispatchAPI {
     const job = op === "run" || op === "review" || op === "cancel";
     if (this.closed || this.running.size >= maxWorkers || (job && this.jobs >= maxWrites)) throw Error("Dispatch busy");
     const targetDir = usePool ? this.poolDir : this.dir;
-    const db = join(targetDir, usePool ? "jobs.sqlite3" : "mirage-dispatch.sqlite3");
     try {
       const dirs = usePool ? [this.dataDir, this.poolDir] : [join(this.dir, ".."), this.dir];
       for (const path of dirs) {
         mkdirSync(path, { recursive: true, mode: 0o700 });
-        const info = lstatSync(path);
-        if (!info.isDirectory() || (process.platform !== "win32" &&
-            (info.uid !== process.getuid?.() || info.mode & 0o077))) throw Error();
+        privateDispatchDirectory(path);
       }
+      const canonicalTarget = privateDispatchDirectory(targetDir);
+      const canonicalData = usePool ? privateDispatchDirectory(this.dataDir) : undefined;
+      if (canonicalData && canonicalTarget !== join(canonicalData, "dispatch-project")) throw Error();
+      const db = join(canonicalTarget, usePool ? "jobs.sqlite3" : "mirage-dispatch.sqlite3");
       const reply = await new Promise<string>((resolve, reject) => {
         const child = execFile(this.worker.program, this.worker.args,
-          { cwd: targetDir, env: workerEnv(this.dir, usePool ? this.dataDir : undefined), windowsHide: true,
+          { cwd: canonicalTarget, env: workerEnv(this.dir, canonicalData), windowsHide: true,
             timeout: op === "run" ? 110_000 : 20_000, maxBuffer: 1_048_576, encoding: "utf8" },
           (err, result) => err ? reject(Error()) : resolve(result));
         this.running.add(child);

@@ -1,3 +1,4 @@
+import { managedProjectDirectory, privateDispatchDirectory } from "./dispatch-paths.js";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -294,7 +295,7 @@ function validateConfig(raw: unknown): DispatchPoolConfig {
 }
 
 async function runSyncPool(worker: Worker, dataDir: string, payload: object): Promise<{ pin: string; effectiveLimit?: number }> {
-  const env: NodeJS.ProcessEnv = { MIRAGE_DATA_DIR: dataDir };
+  const env: NodeJS.ProcessEnv = { MIRAGE_DATA_DIR: privateDispatchDirectory(dataDir) };
   for (const key of ["HOME", "USERPROFILE", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
@@ -427,6 +428,7 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
 
   async function state(): Promise<DispatchPoolState> {
     await recover();
+    const canonicalProject = managedProjectDirectory(dataDir);
     const cliPath = ensureCliEntrypoint(dataDir, worker);
     const { config } = effectiveConfig();
     const { catalog, detected, resolvedRoles } = resolveSnapshot(config);
@@ -449,7 +451,7 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
       config,
       resolvedRoles,
       cliPath,
-      projectDir,
+      projectDir: canonicalProject,
       synced, effectiveLimit,
       pin: binding?.pin,
       routeCount: binding?.routes.length ?? 0,

@@ -246,7 +246,8 @@ async function smoke() {
       { recursive: true, verbatimSymlinks: true });
     cpSync(join(__dirname, '../apps/desktop/branding'), join(resources, 'branding'), { recursive: true });
     cpSync(join(__dirname, '../packages/ui/dist'), join(resources, 'ui'), { recursive: true });
-    mkdirSync(process.env.MIRAGE_DATA_DIR, { recursive: true });
+    // Match DesktopDispatch's production owner-only data root contract.
+    mkdirSync(process.env.MIRAGE_DATA_DIR, { recursive: true, mode: 0o700 });
     writeFileSync(join(process.env.MIRAGE_DATA_DIR, 'desktop-prefs.json'), '{"autoCheckUpdates":false}');
     Object.defineProperty(process, 'resourcesPath', { value: resources });
     Object.defineProperty(app, 'isPackaged', { value: true, configurable: true });
@@ -730,8 +731,14 @@ async function smoke() {
   }
   await capture('tab2-policy-modal');
   const storedPool = await evaluate('window.mirageDesktop.dispatch.poolState()');
-  assert.equal(storedPool.projectDir,join(process.env.MIRAGE_DATA_DIR,'dispatch-project'));
-  evidence('IPC pool state is bound to the same temporary runner data directory');
+  const {realpathSync, statSync} = require('node:fs');
+  const canonical = realpathSync.native(process.env.MIRAGE_DATA_DIR);
+  const mode = statSync(process.env.MIRAGE_DATA_DIR).mode & 0o777;
+  if (process.platform !== 'win32') assert.equal(mode & 0o077, 0, 'runner data root must be private');
+  assert.equal(storedPool.projectDir,join(canonical,'dispatch-project'));
+  evidence('Pool path handoff verified: parent alias=' + (canonical !== process.env.MIRAGE_DATA_DIR) +
+    '; leaf private=' + (process.platform === 'win32' ? 'Windows ACL path' : (mode & 0o077) === 0) +
+    '; native receipt uses canonical project');
   const policyDims = window.getSize();
   window.setContentSize(880,580);
   const usablePolicy = `(() => {
