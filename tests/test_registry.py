@@ -365,6 +365,23 @@ def test_invalid_or_conflicting_references_fail_closed(lab):
         load_registry(Path("reg"))
 
 
+def test_registry_uses_absolute_binding_path_across_windows_volumes(lab, monkeypatch):
+    import agent_dispatch.registry as registry
+
+    relpath = registry.os.path.relpath
+
+    def cross_volume(path, start):
+        if str(path).endswith("api"):
+            raise ValueError("path is on mount 'C:', start on mount 'D:'")
+        return relpath(path, start)
+
+    monkeypatch.setattr(registry.os.path, "relpath", cross_volume)
+    register(Path("profile"), [Path("api")], Path("reg"))
+    data = read_config(Path("reg"))
+    assert Path(data["bindings"]["mock-api"]["file"]).is_absolute()
+    assert load_registry(Path("reg")).resolve("mock-api").route == "mock-api"
+
+
 def test_registry_inherit_shows_cost_warning_before_submit(lab, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(lab.resolve()))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)

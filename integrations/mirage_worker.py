@@ -915,8 +915,10 @@ def main() -> None:
     args = sys.argv[1:]
     invoked = Path(sys.argv[0]).name.lower() if sys.argv else ""
     if invoked.startswith("agent-dispatch") or (args and args[0] == "--cli"):
+        from agent_dispatch.cli import configure_stdio
         from agent_dispatch.cli import main as cli_main
 
+        configure_stdio()
         cli_args = args[1:] if (args and args[0] == "--cli") else args
         raise SystemExit(cli_main(cli_args))
     if args == ["--init-project"]:

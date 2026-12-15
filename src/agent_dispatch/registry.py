@@ -187,11 +187,11 @@ def compile_registry(
         row = rows.get(name)
         if not row or (binding.kind, binding.pool) != (row["kind"], row["pool"]):
             raise ValueError("binding_mismatch")
-        # Resolve relative to the registry on the same volume. No copying of bindings.
+        # Prefer a path relative to the registry; Windows cannot relativize across volumes.
         try:
             relative = os.path.relpath(path.absolute(), output.absolute().parent)
         except ValueError:
-            raise ValueError("invalid_registry_path") from None
+            relative = str(path.absolute())
         entries[name] = {
             "file": relative,
             "sha256": binding.fingerprint,
