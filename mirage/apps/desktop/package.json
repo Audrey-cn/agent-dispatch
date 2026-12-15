@@ -69,7 +69,6 @@
     },
     "linux": {
       "executableName": "mirage",
-      "syncDesktopName": true,
       "maintainer": "Audrey-cn <audrey-cn@users.noreply.github.com>",
       "artifactName": "Mirage-${version}-linux-${arch}.${ext}",
       "category": "Development",
