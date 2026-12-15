@@ -269,7 +269,7 @@ def test_pending_task_cannot_run_outside_approved_plan(lab, monkeypatch):
     binding = s.project.registry.resolve("worker-01")
     with pytest.raises(ValueError, match="cascade_required"):
         run_job(s.q, task, binding)
-    with s.q._connect(write=True) as db:
+    with s.q.write() as db:
         assert not db.execute("SELECT 1 FROM attempts").fetchone()
         with pytest.raises(sqlite3.IntegrityError, match="cascade_required"):
             db.execute(
@@ -375,7 +375,7 @@ def test_recompute_evidence_before_returning_any_data_or_retry(lab, mutation):
     s = lab
     s.results.append(BAD if mutation == "failed-proof" else GOOD)
     s.run(steps=1)
-    with s.q._connect(write=True) as db:
+    with s.q.write() as db:
         db.execute(
             {
                 "body": "UPDATE jobs SET artifact='bad'",
@@ -440,7 +440,7 @@ def test_bad_alignment_and_bad_row_numbers(lab):
     second = s.run(steps=1)
     assert compact(second)["attention"][0]["last"]["check"]["rows"] == [1]
     assert "one-based" not in s.calls[1][1]
-    with s.q._connect(write=True) as db:
+    with s.q.write() as db:
         db.execute(
             "UPDATE attempts SET observation=json_set(observation,'$.verification.mismatch_rows',json_array('bad')) WHERE json_extract(observation,'$.model')='repair'"
         )

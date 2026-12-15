@@ -190,7 +190,7 @@ def test_existing_v3_database_is_migrated_and_denies_legacy_claim(queue):
     import sqlite3
 
     task = queue.submit(BASE)
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         db.execute("DROP TABLE pool_extensions")
         db.execute("DROP TABLE route_health")
         db.execute("DROP TRIGGER require_budget_check")
@@ -200,7 +200,7 @@ def test_existing_v3_database_is_migrated_and_denies_legacy_claim(queue):
         db.execute("PRAGMA user_version=3")
     q = Queue(queue.path)
     assert q.submit(BASE) == task
-    with q._connect(write=True) as db:
+    with q.write() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         with pytest.raises(sqlite3.IntegrityError, match="unsupported_db_version"):
             db.execute(

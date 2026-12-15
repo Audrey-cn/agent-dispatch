@@ -1,4 +1,3 @@
-import { beginVerification, cancelVerification, readVerification, readHeadlessAccess, changeHeadlessAccess } from "@agy-mirage/core";
 import { dispatchOnboarding } from "./dispatch-onboarding.js";
 import { createDispatchPoolManager } from "./dispatch-pool.js";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
@@ -9,27 +8,30 @@ import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './m
 import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
 import { createDockVisibility } from './dock-visibility.js';
 import { isLocalUiUrl } from './local-ui.js';
+import { attachNavigationGuard, requireAppSender, requireDeckSender } from './ipc-security.js';
 import { ResearchStore, dispatchStudy } from "./research.js";
 import { ResearchLink, readPair } from "./research-link.js";
 import { createHash } from "node:crypto";
-import { shouldShowHighlights, UpdateCheckError, type CheckTrace, type VerifiedDownload } from './updates.js';
+import { type CheckTrace, type VerifiedDownload } from './updates.js';
 import { UpdateController, updatePreferences } from './update-controller.js';
 import { installedWindowsApp, launchWindowsUpdate } from './windows-update.js';
 import type { DesktopPrefs, UpdateState } from './update-types.js';
-import { net, app, screen, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from "electron";
+import type { IpcContext, MirageServer } from './ipc/context.js';
+import { registerAppIpc } from './ipc/app.js';
+import { registerDispatchIpc } from './ipc/dispatch.js';
+import { registerResearchIpc } from './ipc/research.js';
+import { registerUpdatesIpc } from './ipc/updates.js';
+import { net, app, screen, BrowserWindow, dialog, Menu, nativeImage, Notification, shell, Tray } from "electron";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AgentManager,
-  ccSwitchImportUrl,
   createMirageServer,
-  type AgentId,
+  type DispatchPoolState,
   type InspectorRecord,
 } from "@agy-mirage/core";
-
-type MirageServer = ReturnType<typeof createMirageServer>;
 
 let updates: UpdateController;
 let dispatch: DesktopDispatch | undefined;
@@ -52,7 +54,6 @@ const LINUX_AUTOSTART_PATH = join(homedir(), ".config", "autostart", "mirage.des
 const NOTIFY_THROTTLE_MS = 60_000;
 
 let mirage: MirageServer | null = null;
-let activeConfigPath: string | undefined;
 let deckWindow: BrowserWindow | null = null;
 let trayWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -78,6 +79,15 @@ function isAllowedUiUrl(url: string): boolean {
   return indices.some(index => isLocalUiUrl(url, { devUrl: UI_DEV_URL, index }));
 }
 
+
+let poolSyncError: string | null = null;
+function setPoolSyncError(message: string | null): void {
+  if (poolSyncError === message) return;
+  poolSyncError = message;
+  for (const win of [deckWindow, trayWindow]) {
+    if (win && !win.isDestroyed()) win.webContents.send("mirage:pool-sync-error", message);
+  }
+}
 let cachedUpdate: UpdateState | undefined;
 let notifiedUpdateVersion: string | undefined;
 
@@ -142,7 +152,7 @@ function updateDesktopPrefs(patch: Partial<DesktopPrefs>): DesktopPrefs {
     mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     mirage?.versions.capture("preferences");
     writeFileSync(PREFS_PATH, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
-  } catch (err) {
+  } catch {
     throw new Error(L("无法保存桌面偏好，请检查数据目录权限","Cannot save preferences. Check data directory permissions."));
   }
   if (typeof patch.autoLaunch === "boolean") {
@@ -158,7 +168,7 @@ function updateDesktopPrefs(patch: Partial<DesktopPrefs>): DesktopPrefs {
         } else if (existsSync(LINUX_AUTOSTART_PATH)) {
           rmSync(LINUX_AUTOSTART_PATH, { force: true });
         }
-      } catch (err) {
+      } catch {
         throw new Error(L("系统未能更新登录项，请检查系统设置","Login item update failed. Check system settings."));
       }
     } else {
@@ -167,7 +177,7 @@ function updateDesktopPrefs(patch: Partial<DesktopPrefs>): DesktopPrefs {
           openAtLogin: next.autoLaunch,
           openAsHidden: true,
         });
-      } catch (err) {
+      } catch {
         throw new Error(L("系统未能更新登录项，请检查系统设置","Login item update failed. Check system settings."));
       }
     }
@@ -303,16 +313,9 @@ function attachInspectorNotifications(server: MirageServer): void {
 }
 
 function attachExternalLinkHandler(win: BrowserWindow): void {
-  win.webContents.on("will-navigate", (event, url) => {
-    if (isAllowedUiUrl(url)) return;
-    event.preventDefault();
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
-  });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
-      void shell.openExternal(url);
-    }
-    return { action: "deny" };
+  attachNavigationGuard(win.webContents, {
+    isAllowedUiUrl,
+    openExternal: url => shell.openExternal(url),
   });
 }
 
@@ -561,7 +564,7 @@ function setupTray(): void {
                 openDeckAt("routes-updated");
               }
               broadcastRefresh();
-            } catch (err) {
+            } catch {
               broadcastRefresh();
               dialog.showErrorBox(L("默认模型同步失败","Default model sync failed"),L("请在模型编排中核对默认槽位和接管状态。","Review the default slot and bridge status in Model orchestration."));
             }
@@ -724,14 +727,11 @@ function publishUpdate(state: UpdateState) {
 }
 
 function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchStore): void {
-  const requireDeck = (event: Electron.IpcMainInvokeEvent) => {
-    if (
-      !deckWindow ||
-      event.sender !== deckWindow.webContents ||
-      event.senderFrame !== event.sender.mainFrame
-    )
-      throw Error("Invalid sender");
-  };
+  const appWindows = () => [deckWindow, trayWindow];
+  const requireApp = (event: Electron.IpcMainInvokeEvent) =>
+    requireAppSender(event, appWindows(), isAllowedUiUrl);
+  const requireDeck = (event: Electron.IpcMainInvokeEvent) =>
+    requireDeckSender(event, deckWindow, appWindows(), isAllowedUiUrl);
   const deckIndex = getUiDistIndex();
   dispatch?.onChange(() => {
     const win = deckWindow;
@@ -743,41 +743,14 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     }
   });
   const requireLocalDeck = (event: Electron.IpcMainInvokeEvent) => {
-    requireDeck(event);
-    if (!deckWindow || fileURLToPath(event.sender.mainFrame.url) !== deckIndex) {
+    const win = requireDeck(event);
+    if (!event.sender.mainFrame.url.startsWith("file:") ||
+        fileURLToPath(event.sender.mainFrame.url) !== deckIndex) {
       throw Error("Local desktop required");
     }
-    return deckWindow;
+    return win;
   };
-  const requireLocalUi = (event: Electron.IpcMainInvokeEvent) => {
-    const sender = [deckWindow, trayWindow].find(
-      win => win && !win.isDestroyed() && win.webContents === event.sender,
-    );
-    if (!sender || event.senderFrame !== event.sender.mainFrame ||
-        !isAllowedUiUrl(event.sender.mainFrame.url)) {
-      throw Error("Invalid sender");
-    }
-    return sender;
-  };
-  ipcMain.handle("mirage:agents", (event, op: unknown, input: unknown) => {
-    requireLocalDeck(event);
-    if (installing || isQuitting || quitPromptOpen || !agents) throw Error("busy");
-    try {
-      if (op === "list") return agents.list();
-      if (op === "sync" && typeof input === "string") return agents.syncCatalogs(input as AgentId);
-      if (op === "reveal") {
-        const path = agents.backupPath(input);
-        if (!path) return false;
-        shell.showItemInFolder(path);
-        return true;
-      }
-      if (op === "preview") return agents.preview(input as Parameters<AgentManager["preview"]>[0]);
-      if (op === "apply" && typeof input === "string") return agents.apply(input);
-    } catch (error) {
-      if (error instanceof Error && error.message === "expired") throw Error("expired");
-    }
-    throw Error("invalid");
-  });
+  const requireLocalUi = (event: Electron.IpcMainInvokeEvent) => requireApp(event);
   // The dev deck can exercise the last native build, never publish a Python source path.
   const bundleDir = app.isPackaged ? join(process.resourcesPath, "dispatch")
     : join(__dirname, "../../../output/dispatch-build/dist/mirage-dispatch");
@@ -789,239 +762,61 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
   const onboarding = dispatchOnboarding(bundleDir, DATA_DIR, gatewayRef, L);
   const poolManager = createDispatchPoolManager(DATA_DIR, workerRef, gatewayRef);
   poolManager.ensureCli();
-  void poolManager.autoSync().catch(() => {});
-  const syncPoolOnStoreChange = () => { void poolManager.autoSync().catch(() => {}); };
+  const syncPool = async (rethrow = false): Promise<DispatchPoolState | null> => {
+    try {
+      const state = await poolManager.autoSync();
+      setPoolSyncError(null);
+      return state;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setPoolSyncError(message);
+      try { mirage?.recordSystemError("dispatch-pool-sync", message); }
+      catch (logError) { console.error("[mirage-desktop] pool sync error log failed:", logError); }
+      if (rethrow) throw error;
+      return null;
+    }
+  };
+  void syncPool();
+  const syncPoolOnStoreChange = () => { void syncPool(); };
   const unsubPool = mirage?.store.onRoutesChanged(syncPoolOnStoreChange);
   if (unsubPool) app.once("will-quit", unsubPool);
-  // Only the installed local deck can operate the private queue.
-  ipcMain.handle("mirage:dispatch", (event, op: unknown, ...args: unknown[]) => {
-    requireLocalDeck(event);
-    if (installing || isQuitting || quitPromptOpen || !dispatch) throw Error("Dispatch unavailable");
-    const confirm = async (message: string, detail: string, accept: string) => {
-      const parent = requireLocalDeck(event);
-      const result = await dialog.showMessageBox(parent, {type:"question", message, detail,
-        buttons:[accept, L("取消","Cancel")], defaultId:0, cancelId:1});
-      requireLocalDeck(event);
-      return result.response === 0 && !isQuitting && !installing && !quitPromptOpen;
-    };
-    switch (op) {
-      case "create-personal": return onboarding.create(args[0], confirm);
-      case "registration": return onboarding.registration(args[0], args[1], args[2], confirm);
-      case "connection-setup": return onboarding.connection();
-      case "pool-state": return poolManager.state();
-      case "pool-sync": return poolManager.autoSync().then(state => state ?? poolManager.state());
-      case "save-pool": return poolManager.save(args[0]);
-      case "save-pool-limit": return poolManager.saveLimit(args[0]);
-      case "pick-agent-binary": {
-        const agentId = args[0];
-        if (agentId !== "claude" && agentId !== "codex") throw Error("Invalid agent id");
-        const parent = requireLocalDeck(event);
-        return dialog.showOpenDialog(parent, { properties: ["openFile"] }).then(async choice => {
-          if (choice.canceled || !choice.filePaths[0]) return null;
-          requireLocalDeck(event);
-          return poolManager.setCustomAgentPath(agentId, choice.filePaths[0]);
-        });
-      }
-      case "connect-prompt": return poolManager.connectPrompt(args[0] === "en" ? "en" : "zh");
-      case "pool-report": return dispatch.poolReport(typeof args[0] === "number" ? args[0] : 7);
-      case "pool-page": return dispatch.poolPage(args[0] as Parameters<DesktopDispatch["page"]>[0], args[1] as number, args[2] as string | undefined);
-      case "pool-get": return dispatch.poolGet(args[0] as string);
-      case "pool-review": return dispatch.poolReview(args[0] as string, args[1] as boolean, args[2] as string);
-      case "pool-cancel": return dispatch.poolCancel(args[0] as string);
-      case "project-setup": {
-        if (args[0] === "personal") return onboarding.inspect();
-        if (args[0] !== "choose") throw Error("Invalid project selection");
-        const parent = requireLocalDeck(event);
-        return dialog.showOpenDialog(parent, {properties: ["openDirectory"]}).then(choice => {
-          if (choice.canceled || !choice.filePaths[0]) return null;
-          requireLocalDeck(event);
-          return onboarding.inspect(choice.filePaths[0]);
-        });
-      }
-      case "begin-verification": return beginVerification(DATA_DIR, args[0]);
-      case "verification": return readVerification(DATA_DIR);
-      case "cancel-verification": return cancelVerification(DATA_DIR, args[0]);
-      case "headless-access": return readHeadlessAccess(DATA_DIR);
-      case "set-headless-access": return changeHeadlessAccess(DATA_DIR, args[0], args[1], args[2]);
-      case "overview": return dispatch.overview();
-      case "demo": return dispatch.demo(args[0]);
-      case "status": return dispatch.status().then(status => ({
-        ...status, dispatchAPI: updatePrefs.dispatchAPI !== false, dispatchClaude: updatePrefs.dispatchClaude !== false,
-      }));
-      case "quality": return dispatch.quality(args[0] as Parameters<DesktopDispatch["quality"]>[0]);
-      case "stats": return dispatch.stats(args[0] as Parameters<DesktopDispatch["stats"]>[0]);
-      case "list": return dispatch.list();
-      case "page": return dispatch.page(args[0] as Parameters<DesktopDispatch["page"]>[0], args[1] as number, args[2] as string | undefined);
-      case "get": return dispatch.get(args[0] as string);
-      case "review": {
-        // Sample only a newly committed manual decision. A study error must never
-        // obscure a successful decision or trigger a second submission.
-        let observe: ReturnType<ResearchStore["begin"]>;
-        try { observe = study.begin(); } catch { /* No sample. */ }
-        return dispatch.review(args[0] as string, args[1] as boolean, args[2] as string).then(row => {
-          try {
-            if (row.state === "accepted") observe?.(true);
-            if (row.state === "failed" && row.reason === "rejected") observe?.(false);
-          } catch { /* Preserve the receipt. */ }
-          return row;
-        });
-      }
-      case "cancel": return dispatch.cancel(args[0] as string);
-      case "run": {
-        // Applies only to new desktop model jobs. CLI projects own their own policies.
-        const input = args[0] as Parameters<DesktopDispatch["run"]>[0];
-        if (input && input.kind !== 'count' && input.kind !== 'json' &&
-            (input.executor === 'claude' ? updatePrefs.dispatchClaude : updatePrefs.dispatchAPI) === false) {
-          throw Error('Desktop dispatch executor disabled');
-        }
-        return dispatch.run(input);
-      }
-      default: throw Error("Unknown dispatch action");
-    }
-  });
-  ipcMain.handle("mirage:study-status", event => {
-    requireLocalDeck(event);
-    return study.status();
-  });
-  ipcMain.handle("mirage:study-choose", (event, enabled: unknown) => {
-    requireLocalDeck(event);
-    if (typeof enabled !== "boolean") throw Error("Explicit choice required");
-    try { return study.choose(enabled); }
-    catch { throw Error("Could not save Dispatch study preference"); }
-  });
-  ipcMain.handle("mirage:research-status", event => {
-    requireLocalDeck(event);
-    return link.status();
-  });
-  ipcMain.handle("mirage:research-choose", (event, enabled: unknown) => {
-    requireLocalDeck(event);
-    if (typeof enabled !== "boolean") throw Error("Explicit choice required");
-    try { return link.chooseStudy(enabled); }
-    catch { throw Error("Could not save research preference"); }
-  });
-  ipcMain.handle("mirage:research-delivery", async (event, action: unknown) => {
-    requireLocalDeck(event);
-    if (action !== "enable" && action !== "disable" && action !== "sync" && action !== "clear")
-      throw Error("Invalid delivery action");
-    try { return await link.change(action); }
-    catch { throw Error("Research delivery unavailable"); }
-  });
-  function saveReport(store: ResearchStore, prefix: string) {
-    return async (event: Electron.IpcMainInvokeEvent, sha: unknown) => {
-      const parent = requireLocalDeck(event);
-      if (typeof sha !== "string" || store.status().preview?.sha256 !== sha) {
-        throw Error("Refresh the report preview");
-      }
-      const result = await dialog.showSaveDialog(parent, {
-        title: L("导出本机研究周报", "Export local research report"),
-        defaultPath: prefix + sha.slice(0, 12) + ".json",
-        filters: [{ name: "JSON", extensions: ["json"] }],
-      });
-      if (result.canceled || !result.filePath) return "cancelled";
-      requireLocalDeck(event);
-      try { store.save(sha, result.filePath); }
-      catch { throw Error("Could not export research report"); }
-      return "saved";
-    };
-  }
-  ipcMain.handle("mirage:research-export", saveReport(research, "Mirage-"));
-  ipcMain.handle("mirage:study-export", saveReport(study, "Mirage-Dispatch-"));
-  ipcMain.handle("mirage:open-cc-switch", async (event, target: unknown, model?: unknown) => {
-    requireDeck(event);
-    if (!mirage) return false;
-    try {
-      const url = ccSwitchImportUrl(target, model, mirage.port, mirage.store.getRoutes().slots);
-      if (!app.getApplicationNameForProtocol(url)) return false;
-      await shell.openExternal(url);
-      return true;
-    } catch { return false; }
-  });
-  ipcMain.handle("mirage:version", () => app.getVersion());
-  ipcMain.handle("mirage:get-update-state", () => cachedUpdate ?? null);
-  ipcMain.handle("mirage:check-update", async (event) => {
-    requireDeck(event);
-    try {
-      const state = await updates.check();
-      recordUpdateSuccess();
-      return state;
-    } catch (e) {
-      return { error: e instanceof UpdateCheckError ? e.kind : "check" };
-    }
-  });
-  ipcMain.handle("mirage:download-update", async (event, version: string) => {
-    requireDeck(event);
-    await updates.download(version);
-    return updates.state;
-  });
-  ipcMain.handle("mirage:install-update", async (event, version: string) => {
-    requireDeck(event);
-    await updates.confirm(version);
-    return updates.state;
-  });
-  ipcMain.handle("mirage:update-later", (event, version: string) => {
-    requireDeck(event);
-    updates.later(version);
-  });
-  ipcMain.handle("mirage:cancel-update", (event) => {
-    requireDeck(event);
-    updates.cancel();
-  });
-  // A hidden launch or tray render never consumes the first visible upgrade.
-  const historyFile = join(DATA_DIR, "desktop-version.txt");
-  ipcMain.handle("mirage:highlights", (event, legacy: boolean, ack: boolean) => {
-    requireDeck(event);
-    const current = app.getVersion();
-    let previous: string | undefined;
-    try {
-      previous = readFileSync(historyFile, "utf8").trim();
-    } catch {}
-    if (!previous && (legacy === true || updateArg || process.argv.includes("--updated")))
-      previous = "0.3.12";
-    if (shouldShowHighlights(current, previous) && !ack) return current;
-    if (!previous || shouldShowHighlights(current, previous)) {
-      mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-      writeFileSync(historyFile, current, { mode: 0o600 });
-    }
-    return null;
-  });
-  ipcMain.handle("mirage:language", (event, lang: unknown) => {
-    if (event.sender !== deckWindow?.webContents || (lang !== "zh" && lang !== "en") || language === lang)
-      return;
-    language = lang;
-    mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-    writeFileSync(LANGUAGE_PATH, lang, { mode: 0o600 });
-  });
-  ipcMain.handle("mirage:show-tray", () => toggleTrayPopover());
-  ipcMain.handle("mirage:manage", () => openDeckAt("manage"));
-  ipcMain.handle("mirage:routes-changed", (event, restart?: boolean) => {
-    if (restart === true && event.sender === trayWindow?.webContents) openDeckAt("routes-updated");
-    const other = event.sender === deckWindow?.webContents ? trayWindow : deckWindow;
-    if (other && !other.isDestroyed()) other.webContents.send("mirage:refresh-state");
-    void poolManager.autoSync().catch(() => {});
-  });
-  ipcMain.handle("mirage:get-connection", (event) => {
-    const sender = requireLocalUi(event);
-    return {
-      baseUrl: `http://127.0.0.1:${mirage?.port ?? PORT}`,
-      adminToken: mirage?.adminToken ?? "",
-      port: mirage?.port ?? PORT,
-      mode: sender === trayWindow ? "tray" : "deck",
-    };
-  });
-  ipcMain.handle("mirage:open-deck", () => {
-    trayWindow?.hide();
-    createDeckWindow();
-  });
-  ipcMain.handle("mirage:hide-window", (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (win && win === deckWindow) hideDeckWindow();
-    else win?.hide();
-  });
-  ipcMain.handle("mirage:quit-app", () => requestQuit());
-  ipcMain.handle("mirage:get-prefs", () => readDesktopPrefs());
-  ipcMain.handle("mirage:set-prefs", (_event, patch: Partial<DesktopPrefs>) =>
-    updateDesktopPrefs(patch ?? {}),
-  );
+  const ctx: IpcContext = {
+    dataDir: DATA_DIR,
+    languagePath: LANGUAGE_PATH,
+    port: PORT,
+    L,
+    requireApp,
+    requireDeck,
+    requireLocalDeck,
+    requireLocalUi,
+    deckWindow: () => deckWindow,
+    trayWindow: () => trayWindow,
+    mirage: () => mirage,
+    dispatch: () => dispatch,
+    updates: () => updates,
+    agents: () => agents,
+    updatePrefs: () => updatePrefs,
+    installing: () => installing,
+    isQuitting: () => isQuitting,
+    quitPromptOpen: () => quitPromptOpen,
+    cachedUpdate: () => cachedUpdate,
+    poolSyncError: () => poolSyncError,
+    language: () => language,
+    setLanguage: lang => { language = lang; },
+    recordUpdateSuccess,
+    syncPool,
+    readDesktopPrefs,
+    updateDesktopPrefs,
+    openDeckAt,
+    toggleTrayPopover,
+    createDeckWindow,
+    hideDeckWindow,
+    requestQuit,
+  };
+  registerAppIpc(ctx);
+  registerUpdatesIpc(ctx);
+  registerResearchIpc(ctx, research, link, study);
+  registerDispatchIpc(ctx, { onboarding, poolManager, study });
 }
 
 process.on("uncaughtException", err => {
@@ -1048,7 +843,6 @@ if (!hasSingleInstanceLock) {
     const resolvedConfigPath =
       process.env.MIRAGE_CONFIG_PATH ??
       (app.isPackaged ? join(homedir(), ".gemini", "config", "config.json") : undefined);
-    activeConfigPath = resolvedConfigPath;
     if (app.isPackaged && !process.env.MIRAGE_ALLOW_REAL_CONFIG) {
       process.env.MIRAGE_ALLOW_REAL_CONFIG = "1";
     }
@@ -1111,7 +905,7 @@ if (!hasSingleInstanceLock) {
           autoBridgeNotice = true;
           sendSystemNotification("auto-takeover", L("Mirage 已自动接管 Antigravity", "Mirage bridge enabled"), L("配置已写入，如客户端已打开请重启。", "Configuration saved. Restart Antigravity if already running."),()=>openDeckAt("restart"));
         }
-      } catch (err) {
+      } catch {
         sendSystemNotification("auto-takeover-failed",L("自动接管失败","Auto-takeover failed"),L("请打开体检查看配置状态。","Open Health to review the configuration."),()=>openDeckAt("routing",true));
       }
     }

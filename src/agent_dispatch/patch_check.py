@@ -70,7 +70,7 @@ def _git(repo: Path, env: dict[str, str], *args: str, patch: bytes | None = None
     if git is None:
         raise ValueError("git_required")
     try:
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603
             [
                 str(Path(git).absolute()),
                 "--literal-pathspecs",
@@ -253,7 +253,7 @@ def _checks(
     checks = {}
     if name.endswith(".py"):
         try:
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603
                 [sys.executable, "-I", "-S", "-B", "-c", _AST_CHECK],
                 input=source.encode(),
                 cwd=root,
@@ -295,7 +295,7 @@ def _check_env(root: Path) -> dict[str, str]:
         GIT_CEILING_DIRECTORIES=str(root),
     )
     if os.name == "nt":
-        env["SystemRoot"] = os.environ["SystemRoot"]
+        env["SystemRoot"] = os.environ["SystemRoot"]  # noqa: SIM112
         env["TEMP"] = env["TMP"] = env["TMPDIR"]
     return env
 

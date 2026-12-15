@@ -371,7 +371,7 @@ def test_changed_automatic_evidence_fails_closed(lab, change):
     for alias in "ab":
         lab.direct(alias, x["id"])
     lab.auto(x["id"])
-    with lab.qs["c"]._connect(write=True) as db:
+    with lab.qs["c"].write() as db:
         db.execute(change)
     with pytest.raises(ValueError, match="changed|corrupt"):
         lab.report(x)
@@ -384,7 +384,7 @@ def test_ordinary_task_cannot_pose_as_optimization_or_hide_a_chain(lab):
     with pytest.raises(ValueError, match="delivery_optimized_required"):
         lab.report(x)
     lab.auto("actual")
-    with lab.qs["c"]._connect() as db:
+    with lab.qs["c"].read() as db:
         key = db.execute("SELECT submit_key FROM jobs WHERE submit_key LIKE 'cs-%'").fetchone()[0]
     x["C"]["key"] = "actual"
     x["B"] = dict(queue="c", key=key, host="script")

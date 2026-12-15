@@ -208,7 +208,7 @@ class Binding:
                 raise ValueError("unsupported_platform")
             if self.session:
                 self.session.credential()
-            if not os.path.isfile(self.argv[0]) or not os.access(self.argv[0], os.X_OK):
+            if not Path(self.argv[0]).is_file() or not os.access(self.argv[0], os.X_OK):
                 raise ValueError("cli_unavailable")
             if any(not credential_value(name) for name in self.env_names):
                 raise ValueError("missing_environment")
@@ -219,12 +219,16 @@ def read_binding(path: Path, *, expected_scope: str | None = None) -> Binding:
     if expected_scope is not None and isinstance(data, dict):
         # Check scope *before* resolving any personal document references.
         context = data.get("context")
-        if isinstance(context, dict) and context.get("mode") == "inherit":
-            if expected_scope != "inherit":
-                raise ValueError("registration_changed")
-        if "preferences" in data:
-            if expected_scope != ("curated" if "session" in data else "custom-curated"):
-                raise ValueError("registration_changed")
+        if (
+            isinstance(context, dict)
+            and context.get("mode") == "inherit"
+            and expected_scope != "inherit"
+        ):
+            raise ValueError("registration_changed")
+        if "preferences" in data and expected_scope != (
+            "curated" if "session" in data else "custom-curated"
+        ):
+            raise ValueError("registration_changed")
     return parse_binding(data, path.parent)
 
 
@@ -499,7 +503,8 @@ def _execute_attempt(
         elif binding.metered_cli:
             from .managed_cli import run_metered
 
-            assert binding.session is not None
+            if binding.session is None:
+                raise ValueError("invalid_binding")
             result = run_metered(
                 binding.argv[0],
                 binding.session,
@@ -545,7 +550,7 @@ def _execute_attempt(
                 result = run_stream_api(*api_args, **options)
             else:
                 result = run_api(*api_args, **options)
-    except Exception:
+    except Exception:  # noqa: BLE001 - executor errors never replay
         # An interrupted executor may already have consumed budget. Never replay here.
         result = Execution(error="execution_error")
     elapsed = time.perf_counter_ns() - start

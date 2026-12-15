@@ -8,7 +8,6 @@ import {
   mkdirSync,
   readFileSync,
   readlinkSync,
-  realpathSync,
   renameSync,
   symlinkSync,
   unlinkSync,
@@ -571,7 +570,7 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
       const current = await state();
       if (current.synced) return current;
       return performSave(validateConfig(config), false);
-    }).catch(() => null);
+    });
   }
 
   async function saveLimit(limit: unknown): Promise<DispatchPoolState> {

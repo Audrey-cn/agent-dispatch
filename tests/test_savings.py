@@ -107,7 +107,7 @@ def test_executions_over_midnight_do_not_become_first_passes(q, report):
     finish(q, task, 11, "wrong")
     finish(q, task, 5)
     cutoff = datetime.combine(date.today(), time.min).timestamp()
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("UPDATE attempts SET started_at=? WHERE state='failed'", (cutoff - 1,))
         db.execute("UPDATE attempts SET started_at=? WHERE state='accepted'", (cutoff,))
     today = report("--days", "1")
@@ -167,7 +167,7 @@ def test_does_not_create_or_migrate(tmp_path, capsys):
     assert not path.parent.exists()
     assert json.loads(capsys.readouterr().err)["error"] == "queue_not_found"
     q = Queue(path)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("PRAGMA user_version=4")
     before = path.read_bytes()
     assert main(["--db", str(path), "savings"]) == 2

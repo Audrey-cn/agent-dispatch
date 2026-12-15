@@ -93,7 +93,7 @@ def test_rotates_eligible_pools_including_local_and_shares_history(host):
     result = batch.run_batch(project, q, path, sha, workers=1, wait_seconds=0)
     assert result["accepted"] == 8
     assert calls == ["a1", "b1", "a2", "b2", "a3", "a4"]
-    with q._connect() as db:
+    with q.read() as db:
         order = [
             r[0]
             for r in db.execute(
@@ -137,7 +137,7 @@ def test_retry_never_traps_older_pending_sibling_behind_own_ticket(host, monkeyp
 def test_cooling_pool_does_not_block_ready_branches_and_keeps_original_job(host):
     call, project, q, calls = host
     path = manifest("a1", "a2", "b1", "l1")
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("INSERT INTO pool_cooldowns VALUES (?,?)", ("alpha", time.time() + 60))
     sha = call("batch", path)["plan_sha256"]
     result = batch.run_batch(project, q, path, sha, workers=1, wait_seconds=0)
@@ -145,7 +145,7 @@ def test_cooling_pool_does_not_block_ready_branches_and_keeps_original_job(host)
     for t in result["tasks"][:2]:
         assert t["blocked_by"] == "pool_cooldown" and t["attempts"] == 0
     assert not any(p["pool"] == "alpha" for p in q.pools())
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("DELETE FROM pool_cooldowns")
     resumed = batch.run_batch(project, q, path, sha, workers=1, wait_seconds=0)
     assert [t["task_id"] for t in result["tasks"]] == [t["task_id"] for t in resumed["tasks"]]
@@ -191,7 +191,7 @@ def test_busy_pool_prefers_healthy_route_to_paused_route(host):
     b = policy.binding_for(q.get_job(other))
     claim = q.claim(other, b.limits, timeout=3)
     now = time.time()
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("INSERT INTO route_health VALUES (?,?,?)", (b.fingerprint, now, now + 30))
     path = manifest("a1")
     chosen = batch.plan_batch(project, q, path)
@@ -212,7 +212,7 @@ def test_single_retry_keeps_original_ticket_across_temporary_quota_gate(host, mo
     b = policy.binding_for(q.get_job(task))
 
     def cool():
-        with q._connect(write=True) as db:
+        with q.write() as db:
             db.execute("INSERT INTO pool_cooldowns VALUES (?,?)", ("alpha", time.time() + 120))
 
     original = q.finish
@@ -231,7 +231,7 @@ def test_single_retry_keeps_original_ticket_across_temporary_quota_gate(host, mo
     assert record["state"] == "pending" and record["attempts"] == 1
     assert record["blocked_by"] == "pool_cooldown" and record["reason"] == "retry_scheduled"
     assert calls == ["a1"]
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("DELETE FROM pool_cooldowns")
     assert call("resume", task)["attempts"] == 2 and calls == ["a1", "a1"]
     assert call("resume", task)["state"] == "accepted" and len(calls) == 2
@@ -257,7 +257,7 @@ def test_recheck_after_short_cooldown_and_never_treat_timer_as_quota(host):
     _, project, q, calls = host
     path = manifest("a1", "b1")
     sha = register(project, q, path)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("INSERT INTO pool_cooldowns VALUES (?,?)", ("alpha", time.time() + 0.15))
     result = batch.run_batch(project, q, path, sha, workers=1, wait_seconds=2)
     assert result["accepted"] == 2 and calls == ["b1", "a1"]
@@ -267,7 +267,7 @@ def test_compact_mixed_result_and_cooldown_does_not_poll_per_node(host):
     call, project, q, calls = host
     path = manifest("a1", "a2", "a3", "b1", "l1")
     sha = register(project, q, path)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("INSERT INTO pool_cooldowns VALUES (?,?)", ("alpha", time.time() + 60))
     with patch.object(batch, "_ticket", wraps=batch._ticket) as tickets:
         short = call(

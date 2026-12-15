@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { join, win32 } from "node:path";
 import type { AgentLaunchHandle, AgentLaunchRequest } from "@agy-mirage/core";
 import { agentCommandCandidates } from "./agent-install.js";
 import { shellQuote } from "./dispatch-setup.js";
@@ -74,6 +74,8 @@ function scriptedLaunch(
   const { dir, script, started, done } = writeTerminalScript(executable, args);
   return { exited: new Promise<void>((resolve, reject) => {
     let settled = false;
+    // Assigned after spawn so an early finish() can still observe undefined.
+    // eslint-disable-next-line prefer-const
     let timer: NodeJS.Timeout | undefined;
     const deadline = Date.now() + 60_000;
     const finish = (error?: unknown) => {

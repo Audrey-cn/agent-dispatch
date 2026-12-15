@@ -86,7 +86,7 @@ def batch_results(
         names = names[names.index(after) + 1 :]
     project.require_current()
     batch = spec["id"]
-    with q._connect() as db:
+    with q.read() as db:
         if _registered_plan(db, spec, _project_key(project), approved) is None:
             raise ValueError("batch_not_registered")
         results: list[dict[str, Any]] = []

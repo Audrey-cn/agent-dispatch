@@ -52,7 +52,7 @@ def _hash(value: object) -> str:
 
 def _shape(source: str, root: Path, env: dict[str, str]) -> str | None:
     try:
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603
             [sys.executable, "-I", "-B", "-S", "-c", _SHAPE],
             cwd=root,
             env=env,
@@ -144,7 +144,7 @@ def patch_plan(
 
 
 def _from_job(queue: Queue, task: str, brief: str) -> tuple[bytes, Json]:
-    with queue._connect() as db:
+    with queue.read() as db:
         row = queue._inspect(db, task, show_artifact=True)
         effect = db.execute("SELECT effect_key FROM batch_nodes WHERE task=?", (task,)).fetchone()
         spec = db.execute("SELECT spec FROM jobs WHERE task_id=?", (task,)).fetchone()[0]

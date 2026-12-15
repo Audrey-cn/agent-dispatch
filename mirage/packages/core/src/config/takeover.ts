@@ -8,7 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { DEFAULT_DATA_DIR, validateRoutes } from "../router/store.js";
 import { expandSlotToAntigravityModels } from "../sanitizer/index.js";
 import type { ConfigBackupEntry, RoutesConfig, TakeoverStateReport } from "../types.js";
-import { atomicWrite, isMissing, jsonText, object } from "./atomic.js";
+import { atomicWrite, isMissing, object } from "./atomic.js";
 
 const BASELINE = "baseline-original.json";
 const ABSENT = "config-absent";
@@ -241,7 +241,7 @@ export class ConfigTakeoverManager {
   }
 
   restore(source: string, expected?: string): TakeoverStateReport {
-    const path = this.configForWrite();
+    this.configForWrite();
     const current = this.readConfig();
     const stamp = current === undefined ? "missing" : sha256(current);
     if (expected !== undefined && expected !== stamp) throw new TakeoverConflict();

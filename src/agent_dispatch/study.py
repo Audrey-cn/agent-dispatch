@@ -106,7 +106,7 @@ def _evidence(db: Path, case: Json, row: Json, key: str, since: float, manual: s
             raise ValueError("study_unexpected_manual")
     elif manual != case["acceptance_sha256"]:
         raise ValueError("study_manual_required")
-    with queue._connect() as conn:
+    with queue.read() as conn:
         job = conn.execute(
             "SELECT submit_key,created_at,spec,artifact_sha256,artifact FROM jobs WHERE task_id=?",
             (task,),

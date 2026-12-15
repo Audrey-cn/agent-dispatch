@@ -17,7 +17,7 @@ from .optimization_plan import sha
 from .optimizer import _pin
 from .private_files import read_regular
 from .providers import model_identifier
-from .queue import Job, Queue, digest
+from .queue import Job, Queue, digest, schema_features
 from .routing import identifier
 from .token_usage import valid_counter, validated_executor_usage
 
@@ -120,10 +120,10 @@ class _Reader:
         path = self.paths[alias]
         if path not in self.opened:
             try:
-                db = self.stack.enter_context(FeedbackQueue(path)._connect())
+                db = self.stack.enter_context(FeedbackQueue(path).read())
             except FileNotFoundError:
                 raise ValueError("queue_not_found") from None
-            _require(db.execute("PRAGMA user_version").fetchone()[0] == 5, "unsupported_db_version")
+            _require(schema_features(db).is_current, "unsupported_db_version")
             self.opened[path] = db
         return self.opened[path]
 
@@ -267,7 +267,8 @@ class _Reader:
                 )
                 work.attempts.extend(part.attempts)
                 work.accepted = part.accepted
-        assert work is not None
+        if work is None:
+            raise ValueError(_CHANGED)
         # The forecast binds independently stored counts and the terminal outcome to this plan.
         group, saved = forecast._get(db, pin["approval"])
         attempts = work.attempts
@@ -315,27 +316,111 @@ def _tokens(attempts: list[_Attempt] | None) -> int | None:
     return None if attempts is None else _sum([a.tokens for a in attempts])
 
 
+def _arm_primary(
+    reader: _Reader, role: str, spec: Json, retained: bool, alias: str
+) -> _Work | None:
+    if retained:
+        _require(
+            role == "C" and spec["retained"] is True and "key" not in spec and identifier(alias)
+        )
+        return None
+    key = spec.get("key", "")
+    _require(identifier(key))
+    db = reader.db(alias)
+    return reader.auto(db, key) if role == "C" else reader._job(db, key)
+
+
+def _arm_redo(reader: _Reader, role: str, spec: Json, primary: _Work | None) -> _Work | None:
+    if "redo" not in spec:
+        return None
+    _require(role != "A" and (primary is None or primary.can_redo()), "delivery_invalid_redo")
+    redo = reader.direct(spec["redo"])
+    _require(not primary or primary.contract() == redo.contract(), "delivery_case_mismatch")
+    return redo
+
+
+def _check_host_readings(
+    primary: _Work | None, coord: list[_Attempt] | None, review: list[_Attempt] | None
+) -> None:
+    if not primary or not primary.host_readings:
+        return
+    for stored, measured in zip(
+        primary.host_readings, (_tokens(coord), _tokens(review)), strict=True
+    ):
+        _require(measured is None or measured == stored, "delivery_host_conflict")
+
+
+def _arm_main_tokens(
+    role: str,
+    executor: list[_Attempt],
+    all_attempts: list[_Attempt],
+    main_model: str | None,
+    complete: bool,
+    total: int | None,
+) -> int | None:
+    if role == "A":
+        main_model = executor[0].model
+    if main_model is None or not complete or total is None:
+        return None
+    return _tokens([a for a in all_attempts if a.model == main_model])
+
+
+def _arm_complete(attempts: list[_Attempt]) -> bool:
+    return bool(attempts) and all(a.model_verified for a in attempts)
+
+
+def _arm_assigned(primary: _Work | None, role: str) -> bool:
+    return bool(primary and (role == "C" or primary.directed))
+
+
+def _arm_first_pass(primary: _Work | None, executor: list[_Attempt]) -> bool:
+    return bool(primary and primary.accepted and len(executor) == 1 and not executor[0].repaired)
+
+
+def _arm_json_repairs(attempts: list[_Attempt]) -> int:
+    return sum(a.repaired for a in attempts)
+
+
+def _arm_comparable(
+    accepted: bool, total: int | None, complete: bool, assigned: bool, host_ok: bool
+) -> bool:
+    return accepted and total is not None and complete and assigned and host_ok
+
+
+def _arm_role_attempts(attempts: list[_Attempt] | None) -> int | None:
+    return len(attempts) if attempts is not None else None
+
+
+def _arm_stage_tokens(attempts: list[_Attempt], stage: str) -> int | None:
+    return _tokens([a for a in attempts if a.stage == stage])
+
+
+def _arm_stage_count(attempts: list[_Attempt], stage: str) -> int:
+    return sum(a.stage == stage for a in attempts)
+
+
+def _arm_elapsed(attempts: list[_Attempt]) -> int | None:
+    return _sum([a.elapsed_ns for a in attempts]) if attempts else None
+
+
+def _arm_metered(attempts: list[_Attempt]) -> int:
+    return sum(a.tokens is not None for a in attempts)
+
+
+def _arm_known_tokens(attempts: list[_Attempt]) -> int | None:
+    if not any(a.tokens is not None for a in attempts):
+        return None
+    return sum(a.tokens or 0 for a in attempts)
+
+
 def _arm(
     reader: _Reader, role: str, spec: Json, main_model: str | None
 ) -> tuple[Json, _Work | None]:
     _require(isinstance(spec, dict) and spec.keys() <= {"key", "queue", "host", "retained", "redo"})
     alias = spec.get("queue", "default")
     retained = "retained" in spec
-    primary = None
-    if retained:
-        _require(
-            role == "C" and spec["retained"] is True and "key" not in spec and identifier(alias)
-        )
-    else:
-        key = spec.get("key", "")
-        _require(identifier(key))
-        db = reader.db(alias)
-        primary = reader.auto(db, key) if role == "C" else reader._job(db, key)
-    redo = None
-    if "redo" in spec:
-        _require(role != "A" and (primary is None or primary.can_redo()), "delivery_invalid_redo")
-        redo = reader.direct(spec["redo"])
-        _require(not primary or primary.contract() == redo.contract(), "delivery_case_mismatch")
+    primary = _arm_primary(reader, role, spec, retained, alias)
+    redo = _arm_redo(reader, role, spec, primary)
     coord, review, host_ok = _host(reader, spec.get("host"))
     executor = primary.attempts if primary else []
     extra = redo.attempts if redo else []
@@ -349,56 +434,43 @@ def _arm(
         acceptance_tokens=_tokens(review),
         redo_tokens=_tokens(extra),
     )
-    if primary and primary.host_readings:
-        for stored, measured in zip(
-            primary.host_readings, (_tokens(coord), _tokens(review)), strict=True
-        ):
-            _require(measured is None or measured == stored, "delivery_host_conflict")
+    _check_host_readings(primary, coord, review)
     total = _sum(list(costs.values())) if final else None
-    complete = bool(all_attempts) and all(a.model_verified for a in all_attempts)
+    complete = _arm_complete(all_attempts)
     # Retention is a host declaration. Without an optimizer pin it cannot prove a routing gain.
-    assigned = bool(primary and (role == "C" or primary.directed))
+    assigned = _arm_assigned(primary, role)
     # Match A's verified model across *all* roles. Changing an API client, stage
     # or pool must never by itself earn a main-model saving.
-    if role == "A":
-        main_model = executor[0].model
-    main_tokens = (
-        _tokens([a for a in all_attempts if a.model == main_model])
-        if main_model is not None and complete and total is not None
-        else None
-    )
-    return dict(
+    main_tokens = _arm_main_tokens(role, executor, all_attempts, main_model, complete, total)
+    stats: Json = dict(
         retained=retained,
-        first_pass=bool(
-            primary and primary.accepted and len(executor) == 1 and not executor[0].repaired
-        ),
-        json_repairs=sum(a.repaired for a in all_attempts),
+        first_pass=_arm_first_pass(primary, executor),
+        json_repairs=_arm_json_repairs(all_attempts),
         main_model_tokens=main_tokens,
         accepted=accepted,
         assignment_verified=assigned,
         models_verified=complete,
         host_checks_passed=host_ok,
-        comparable=accepted and total is not None and complete and assigned and host_ok,
+        comparable=_arm_comparable(accepted, total, complete, assigned, host_ok),
         attempts=len(all_attempts),
         executor_attempts=len(executor),
         failed_attempts=len(failed),
         failed_tokens=_tokens(failed),
-        coordination_attempts=len(coord) if coord is not None else None,
-        acceptance_attempts=len(review) if review is not None else None,
-        repair_tokens=_tokens([a for a in executor if a.stage == "repair"]),
-        takeover_tokens=_tokens([a for a in executor if a.stage == "lead"]),
-        repairs=sum(a.stage == "repair" for a in executor),
-        takeovers=sum(a.stage == "lead" for a in executor),
+        coordination_attempts=_arm_role_attempts(coord),
+        acceptance_attempts=_arm_role_attempts(review),
+        repair_tokens=_arm_stage_tokens(executor, "repair"),
+        takeover_tokens=_arm_stage_tokens(executor, "lead"),
+        repairs=_arm_stage_count(executor, "repair"),
+        takeovers=_arm_stage_count(executor, "lead"),
         redo_attempts=len(extra),
         host_redo=bool(redo),
-        elapsed_ns=_sum([a.elapsed_ns for a in all_attempts]) if all_attempts else None,
-        metered_attempts=sum(a.tokens is not None for a in all_attempts),
-        known_tokens=sum(a.tokens or 0 for a in all_attempts)
-        if any(a.tokens is not None for a in all_attempts)
-        else None,
+        elapsed_ns=_arm_elapsed(all_attempts),
+        metered_attempts=_arm_metered(all_attempts),
+        known_tokens=_arm_known_tokens(all_attempts),
         total_tokens=total,
         **costs,
-    ), primary or redo
+    )
+    return stats, primary or redo
 
 
 def _delta(base: Json, auto: Json) -> Json:

@@ -34,6 +34,8 @@ export interface MirageDesktopBridge {
   quitApp(): Promise<void>;
   getPrefs(): Promise<DesktopPrefs>;
   setPrefs(patch: Partial<DesktopPrefs>): Promise<DesktopPrefs>;
+  getPoolSyncError?(): Promise<string | null>;
+  onPoolSyncError?(cb: (message: string | null) => void): () => void;
   onNavigate(cb: (page: string) => void): () => void;
   onOpenDiagnostics(cb: () => void): () => void;
   onRefreshState(cb: () => void): () => void;
@@ -125,6 +127,12 @@ const api: MirageDesktopBridge = {
   quitApp: () => ipcRenderer.invoke("mirage:quit-app"),
   getPrefs: () => ipcRenderer.invoke("mirage:get-prefs"),
   setPrefs: (patch: Partial<DesktopPrefs>) => ipcRenderer.invoke("mirage:set-prefs", patch),
+  getPoolSyncError: () => ipcRenderer.invoke("mirage:get-pool-sync-error"),
+  onPoolSyncError: cb => {
+    const handler = (_event: Electron.IpcRendererEvent, message: string | null) => cb(message);
+    ipcRenderer.on("mirage:pool-sync-error", handler);
+    return () => ipcRenderer.removeListener("mirage:pool-sync-error", handler);
+  },
   onNavigate: cb => {
     navigate=cb;
     if(pendingPage){cb(pendingPage);pendingPage=undefined}

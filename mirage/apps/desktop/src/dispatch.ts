@@ -2,7 +2,7 @@ import { privateDispatchDirectory } from "./dispatch-paths.js";
 import { trustedExecutable } from "./dispatch-executable.js";
 import { execFile, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, mkdirSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { statsWindow, type DispatchAPI, type DispatchPoolReport, type DispatchQuality, type DispatchRoute, type DispatchTask, type DispatchStats, type StatsPeriod } from "@agy-mirage/core";

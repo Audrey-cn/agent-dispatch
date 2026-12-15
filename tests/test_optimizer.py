@@ -208,7 +208,7 @@ def test_stale_preview_and_replay(lab):
     with pytest.raises(ValueError, match="key_conflict"):
         lab.run(preview=False, key="seed-test-02-0")
     assert lab.calls == ["small"] and lab.cli("forecast")["plans"] == 1
-    with lab.q._connect(write=True) as db:
+    with lab.q.write() as db:
         db.execute("UPDATE optimized_plans_v1 SET checksum='broken'")
     with pytest.raises(ValueError, match="optimized_evidence_changed"):
         lab.run()
@@ -220,7 +220,7 @@ def test_local_replay_reverifies_original_bytes(lab):
     assert pre["estimated_external_tokens"] == 0
     r = lab.cli(*args, "--if-plan", pre["plan_sha256"])
     assert r["untrusted_artifact"] == "1"
-    with lab.q._connect(write=True) as db:
+    with lab.q.write() as db:
         db.execute("UPDATE jobs SET artifact='another' WHERE submit_key='local'")
     assert "optimized_evidence_changed" in str(lab.cli(*args, rc=2))
     assert not lab.calls

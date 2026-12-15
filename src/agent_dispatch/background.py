@@ -115,7 +115,7 @@ def _launch(payload: bytes) -> None:
     env = {"MIRAGE_DATA_DIR": str(access.directory())}
     flags = 0
     if sys.platform == "win32":
-        env["SystemRoot"] = os.environ["SystemRoot"]
+        env["SystemRoot"] = os.environ["SystemRoot"]  # noqa: SIM112
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
     # A packaged desktop MCP is its own launcher, not a Python interpreter.
     # The same bounded packet and post-claim handshake apply to both paths.
@@ -124,7 +124,7 @@ def _launch(payload: bytes) -> None:
         args = [sys.executable, "--background"]
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     try:
-        p = subprocess.Popen(
+        p = subprocess.Popen(  # noqa: S603
             args,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -143,7 +143,8 @@ def _launch(payload: bytes) -> None:
     def handshake_and_reap() -> None:
         nonlocal reply
         try:
-            assert p.stdin and p.stdout
+            if p.stdin is None or p.stdout is None:
+                raise OSError("missing_background_pipe")
             with p.stdout as ack:
                 with p.stdin as packet:
                     packet.write(payload)

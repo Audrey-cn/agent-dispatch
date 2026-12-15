@@ -158,7 +158,7 @@ def test_host_handoff_is_approved_exact_idempotent_and_inert(lab):
     assert lab.run(m, approved=pin, execute=True)["state"] == "accepted"
     assert lab.run(m, approved=pin, result="two")["untrusted_artifact"] == '{"release":"17"}'
     assert not lab.calls
-    with lab.q._connect(write=True) as db:
+    with lab.q.write() as db:
         db.execute("UPDATE workflow_handoffs_v1 SET body='bad'")
     with pytest.raises(ValueError, match="workflow_evidence_changed"):
         lab.run(m, approved=pin, result="two")
@@ -255,7 +255,7 @@ def test_no_new_approval_without_new_id_or_new_preview(lab):
     with pytest.raises(ValueError, match="workflow_id_conflict"):
         lab.run(changed, approved=pin, execute=True)
     assert lab.calls == [TEXT]
-    with lab.q._connect(write=True) as db:
+    with lab.q.write() as db:
         db.execute("UPDATE workflows_v1 SET decisions='[]'")
     with pytest.raises(ValueError, match="workflow_evidence_changed"):
         lab.run(approved=pin, execute=True)
@@ -312,7 +312,7 @@ def test_bundle_check_and_local_revalidation(lab):
     assert r["accepted"] == 3 and r["state"] == "failed" and r["blocked_by"] == "bundle_mismatch"
     partial = lab.run(m, approved=pin, result="count")
     assert partial["state"] == "failed" and partial["untrusted_artifact"] == "2"
-    with lab.q._connect(write=True) as db:
+    with lab.q.write() as db:
         db.execute("UPDATE jobs SET artifact='broken' WHERE submit_key=?", (r["nodes"][0]["key"],))
     with pytest.raises(ValueError, match="workflow_evidence_changed"):
         lab.run(m, approved=pin, result="count")

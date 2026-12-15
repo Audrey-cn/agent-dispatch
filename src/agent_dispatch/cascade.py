@@ -45,7 +45,7 @@ def cascade(
         if approved is not None and approved != plan.sha:
             raise ValueError("stale_cascade_plan")
         advance = execute and (steps is None or spent < steps)
-        with q._connect(write=advance) as db:
+        with q.write() if advance else q.read() as db:
             snap = Snapshot(plan)
             snap.read(db)
             if part is not None:
@@ -65,7 +65,8 @@ def cascade(
         # process launch occurs inside the transaction that picked the next item.
         project.require_current()
         policy = project.policy(stage.capability, stage.binding.route)
-        assert policy is not None
+        if policy is None:
+            raise ValueError("outside_project")
         binding = policy.binding_for(q.get_job(task))
         if binding != stage.binding:
             raise ValueError("registration_changed")

@@ -106,7 +106,7 @@ def test_busy_consent_skips_enrollment_without_blocking_queue(host):
         assert host("ask", "--type", "count", "--key", "busy", data="ok")["state"] == "accepted"
         assert time.monotonic() - started < 3
     assert host("ask", "--type", "count", "--key", "next", data="ok")["state"] == "accepted"
-    with Queue(Path("jobs.db"))._connect() as db:
+    with Queue(Path("jobs.db")).read() as db:
         assert db.execute("SELECT count(*) FROM research_enrollment").fetchone()[0] == 1
 
 
@@ -122,7 +122,7 @@ def test_member_assignment_not_shared_retroactive_or_reenrolled(host):
     host("ask", "--type", "count", "--key", "other", project="beta", data="not included")
     host("ask", "--type", "count", "--key", "member", data="not included")
     q = Queue(Path("jobs.db"))
-    with q._connect() as db:
+    with q.read() as db:
         ids = db.execute("SELECT task FROM research_enrollment").fetchall()
         assert len(ids) == 1 and ids[0][0] != prior["task_id"]
     assert not host("research", "status", project="beta")["enabled"]
@@ -200,11 +200,11 @@ def test_batch_cli_and_mcp_share_approved_scope(host):
     h = host("batch", sample)["plan_sha256"]
     for _ in range(2):
         assert host("batch", sample, "--execute", "--if-plan", h)["accepted"] == 3
-    with q._connect() as db:
+    with q.read() as db:
         assert db.execute("SELECT count(*) FROM research_enrollment").fetchone()[0] == 4
     host("research", "disable")
     tools.submit_task("count", "extra", "hello")
-    with q._connect() as db:
+    with q.read() as db:
         assert db.execute("SELECT count(*) FROM research_enrollment").fetchone()[0] == 4
 
 

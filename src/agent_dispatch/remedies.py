@@ -298,13 +298,13 @@ def _preview(db: sqlite3.Connection, task: str, now: float) -> dict[str, Any]:
 
 
 def preview(queue: "Queue", task: str) -> dict[str, Any]:
-    with queue._connect() as db:
+    with queue.read() as db:
         return _preview(db, task, time.time())
 
 
 def apply_patch(queue: "Queue", task: str, expected: str) -> dict[str, Any]:
     """Consume one incident under the same write lock used for claims."""
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         now = time.time()
         current = _preview(db, task, now)
         if not current["applicable"] or expected != current["preview_sha256"]:
@@ -337,7 +337,7 @@ def apply_patch(queue: "Queue", task: str, expected: str) -> dict[str, Any]:
 
 
 def rollback(queue: "Queue", patch_id: str) -> dict[str, Any]:
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         now = time.time()
         result = db.execute(
             "UPDATE remedy_patches SET revoked_at=? WHERE patch_id=? AND revoked_at IS NULL AND until>?",
@@ -351,7 +351,7 @@ def rollback(queue: "Queue", patch_id: str) -> dict[str, Any]:
 def history(queue: "Queue", *, limit: int = 25, active: bool = False) -> dict[str, Any]:
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError("invalid_limit")
-    with queue._connect() as db:
+    with queue.read() as db:
         now = time.time()
         rows = db.execute(
             """
@@ -369,7 +369,7 @@ def history(queue: "Queue", *, limit: int = 25, active: bool = False) -> dict[st
 
 def recheck(queue: "Queue", task: str, candidate: Path) -> dict[str, Any]:
     """Test a proposed correction offline, without replacing the actual delivery."""
-    with queue._connect() as db:
+    with queue.read() as db:
         row = _evidence(db, task)
     if not _eligible(row) or not _can_recheck(row):
         raise ValueError("recheck_unavailable")
@@ -400,12 +400,13 @@ def recheck(queue: "Queue", task: str, candidate: Path) -> dict[str, Any]:
 def guide_task(path: Path, task: str, candidate: Path | None = None) -> tuple[dict[str, Any], bool]:
     """One read snapshot. A preview grants no authority to apply or resubmit."""
     from .feedback import FeedbackQueue
+    from .queue import schema_features
     from .receipt import receipt
     from .recovery import guidance
 
     queue = FeedbackQueue(path)
-    with queue._connect() as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] != 5:
+    with queue.read() as db:
+        if not schema_features(db).is_current:
             raise ValueError("unsupported_db_version")
         record = queue._inspect(db, task)
         result = receipt(record)

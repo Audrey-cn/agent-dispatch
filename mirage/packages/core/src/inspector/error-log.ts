@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWrite, isMissing } from "../config/atomic.js";
@@ -27,6 +28,15 @@ export interface RedactedErrorLogEntry extends StreamMetrics {
 }
 
 const MAX_ERROR_LOGS = 200;
+
+function redactSystemMessage(message: string): string {
+  return message
+    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*/gi, "[redacted]")
+    .replace(/\b(?:authorization|api[_-]?key|token|password|secret)\s*[:=]\s*[^\s,;]+/gi, "[redacted]")
+    .replace(/\b(?:https?|wss?):\/\/[^\s/@]+:[^\s/@]+@/gi, "[redacted-url]")
+    .replace(/(?:\/Users\/|\/home\/|[A-Za-z]:\\)[^\s"']+/g, "[path]")
+    .slice(0, 300);
+}
 
 export function toRedactedErrorEntry(record: InspectorRecord): RedactedErrorLogEntry {
   return {
@@ -109,6 +119,31 @@ export class ErrorLogStore {
     const interrupted = record.continuity && ["stalled", "blocked", "incomplete"].includes(record.continuity.state);
     if (record.statusCode < 400 && !hasNotableAudit && !interrupted) return;
     this.entries.push(toRedactedErrorEntry(record));
+    if (this.entries.length > MAX_ERROR_LOGS) {
+      this.entries = this.entries.slice(-MAX_ERROR_LOGS);
+    }
+    this.persist();
+  }
+
+  recordSystemError(source: string, message: string): void {
+    this.entries.push({
+      id: "system-" + randomUUID(),
+      timestamp: new Date().toISOString(),
+      slotId: source,
+      upstreamId: source,
+      upstreamName: source,
+      protocol: "openai",
+      targetModel: source,
+      isStream: false,
+      statusCode: 500,
+      totalMs: 0,
+      hasImages: false,
+      imageCount: 0,
+      toolCount: 0,
+      errorMessage: redactSystemMessage(message),
+      failoverAttempts: [],
+      sanitizations: [],
+    });
     if (this.entries.length > MAX_ERROR_LOGS) {
       this.entries = this.entries.slice(-MAX_ERROR_LOGS);
     }

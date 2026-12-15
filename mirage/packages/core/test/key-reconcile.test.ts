@@ -111,7 +111,7 @@ describe("UpstreamKeyPool key reconciliation", () => {
 
   it("clears only the upstream whose endpoint changed", async () => {
     const dataDir = await makeDataDir();
-    let clock = 1000;
+    const clock = 1000;
     const pool = new UpstreamKeyPool({ dataDir, now: () => clock });
 
     const upA = makeUpstream("a", "A", "https://a.example.com", ["key-a-0"]);
@@ -148,11 +148,9 @@ describe("UpstreamKeyPool key reconciliation", () => {
 
   it("clears sticky alert for one upstream via explicit reset", async () => {
     const dataDir = await makeDataDir();
-    let clock = 1000;
+    const clock = 1000;
     const pool = new UpstreamKeyPool({ dataDir, now: () => clock });
 
-    const upA = makeUpstream("a", "A", "https://a.example.com", ["key-a-0"]);
-    const upB = makeUpstream("b", "B", "https://b.example.com", ["key-b-0"]);
     pool.recordHardFailure("a", 0, "key-a-0", 401);
     pool.recordHardFailure("b", 0, "key-b-0", 401);
 

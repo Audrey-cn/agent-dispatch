@@ -105,7 +105,7 @@ def history(
     result = {name: History() for name in bindings}
     if not bindings:
         return result
-    with q._connect() as db:
+    with q.read() as db:
         joined = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cascade_steps'"
         ).fetchone()
@@ -123,7 +123,9 @@ def history(
             if joined
             else "NULL plan_sha,NULL part,NULL stage,0 has_worker,0 has_repair"
         )
-        query = f"""
+        query = (
+            f""  # noqa: S608 - fragments are allowlisted columns
+            f"""
             SELECT a.task_id,a.state,a.reason,a.elapsed_ns,a.observation,a.settled_at,a.pool,
                    json_extract(j.spec,'$.kind') kind,
                    json_extract(j.spec,'$.route') route, json_extract(j.spec,'$.binding_hash') binding,
@@ -138,6 +140,7 @@ def history(
             AND coalesce(json_extract(j.decision,'$.probe'),0)=0
             ORDER BY a.rowid
         """
+        )
         paths: dict[tuple[Any, ...], list[Json]] = defaultdict(list)
         for r in db.execute(query, (kind,)):
             identity = (r["plan_sha"], r["part"]) if r["plan_sha"] else (r["task_id"],)

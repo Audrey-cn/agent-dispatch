@@ -222,7 +222,7 @@ def status(project: Project, queue: Queue) -> dict[str, Any]:
         cap: preview(project, queue, cap, history=history)
         for cap in (*LOCAL_TYPES, *project.grants)
     }
-    with queue._connect() as db:
+    with queue.read() as db:
         open_tasks = {
             row[0]: row[1]
             for row in db.execute(
@@ -318,164 +318,236 @@ def _run(
     return _response(queue, task, limits=limits)
 
 
-def agent_command(
-    args: argparse.Namespace,
-    read_input: Callable[[argparse.Namespace, bool], tuple[str, str | None]],
-) -> tuple[object, bool] | None:
-    if args.command == "skill":
-        import shutil
+def _skill_command(args: argparse.Namespace) -> tuple[object, bool]:
+    import shutil
 
-        source = Path(__file__).parent / "skills" / "agent-dispatch"
-        try:
-            shutil.copytree(source, args.output)
-        except FileExistsError:
-            raise ValueError("output_exists") from None
-        return {"saved": True, "name": "agent-dispatch"}, True
-    if args.command == "init":
-        initialized = initialize_project(args)
-        first_use(args.project, args.db)
-        next_steps(args, initialized)
-        return initialized, True
-    if args.command not in ("status", "ask", "resume", "mcp-config", "serve"):
-        return None
-    project = load_project(args.project)
-    if args.command in ("serve", "mcp-config"):
-        from .project_bridge import (
-            FixedBatch,
-            FixedCascade,
-            exposed,
-            pinned_batch,
-            pinned_cascade,
-            serve_project,
-        )
+    source = Path(__file__).parent / "skills" / "agent-dispatch"
+    try:
+        shutil.copytree(source, args.output)
+    except FileExistsError:
+        raise ValueError("output_exists") from None
+    return {"saved": True, "name": "agent-dispatch"}, True
 
-        allowed = exposed(project, args.types)
-        flags = [v for c in args.types for v in ("--type", c)]
-        from .workflow_bridge import FixedWorkflow, pinned_workflow
 
-        pin: FixedBatch | FixedCascade | FixedWorkflow | None = None
-        if args.workflow is not None:
-            if any(v is not None for v in (args.optimize, args.cascade, args.batch)):
-                raise ValueError("conflicting_plans")
-            if not args.if_plan:
-                raise ValueError("workflow_plan_required")
-            path = args.workflow.absolute()
-            pin = pinned_workflow(
-                project, project_queue(project.root, args.db), allowed, path, args.if_plan
-            )
-            flags.extend(("--workflow", str(path), "--if-plan", args.if_plan))
-        elif args.optimize is not None:
-            from .optimized_bridge import optimized_types, serve_optimized
-            from .optimizer import load_policy
+def _init_command(args: argparse.Namespace) -> tuple[object, bool]:
+    initialized = initialize_project(args)
+    first_use(args.project, args.db)
+    next_steps(args, initialized)
+    return initialized, True
 
-            if args.batch is not None or args.cascade is not None or args.if_plan is not None:
-                raise ValueError("conflicting_plans")
-            allowed = optimized_types(project, args.types)
-            strategy = load_policy(args.optimize)
-            if (
-                strategy["effect"] != "read_only"
-                or not strategy["allow_external"]
-                or strategy.get("allow_managed_cli")
-            ):
-                raise ValueError("optimized_api_required")
-            if args.command == "serve":
-                serve_optimized(
-                    project,
-                    project_queue(project.root, args.db),
-                    allowed,
-                    strategy,
-                    policy_path=args.optimize.absolute(),
-                )
-                return None
-            flags.extend(("--optimize", str(args.optimize.absolute())))
-        elif args.cascade is not None:
-            if args.batch is not None:
-                raise ValueError("conflicting_plans")
-            if not args.if_plan:
-                raise ValueError("cascade_plan_required")
-            path = args.cascade.absolute()
-            pin = pinned_cascade(
-                project, project_queue(project.root, args.db), allowed, path, args.if_plan
-            )
-            flags.extend(("--cascade", str(path), "--if-plan", args.if_plan))
-        elif args.batch is not None or args.if_plan is not None:
-            if args.batch is None or not args.if_plan:
-                raise ValueError("batch_plan_required")
-            pin = pinned_batch(
-                project,
-                project_queue(project.root, args.db),
-                allowed,
-                args.batch.absolute(),
-                args.if_plan,
-            )
-            flags.extend(("--batch", str(args.batch.absolute()), "--if-plan", args.if_plan))
-        if args.command == "serve":
-            queue = pin.q if pin else project_queue(project.root, args.db)
-            serve_project(project, queue, allowed, pin)
-            return None
-        return {
-            "mcpServers": {
-                "agent-dispatch": {
-                    "command": sys.executable,
-                    "args": [
-                        "-I",
-                        "-B",
-                        "-m",
-                        "agent_dispatch",
-                        "--project",
-                        str(project.root),
-                        "--db",
-                        str(args.db.absolute()),
-                        "serve",
-                        *flags,
-                    ],
-                }
-            }
-        }, True
-    q = project_queue(project.root, args.db)
-    if args.command == "status":
-        first_use(project.root, args.db)
-        return status(project, q), True
-    if args.command == "resume":
-        return _run(project, q, args.task_id, args.background)
-    if args.optimize is not None:
-        from .optimizer import load_policy, optimize
 
-        if args.repair_json:
-            raise ValueError("invalid_json_repair_policy")
-        if args.context or args.image or args.region or args.submit_only or args.background:
-            raise ValueError("invalid_optimized_action")
-        if not args.key:
-            raise ValueError("optimization_key_required")
-        args.stdin = args.brief is None
-        text, _ = read_input(args, False)
-        kind = args.kind
-        if args.auto:
-            try:
-                kind = classify(text, project)
-            except ValueError:
-                if args.if_plan is not None:
-                    raise ValueError("stale_optimized_plan") from None
-                return dict(
-                    state="retain_main", delegate=False, reason="explicit_type_required"
-                ), True
-        if not kind:
-            raise ValueError("task_type_required")
-        result = optimize(
+def _workflow_pin(
+    args: argparse.Namespace, project: Project, allowed: tuple[str, ...]
+) -> tuple[Any, list[str]]:
+    from .workflow_bridge import pinned_workflow
+
+    flags: list[str] = []
+    if any(v is not None for v in (args.optimize, args.cascade, args.batch)):
+        raise ValueError("conflicting_plans")
+    if not args.if_plan:
+        raise ValueError("workflow_plan_required")
+    path = args.workflow.absolute()
+    pin = pinned_workflow(
+        project, project_queue(project.root, args.db), allowed, path, args.if_plan
+    )
+    flags.extend(("--workflow", str(path), "--if-plan", args.if_plan))
+    return pin, flags
+
+
+def _optimize_serve(
+    args: argparse.Namespace, project: Project
+) -> tuple[None, list[str] | None, bool]:
+    from .optimized_bridge import optimized_types, serve_optimized
+    from .optimizer import load_policy
+
+    if args.batch is not None or args.cascade is not None or args.if_plan is not None:
+        raise ValueError("conflicting_plans")
+    allowed = optimized_types(project, args.types)
+    strategy = load_policy(args.optimize)
+    if (
+        strategy["effect"] != "read_only"
+        or not strategy["allow_external"]
+        or strategy.get("allow_managed_cli")
+    ):
+        raise ValueError("optimized_api_required")
+    if args.command == "serve":
+        serve_optimized(
             project,
-            q,
-            load_policy(args.optimize),
-            key=args.key,
-            kind=kind,
-            text=text,
-            contract=read_contract(args.acceptance),
-            expected_sha256=args.expect_sha256,
-            retry=args.retry_on_reject,
-            route=args.route,
-            preview=args.preview,
-            approved=args.if_plan,
+            project_queue(project.root, args.db),
+            allowed,
+            strategy,
+            policy_path=args.optimize.absolute(),
         )
-        return result, args.preview or result["state"] in ("accepted", "retain_main")
+        return None, None, True
+    return None, ["--optimize", str(args.optimize.absolute())], False
+
+
+def _cascade_pin(
+    args: argparse.Namespace, project: Project, allowed: tuple[str, ...]
+) -> tuple[Any, list[str]]:
+    from .project_bridge import pinned_cascade
+
+    if args.batch is not None:
+        raise ValueError("conflicting_plans")
+    if not args.if_plan:
+        raise ValueError("cascade_plan_required")
+    path = args.cascade.absolute()
+    pin = pinned_cascade(project, project_queue(project.root, args.db), allowed, path, args.if_plan)
+    return pin, ["--cascade", str(path), "--if-plan", args.if_plan]
+
+
+def _batch_pin(
+    args: argparse.Namespace, project: Project, allowed: tuple[str, ...]
+) -> tuple[Any, list[str]]:
+    from .project_bridge import pinned_batch
+
+    if args.batch is None or not args.if_plan:
+        raise ValueError("batch_plan_required")
+    pin = pinned_batch(
+        project, project_queue(project.root, args.db), allowed, args.batch.absolute(), args.if_plan
+    )
+    return pin, ["--batch", str(args.batch.absolute()), "--if-plan", args.if_plan]
+
+
+def _serve_plans(
+    args: argparse.Namespace, project: Project, allowed: tuple[str, ...], flags: list[str]
+) -> tuple[Any, bool]:
+    if args.workflow is not None:
+        pin, extra = _workflow_pin(args, project, allowed)
+        flags.extend(extra)
+        return pin, False
+    if args.optimize is not None:
+        pin, opt_flags, handled = _optimize_serve(args, project)
+        if opt_flags:
+            flags.extend(opt_flags)
+        return pin, handled
+    if args.cascade is not None:
+        pin, extra = _cascade_pin(args, project, allowed)
+        flags.extend(extra)
+        return pin, False
+    if args.batch is not None or args.if_plan is not None:
+        pin, extra = _batch_pin(args, project, allowed)
+        flags.extend(extra)
+        return pin, False
+    return None, False
+
+
+def _serve_command(args: argparse.Namespace, project: Project) -> tuple[object, bool] | None:
+    from .project_bridge import exposed, serve_project
+
+    allowed = exposed(project, args.types)
+    flags = [v for c in args.types for v in ("--type", c)]
+    pin, handled = _serve_plans(args, project, allowed, flags)
+    if handled:
+        return None
+    if args.command == "serve":
+        queue = pin.q if pin else project_queue(project.root, args.db)
+        serve_project(project, queue, allowed, pin)
+        return None
+    return {
+        "mcpServers": {
+            "agent-dispatch": {
+                "command": sys.executable,
+                "args": [
+                    "-I",
+                    "-B",
+                    "-m",
+                    "agent_dispatch",
+                    "--project",
+                    str(project.root),
+                    "--db",
+                    str(args.db.absolute()),
+                    "serve",
+                    *flags,
+                ],
+            }
+        }
+    }, True
+
+
+def _ask_optimize(
+    args: argparse.Namespace,
+    project: Project,
+    queue: Queue,
+    read_input: Callable[[argparse.Namespace, bool], tuple[str, str | None]],
+) -> tuple[object, bool]:
+    from .optimizer import load_policy, optimize
+
+    if args.repair_json:
+        raise ValueError("invalid_json_repair_policy")
+    if args.context or args.image or args.region or args.submit_only or args.background:
+        raise ValueError("invalid_optimized_action")
+    if not args.key:
+        raise ValueError("optimization_key_required")
+    args.stdin = args.brief is None
+    text, _ = read_input(args, False)
+    kind = args.kind
+    if args.auto:
+        try:
+            kind = classify(text, project)
+        except ValueError:
+            if args.if_plan is not None:
+                raise ValueError("stale_optimized_plan") from None
+            return dict(state="retain_main", delegate=False, reason="explicit_type_required"), True
+    if not kind:
+        raise ValueError("task_type_required")
+    result = optimize(
+        project,
+        queue,
+        load_policy(args.optimize),
+        key=args.key,
+        kind=kind,
+        text=text,
+        contract=read_contract(args.acceptance),
+        expected_sha256=args.expect_sha256,
+        retry=args.retry_on_reject,
+        route=args.route,
+        preview=args.preview,
+        approved=args.if_plan,
+    )
+    return result, args.preview or result["state"] in ("accepted", "retain_main")
+
+
+def _ask_preview(
+    args: argparse.Namespace,
+    project: Project,
+    queue: Queue,
+    policy: Any,
+    kind: str,
+    text: str,
+    context: str | None,
+    vision: object,
+    job_args: dict[str, Any],
+) -> tuple[object, bool]:
+    info = preview(project, queue, kind, args.route)
+    if args.repair_json:
+        info["repair_json"] = True
+    if info["selected"]:
+        prepare_text(
+            profile=policy.registry.profile if policy else LOCAL_PROFILE,
+            capability=kind,
+            pool=policy.pool if policy else None,
+            route_id=info["selected"],
+            binding=policy.registry.resolve(info["selected"]) if policy else None,
+            **job_args,
+        )
+    info.update(
+        input_bytes=len(text.encode()),
+        context_bytes=len(context.encode()) if context else 0,
+        max_retries=int(args.retry_on_reject),
+        image=vision is not None,
+    )
+    return info, info["selected"] is not None
+
+
+def _ask_command(
+    args: argparse.Namespace,
+    project: Project,
+    queue: Queue,
+    read_input: Callable[[argparse.Namespace, bool], tuple[str, str | None]],
+) -> tuple[object, bool]:
+    if args.optimize is not None:
+        return _ask_optimize(args, project, queue, read_input)
     if args.if_plan is not None:
         raise ValueError("optimization_policy_required")
     kind = args.kind or ("vision" if args.image else None)
@@ -506,30 +578,34 @@ def agent_command(
         expected_sha256=args.expect_sha256,
     )
     if args.preview:
-        info = preview(project, q, kind, args.route)
-        if args.repair_json:
-            info["repair_json"] = True
-        if info["selected"]:
-            prepare_text(
-                profile=policy.registry.profile if policy else LOCAL_PROFILE,
-                capability=kind,
-                pool=policy.pool if policy else None,
-                route_id=info["selected"],
-                binding=policy.registry.resolve(info["selected"]) if policy else None,
-                **job_args,
-            )
-        info.update(
-            input_bytes=len(text.encode()),
-            context_bytes=len(context.encode()) if context else 0,
-            max_retries=int(args.retry_on_reject),
-            image=vision is not None,
-        )
-        return info, info["selected"] is not None
+        return _ask_preview(args, project, queue, policy, kind, text, context, vision, job_args)
     project.require_current()
     if policy:
-        task = policy.submit(q, **job_args)
+        task = policy.submit(queue, **job_args)
     else:
-        task = q.submit(prepare_text(profile=LOCAL_PROFILE, capability=kind, **job_args))
+        task = queue.submit(prepare_text(profile=LOCAL_PROFILE, capability=kind, **job_args))
     if args.submit_only:
-        return _response(q, task, deliver=False)[0], True
-    return _run(project, q, task, args.background)
+        return _response(queue, task, deliver=False)[0], True
+    return _run(project, queue, task, args.background)
+
+
+def agent_command(
+    args: argparse.Namespace,
+    read_input: Callable[[argparse.Namespace, bool], tuple[str, str | None]],
+) -> tuple[object, bool] | None:
+    if args.command == "skill":
+        return _skill_command(args)
+    if args.command == "init":
+        return _init_command(args)
+    if args.command not in ("status", "ask", "resume", "mcp-config", "serve"):
+        return None
+    project = load_project(args.project)
+    if args.command in ("serve", "mcp-config"):
+        return _serve_command(args, project)
+    queue = project_queue(project.root, args.db)
+    if args.command == "status":
+        first_use(project.root, args.db)
+        return status(project, queue), True
+    if args.command == "resume":
+        return _run(project, queue, args.task_id, args.background)
+    return _ask_command(args, project, queue, read_input)

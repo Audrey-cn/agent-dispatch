@@ -81,7 +81,7 @@ def optimized_capacity(db: sqlite3.Connection, view: dict[str, Any], token_charg
     )
     args = (view["pool"], observed, observed)
     if "tokens" not in limits:
-        used = int(db.execute("SELECT count(*) FROM attempts a " + affected, args).fetchone()[0])
+        used = int(db.execute("SELECT count(*) FROM attempts a " + affected, args).fetchone()[0])  # noqa: S608
         return max(0, min(3, limits["requests"] - used))
     costed = _has_costs(db)
     join = (
@@ -91,7 +91,7 @@ def optimized_capacity(db: sqlite3.Connection, view: dict[str, Any], token_charg
         else ""
     )
     rows = db.execute(
-        f"SELECT {'c.token_charge' if costed else 'NULL'}, a.observation, "
+        f"SELECT {'c.token_charge' if costed else 'NULL'}, a.observation, "  # noqa: S608
         "json_extract(j.spec,'$.kind') FROM attempts a JOIN jobs j ON j.task_id=a.task_id "
         f"{join}{affected}",
         args,

@@ -5,7 +5,8 @@ import { createServer, type IncomingHttpHeaders, type ServerResponse } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { createMirageServer, DEFAULT_SANITIZER_FLAGS, type DispatchRoute } from "../src/index.js";
+import { createMirageServer, DEFAULT_SANITIZER_FLAGS, DISPATCH_LIMITS, type DispatchRoute, type PoolSyncPayload } from "../src/index.js";
+import sharedLimits from "../../../../schemas/dispatch-limits.json" with { type: "json" };
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -659,4 +660,30 @@ it("builds an independent v2 dispatch pool catalog directly from upstreams with 
   expect(mirage.dispatchPoolCatalog().map(item => item.blocked)).toEqual(["exhausted", "exhausted"]);
   expect((await call({ key: apiToken, endpoint }, { model: "pool-fast" })).status).toBe(402);
   expect(hits).toHaveLength(6);
+});
+
+it("keeps the shared dispatch limits and pool sync payload contract in sync with Python", () => {
+  expect(DISPATCH_LIMITS).toEqual(sharedLimits);
+  expect(sharedLimits.gateway.poolCompletionTimeoutMs).toBeLessThan(
+    sharedLimits.poolSync.workerRouteTimeoutSeconds * 1000,
+  );
+  const golden: PoolSyncPayload = {
+    endpoint: "http://127.0.0.1:18765/v1/chat/completions",
+    capabilities: ["extract", "review", "summarize"],
+    limit: 150,
+    adaptive: true,
+    routes: [
+      {
+        kind: "api",
+        upstreamId: "provider-a",
+        provider: "Provider A",
+        model: "demo/model-fast",
+        token: "mdp_" + "a".repeat(64),
+        routeKey: "1".repeat(64),
+      },
+    ],
+  };
+  expect(golden.routes).toHaveLength(1);
+  expect(golden.routes[0]?.kind).toBe("api");
+  expect(golden.limit).toBeLessThanOrEqual(10000);
 });

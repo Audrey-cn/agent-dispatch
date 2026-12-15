@@ -229,7 +229,7 @@ def test_original_task_replay_is_read_only_and_bound_to_evidence(source, job):
     ],
 )
 def test_job_must_match_attempt_and_state(source, job, sql):
-    with job["queue"]._connect(write=True) as db:
+    with job["queue"].write() as db:
         db.execute(sql)
     with pytest.raises(ValueError, match="patch_evidence_mismatch"):
         source.verify(**job)
@@ -249,7 +249,7 @@ def test_job_conflicting_transport_receipt(job, field, value):
     q, task = job["queue"], job["task_id"]
     ob = q.inspect(task)["attempts"][-1]["observation"]
     ob[field] = value
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("UPDATE attempts SET observation=?", (json.dumps(ob),))
     with pytest.raises(ValueError, match="patch_evidence_mismatch"):
         patch_verify._from_job(q, task, job["brief_sha256"])
@@ -257,7 +257,7 @@ def test_job_conflicting_transport_receipt(job, field, value):
 
 def test_journal_digest_records_corrections(source, job):
     snapshot = source.verify(**job)
-    with job["queue"]._connect(write=True) as db:
+    with job["queue"].write() as db:
         db.execute("UPDATE attempts SET elapsed_ns=elapsed_ns+1")
     with pytest.raises(ValueError, match="stale_patch_evidence"):
         source.verify(**job, expected_evidence=snapshot["evidence_sha256"])

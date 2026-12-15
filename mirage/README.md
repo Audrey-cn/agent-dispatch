@@ -267,7 +267,7 @@ npm run dev:sandbox
 | --- | --- |
 | 启动桌面版 | `npm run start:desktop` |
 | 启动无界面网关 | `npm run build:core`，然后 `npm run cli -- start --port 18765` |
-| 检查并测试 | `npm run typecheck && npm run build && npm test` |
+| 检查并测试 | `npm run lint && npm run typecheck && npm run build && npm test` |
 | 在对应平台打包 | `npm run dist:mac`、`npm run dist:win`、`npm run dist:linux` |
 
 桌面版与 CLI 默认使用相同端口，请选择其一。开发入口包括[协议适配](./packages/core/src/adapters)、[工具参数与流式处理](./packages/core/src/sanitizer)、[路由与熔断](./packages/core/src/router)、[配置接管与还原](./packages/core/src/config/takeover.ts)和[更新校验](./apps/desktop/src/updates.ts)。

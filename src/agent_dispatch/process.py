@@ -28,7 +28,7 @@ def validate_cli(argv: tuple[str, ...], env_names: tuple[str, ...] = ()) -> None
         not isinstance(argv, tuple)
         or not argv
         or any(not isinstance(arg, str) or "\x00" in arg for arg in argv)
-        or not os.path.isabs(argv[0])
+        or not Path(argv[0]).is_absolute()
         or not isinstance(env_names, tuple)
         or any(
             not isinstance(name, str)
@@ -60,7 +60,8 @@ def _collect(
     cancelled: Callable[[], bool],
     events: CliEvents | None = None,
 ) -> Execution:
-    assert process.stdout is not None
+    if process.stdout is None:
+        raise ValueError("process_io_unavailable")
     output = bytearray()
     stopped = False
     error = None
@@ -209,7 +210,7 @@ def run_cli(
             if time.monotonic() >= due:
                 return Execution(error="progress_timeout" if due < deadline else "timeout")
             try:
-                process = subprocess.Popen(
+                process = subprocess.Popen(  # noqa: S603
                     argv,
                     stdin=stdin,
                     stdout=subprocess.PIPE,

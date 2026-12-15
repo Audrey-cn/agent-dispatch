@@ -261,3 +261,23 @@ it("separates upstream throttling from cooldown skips and tracks actual continua
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("redacts credentials and local paths in system error log entries", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mirage-system-errors-"));
+  try {
+    const logs = new ErrorLogStore(dir);
+    logs.recordSystemError(
+      "dispatch-pool-sync",
+      "Bearer secret-token at /Users/alice/project token=abc https://user:pass@example.test",
+    );
+    const entry = new ErrorLogStore(dir).list()[0];
+    expect(entry?.id.startsWith("system-")).toBe(true);
+    expect(entry?.errorMessage).not.toContain("secret-token");
+    expect(entry?.errorMessage).not.toContain("token=abc");
+    expect(entry?.errorMessage).not.toContain("/Users/alice");
+    expect(entry?.errorMessage).not.toContain("user:pass");
+    expect(entry?.errorMessage).toContain("[redacted]");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

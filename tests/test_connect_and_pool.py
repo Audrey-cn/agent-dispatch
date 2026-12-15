@@ -978,7 +978,7 @@ def test_legacy_missing_pool_is_not_verified_until_resync(tmp_path, monkeypatch)
     sync = mirage_setup.sync_pool
     first = sync(payload)
     queue = Queue(Path(first["root"]) / "jobs.sqlite3")
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         assert db.execute("DELETE FROM pools WHERE pool='mirage-pool'").rowcount == 1
     with pytest.raises(ValueError, match="^personal_project_invalid$"):
         sync({"verify": first["pin"]})

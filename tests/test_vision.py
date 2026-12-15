@@ -488,7 +488,7 @@ def test_vision_accepts_single_markdown_json_fence_and_rejects_surrounding_prose
     assert json.loads(r["artifact"])["answer"] == "Red"
     from agent_dispatch.queue import digest
 
-    with q._connect() as db:
+    with q.read() as db:
         observation = json.loads(
             db.execute("SELECT observation FROM attempts WHERE task_id=?", (t,)).fetchone()[0]
         )

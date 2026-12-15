@@ -54,7 +54,8 @@ class Node:
                 raise ValueError("invalid_workflow_collection") from None
         if self.source:
             return bodies[self.source]
-        assert self.text is not None
+        if self.text is None:
+            raise ValueError("invalid_workflow_collection")
         return self.text
 
     def settings(self, policy: Json) -> Json:
@@ -343,7 +344,8 @@ def estimate(choices: list[Json], budget: Json) -> tuple[Json, str | None]:
     for key in ("max_attempts", "max_output_tokens"):
         if report[key] > budget[key]:
             return report, key
-    if "max_estimated_tokens" in budget:
-        if total is None or total > budget["max_estimated_tokens"]:
-            return report, "max_estimated_tokens"
+    if "max_estimated_tokens" in budget and (
+        total is None or total > budget["max_estimated_tokens"]
+    ):
+        return report, "max_estimated_tokens"
     return report, None

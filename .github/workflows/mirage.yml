@@ -39,6 +39,8 @@ jobs:
           uv sync --project .. --locked --python 3.11
       - name: Install dependencies
         run: npm ci
+      - name: Lint
+        run: npm run lint
       - name: Typecheck
         run: npm run typecheck
       - name: Build all workspaces

@@ -13,7 +13,7 @@ from pathlib import Path
 from .evidence import report
 from .http_api import _decode_json
 from .private_files import read_regular
-from .queue import Queue
+from .queue import Queue, schema_features
 
 _STATES = (
     "answer",
@@ -71,8 +71,9 @@ class FeedbackQueue(Queue):
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("PRAGMA temp_store=MEMORY")
             db.execute("BEGIN")
-            if db.execute("PRAGMA application_id").fetchone()[0] != 1094995012 or (
-                db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3, 4, 5)
+            if (
+                db.execute("PRAGMA application_id").fetchone()[0] != 1094995012
+                or not schema_features(db).supported
             ):
                 raise ValueError("unsupported_db_version")
             yield db
@@ -189,7 +190,8 @@ def feedback_preview(
             raise ValueError("invalid_mirage_stats") from None
         source = "mirage"
     else:
-        assert queue is not None
+        if queue is None:
+            raise ValueError("choose_one_feedback_source")
         try:
             groups = _dispatch(queue)
         except (OSError, sqlite3.Error, ValueError, RecursionError):

@@ -81,7 +81,8 @@ def trial_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     data = _read(args.file)
     if args.trial_action == "record":
         evaluate(data, db=None, plan=True)
-        assert isinstance(data, dict)
+        if not isinstance(data, dict):
+            raise ValueError("trial_invalid")
         for case in data["cases"]:
             if case["id"] == args.case and "arms" in case:
                 case["arms"].append(_read(args.arm))
@@ -174,7 +175,8 @@ class _Trial:
 
     def charges(self, rows: object) -> tuple[Json, Json, int]:
         _require(isinstance(rows, list) and len(rows) <= 512)
-        assert isinstance(rows, list)
+        if not isinstance(rows, list):
+            raise ValueError("trial_invalid")
         unique: dict[str, Json] = {}
         for row in rows:
             _require(

@@ -102,7 +102,7 @@ def test_confirmed_keys_compete_for_one_real_reservation(host):
     run_job(q, other, b)
     assert calls == ["beta"]
     assert q.pool_status("common", a.limits)["reserved_total"] == 2
-    with q._connect(write=True) as db:
+    with q.write() as db:
         assert db.execute("SELECT permit FROM guard_state").fetchone()[0] is None
         with pytest.raises(sqlite3.IntegrityError, match="identity_check_required"):
             db.execute(
@@ -202,7 +202,7 @@ def test_rotation_keeps_charges_and_requires_fresh_quota_and_window(host, monkey
     assert call("windows", "show", "common")["reason"] == "window_unknown"
     assert q.quota("common")["reason"] == "quota_unknown"
     assert q.pool_status("common", b.limits)["reserved_total"] == 1
-    with q._connect() as db:
+    with q.read() as db:
         assert db.execute("SELECT charged FROM quota_snapshots").fetchone()[0] == 1
 
 
@@ -286,7 +286,7 @@ def test_both_old_and_new_hosts_reject_observations_before_confirmation(host):
     )
     with pytest.raises(ValueError, match="stale_quota"):
         q.set_quota("common", **data)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         with pytest.raises(sqlite3.IntegrityError, match="stale_quota"):
             db.execute(
                 "INSERT OR REPLACE INTO quota_snapshots "

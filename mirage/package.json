@@ -1,6 +1,5 @@
 {
   "name": "agy-mirage-monorepo",
-  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Mirage (agy-mirage) — Universal GenAI Gateway for Antigravity Desktop / CLI",
@@ -16,6 +15,7 @@
     "build:dispatch": "node scripts/build-dispatch.mjs",
     "build:core": "npm run build --workspace=@agy-mirage/core && npm run build --workspace=@agy-mirage/cli",
     "typecheck": "tsc -b packages/core packages/cli apps/desktop && npm run typecheck --workspace=@agy-mirage/ui",
+    "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
     "cli": "tsx packages/cli/src/index.ts",
@@ -28,10 +28,14 @@
     "dist:linux": "node scripts/package-desktop.mjs --linux --x64"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.0",
     "electron-builder": "26.0.12",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^3.1.2"
   }
 }

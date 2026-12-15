@@ -25,6 +25,7 @@ dev = [
     "mypy>=1.13,<2",
     "pytest>=8,<10",
     "pytest-cov>=6,<8",
+    "radon>=6,<7",
     "ruff>=0.10,<1",
 ]
 
@@ -40,7 +41,12 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I"]
+select = ["E4", "E7", "E9", "F", "I", "B", "SIM", "PTH", "BLE", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S103", "S105", "S106", "S603", "S607", "S608", "PTH101", "PTH113", "PTH115", "PTH117", "PTH120", "SIM105", "SIM112", "SIM117"]
+"integrations/**" = ["BLE001", "S101", "PTH113", "PTH117", "PTH120", "S105", "S106", "S603", "S607", "S608", "SIM105", "SIM112", "SIM117", "SIM905"]
+"modules/feedback-lab/tests/**" = ["S101", "S603"]
 
 [tool.mypy]
 python_version = "3.11"

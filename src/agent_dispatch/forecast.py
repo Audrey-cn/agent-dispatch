@@ -6,8 +6,9 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
+from . import queue_views
 from .feedback import FeedbackQueue
 from .http_api import _decode_json
 from .private_files import encode_json
@@ -68,22 +69,14 @@ def _signature(plan: str, cohort: str, payload: bytes) -> str:
 def _rows(
     db: sqlite3.Connection, *, plan: str | None = None, cohort: str | None = None
 ) -> Iterator[tuple[str, Json]]:
-    if not db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='forecasts_v1'"
-    ).fetchone():
-        return
-    sql = "SELECT plan_sha,cohort,payload,checksum FROM forecasts_v1"
-    args: tuple[object, ...] = ()
-    if cohort is not None:
-        sql += " WHERE cohort=? ORDER BY seq DESC LIMIT ?"
-        args = (cohort, _WINDOW)
-    elif plan is not None:
-        sql += " WHERE plan_sha=?"
-        args = (plan,)
-    for key, group, raw, checksum in db.execute(sql, args):
+    for key, group, raw, checksum in queue_views.forecast_records(
+        db, plan=plan, cohort=cohort, window=_WINDOW
+    ):
         try:
             if (
-                not _sha(key)
+                not isinstance(key, str)
+                or not isinstance(group, str)
+                or not _sha(key)
                 or not _sha(group)
                 or not isinstance(raw, bytes)
                 or len(raw) > 1024
@@ -95,7 +88,7 @@ def _rows(
                 raise ValueError
         except (ValueError, RecursionError):
             raise ValueError("forecast_corrupt") from None
-        yield group, row
+        yield group, cast(Json, row)
 
 
 def _get(db: sqlite3.Connection, key: str) -> tuple[str, Json]:
@@ -163,7 +156,7 @@ def record(
     if not _sha(plan_sha) or not _sha(cohort) or not _valid(data):
         raise ValueError("invalid_forecast")
     raw = encode_json(data)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS forecasts_v1 (seq INTEGER PRIMARY KEY,"
             "plan_sha TEXT NOT NULL UNIQUE, cohort TEXT NOT NULL,"
@@ -201,7 +194,7 @@ def calibration(q: Queue, cohort: str, *, enabled: bool = True) -> Json:
     )
     if not enabled:
         return out
-    with q._connect() as db:
+    with q.read() as db:
         rows = [r for _, r in _rows(db, cohort=cohort)]
     ratios, coordination, acceptance, host_totals = [], [], [], []
     for row in rows:
@@ -319,7 +312,7 @@ def forecast_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     ):
         raise ValueError("invalid_forecast")
     try:
-        with FeedbackQueue(args.db)._connect() as db:
+        with FeedbackQueue(args.db).read() as db:
             if key is None:
                 return _summary(db), True
             _, row = _get(db, key)
@@ -327,7 +320,7 @@ def forecast_command(args: argparse.Namespace) -> tuple[object, bool] | None:
                 return _detail(row), True
     except FileNotFoundError:
         raise ValueError("queue_not_found") from None
-    with Queue(args.db)._connect(write=True) as db:
+    with Queue(args.db).write() as db:
         cohort, row = _get(db, key)
         if row["coordination_tokens"] is not None:
             if host != (row["coordination_tokens"], row["acceptance_tokens"]):

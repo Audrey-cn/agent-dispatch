@@ -4,7 +4,7 @@ import os
 import sqlite3
 import stat
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,10 +43,8 @@ def cache(*, write: bool = False, create: bool = False) -> Iterator[sqlite3.Conn
     if create:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         _private(path.parent, directory=True)
-        try:
+        with suppress(FileExistsError):
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        except FileExistsError:
-            pass
     try:
         _private(path)
     except FileNotFoundError:

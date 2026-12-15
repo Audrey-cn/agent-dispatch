@@ -131,7 +131,8 @@ def _client(args: argparse.Namespace, source: str) -> None:
         file=sys.stderr,
     )
     options = report["choices"]
-    assert isinstance(options, dict)
+    if not isinstance(options, dict):
+        raise ValueError("invalid_source")
     for index, name in enumerate(("empty", "inherit"), 1):
         print(f"{index}. {name} · {options[name]}", file=sys.stderr)
 

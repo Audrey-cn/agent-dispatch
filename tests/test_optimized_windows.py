@@ -86,7 +86,7 @@ def lab(tmp_path, monkeypatch, capfd):
         return cascade(project, q, data, approved=approved, execute=True, optimized=optimized)
 
     def observe(*, reset=None, observed=None, **limits):
-        with q._connect(write=True) as db:
+        with q.write() as db:
             windows.bind(
                 db,
                 dict(pool="shared", source="manual", ttl=60, units={k: k for k in limits}),
@@ -273,7 +273,7 @@ def test_optimized_preview_and_run_consult_same_reservations(lab):
 def test_malformed_shared_receipt_cannot_create_headroom(lab, invalid):
     lab.observe(tokens=3 * CHARGE)
     assert lab.run("first")["state"] == "accepted"
-    with lab.q._connect(write=True) as db:
+    with lab.q.write() as db:
         db.execute("UPDATE attempts SET observation=?", (invalid,))
     assert lab.q.optimized_capacity("shared", CHARGE) == 0
 
@@ -281,7 +281,7 @@ def test_malformed_shared_receipt_cannot_create_headroom(lab, invalid):
 def test_changed_pending_reservation_fails_closed(lab):
     lab.observe(tokens=1)
     assert lab.run("untouched")["state"] == "blocked"
-    with lab.q._connect(write=True) as db:
+    with lab.q.write() as db:
         db.execute("UPDATE optimized_window_costs_v1 SET token_charge=1")
     with pytest.raises(ValueError, match="optimized_evidence_changed"):
         lab.run("untouched")

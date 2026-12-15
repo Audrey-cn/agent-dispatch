@@ -15,7 +15,7 @@ from .balance import _SOURCES, read_balance
 from .environment import CredentialSnapshot
 from .http_api import validate_api
 from .plan_usage import _SOURCE, plan_usage
-from .queue import Queue, digest
+from .queue import Queue, digest, schema_features
 from .routing import identifier
 from .worker import Binding, parse_binding, read_config
 
@@ -254,7 +254,7 @@ def _preview(
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as source:
         if source.execute("PRAGMA application_id").fetchone()[0] != 1094995012:
             raise ValueError("unsupported_db_version")
-        version = source.execute("PRAGMA user_version").fetchone()[0]
+        version = schema_features(source).version
         if version in (1, 2):
             return
         if version not in (3, 4, 5):
@@ -268,7 +268,7 @@ def _preview(
 @contextmanager
 def _edit(queue: Queue, pool: str) -> Iterator[tuple[sqlite3.Connection, float]]:
     """Keep the original check time when rolling back an invalid edit."""
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         now = time.time()
         db.execute("SAVEPOINT edit")
         try:
@@ -365,7 +365,8 @@ def window_command(args: argparse.Namespace) -> tuple[object, bool] | None:
             else:
                 raise ValueError("invalid_window")
     if action == "refresh":
-        assert queue is not None
+        if queue is None:
+            raise ValueError("invalid_window")
         return _finish(queue, view, generation, binding, args.key_env, credentials)
     if preview:
         result["preview"] = True

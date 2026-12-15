@@ -621,7 +621,7 @@ def test_summary_review(db, gateway, accept):
 def test_changed_artifact_fails_review(db, gateway):
     request, requests, *_ = gateway
     task = success(db, **request)
-    with Queue(db)._connect(write=True) as connection:
+    with Queue(db).write() as connection:
         connection.execute("UPDATE jobs SET artifact='changed'")
     review = invoke(db, decision(task))
     assert review == {"ok": False, "error": "digest_mismatch"}
@@ -665,7 +665,7 @@ def test_no_redirect_or_secret_echo_and_rate_limit_gate(db, gateway, status, sta
         followup = {**request, "requestId": str(uuid4())}
         blocked = success(db, **followup)
         assert blocked["state"] == "pending" and blocked["reason"] == "pool_cooldown"
-        with Queue(db)._connect(write=True) as connection:
+        with Queue(db).write() as connection:
             connection.execute("DELETE FROM pool_cooldowns")
         assert success(db, **followup)["state"] == "pending"
         assert not Queue(db).inspect(blocked["id"])["attempts"]
@@ -683,7 +683,7 @@ def test_expired_attempt_fenced_and_history_capped(db):
         )
         tasks.append(queue.submit(job))
     queue.claim(tasks[-1], None, timeout=5)
-    with queue._connect(write=True) as connection:
+    with queue.write() as connection:
         connection.execute("UPDATE attempts SET deadline=0")
     latest = success(db, op="list")
     assert [item["id"] for item in latest] == tasks[:0:-1]
@@ -757,7 +757,7 @@ def test_stats_all_jobs_by_creation_time_and_current_state(db, gateway):
     queue.claim(ids[2], None, timeout=120)
     queue.claim(ids[3], None, timeout=120)
     start, end = 1_720_000_000_001, 1_720_000_100_002
-    with queue._connect(write=True) as conn:
+    with queue.write() as conn:
         conn.execute("UPDATE attempts SET deadline=0 WHERE task_id=?", (ids[3],))
         conn.execute("UPDATE jobs SET created_at=?", (start / 1000,))
         conn.executemany(
@@ -871,7 +871,7 @@ def test_review_requires_presented_digest_and_legacy_history(db, gateway):
     task = success(db, **request)
     queue = Queue(db)
     # Old desktop databases have only engine tables, with no route labels.
-    with queue._connect(write=True) as conn:
+    with queue.write() as conn:
         old_schema = list(conn.execute("SELECT name FROM sqlite_master ORDER BY name"))
         old_version = conn.execute("PRAGMA user_version").fetchone()[0]
     assert success(db, op="get", id=task["id"]) == task
@@ -891,7 +891,7 @@ def test_review_requires_presented_digest_and_legacy_history(db, gateway):
     assert success(db, op="get", id=task["id"]) == task
     assert success(db, **review)["state"] == "accepted"
     assert invoke(db, review)["error"] == "not_in_review"
-    with queue._connect() as conn:
+    with queue.read() as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == old_version
         assert list(conn.execute("SELECT name FROM sqlite_master ORDER BY name")) == old_schema
     assert len(requests) == 1
@@ -910,7 +910,7 @@ def test_pages_partition_history_and_cancel_only_unstarted(db, gateway):
     queue.claim(ids[2], None, timeout=120)
     queue.claim(ids[3], None, timeout=120)
     queue.cancel(ids[3])
-    with queue._connect(write=True) as conn:
+    with queue.write() as conn:
         conn.execute("UPDATE attempts SET deadline=0 WHERE task_id=?", (ids[1],))
     cancelled = success(db, op="cancel", id=ids[0])
     assert cancelled["state"] == "cancelled" and cancelled["input"] == TEXT
@@ -939,7 +939,7 @@ def test_pages_partition_history_and_cancel_only_unstarted(db, gateway):
     assert {t["state"] for t in partitions[-1]["items"]} == {"failed", "cancelled", "uncertain"}
     assert sum(p["total"] for p in partitions) == first["total"]
     assert [t["state"] for t in page("active", 20)["items"]] == ["cancelling", "running"]
-    with queue._connect(write=True) as conn:
+    with queue.write() as conn:
         conn.executemany(
             "INSERT INTO events(task_id,state,reason,at) VALUES(?,?,?,?)",
             [(ids[2], "running", "private-reason", n) for n in range(22)],
@@ -958,7 +958,7 @@ def test_page_locates_selected_task_within_filtered_history(db):
         for _ in range(30)
     ]
     # The oldest row sorts first by timestamp. All other ties use descending rowid.
-    with queue._connect(write=True) as conn:
+    with queue.write() as conn:
         conn.execute("UPDATE jobs SET created_at=100+(task_id=?)", (ids[0],))
     queue.cancel(ids[0])
     history = success(db, op="list")
@@ -1209,7 +1209,7 @@ def test_quality_anonymous_window_and_review_outcomes(db, gateway):
     assert success(db, **period) == expected
     success(db, op="cancel", id=pending["id"])
     assert success(db, **period) == expected and len(requests) == 9
-    with Queue(db)._connect(write=True) as conn:
+    with Queue(db).write() as conn:
         conn.execute("UPDATE jobs SET created_at=100 WHERE task_id=?", (accepted["id"],))
     assert success(db, op="quality", fromMs=100000, toMs=100001) == [quality_row(accepted=1)]
     assert success(db, op="quality", fromMs=0, toMs=100000) == []
@@ -1257,7 +1257,7 @@ def test_cli_labels_use_recorded_client_only(db, claude):
     task = success(db, **claude)
     assert task["executor"] == "claude"
     for client in ("codex", None):
-        with Queue(db)._connect(write=True) as conn:
+        with Queue(db).write() as conn:
             conn.execute(
                 "UPDATE attempts SET observation=json_set(observation,'$.cli_client',?)",
                 (client,),

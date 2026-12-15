@@ -335,7 +335,7 @@ def initialize_project(args: argparse.Namespace) -> dict[str, Any]:
                 previous.require_current()
             elif target.exists():
                 raise ValueError("already_initialized")
-            os.replace(tmp, target)
+            tmp.replace(target)
             published = True
         finally:
             lock.rmdir()

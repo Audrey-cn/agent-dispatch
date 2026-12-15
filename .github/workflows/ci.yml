@@ -33,9 +33,15 @@ jobs:
       - name: Ruff format
         if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
         run: uv run --no-sync ruff format --diff .
+      - name: Index docs are current
+        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
+        run: uv run --no-sync python scripts/index_docs.py --check
       - name: Mypy
         if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
         run: uv run --no-sync mypy src modules/feedback-lab/src
+      - name: Complexity gate
+        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
+        run: uv run --no-sync python scripts/check_complexity.py
       - name: Pytest
         if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
         run: uv run --no-sync pytest -q --cov=agent_dispatch --cov=feedback_lab --cov-report=term-missing
@@ -74,14 +80,7 @@ jobs:
           uv run --no-sync agent-dispatch decide --type count --policy examples/delegation-total.json --compact
           uv run --no-sync agent-dispatch trial report examples/trial.json
           uv run --no-sync agent-dispatch skill --output .agent-dispatch/skills/agent-dispatch
-          uv run --no-sync python integrations/supervisor_rehearsal.py
-          uv run --no-sync python integrations/savings_rehearsal.py
-          uv run --no-sync python integrations/supervised_dispatch.py
-          uv run --no-sync python integrations/guarded_pool_stress.py
-          uv run --no-sync python integrations/cascade_stress.py
-          uv run --no-sync python integrations/optimize_rehearsal.py
-          uv run --no-sync python integrations/optimize_rehearsal.py --takeover
-          uv run --no-sync python integrations/forecast_vectors.py
+          uv run --no-sync python integrations/run_all.py
           uv run --no-sync agent-dispatch forecast
           uv run --no-sync agent-dispatch submit --workspace examples --brief brief.txt --key ci
       - name: Check release candidate contents and local workflow
