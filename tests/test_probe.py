@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import threading
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -251,7 +252,7 @@ def test_vision_only_route_rejected(lab):
 def test_old_feedback_queue_without_decision_column_still_reads(tmp_path):
     db = tmp_path / "v1"
     db.touch(mode=0o600)
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         conn.executescript(_SCHEMA)
     assert report(FeedbackQueue(db))["tasks"] == 0
 
@@ -339,7 +340,7 @@ def test_previous_journal_v2_excludes_nothing_without_probe_marker(tmp_path):
 
     db = tmp_path / "v2"
     db.touch(mode=0o600)
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         conn.executescript(_SCHEMA)
         conn.execute("ALTER TABLE jobs ADD COLUMN decision TEXT")
         upgrade_v1(conn)

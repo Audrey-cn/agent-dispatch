@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,8 +19,8 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function fixture() {
-  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'mirage pool ')));
+function fixture(prefix = 'mirage pool ') {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   dirs.push(dir);
   for (const key of ['HOME', 'USERPROFILE', 'PATH']) vi.stubEnv(key, dir);
   const catalog = ['mimo-v2.6-pro', 'deepseek-flash', 'fixture-vision'].map(model => ({
@@ -35,6 +35,20 @@ function fixture() {
   };
   return { dir, open, cfg };
 }
+
+it('quotes the actual connection command with spaces and apostrophes', () => {
+  const { open } = fixture("Mirage user's pool ");
+  const { cliPath, code, prompt } = open().connectPrompt('zh');
+  const windows = process.platform === 'win32';
+  const quoted = "'" + cliPath.replaceAll("'", windows ? "''" : "'\\''") + "'";
+  expect(prompt).toContain((windows ? '& ' : '') + quoted + ' connect --code ' + code);
+});
+
+it('rejects an ambiguous connection path before issuing a verification code', () => {
+  const { dir, open } = fixture(process.platform === 'win32' ? 'Mirage’s pool ' : 'Mirage\nPool ');
+  expect(() => open().connectPrompt('en')).toThrow('Invalid connection path');
+  expect(existsSync(join(dir, 'dispatch-verification.json'))).toBe(false);
+});
 
 it('serializes agent path reads behind a model revocation and quota change', async () => {
   const { dir, open, cfg } = fixture();

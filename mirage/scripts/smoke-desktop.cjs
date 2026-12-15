@@ -286,8 +286,7 @@ async function smoke() {
     assert.equal(require('electron').nativeImage.createFromPath(expected).isEmpty(), false);
   }
   const wc = window.webContents;
-  // macOS can occlude the test window between async actions. Keep this isolated
-  // renderer painting without stealing focus or changing the installed application.
+  // Keep this isolated renderer painting even when macOS occludes the deck.
   wc.setBackgroundThrottling(false);
   if (wc.isLoading() || !wc.getURL()) await once(wc, 'did-finish-load');
   const evaluate = async (code) => {
@@ -305,9 +304,24 @@ async function smoke() {
     }
     if (process.env.MIRAGE_SMOKE_CAPTURE) writeFileSync(join(process.env.MIRAGE_SMOKE_CAPTURE, 'failure.png'), (await wc.capturePage()).toPNG());
     const visible = await evaluate("Array.from(document.querySelectorAll('[role=dialog], .release-welcome, .notice-bar, [data-page][aria-current], .route-toolbar'),e=>[e.className,e.getAttribute('data-page')])");
+    const state = await evaluate(`({
+      page: document.visibilityState, focused: document.hasFocus(), active: document.activeElement?.tagName,
+      sync: document.querySelector('[data-pool-sync]')?.dataset.poolSync,
+    })`);
     throw Error('Missing desktop control: ' + selector + ' ' + JSON.stringify(visible)
-      + ' visible=' + window.isVisible() + ' page=' + await evaluate("document.visibilityState"));
+      + ' visible=' + window.isVisible() + ' windowFocus=' + window.isFocused()
+      + ' renderer=' + JSON.stringify(state) + ' writes=' + poolWrites.length);
   };
+  // A visible macOS deck can still be in the background. An activeElement
+  // alone doesn't guarantee that Chromium will deliver blur or keyboard events.
+  async function focusControl(selector) {
+    await wait(selector);
+    if (process.platform === 'darwin' && !window.isFocused()) app.focus({ steal: true });
+    window.focus();
+    wc.focus();
+    await evaluate('document.querySelector(' + JSON.stringify(selector) + ').focus()');
+    await wait(selector + ':focus');
+  }
   async function click(selector) {
     // Resolve and click in the same renderer turn. A queue refresh can replace a
     // row or temporarily disable its action between two separate IPC calls.
@@ -633,9 +647,7 @@ async function smoke() {
         await click('[data-logs-next]:enabled');
         await wait(row);
         await wait('[data-queue-detail="' + id + '"]');
-        window.focus(); wc.focus();
-        await evaluate('document.querySelector(' + JSON.stringify(row) + ').focus()');
-        await wait(row + ':focus');
+        await focusControl(row);
         for (const keyCode of ['Enter', 'Escape']) {
           for (const type of ['keyDown','keyUp']) wc.sendInputEvent({type,keyCode});
           await wait(keyCode === 'Enter' ? '.job-detail h3:focus' : row + ':focus');
@@ -802,7 +814,7 @@ async function smoke() {
   }
   await click('[data-open-policy]');
   await wait('[data-pool-limit]');
-  const focusLimit = () => evaluate("document.querySelector('[data-pool-limit]').focus()");
+  const focusLimit = () => focusControl('[data-pool-limit]');
   const blurLimit = () => evaluate("document.querySelector('[data-pool-limit]').blur()");
   const refreshPolicy = () => evaluate("window.dispatchEvent(new Event('focus'))");
   await focusLimit();
@@ -812,6 +824,7 @@ async function smoke() {
   assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'100');
   assert.deepEqual(poolWrites,[7]);
   assert.equal(savedLimit(),7);
+  await wait('[data-pool-limit]:focus');
   await blurLimit();
   await wait('[data-pool-sync=saved]');
   assert.deepEqual(poolWrites,[7,100]);

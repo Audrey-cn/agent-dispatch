@@ -35,6 +35,7 @@ import {
   type SpecialtyRoleId,
 } from "@agy-mirage/core";
 import { createAgentInstallProbe } from "./agent-install.js";
+import { cliInvocation, shellQuote } from "./dispatch-setup.js";
 
 type Worker = { program: string; args: string[] };
 type Gateway = Pick<
@@ -53,10 +54,6 @@ const defaultConfig = (): DispatchPoolConfig => ({
   limit: 500,
   adaptive: true,
 });
-
-function shellQuote(value: string): string {
-  return "'" + value.replaceAll("'", win ? "''" : "'\\''") + "'";
-}
 
 function inspectExecutable(candidate: string): string | undefined {
   if (!isAbsolute(candidate) || candidate.endsWith(".app") || (win && !candidate.endsWith(".exe"))) {
@@ -608,8 +605,9 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
   function connectPrompt(lang: "zh" | "en"): ConnectPromptReceipt {
     const cliPath = ensureCliEntrypoint(dataDir, worker);
     if (!cliPath) throw Error("Dispatch CLI entrypoint unavailable");
+    const invocation = cliInvocation(process.platform, cliPath);
     const challenge = beginVerification(dataDir);
-    const cmd = `${win ? "& " : ""}${shellQuote(cliPath)} connect --code ${challenge.code}`;
+    const cmd = `${invocation} connect --code ${challenge.code}`;
     const shell = win ? "PowerShell" : "POSIX shell";
     const prompt = lang === "zh"
       ? `请在 ${shell} 执行本机命令 ${cmd} 自动完成 Agent Dispatch 的接入、Skill 安装与连通性核对，只回报接入结果、当前是否允许新任务以及可用能力。若当前环境没有终端执行权限或命令返回错误，请直接说明原因并停止，不要搜索其他目录或修改任何文件。`
