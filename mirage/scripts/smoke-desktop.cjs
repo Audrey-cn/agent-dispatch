@@ -95,8 +95,16 @@ async function checkTrayGeometry(deck) {
           const rows = [...document.querySelectorAll('.tray-slot')];
           if (!body || !list || rows.length !== ${count} ||
               document.documentElement.lang !== ${JSON.stringify(lang === 'zh' ? 'zh-CN' : 'en')} ||
-              document.documentElement.dataset.theme !== ${JSON.stringify(theme)} ||
-              rows.some(row => row.querySelector('select').disabled)) return null;
+              document.documentElement.dataset.theme !== ${JSON.stringify(theme)}) return null;
+          // checkDock can leave a rendered four-row window from an earlier config.
+          // The count alone is not proof that mirage:refresh-state was applied.
+          if (!rows.every((row, index) => {
+            const select = row.querySelector('select');
+            return row.querySelector('small')?.textContent === 'deepseek-v4-1-flash-economy-261017-fixture-' + index &&
+              select && !select.disabled && select.value === 'fixture-a' &&
+              ['fixture-a', 'fixture-b'].every(id => [...select.options].some(option =>
+                option.value === id && !option.disabled && option.textContent === 'Synthetic provider for the miniature tray ' + id));
+          })) return null;
           const box = list.getBoundingClientRect();
           const hit = el => {
             const b = el.getBoundingClientRect();
@@ -115,7 +123,8 @@ async function checkTrayGeometry(deck) {
             overflow: document.documentElement.scrollWidth > innerWidth ||
               body.scrollWidth > body.clientWidth || list.scrollWidth > list.clientWidth,
             fits: rows.every(row => inside(row) && inside(row.querySelector('select'))),
-            named: first.title === first.textContent && first.title.includes('261017'),
+            named: rows.every((row, index) => row.querySelector('small').title ===
+              'deepseek-v4-1-flash-economy-261017-fixture-' + index),
             ellipsis: getComputedStyle(first).textOverflow === 'ellipsis',
             firstHit, lastHit,
             buttons: [...document.querySelectorAll('.tray-actions button')].map(hit),
@@ -124,7 +133,7 @@ async function checkTrayGeometry(deck) {
         if (result) break;
         await delay(50);
       }
-      assert.ok(result, 'tray did not render ' + count + ' ' + lang + ' ' + theme);
+      assert.ok(result, 'tray did not refresh every fixture model and supplier option: ' + count + ' ' + lang + ' ' + theme);
       assert.equal(result.overflow, false);
       for (const check of ['fits', 'named', 'ellipsis', 'firstHit', 'lastHit']) assert.equal(result[check], true, check);
       assert.equal(result.buttons.length, 2);
@@ -132,7 +141,7 @@ async function checkTrayGeometry(deck) {
     }
   }
   await contents.executeJavaScript('window.mirageDesktop.openDeck()');
-  console.log('Tray geometry: 368×460, 4/14 slots, zh/en, light/dark passed');
+  console.log('Tray geometry: 368×460, 4/14 slots, zh/en, light/dark passed; refresh of existing tray=' + !!existing);
 }
 
 async function launch() {
@@ -1904,7 +1913,7 @@ async function smoke() {
   }
   if (process.platform === 'darwin') await checkDock(window);
   await checkTrayGeometry(window);
-  evidence('Tray geometry passed: 368×460; 4/14 slots; zh-CN/en; light/dark');
+  evidence('Tray geometry passed: refreshed all fixture SKUs and supplier options; 368×460; 4/14 slots; zh-CN/en; light/dark');
   app.once('quit', (_event, code) => {
     if (code === 0)
       writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), process.platform);

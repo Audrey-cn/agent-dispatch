@@ -346,9 +346,25 @@ export default function App() {
     };
   }, []);
   const reconnecting = useRef(false);
+  const refreshEpoch = useRef(0);
   const refresh = useCallback(async () => {
+    const epoch = ++refreshEpoch.current;
     if (!client) return;
     try {
+      // A retained tray needs only the gateway and active routing data. Do not
+      // let a slower diagnostics request prevent refreshing its controls.
+      if (tray) {
+        const [status, routes, upstreams, takeover] = await Promise.all([
+          client.status(), client.routes(), client.upstreams(), client.takeover(),
+        ]);
+        if (epoch !== refreshEpoch.current) return;
+        setOffline(false);
+        setStatus(status);
+        setRoutes(routes);
+        setUpstreams(upstreams.upstreams);
+        setTakeover(takeover);
+        return;
+      }
       const [s, r, u, h, t, p, c, sc] = await Promise.all([
         client.status(),
         client.routes(),
@@ -359,6 +375,7 @@ export default function App() {
         client.capabilities().catch(() => ({ records: [] })),
         client.capabilitySidecars().catch(() => null),
       ]);
+      if (epoch !== refreshEpoch.current) return;
       setOffline(false);
       setStatus(s);
       setRoutes(r);
@@ -368,10 +385,10 @@ export default function App() {
       setPreview(p);
       setCapabilities(c.records);
       setSidecars(sc);
-    } catch (e) {
-      setOffline(true);
+    } catch {
+      if (epoch === refreshEpoch.current) setOffline(true);
     }
-  }, [client]);
+  }, [client, tray]);
   useEffect(() => {
     void refresh();
     if (!client) return;
@@ -417,6 +434,7 @@ export default function App() {
       void refresh();
     });
     return () => {
+      ++refreshEpoch.current;
       stream.close();
       unsubRefresh?.();
     };
