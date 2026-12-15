@@ -40,12 +40,36 @@ it("uses only supported user files, and does not confuse shared data directories
     ["claude", "cli", claude], ["codex", "shared", codex], ["gemini", "cli", env, gemini],
   ]);
   for (const a of standardAdapters) {
-    expect(a).not.toHaveProperty("launch");
+    expect(a.launch !== undefined).toBe(a.id === "claude" || a.id === "gemini");
+    if (a.launch) {
+      const launched = a.launch({ root, model, key });
+      expect(launched.args).toEqual([]);
+      expect(Object.values(launched.env)).toContain(key);
+      expect(launched.env).not.toHaveProperty("MIRAGE_KEY");
+      expect(() => a.launch!({ root: "https://remote.invalid", model, key })).toThrow("invalid");
+      expect(() => a.launch!({ root, model, key: "bad key" })).toThrow("invalid");
+    }
     expect(a.markers ?? []).not.toContain(".gemini");
     expect(a.markers ?? []).not.toContain(".claude");
     expect(a.markers ?? []).not.toContain(".codex/auth.json");
     if (a.id !== "codex") expect(() => edit(a.id, {}, { action: "add" })).toThrow("unsupported");
   }
+});
+
+it("builds environment-only launch contracts for the supported CLIs", () => {
+  const claudeAdapter = standardAdapters.find(a => a.id === "claude")!;
+  const geminiAdapter = standardAdapters.find(a => a.id === "gemini")!;
+  expect(claudeAdapter.launch!({ root, model, key, maxTokens: 4096, maxOutputTokens: 512, catalog: [{ model, maxTokens: 4096, maxOutputTokens: 512 }] }))
+    .toEqual({ args: [], env: {
+      ANTHROPIC_BASE_URL: root, ANTHROPIC_AUTH_TOKEN: key, ANTHROPIC_MODEL: model,
+      CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: "4096", CLAUDE_CODE_MAX_OUTPUT_TOKENS: "512",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: model, ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: model, ANTHROPIC_DEFAULT_FABLE_MODEL: model,
+    } });
+  expect(geminiAdapter.launch!({ root, model, key })).toEqual({ args: [], env: {
+    GOOGLE_GEMINI_BASE_URL: root, GEMINI_API_KEY: key, GEMINI_MODEL: model,
+  } });
 });
 
 it("edits only selected Claude settings, keeps JSONC and uses one credential scheme", () => {

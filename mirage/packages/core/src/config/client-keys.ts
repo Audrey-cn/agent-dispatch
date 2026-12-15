@@ -14,6 +14,7 @@ interface Grant {
   slotIds: string[];
   allSlots?: true;
   claudeDesktop?: true;
+  temporary?: true;
   createdAt: string;
 }
 interface Activity {
@@ -72,11 +73,13 @@ export class ClientKeyStore {
       const record = object(JSON.parse(readFileSync(this.path(id), "utf8")));
       const { name, hash, slotIds, createdAt } = record;
       if (record.id !== id || typeof name !== "string" || typeof hash !== "string" ||
-          typeof createdAt !== "string" || !Array.isArray(slotIds) || !slotIds.every(s => typeof s === "string")) {
+          typeof createdAt !== "string" || !Array.isArray(slotIds) || !slotIds.every(s => typeof s === "string") ||
+          (record.temporary !== undefined && record.temporary !== true)) {
         throw Error("Invalid client key record");
       }
       return { id, name, slotIds, createdAt, hash, ...(record.allSlots === true && { allSlots: true as const,
-        ...(record.claudeDesktop === true && { claudeDesktop: true as const }) }) };
+        ...(record.claudeDesktop === true && { claudeDesktop: true as const }) }),
+        ...(record.temporary === true && { temporary: true as const }) };
     } catch (e) {
       if (!isMissing(e)) throw e;
     }
@@ -111,18 +114,20 @@ export class ClientKeyStore {
     return keys.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  create(input: unknown, slots: ModelSlot[], beforeWrite?: (issued: {key: string; client: Grant}) => void) {
+  create(input: unknown, slots: ModelSlot[], beforeWrite?: (issued: {key: string; client: Grant}) => void,
+    options?: {temporary?: boolean}) {
     // An explicit slot allowlist stays fixed, even when it happens to include every slot today.
-    return this.issue(input, slots, false, beforeWrite);
+    return this.issue(input, slots, false, beforeWrite, false, options?.temporary);
   }
 
   createForCatalog(name: string, slots: ModelSlot[], beforeWrite?: (issued: {key: string; client: Grant}) => void,
-    options?: {claudeDesktop?: boolean}) {
+    options?: {claudeDesktop?: boolean; temporary?: boolean}) {
     const slotIds = discoverableSlots(slots).groups.map(g => g.slot.slotId);
-    return this.issue({name, slotIds}, slots, true, beforeWrite, options?.claudeDesktop);
+    return this.issue({name, slotIds}, slots, true, beforeWrite, options?.claudeDesktop, options?.temporary);
   }
 
-  private issue(input: unknown, slots: ModelSlot[], allSlots: boolean, beforeWrite?: (issued: {key: string; client: Grant}) => void, claudeDesktop = false) {
+  private issue(input: unknown, slots: ModelSlot[], allSlots: boolean, beforeWrite?: (issued: {key: string; client: Grant}) => void,
+    claudeDesktop = false, temporary = false) {
     const { name, slotIds } = object(input);
     const allowed = new Set(discoverableSlots(slots).groups.map(g => g.slot.slotId));
     if (typeof name !== "string" || !name.trim() || name.length > 60 || /[\x00-\x1f\x7f]|mrg_|[0-9a-f]{48}/i.test(name) ||
@@ -131,7 +136,8 @@ export class ClientKeyStore {
     }
     const id = randomBytes(12).toString("hex");
     const key = "mrg_" + id + "_" + randomBytes(32).toString("base64url");
-    const client: Grant = { id, ...(allSlots && { allSlots: true, ...(claudeDesktop && { claudeDesktop:true }) }), name: name.trim(), slotIds: [...new Set<string>(slotIds)], createdAt: new Date().toISOString() };
+    const client: Grant = { id, ...(allSlots && { allSlots: true, ...(claudeDesktop && { claudeDesktop:true }) }),
+      ...(temporary && { temporary: true }), name: name.trim(), slotIds: [...new Set<string>(slotIds)], createdAt: new Date().toISOString() };
     // Journal the grant before it can become active, even across a process crash.
     beforeWrite?.({key, client});
     atomicWrite(this.path(id), jsonText({ ...client, hash: digest(key) }), true);
@@ -146,6 +152,19 @@ export class ClientKeyStore {
     if (!record || !matchesToken(digest(key), record.hash)) return;
     const { hash: _hash, ...grant } = record;
     return grant;
+  }
+
+  revokeTemporary() {
+    let files: string[];
+    try { files = readdirSync(this.directory); }
+    catch (e) { if (isMissing(e)) return; throw e; }
+    for (const file of files) {
+      if (!/^[0-9a-f]{24}\.json$/.test(file)) continue;
+      const id = file.slice(0, -5);
+      try {
+        if (this.read(id)?.temporary) this.revoke(id);
+      } catch { /* A damaged or busy record must not block the remaining cleanup. */ }
+    }
   }
 
   active(id: string) { return !!this.read(id); }

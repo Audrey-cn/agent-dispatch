@@ -43,6 +43,12 @@ export function agentModels(ctx: AgentEdit): readonly AgentModel[] {
   const {model, maxTokens, maxOutputTokens} = ctx;
   return [{model, maxTokens, maxOutputTokens}];
 }
+export type AgentLaunchContext = Omit<AgentEdit, "files" | "action">;
+export interface AgentLaunch {
+  /** No secrets in args. Only use environment variables for the temporary client key. */
+  args: string[];
+  env: Record<string, string>;
+}
 export interface AgentAdapter {
   id: Exclude<AgentId,"antigravity">;
   name: string;
@@ -53,7 +59,7 @@ export interface AgentAdapter {
   markers?: string[];
   /** When a client is already writing these files, leave its transaction alone. */
   locks?: string[];
-  /** Simple executable basename for detection. */
+  /** Simple executable basename for detection and optional temporary launch. */
   command?: string;
   hint?: AgentInfo["hint"];
   restart?: boolean;
@@ -61,4 +67,6 @@ export interface AgentAdapter {
   addOnly?: boolean;
   /** No edit = assisted. Throw for unsafe input. Omit unchanged files. */
   edit?(ctx: AgentEdit): Record<string,string>;
+  /** Temporary environment-only launch. Never edits client configuration. */
+  launch?(ctx: AgentLaunchContext): AgentLaunch;
 }

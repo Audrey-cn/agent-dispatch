@@ -347,3 +347,32 @@ it('never accepts the other kind of restore under the same action and ID', () =>
   expect(matchesPlan({ ...partial, request: full }, full, [client])).toBe(false);
   expect(matchesPlan({ ...plan, request: full }, full, [client])).toBe(true);
 });
+
+it.each(['zh', 'en'] as const)('offers temporary launch as a separate non-writing action (%s)', lang => {
+  const zh = lang === 'zh';
+  const launched: AgentInfo = { ...base, actions: ['takeover', 'launch'] };
+  expect(confirmLabel('launch', zh)).toBe(zh ? '启动客户端' : 'Launch client');
+  const info = (agent: AgentInfo, sandbox = false) => view(h(AgentDetails, {
+    agent, disabled: false, start: vi.fn(), close: vi.fn(), manual: vi.fn(), ccSwitch: vi.fn(), sandbox,
+  }), lang);
+  expect(info(launched)).toContain('data-agent="launch"');
+  expect(info(launched)).toContain(zh ? '临时启动' : 'Temporary launch');
+  expect(info(launched, true)).not.toContain('data-agent="launch"');
+  expect(info(base)).not.toContain('data-agent="launch"');
+  const preview = view(h(AgentPreview, {
+    api: api(), routes, cancel: vi.fn(), apply: vi.fn(),
+    operation: { action: 'launch', targets: [launched] },
+  }), lang);
+  expect(preview).toContain(zh ? '本次启动模型' : 'Launch model');
+  expect(preview).toContain(zh ? '不修改客户端配置' : 'Client settings are not changed');
+  expect(preview).toContain(zh ? '临时密钥通过环境变量传入' : 'passed through environment variables');
+  expect(preview).not.toContain(zh ? '每个客户端使用独立密钥' : 'Each client key covers');
+  expect(preview).not.toContain('data-agent="batch"');
+  const outcome = view(h(AgentOutcome, {
+    clients: [launched], sandbox: false, busy: false, refresh: vi.fn(), dismiss: vi.fn(),
+    outcome: { action: 'launch', conflicts: [], results: [{ id: 'claude', ok: true, files: [] }] },
+  }), lang);
+  expect(outcome).toContain(zh ? '已启动 1 个客户端' : '1 client launched');
+  expect(outcome).toContain(zh ? '临时密钥在进程退出或 Mirage 退出时撤销' : 'revoked when the process exits or Mirage quits');
+  expect(outcome).not.toContain('data-agent="result-refresh"');
+});

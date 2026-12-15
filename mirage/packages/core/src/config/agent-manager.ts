@@ -3,8 +3,8 @@ import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { clientModelDisplayName, discoverableSlots } from "../sanitizer/effort.js";
 import type { ModelSlot } from "../types.js";
-import type { AgentAction, AgentId, AgentInfo, AgentIssue, AgentPlan, AgentRequest, AgentResult } from "./agent-api.js";
-import { agentModels, type AgentModel, type AgentAdapter } from "./agent-adapter.js";
+import type { AgentAction, AgentId, AgentInfo, AgentIssue, AgentLaunchHandle, AgentLaunchRequest, AgentPlan, AgentRequest, AgentResult } from "./agent-api.js";
+import { agentModels, type AgentLaunch, type AgentModel, type AgentAdapter } from "./agent-adapter.js";
 import { digest, privateFile, readImage, writeImage, type Images } from "./agent-files.js";
 import { atomicWrite, jsonText } from "./atomic.js";
 import { ensureParents, removeCreatedParents, type CreatedDirectory } from "./agent-directories.js";
@@ -26,6 +26,10 @@ interface Options {
   clientBusy?(id: string): boolean;
   /** Clients whose config is only safe to refresh while they are closed. */
   syncBlocked?(id: AgentId): boolean;
+  /** Main process only: starts a detached client with temporary environment overrides. */
+  launch?(request: AgentLaunchRequest): AgentLaunchHandle;
+  /** Main process only: checks trusted executable and terminal availability without spawning. */
+  launchReady?(command: string): boolean;
 }
 
 interface Journal {
@@ -78,6 +82,18 @@ const safeModel = (s: unknown): s is string => typeof s === "string" && !!s && s
 const keyId = /^[a-f0-9]{24}$/;
 const journalLimit = 32 * 1024 * 1024;
 const placeholder = "mrg_" + "0".repeat(24) + "_" + "x".repeat(43);
+const envName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function validateLaunch(launch: AgentLaunch, key: string) {
+  if (!launch || !Array.isArray(launch.args) || launch.args.length > 64 ||
+      launch.args.some(arg => typeof arg !== "string" || arg.includes("\0") || arg.includes(key))) {
+    throw Error("invalid");
+  }
+  const entries = Object.entries(launch.env ?? {});
+  if (!entries.length || entries.length > 64 ||
+      !entries.every(([name, value]) => envName.test(name) && typeof value === "string" && !value.includes("\0") && value.length <= 4096) ||
+      !entries.some(([, value]) => value === key)) throw Error("invalid");
+}
 
 // The desktop runs one instance per profile. Each operation is synchronous and
 // bounded to a short allowlist. A renderer can neither pass paths nor supply a plan.
@@ -86,13 +102,72 @@ export class AgentManager {
   private readonly keys: ClientKeyStore;
   private readonly now: () => number;
   private readonly origin: string;
+  private readonly temporary = new Set<string>();
   private plan?: { id: string; request: AgentRequest; rows: PlanRow[]; expires: number };
 
   constructor(private readonly options: Options) {
     if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65535) throw Error("invalid");
     this.keys = new ClientKeyStore(options.dataDir);
+    try { this.keys.revokeTemporary(); }
+    catch { /* A damaged stale record must not block startup. */ }
     this.now = options.now ?? Date.now;
     this.origin = "http://127.0.0.1:" + options.port;
+  }
+
+  // Temporary launch keys are revoked on process exit and on application quit.
+  close() {
+    for (const id of [...this.temporary]) {
+      try { this.keys.revoke(id); this.temporary.delete(id); } catch { /* Retried on the next start. */ }
+    }
+  }
+
+  private canLaunch(agent: AgentAdapter, info: AgentInfo) {
+    const command = agent.command;
+    return !!this.options.launch && !!agent.launch && !!command &&
+      /^[a-z0-9][a-z0-9_-]*$/i.test(command) && (!this.options.launchReady || this.options.launchReady(command)) &&
+      info.detected;
+  }
+
+  private launchHash(agent: AgentAdapter, model: string) {
+    return digest([this.origin, agent.id, agent.command, model, this.options.slots()]);
+  }
+
+  private launchPrompt(agent: AgentAdapter, model: string, key: string) {
+    const slot = this.slot(model);
+    if (!slot) throw Error("unavailable");
+    const catalog = this.catalog();
+    if (catalog.some(entry => !safeModel(entry.model))) throw Error("invalid");
+    return { slot, context: {
+      root: this.origin, key, model, catalog,
+      displayName: catalog.find(entry => entry.model === model)?.displayName,
+      maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens,
+    } };
+  }
+
+  private launch(agent: AgentAdapter, model: string) {
+    if (!agent.launch || !agent.command || !this.options.launch) throw Error("unsupported");
+    const { slot, context } = this.launchPrompt(agent, model, "");
+    const issued = this.keys.create(
+      { name: agent.name + " (launch)", slotIds: [slot.slotId] }, this.options.slots(), undefined, { temporary: true });
+    const cleanup = () => {
+      if (!this.temporary.has(issued.client.id)) return;
+      try { this.keys.revoke(issued.client.id); this.temporary.delete(issued.client.id); }
+      catch { /* Retried on close or the next start. */ }
+    };
+    this.temporary.add(issued.client.id);
+    let handedOff = false;
+    try {
+      const launch = agent.launch({ ...context, key: issued.key });
+      validateLaunch(launch, issued.key);
+      const handle = this.options.launch({ command: agent.command, args: [...launch.args], env: { ...launch.env } });
+      if (typeof handle?.exited?.then !== "function") throw Error("unsupported");
+      handedOff = true;
+      try { void handle.exited.then(cleanup, cleanup); }
+      catch (error) { cleanup(); throw error; }
+    } catch (error) {
+      if (!handedOff) cleanup();
+      throw error;
+    }
   }
 
   private journal(agent: AgentAdapter): Journal | undefined {
@@ -181,11 +256,12 @@ export class AgentManager {
     let journal: Journal | undefined;
     let baseline: Images | undefined;
     try {
+      info.detected = [...files, ...(agent.markers ?? [])].some(p => existsSync(join(home, p))) || !!installed?.(agent);
       journal = this.journal(agent);
-      info.detected = !!journal || [...files, ...(agent.markers ?? [])].some(p => existsSync(join(home, p))) ||
-        !!installed?.(agent);
+      info.detected = info.detected || !!journal;
       if (!agent.edit && !journal) {
         info.state = "assisted";
+        if (this.canLaunch(agent, info)) info.actions.push("launch");
         return { agent, info, current };
       }
       // A validated snapshot remains available even when the live file cannot
@@ -209,7 +285,7 @@ export class AgentManager {
           } catch {
             info.state = "conflict";
             info.issue = "changed";
-            info.actions = ["forget"];
+            info.actions = this.canLaunch(agent, info) ? ["launch", "forget"] : ["forget"];
             return { agent, journal, current, info };
           }
         }
@@ -241,10 +317,11 @@ export class AgentManager {
         }
       } else if (info.detected) info.actions = actions;
       else info.issue = "missing";
+      if (this.canLaunch(agent, info)) info.actions.push("launch");
     } catch (e) {
       info.state = "conflict";
       info.issue = issue(e);
-      info.actions = [];
+      info.actions = this.canLaunch(agent, info) ? ["launch"] : [];
     }
     return { agent, journal, current, info, baseline: baseline ?? journal?.reconciled ?? journal?.original };
   }
@@ -377,6 +454,14 @@ export class AgentManager {
     const ctx = this.inspect(agent);
     try {
       if (!ctx.info.actions.includes(request.action)) throw Error(ctx.info.issue ?? "unsupported");
+      if (request.action === "launch") {
+        if (!agent.launch || !agent.command || !this.options.launch) throw Error("unsupported");
+        const model = request.model;
+        if (!safeModel(model)) throw Error("invalid");
+        const probe = "mrg_" + "a".repeat(24) + "_" + "b".repeat(43);
+        validateLaunch(agent.launch(this.launchPrompt(agent, model, probe).context), probe);
+        return { item: { id, ok: true, files: [] }, hash: this.launchHash(agent, model) };
+      }
       const operation = this.operation(ctx, request);
       const targets = this.targets(ctx, operation);
       const hash = this.fingerprint(ctx, operation, targets);
@@ -392,15 +477,15 @@ export class AgentManager {
   preview(input: AgentRequest): AgentPlan {
     this.plan = undefined;
     if (!input || !Array.isArray(input.ids) || !input.ids.length || input.ids.length > this.adapters.length ||
-        new Set(input.ids).size !== input.ids.length || !["takeover", "add", "restore", "forget"].includes(input.action) ||
-        (input.action === "forget" && input.ids.length !== 1)) throw Error("invalid");
+        new Set(input.ids).size !== input.ids.length || !["takeover", "add", "restore", "forget", "launch"].includes(input.action) ||
+        ((input.action === "forget" || input.action === "launch") && input.ids.length !== 1)) throw Error("invalid");
     const request: AgentRequest = { ids: [...input.ids], action: input.action };
     if (input.fullRestore !== undefined && typeof input.fullRestore !== "boolean") throw Error("invalid");
     if (input.fullRestore) {
       if (request.action !== "restore" || request.ids.length !== 1) throw Error("invalid");
       request.fullRestore = true;
     }
-    if (request.action === "takeover" || request.action === "add") {
+    if (request.action === "takeover" || request.action === "add" || request.action === "launch") {
       if (!safeModel(input.model)) throw Error("invalid");
       request.model = input.model;
     }
@@ -418,7 +503,16 @@ export class AgentManager {
       if (!item.ok) return item;
       try {
         if (this.now() >= plan.expires) throw Error("expired");
-        const ctx = this.inspect(this.adapters.find(a => a.id === item.id)!);
+        const agent = this.adapters.find(a => a.id === item.id)!;
+        const ctx = this.inspect(agent);
+        if (plan.request.action === "launch") {
+          if (!ctx.info.actions.includes("launch") || !agent.launch || !agent.command || !this.options.launch) {
+            throw Error(ctx.info.issue ?? "changed");
+          }
+          if (!plan.request.model || this.launchHash(agent, plan.request.model) !== hash) throw Error("changed");
+          this.launch(agent, plan.request.model);
+          return item;
+        }
         if (!ctx.info.actions.includes(plan.request.action)) throw Error("changed");
         const operation = this.operation(ctx, plan.request);
         if (this.fingerprint(ctx, operation, this.targets(ctx, operation)) !== hash) throw Error("changed");

@@ -4,7 +4,7 @@ import {
   type Edit, type Node, type ParseError,
 } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
-import { agentModelLabel, agentModels, type AgentAdapter, type AgentEdit } from "./agent-adapter.js";
+import { agentModelLabel, agentModels, type AgentAdapter, type AgentEdit, type AgentLaunch, type AgentLaunchContext } from "./agent-adapter.js";
 
 const claudeSettings = ".claude/settings.json";
 const codexConfig = ".codex/config.toml";
@@ -28,17 +28,20 @@ function placeholder(value: unknown) {
 function eol(text: string) {
   return text.includes("\r\n") ? "\r\n" : "\n";
 }
+function validateContext(ctx: Omit<AgentEdit, "files" | "action">) {
+  const local = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})$/.exec(ctx.root);
+  if (!local || Number(local[1]) > 65535 || !/^[A-Za-z0-9_-]{1,256}$/.test(ctx.key) ||
+      placeholder(ctx.key) || !/^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_@.+:/-]{0,255}$/u.test(ctx.model) ||
+      ctx.model.split("/").some(s => !s || s === "." || s === "..")) throw Error("invalid");
+  for (const limit of [ctx.maxTokens, ctx.maxOutputTokens]) {
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw Error("invalid");
+  }
+  if (ctx.catalog) agentModels({ ...ctx, files: {}, action: "takeover" });
+}
 function adapter(edit: (ctx: AgentEdit) => Record<string, string>): NonNullable<AgentAdapter["edit"]> {
   return ctx => {
-    const local = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})$/.exec(ctx.root);
-    if (!local || Number(local[1]) > 65535 || !/^[A-Za-z0-9_-]{1,256}$/.test(ctx.key) ||
-        placeholder(ctx.key) || !/^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_@.+:/-]{0,255}$/u.test(ctx.model) ||
-        ctx.model.split("/").some(s => !s || s === "." || s === "..")) throw Error("invalid");
-    for (const limit of [ctx.maxTokens, ctx.maxOutputTokens]) {
-      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw Error("invalid");
-    }
+    validateContext(ctx);
     try {
-      if (ctx.catalog) agentModels(ctx);
       const files = edit(ctx);
       return Object.fromEntries(Object.entries(files).filter(([path, text]) => ctx.files[path] !== text));
     } catch (error) {
@@ -47,6 +50,23 @@ function adapter(edit: (ctx: AgentEdit) => Record<string, string>): NonNullable<
       throw Error("invalid");
     }
   };
+}
+function claudeLaunch(ctx: AgentLaunchContext): AgentLaunch {
+  validateContext(ctx);
+  const env: Record<string, string> = {
+    ANTHROPIC_BASE_URL: ctx.root, ANTHROPIC_AUTH_TOKEN: ctx.key, ANTHROPIC_MODEL: ctx.model,
+  };
+  if (ctx.catalog) env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
+  if (ctx.maxTokens !== undefined) env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(ctx.maxTokens);
+  if (ctx.maxOutputTokens !== undefined) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(ctx.maxOutputTokens);
+  for (const family of ["OPUS", "SONNET", "HAIKU", "FABLE"]) env[`ANTHROPIC_DEFAULT_${family}_MODEL`] = ctx.model;
+  return { args: [], env };
+}
+function geminiLaunch(ctx: AgentLaunchContext): AgentLaunch {
+  validateContext(ctx);
+  return { args: [], env: {
+    GOOGLE_GEMINI_BASE_URL: ctx.root, GEMINI_API_KEY: ctx.key, GEMINI_MODEL: ctx.model,
+  } };
 }
 
 // Work with syntax offsets rather than serializing the user's whole document.
@@ -291,7 +311,7 @@ function gemini({ files, action, model, root, key }: AgentEdit) {
 export const standardAdapters: AgentAdapter[] = [
   {
     id: "claude", name: "Claude Code", kind: "cli", command: "claude", restart: true,
-    files: [claudeSettings], markers: [".claude.json"], edit: adapter(claude),
+    files: [claudeSettings], markers: [".claude.json"], edit: adapter(claude), launch: claudeLaunch,
     hint: {
       zh: "重启后用 /model 选择槽位。自定义 ID 会写入模型列表，仍受版本、组织策略和项目设置限制。",
       en: "Restart and use /model to choose a slot. Custom IDs are added to the picker, subject to client version, policies and project settings.",
@@ -307,7 +327,7 @@ export const standardAdapters: AgentAdapter[] = [
   },
   {
     id: "gemini", name: "Gemini CLI", kind: "cli", command: "gemini", restart: true,
-    files: [geminiEnv, geminiSettings], edit: adapter(gemini),
+    files: [geminiEnv, geminiSettings], edit: adapter(gemini), launch: geminiLaunch,
     hint: {
       zh: "重启 Gemini CLI。项目 .env 和终端变量可能覆盖用户目录设置。",
       en: "Restart Gemini CLI. Project .env files and shell variables can override user settings.",

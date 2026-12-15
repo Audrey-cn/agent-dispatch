@@ -6,7 +6,7 @@ import { standardAdapters } from "../src/config/agent-standard.js";
 import { BridgeStore } from "../src/router/store.js";
 import { watchAgentCatalogs } from "../../../apps/desktop/src/agent-sync.js";
 import { AgentManager } from "../src/config/agent-manager.js";
-import type { AgentAction, AgentId } from "../src/config/agent-api.js";
+import type { AgentAction, AgentId, AgentLaunchRequest } from "../src/config/agent-api.js";
 import { ClientKeyStore } from "../src/config/client-keys.js";
 import * as files from "../src/config/agent-files.js";
 import * as atomic from "../src/config/atomic.js";
@@ -117,7 +117,7 @@ it("blocks stale route plans, unlisted paths, duplicate IDs, missing clients and
   expect(() => apply(["antigravity"])).toThrow();
   expect(() => apply(["codex","codex"])).toThrow();
   expect(() => apply(["codex","claude"],"forget")).toThrow();
-  expect(() => apply(["claude"],"launch" as AgentAction)).toThrow();
+  expect(() => apply(["claude"],"unknown" as AgentAction)).toThrow();
   expect(apply(["gemini"])[0]?.issue).toBe("missing");
   expect(apply(["codex"],"takeover","absent")[0]?.issue).toBe("unavailable");
   put(claude,'{"private":"fake-broken"');
@@ -1092,4 +1092,116 @@ it("reconciles a missed external rename once, retains valid state on partial wri
   writeFileSync(file, JSON.stringify(external));
   vi.advanceTimersByTime(6000);
   expect(observer).toHaveBeenCalledTimes(2);
+});
+
+it("launches a detected CLI with a temporary environment key and no configuration changes", async () => {
+  const {options, put, read, keys} = setup();
+  put(claude, original);
+  const requests: AgentLaunchRequest[] = [];
+  let release!: () => void;
+  const exited = new Promise<void>(resolve => { release = resolve; });
+  const launch = vi.fn((request: AgentLaunchRequest) => { requests.push(request); return { exited }; });
+  const manager = new AgentManager({...options, installed: () => true, launch});
+  expect(manager.list().find(a => a.id === "claude")).toMatchObject({actions: expect.arrayContaining(["takeover", "launch"])});
+  const plan = manager.preview({ids: ["claude"], action: "launch", model});
+  expect(plan).toEqual({id: expect.any(String), request: {ids: ["claude"], action: "launch", model}, items: [{id: "claude", ok: true, files: []}]});
+  expect(JSON.stringify(plan)).not.toMatch(/mrg_|ANTHROPIC/);
+  expect(keys.list()).toEqual([]);
+  const result = manager.apply(plan.id);
+  expect(result).toEqual([{id: "claude", ok: true, files: []}]);
+  expect(read(claude)).toBe(original);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({command: "claude", args: []});
+  expect(requests[0]!.env).toMatchObject({
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:23456", ANTHROPIC_MODEL: model,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: model, ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+  });
+  const token = requests[0]!.env.ANTHROPIC_AUTH_TOKEN!;
+  expect(token).toMatch(/^mrg_[a-f0-9]{24}_[A-Za-z0-9_-]{43}$/);
+  expect(requests[0]!.args.join(" ")).not.toContain(token);
+  expect(keys.list()).toHaveLength(1);
+  expect(keys.list()[0]).toMatchObject({temporary: true, slotIds: [model]});
+  expect(keys.list()[0]!.allSlots).toBeUndefined();
+  expect(keys.authenticate(token)?.id).toBe(keys.list()[0]!.id);
+  expect(JSON.stringify([plan, result, manager.list()])).not.toContain(token);
+  expect(() => manager.apply(plan.id)).toThrow(/expired/);
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(keys.list()).toEqual([]);
+});
+
+it("validates launch targets and revokes temporary keys on failure, quit and restart", () => {
+  const {options, put, keys, routes} = setup();
+  put(claude, original);
+  const missingRuntime = new AgentManager({...options, installed: () => true});
+  expect(missingRuntime.list().find(a => a.id === "claude")?.actions).not.toContain("launch");
+  expect(missingRuntime.preview({ids: ["claude"], action: "launch", model}).items[0]?.issue).toBe("unsupported");
+  expect(() => missingRuntime.preview({ids: ["claude", "gemini"], action: "launch", model})).toThrow();
+  expect(() => missingRuntime.preview({ids: ["claude"], action: "launch"})).toThrow();
+  const undefinedExit = new AgentManager({...options, installed: () => true, launch: () => ({exited: undefined as unknown as Promise<void>})});
+  const runtime = new AgentManager({...options, installed: () => true, launch: () => ({exited: new Promise<void>(() => {})})});
+  expect(runtime.list().find(a => a.id === "codex")?.actions).not.toContain("launch");
+  expect(runtime.preview({ids: ["codex"], action: "launch", model}).items[0]?.issue).toBe("unsupported");
+  expect(runtime.preview({ids: ["gemini"], action: "launch", model}).items[0]).toMatchObject({id: "gemini", ok: true});
+  const unavailable = runtime.preview({ids: ["claude"], action: "launch", model: "absent"});
+  expect(unavailable.items[0]?.issue).toBe("unavailable");
+  routes[0]!.slotId = "renamed";
+  const changed = runtime.preview({ids: ["claude"], action: "launch", model});
+  expect(changed.items[0]?.issue).toBe("unavailable");
+  routes[0]!.slotId = model;
+  const bad = undefinedExit.preview({ids: ["claude"], action: "launch", model});
+  expect(undefinedExit.apply(bad.id)[0]).toMatchObject({ok: false, issue: "unsupported"});
+  expect(keys.list()).toEqual([]);
+  const failing = new AgentManager({...options, installed: () => true, launch: () => { throw Error("missing"); }});
+  const plan = failing.preview({ids: ["claude"], action: "launch", model});
+  expect(failing.apply(plan.id)[0]).toMatchObject({ok: false, issue: "missing"});
+  expect(keys.list()).toEqual([]);
+  const active = new AgentManager({...options, installed: () => true, launch: () => ({exited: new Promise<void>(() => {})})});
+  const live = active.preview({ids: ["claude"], action: "launch", model});
+  expect(active.apply(live.id)[0]?.ok).toBe(true);
+  expect(keys.list()).toHaveLength(1);
+  active.close();
+  expect(keys.list()).toEqual([]);
+  keys.createForCatalog("stale temporary", routes, undefined, {temporary: true});
+  expect(keys.list()).toHaveLength(1);
+  new AgentManager(options);
+  expect(keys.list()).toEqual([]);
+});
+
+it("gates launch availability without spawning and keeps preview validation aligned", () => {
+  const {options, put, keys} = setup();
+  put(claude, original);
+  const blocked = new AgentManager({...options, installed: () => true, launch: () => { throw Error("should not run"); }, launchReady: () => false});
+  expect(blocked.list().find(a => a.id === "claude")?.actions).not.toContain("launch");
+  expect(blocked.preview({ids: ["claude"], action: "launch", model}).items[0]?.issue).toBe("unsupported");
+  const manager = new AgentManager({...options, installed: () => true, launch: () => ({exited: new Promise<void>(() => {})}), launchReady: () => true});
+  const plan = manager.preview({ids: ["claude"], action: "launch", model});
+  expect(plan.items[0]).toMatchObject({id: "claude", ok: true, files: []});
+  expect(keys.list()).toEqual([]);
+});
+
+it("prunes stale temporary keys individually when another grant is damaged", () => {
+  const {options, keys, routes} = setup();
+  keys.createForCatalog("stale temporary", routes, undefined, {temporary: true});
+  const tempId = keys.list()[0]!.id;
+  const dir = join(options.dataDir, "client-keys");
+  const damaged = "a".repeat(24) + ".json";
+  writeFileSync(join(dir, damaged), "{bad");
+  new AgentManager(options);
+  expect(existsSync(join(dir, tempId + ".json"))).toBe(false);
+  expect(existsSync(join(dir, damaged))).toBe(true);
+});
+
+it.skipIf(process.platform === "win32")("keeps temporary launch available when client config cannot be read", () => {
+  const {options, home, put, keys} = setup();
+  put("other/settings.json", original);
+  symlinkSync(join(home, "other"), join(home, ".claude"));
+  const manager = new AgentManager({...options, installed: () => true, launch: () => ({exited: new Promise<void>(() => {})})});
+  expect(manager.list().find(a => a.id === "claude")?.actions).toContain("launch");
+  const plan = manager.preview({ids: ["claude"], action: "launch", model});
+  expect(plan.items[0]).toMatchObject({id: "claude", ok: true, files: []});
+  expect(manager.apply(plan.id)[0]).toMatchObject({ok: true, files: []});
+  expect(keys.list()).toMatchObject([{temporary: true, slotIds: [model]}]);
+  manager.close();
+  expect(keys.list()).toEqual([]);
 });

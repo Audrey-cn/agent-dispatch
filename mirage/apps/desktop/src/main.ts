@@ -3,6 +3,7 @@ import { dispatchOnboarding } from "./dispatch-onboarding.js";
 import { createDispatchPoolManager } from "./dispatch-pool.js";
 import { DesktopDispatch, dispatchWorker } from "./dispatch.js";
 import { createAgentInstallProbe } from "./agent-install.js";
+import { canLaunchAgent, createAgentLauncher } from "./agent-launch.js";
 import { syncBlocked, watchAgentCatalogs } from "./agent-sync.js";
 import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './mac-update.js';
 import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
@@ -1086,7 +1087,10 @@ if (!hasSingleInstanceLock) {
       // Device-only snapshots must never be exported in a gateway backup.
       stateDir: join(app.getPath("userData"), "agent-snapshots", localClients ? "local" : "sandbox-" + scope),
       installed: createAgentInstallProbe(localClients ? homedir() : undefined),
+      launch: localClients ? createAgentLauncher(homedir()) : undefined,
+      launchReady: localClients ? command => canLaunchAgent(homedir(), command) : undefined,
     });
+    app.once("will-quit", () => agents?.close());
     const catalogSync = watchAgentCatalogs(gateway.store, agents,
       () => installing || isQuitting || quitPromptOpen, broadcastRefresh);
     app.on("browser-window-focus", catalogSync.focus);
