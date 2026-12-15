@@ -21,8 +21,8 @@ from .local_tools import LOCAL_TYPES
 from .private_files import encode_json, read_regular, write_new
 from .project import SCHEMA as PROJECT_SCHEMA
 from .project import Project, initialize_project, load_project
-from .queue import Queue
 from .providers import model_identifier
+from .queue import Queue
 from .registry import compile_registry
 from .routing import identifier
 from .worker import _unique_fields, parse_binding
@@ -613,13 +613,15 @@ def sync_pool(data: object) -> dict[str, Any]:
     base = access.directory()
     if ".." in base.parts or str(base).startswith(("//", "\\")) or base.is_symlink():
         raise ValueError(_INVALID)
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not inspect:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
     _trusted_path(base, directory=True)
     root = base.resolve(strict=True) / "dispatch-project"
     key_path = root.parent / _KEY
     if root.is_symlink() or key_path.is_symlink():
         raise ValueError(_INVALID)
-    root.mkdir(mode=0o700, exist_ok=True)
+    if not inspect:
+        root.mkdir(mode=0o700, exist_ok=True)
     _trusted_path(root, directory=True)
 
     if inspect:

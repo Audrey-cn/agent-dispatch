@@ -241,7 +241,7 @@ export default function DispatchLogsView({
               <strong>{s ? (s.failed + s.unsettled + s.rateLimited).toLocaleString() : '0'}</strong>
             </div>
             <div className="dh-kpi-inline">
-              <small>{t('已测 Token', 'Measured tokens')}</small>
+              <small>{t('Token 用量', 'Token usage')}</small>
               <strong>{tokens(s)}</strong>
             </div>
           </div>

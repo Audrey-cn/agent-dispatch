@@ -94,6 +94,7 @@ async function checkTrayGeometry(deck) {
           const list = document.querySelector('.tray-slots');
           const rows = [...document.querySelectorAll('.tray-slot')];
           if (!body || !list || rows.length !== ${count} ||
+              document.documentElement.lang !== ${JSON.stringify(lang === 'zh' ? 'zh-CN' : 'en')} ||
               document.documentElement.dataset.theme !== ${JSON.stringify(theme)} ||
               rows.some(row => row.querySelector('select').disabled)) return null;
           const box = list.getBoundingClientRect();

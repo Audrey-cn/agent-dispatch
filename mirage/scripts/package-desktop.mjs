@@ -39,7 +39,9 @@ execFileSync(process.execPath, [join(root, "scripts/build-dispatch.mjs")], {cwd:
 // The release path exercises the same native candidate before creating any installer.
 execFileSync(process.execPath, [join(root, "scripts/smoke-dispatch.mjs")], { cwd: root, stdio: "inherit" });
 const smoke = join(root, "scripts/smoke-desktop.cjs");
-const smokeOptions = { cwd: root, stdio: "inherit", env: {...process.env, CI: "true", MIRAGE_SMOKE_PAGING: ""} };
+const smokeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  !key.startsWith("MIRAGE_SMOKE_")));
+const smokeOptions = { cwd: root, stdio: "inherit", env: {...smokeEnv, CI: "true"} };
 if (process.platform === "linux" && !process.env.DISPLAY) {
   execFileSync("xvfb-run", ["-a", process.execPath, smoke], smokeOptions);
 } else {
