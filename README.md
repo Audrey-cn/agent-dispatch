@@ -10,10 +10,12 @@
 </p>
 
 <p align="center">
-  <a href="#下载桌面版"><strong>下载 Mirage 桌面版</strong></a> · <a href="#怎么组合">怎么组合</a> · <a href="#出错怎么办">出错怎么办</a> · <a href="#实测账单">实测账单</a> · <a href="#三步上手">无头 CLI 上手</a>
+  <a href="#下载桌面版"><strong>下载 Mirage 桌面版</strong></a> · <a href="#怎么组合">怎么组合</a> · <a href="#出错怎么办">出错怎么办</a> · <a href="#实测账单">实测账单</a> · <a href="#三步上手">无密钥 CLI 演练</a>
 </p>
 
 > **桌面开箱即用**：[下载 Mirage 最新正式版](https://github.com/Audrey-cn/agent-dispatch/releases/latest)（macOS Apple 芯片 & Intel · Windows x64 · Linux x64，内置 Agent Dispatch CLI）。一个软件提供**双核心**：**模型编排与多客户端网关** + **独立 Agent 调度中心**。[Mirage 桌面版说明](mirage/README.md) · [English](mirage/README_EN.md)
+
+**派工什么时候更费 Token？** [一次发行规则试点](docs/52-engineering-pilot.md#实际结果)共测了三题。自动派工合计比主模型独做少用 112 Token，第三题却从独做的 **401** 增至 **980**。[看逐项账单](#实测账单)或[在本机试一次拒收与重试](#三步上手)。
 
 > “Codex，你当总工。方案和验收你来，简单活分出去，别把主力额度都用完。优先用订阅池，周期额度先查再用，按量付费的等我指定。每次开工前告诉我，谁来做、用哪个模型、走哪个池、要多久。”
 
@@ -104,7 +106,7 @@ uv run --no-sync python integrations/supervised_dispatch.py
 
 ## 实测账单
 
-**主模型少用了多少？所有模型加起来呢？** 我们用三种方式生成同一套发布验收规则。每组的三项任务都一次通过，产物一致。
+**主模型少用了多少？所有模型加起来呢？** 2026 年 12 月 12 日，我们用 0.9.0rc1 让真实模型根据虚构字段生成发布验收规则。三种方式各做同一组留出题，每组都一次通过，产物一致。
 
 <picture>
   <source media="(max-width: 540px)" srcset="docs/assets/tokens-small.svg">
@@ -114,12 +116,14 @@ uv run --no-sync python integrations/supervised_dispatch.py
 - **主模型用量少了 50.83%**。从独做的 1,440 Token 降到自动派工的 708，其中协调 295、复核 413。
 - **总用量少了 7.78%**。加上执行模型的 620 Token，共用 1,328，净少 112。累计模型执行时间从 8.95 秒增至 15.10 秒。
 
+**第三题为什么用得更多？** 这题要求生成一条规则，接受 `{"savings_verified":false}`，拒绝 `{"savings_verified":null}`。独做用 401 Token。前两题由脚本协调和验收，第三题派工时额外请主模型协调和复核。把这两次调用算上，生成 272、协调 295、复核 413，合计 **980 Token**。[逐题数据](docs/52-engineering-pilot.md#实际结果) · [正反例](integrations/release_contracts.py)
+
 这次测的是**直连 API 与本地工具分工**。图中只统计同一工程的三项任务，不含前期校准的 3,486 Token 和日常研发对话。不能据此推算长期节省或实际扣费。[完整试点](docs/52-engineering-pilot.md) · [三组交付复算](docs/51-delivery.md)
 
 <details>
 <summary><strong>什么时候留给主模型更划算？加上 Harness 会更省吗？</strong></summary>
 
-第三题独做只用 **401 Token**，派工后光协调和复核就要 **708**，算上生成共 **980**。把实测的协调与复核开销填入 `host_estimate` 再离线预览，调度器会派出前两题，把第三题留给主模型。这次复盘没有重新调用模型。
+[事后复盘](docs/52-engineering-pilot.md#后验检查)时，把实测的协调与复核开销填入 `host_estimate` 再离线预览，调度器建议派出前两题，把第三题留给主模型。预览使用了已知结果，没有重新调用模型。
 
 [同题三路测试](docs/05-sessions.md)用同一模型分别走直连 API、Codex + API 和 Claude Code + API，三路都一次交付。尚无可比的三路 Token 数据。只需要模型回答时，建议先用直连建立基线，再评估复用指令和上下文是否值得。
 
@@ -146,7 +150,20 @@ uv run --no-sync agent-dispatch demo --scenario recover
   <img src="docs/assets/recover.svg" alt="本机恢复演示。首次缺少产物被拒收，允许重试后第二次通过，未调用模型。" width="100%">
 </picture>
 
-两次尝试的 `reported_success` 都是 `true`。只有第二次交回了正确答案 `"2"`，工单才变为 `accepted`。这道题允许安全重放。遇到外部操作结果不明的情况，调度器会停下来等你[核对原单](docs/11-supervision.md)。
+两次尝试的 `reported_success` 都是 `true`。第一次的 `reason` 是 `missing_artifact`，第二次交回正确答案 `"2"`，`reason` 变为 `verified`，最终 `outcome` 为 `accepted`。这道题允许安全重放。遇到外部操作结果不明的情况，调度器会停下来等你[核对原单](docs/11-supervision.md)。
+
+<details>
+<summary><strong>离线检查八个参考样例</strong></summary>
+
+在仓库根目录运行下面的命令，检查五个校准例和三个留出例。
+
+```bash
+uv run --no-sync python integrations/release_contracts.py
+```
+
+预期返回 `"offline": true`、`"checked": 8` 和[参考规则集摘要](docs/52-engineering-pilot.md#离线复验)。本次只检查参考样例的组装与验收逻辑，无法离线重现当时模型的 Token 用量。
+
+</details>
 
 **03　派一份自己的任务。** 初始化默认只启用本地工具。首次交互时，研究选项直接回车即可关闭。
 
