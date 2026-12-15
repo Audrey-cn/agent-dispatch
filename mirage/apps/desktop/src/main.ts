@@ -38,8 +38,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const UI_DEV_URL = process.env.MIRAGE_UI_DEV_URL;
 const PORT = Number(process.env.MIRAGE_PORT || 18765);
 const DATA_DIR = process.env.MIRAGE_DATA_DIR || join(homedir(), ".agy-mirage");
-const localClients = app.isPackaged && !UI_DEV_URL && !process.env.MIRAGE_DATA_DIR &&
-  !process.env.MIRAGE_CONFIG_PATH && !process.env.MIRAGE_PORT;
+const localClients = app.isPackaged && !UI_DEV_URL &&
+  !Object.keys(process.env).some(key => key.startsWith("MIRAGE_SMOKE_"));
 let agents: AgentManager;
 const LANGUAGE_PATH = join(DATA_DIR, "language.txt");
 let language = "zh";
@@ -784,6 +784,7 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
       case "registration": return onboarding.registration(args[0], args[1], args[2], confirm);
       case "connection-setup": return onboarding.connection();
       case "pool-state": return poolManager.state();
+      case "pool-sync": return poolManager.autoSync().then(state => state ?? poolManager.state());
       case "save-pool": return poolManager.save(args[0]);
       case "save-pool-limit": return poolManager.saveLimit(args[0]);
       case "pick-agent-binary": {

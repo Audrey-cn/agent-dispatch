@@ -66,7 +66,11 @@ export function isPublicHttpUrl(rawUrl: string): boolean {
 
 // Pin the validated address on a fresh socket. Preserve Host, TLS name and certificate checks.
 // Never let a proxy, automatic redirect or a second DNS resolution choose a different target.
-async function publicGet(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
+async function publicGet(
+  url: URL,
+  signal: AbortSignal,
+  accept = "text/html, text/plain, application/json",
+): Promise<IncomingMessage> {
   if (!isPublicHttpUrl(url.href)) throw new Error("Restricted URL");
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const addresses = await lookup(host, { all: true });
@@ -78,10 +82,44 @@ async function publicGet(url: URL, signal: AbortSignal): Promise<IncomingMessage
     const req = get(url, {
       agent: false, family: selected.family, signal,
       lookup: (_name, _options, callback) => callback(null, selected.address, selected.family),
-      headers: { "User-Agent": "MirageUrlContext/1.0", Accept: "text/html, text/plain, application/json" },
+      headers: { "User-Agent": "MirageUrlContext/1.0", Accept: accept },
     }, resolve);
     req.on("error", reject);
   });
+}
+
+export async function fetchPublicBinary(
+  rawUrl: string,
+  signal: AbortSignal,
+  options: { maxBytes: number; maxRedirects?: number; timeoutMs?: number; accept?: string },
+): Promise<{ data: Buffer; contentType: string }> {
+  const accept = options.accept ?? "image/*";
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs ?? 30_000)]);
+  let next = new URL(rawUrl);
+  let res = await publicGet(next, deadline, accept);
+  try {
+    for (let hop = 0; [301, 302, 303, 307, 308].includes(res.statusCode ?? 0); hop++) {
+      res.destroy();
+      if (hop >= (options.maxRedirects ?? 4) || !res.headers.location) throw new Error("Too many redirects");
+      next = new URL(res.headers.location, next);
+      res = await publicGet(next, deadline, accept);
+    }
+    if (res.statusCode !== 200) throw new Error(`HTTP ${res.statusCode}`);
+    const declared = Number(res.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > options.maxBytes) throw new Error("Response too large");
+    const contentType = (res.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of res) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > options.maxBytes) throw new Error("Response too large");
+      chunks.push(bytes);
+    }
+    return { data: Buffer.concat(chunks), contentType };
+  } finally {
+    res.destroy();
+  }
 }
 
 export function extractUrlsFromLatestUserTurn(body: GenAIRequestBody, maxUrls = 3): string[] {

@@ -14,4 +14,10 @@ def isolated_dispatch_home(tmp_path, monkeypatch):
     # Individual fixtures can still select a different home or explicit data directory.
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(tmp_path))
-    monkeypatch.delenv("MIRAGE_DATA_DIR", raising=False)
+    for name in (
+        "MIRAGE_DATA_DIR",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "AGENT_DISPATCH_CONNECT_HOME",
+    ):
+        monkeypatch.delenv(name, raising=False)

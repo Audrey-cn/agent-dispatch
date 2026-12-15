@@ -1,5 +1,5 @@
 import { executeGoogleNative } from "../adapters/google-native.js";
-import { endpoint, UpstreamError } from "../adapters/shared.js";
+import { endpoint, formatUpstreamHttpError, UpstreamError } from "../adapters/shared.js";
 import { mirageFetch } from "../adapters/transport.js";
 import type {
   GenAIRequestBody, GenAIStreamFrame, SanitizerAuditEvent, UpstreamProfile,
@@ -7,8 +7,45 @@ import type {
 import {
   type CapabilitySidecarsConfig, defaultImageModelForUpstream, isKnownOpenAIImageHost,
 } from "./sidecars-store.js";
+import { fetchPublicBinary } from "./url-context.js";
 
 const IMAGE_MODEL_PATTERN = /(?:^|[-/])(?:imagen|image-gen|dall-e|gpt-image|flux|cogview|seedream)|-image(?:$|[-@])/i;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
+const MAX_ERROR_BYTES = 8 * 1024;
+
+async function readLimited(res: Response, maxBytes: number, truncate = false): Promise<Buffer> {
+  const declared = Number(res.headers.get("content-length"));
+  if (!truncate && Number.isFinite(declared) && declared > maxBytes) {
+    throw new UpstreamError(502, "Image sidecar response too large");
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  const reader = res.body?.getReader();
+  if (!reader) return Buffer.concat(chunks);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.byteLength) continue;
+      const remaining = maxBytes - size;
+      if (value.byteLength > remaining) {
+        if (remaining > 0) chunks.push(Buffer.from(value.subarray(0, remaining)));
+        if (!truncate) {
+          await reader.cancel().catch(() => {});
+          throw new UpstreamError(502, "Image sidecar response too large");
+        }
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(Buffer.from(value));
+      size += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks);
+}
 
 export function isImageGenerationRequest(modelId: string, body: GenAIRequestBody): boolean {
   const modalities = body.generationConfig?.responseModalities ?? [];
@@ -142,25 +179,42 @@ export async function executeImageSidecar(options: {
     target.upstream.networkMode ?? "auto",
   );
   if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new UpstreamError(res.status, `Image sidecar HTTP ${res.status}: ${errText.slice(0, 160)}`);
+    let errText = "";
+    try {
+      errText = (await readLimited(res, MAX_ERROR_BYTES, true)).toString("utf8");
+    } catch (error) {
+      if (options.signal.aborted) throw error;
+    }
+    throw new UpstreamError(res.status, formatUpstreamHttpError(res.status, errText));
   }
-  const payload = await res.json() as {
+  let payload: {
     data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
   };
+  try {
+    payload = JSON.parse((await readLimited(res, MAX_PAYLOAD_BYTES)).toString("utf8")) as typeof payload;
+  } catch (error) {
+    if (error instanceof UpstreamError) throw error;
+    throw new UpstreamError(502, "Image sidecar returned invalid JSON");
+  }
   const first = payload.data?.[0];
   let b64 = first?.b64_json;
   let mimeType = "image/png";
 
   if (!b64 && first?.url) {
-    const imgRes = await mirageFetch(first.url, {
-      method: "GET",
-      signal: AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]),
-    }, target.upstream.networkMode ?? "auto");
-    if (imgRes.ok) {
-      mimeType = imgRes.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
-      b64 = Buffer.from(await imgRes.arrayBuffer()).toString("base64");
+    let image: { data: Buffer; contentType: string };
+    try {
+      image = await fetchPublicBinary(first.url, options.signal, {
+        maxBytes: MAX_IMAGE_BYTES, maxRedirects: 4, timeoutMs: 30_000, accept: "image/*",
+      });
+    } catch (error) {
+      if (options.signal.aborted) throw error;
+      throw new UpstreamError(502, "Image sidecar image URL is not allowed or failed validation");
     }
+    if (image.contentType && !image.contentType.startsWith("image/")) {
+      throw new UpstreamError(502, "Image sidecar returned non-image content");
+    }
+    mimeType = image.contentType || "image/png";
+    b64 = image.data.toString("base64");
   }
 
   if (!b64) {

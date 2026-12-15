@@ -1,4 +1,5 @@
 import { privateDispatchDirectory } from "./dispatch-paths.js";
+import { trustedExecutable } from "./dispatch-executable.js";
 import { execFile, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from "node:fs";
@@ -30,12 +31,12 @@ function claudeExecutable(): string | undefined {
   const local = join(home, ".local/bin/claude");
   const versions = join(home, ".local/share/claude/versions");
   for (const candidate of [local, "/usr/local/bin/claude", "/opt/homebrew/bin/claude", "/usr/bin/claude"]) {
+    const verified = trustedExecutable(candidate);
+    if (!verified) continue;
+    const path = verified.file;
+    if (path !== candidate && !(candidate === local && dirname(path) === versions &&
+        /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/.test(basename(path)))) continue;
     try {
-      const path = realpathSync(candidate);
-      if (path !== candidate && !(candidate === local && dirname(path) === versions &&
-          /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/.test(basename(path)))) continue;
-      const parent = lstatSync(dirname(path));
-      if (!parent.isDirectory() || parent.mode & 0o002 || (parent.uid !== 0 && parent.uid !== process.getuid?.())) continue;
       accessSync(path, constants.X_OK);
       const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
@@ -228,14 +229,28 @@ export class DesktopDispatch implements DispatchAPI {
     return this.validateStats(counts);
   }
   async overview() {
-    const {today, waiting, tasks} = await this.call<Omit<Awaited<ReturnType<DispatchAPI["overview"]>>, "routeCount">>(
-      "overview", statsWindow("day"),
-    );
-    if (!Number.isSafeInteger(waiting) || waiting < 0 || !Array.isArray(tasks) || tasks.length > 4) {
+    type Overview = Omit<Awaited<ReturnType<DispatchAPI["overview"]>>, "routeCount">;
+    const fields = statsWindow("day");
+    const desktop = await this.call<Overview>("overview", fields);
+    if (!desktop || !Number.isSafeInteger(desktop.waiting) || desktop.waiting < 0 ||
+        !Array.isArray(desktop.tasks) || desktop.tasks.length > 4) {
       throw Error("Invalid dispatch overview");
     }
-    return {today:this.validateStats(today), waiting, tasks:tasks.map(row => task(row)),
-      routeCount:this.gateway.dispatchRoutes().length};
+    const today = this.validateStats(desktop.today);
+    const tasks = desktop.tasks.map(row => task(row));
+    let waiting = desktop.waiting;
+    // Sequential reads keep peak worker use bounded while the UI refreshes and jobs run.
+    let pool: Overview | undefined;
+    try { pool = await this.call<Overview>("overview", fields, true); } catch { /* Pool unavailable. */ }
+    if (pool) {
+      if (!pool || !Number.isSafeInteger(pool.waiting) || pool.waiting < 0 ||
+          !Array.isArray(pool.tasks) || pool.tasks.length > 4) {
+        throw Error("Invalid dispatch overview");
+      }
+      this.validateStats(pool.today);
+      waiting += pool.waiting;
+    }
+    return {today, waiting, tasks, routeCount:this.gateway.dispatchRoutes().length};
   }
   private validateStats(counts: DispatchStats) {
     const {total, count, json, summarize, prompt, reviewText, accepted, review, pending, running, uncertain, other} = counts;

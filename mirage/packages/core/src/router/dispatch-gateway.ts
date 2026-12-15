@@ -22,6 +22,7 @@ import type { BridgeStore } from "./store.js";
 import { isRetryableStatus, resolveRouteTarget } from "./topology.js";
 
 const PATH = "/v1/chat/completions";
+const POOL_SLOT_PREFIX = "dispatch-pool:";
 const TTL = 120_000;
 const MAX_OUTPUT = 1024;
 const POOL_MAX_OUTPUT = 8192;
@@ -311,8 +312,9 @@ export function createDispatchGateway(deps: {
         if (!/^[!-~]{1,256}$/.test(model) || parseModelEffort(model).effort) continue;
         if ([upstream.name, model].some(value => containsCredential(upstream, value))) continue;
         seen.add(model);
+        const terms = usageBudget.dispatchTerms(POOL_SLOT_PREFIX + upstream.id, upstream.id, model);
         const blocked = !circuitBreaker.canTry(upstream.id) ||
-          keyPool.remainingMs(upstream, model, keys[0] ?? "") > 0 ? "unavailable" as const : undefined;
+          keyPool.remainingMs(upstream, model, keys[0] ?? "") > 0 ? "unavailable" as const : terms.blocked;
         out.push({
           id: `${upstream.id}::${model}`,
           upstreamId: upstream.id,
@@ -347,8 +349,15 @@ export function createDispatchGateway(deps: {
     if (poolRouteKey(upstream.id, route.model, token) !== route.routeKey) {
       throw new UpstreamError(403, "Personal project unavailable");
     }
+    const slotId = POOL_SLOT_PREFIX + upstream.id;
+    if (!circuitBreaker.canTry(upstream.id)) throw new UpstreamError(503, "Dispatch provider unavailable");
+    const cooldown = keyPool.remainingMs(upstream, route.model, upstream.apiKey);
+    if (cooldown > 0) throw new UpstreamError(429, "Dispatch provider rate limited", cooldown);
+    if (usageBudget.dispatchTerms(slotId, upstream.id, route.model).blocked) {
+      throw new UpstreamError(402, "Dispatch budget unavailable");
+    }
     const slot: ModelSlot = {
-      slotId: "dispatch-pool:" + upstream.id,
+      slotId,
       displayName: route.provider,
       maxTokens: 128_000,
       maxOutputTokens: POOL_MAX_OUTPUT,

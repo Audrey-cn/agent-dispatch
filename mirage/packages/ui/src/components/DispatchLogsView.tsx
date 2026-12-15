@@ -68,6 +68,27 @@ export type DispatchLogsInitial = {
   showProfiles?: boolean;
 };
 
+export type ReportStatus = 'loading' | 'ready' | 'error' | 'unavailable';
+export type ReportState = { key: string; status: ReportStatus; report?: DispatchPoolReport };
+
+export async function loadPoolReport(
+  api: Pick<DispatchAPI, 'poolReport'>,
+  source: 'pool' | 'desktop',
+  days: 1 | 7 | 30,
+): Promise<ReportState> {
+  const key = `${source}:${days}`;
+  if (source !== 'pool' || !api.poolReport) return { key, status: 'unavailable' };
+  try {
+    return { key, status: 'ready', report: await api.poolReport(days) };
+  } catch {
+    return { key, status: 'error' };
+  }
+}
+
+function sameVisibleTask(a?: DispatchTask, b?: DispatchTask) {
+  return !!a && !!b && a.id === b.id && a.state === b.state && a.artifactSha256 === b.artifactSha256;
+}
+
 export default function DispatchLogsView({
   api,
   initialFilter = 'all',
@@ -98,7 +119,13 @@ export default function DispatchLogsView({
   const [artifactCopied, setArtifactCopied] = useState(false);
 
   const [reportDays, setReportDays] = useState<1 | 7 | 30>(7);
-  const [report, setReport] = useState<DispatchPoolReport | undefined>(initial?.report);
+  const [reportState, setReportState] = useState<ReportState>(() => {
+    const key = `${source}:7`;
+    if (source !== 'pool' || !api.poolReport) return { key, status: 'unavailable' };
+    if (initial?.report) return { key, status: 'ready', report: initial.report };
+    return { key, status: 'loading' };
+  });
+  const [reportRetry, setReportRetry] = useState(0);
   const [showProfiles, setShowProfiles] = useState(Boolean(initial?.showProfiles));
 
   const [revision, bumpRevision] = useDispatchRevision(api);
@@ -116,6 +143,7 @@ export default function DispatchLogsView({
   const [actionError, setActionError] = useState(false);
   const [detailPending, setDetailPending] = useState(false);
   const [detailVersion, reloadDetail] = useState(0);
+  const detailSelection = useRef<string | undefined>(undefined);
   const selectedRow = tasks.find(row => row.id === selectedId);
   const selectedState = selectedRow?.state;
   const selectedDigest = selectedRow?.artifactSha256;
@@ -171,23 +199,38 @@ export default function DispatchLogsView({
   }, [api, source, filter, start, revision]);
 
   useEffect(() => {
+    const key = `${source}:${reportDays}`;
+    if (source !== 'pool' || !api.poolReport) {
+      setReportState(current => current.key === key && current.status === 'unavailable'
+        ? current : { key, status: 'unavailable' });
+      return;
+    }
     let live = true;
-    void api.poolReport?.(reportDays).then(v => { if (live) setReport(v); }, () => { if (live) setReport(undefined); });
+    setReportState(current => current.key === key && current.status === 'ready'
+      ? current : { key, status: 'loading' });
+    void loadPoolReport(api, source, reportDays).then(state => { if (live) setReportState(state); });
     return () => { live = false; };
-  }, [api, reportDays, revision]);
+  }, [api, source, reportDays, revision, reportRetry]);
 
   useEffect(() => {
     const load = source === 'pool' ? api.poolGet : api.get;
     if (!selectedId || !load || !selectedState) return;
     let live = true;
     if (panel.current?.querySelector('.job-detail h3:focus')) setFocus(selectedId);
-    clear();
+    const selection = `${source}:${selectedId}`;
+    if (detailSelection.current !== selection) {
+      detailSelection.current = selection;
+      setDetail(undefined);
+      setDecisionPrompt(undefined);
+      setArtifactCopied(false);
+    }
+    reader.clear();
     setProblem(false); setDetailPending(true);
     void reader.read(source, selectedId, () => readLog(() => load(selectedId), () => live), setDetail)
       .catch(() => { if (live) setProblem(true); })
       .finally(() => { if (live) setDetailPending(false); });
     return () => { live = false; reader.clear(); };
-  }, [api, source, selectedId, selectedState, selectedDigest, detailVersion, reader]);
+  }, [api, source, selectedId, selectedState, selectedDigest, detailVersion, revision, reader]);
 
   useEffect(() => {
     if (!loading && focus && detail?.id === focus) {
@@ -197,7 +240,7 @@ export default function DispatchLogsView({
   }, [focus, detail, loading]);
 
   const performTaskAction = async (action: 'accept' | 'reject' | 'cancel', task: DispatchTask) => {
-    if (entered.current || task !== visibleDetail || !reader.owns(source, selectedId, task) ||
+    if (entered.current || !sameVisibleTask(task, visibleDetail) || !reader.owns(source, selectedId, task) ||
       !tasks.some(row => row.id === task.id && row.state === task.state)) return;
     entered.current = true; setDecisionBusy(true); setActionError(false); clear();
     try {
@@ -223,10 +266,19 @@ export default function DispatchLogsView({
       ? t('已知小计 ', 'Partial ') + v.knownTokens.toLocaleString() : t('未知','Unknown');
     return v.externalAttempts ? label + ' · ' + t('计量 ', 'Metered ') + (v.meteredAttempts ?? 0) + '/' + v.externalAttempts : label;
   };
+  const currentReportKey = `${source}:${reportDays}`;
+  const effectiveReport: ReportState = reportState.key === currentReportKey
+    ? reportState
+    : source !== 'pool' || !api.poolReport
+      ? { key: currentReportKey, status: 'unavailable' }
+      : { key: currentReportKey, status: 'loading' };
+  const reportStatus = effectiveReport.status;
+  const report = reportStatus === 'ready' ? effectiveReport.report : undefined;
+  const activeRemedies = report?.remedies?.active ?? [];
   const s = report?.savings;
   const firstPassPct = s && s.tasks > 0 ? Math.round((s.firstPass / s.tasks) * 100) : null;
   const hasOptimizationDetails = Boolean(
-    report?.profiles.length || report?.errors.length || report?.remedies?.rules?.length,
+    report?.profiles.length || report?.errors.length || activeRemedies.length,
   );
 
   return (
@@ -245,11 +297,22 @@ export default function DispatchLogsView({
       </div>}
       {/* Compact Top Summary & Optimization Strip */}
       <section className="dh-card dh-compact-card" data-hub-card="reports">
+        {reportStatus === 'loading' && (
+          <p role="status" data-report-status="loading" className="dh-sub" style={{ margin: 0 }}>
+            {t('正在读取调度统计…', 'Loading dispatch report…')}
+          </p>
+        )}
+        {reportStatus === 'error' && (
+          <div role="alert" data-report-status="error">
+            <span>{t('未能读取调度统计报告。', 'Could not load the dispatch report.')}</span>{' '}
+            <button type="button" onClick={() => setReportRetry(n => n + 1)}>{t('重试', 'Retry')}</button>
+          </div>
+        )}
         <div className="dh-section-tabs">
           <div className="dh-kpi-strip">
             <div className="dh-kpi-inline">
               <small>{t('调度任务', 'Tasks')}</small>
-              <strong>{s ? s.tasks.toLocaleString() : '0'}</strong>
+              <strong>{s ? s.tasks.toLocaleString() : '—'}</strong>
             </div>
             <div className="dh-kpi-inline">
               <small>{t('首轮直过率', 'First pass')}</small>
@@ -257,7 +320,7 @@ export default function DispatchLogsView({
             </div>
             <div className="dh-kpi-inline">
               <small>{t('异常与限流', 'Issues')}</small>
-              <strong>{s ? (s.failed + s.unsettled + s.rateLimited).toLocaleString() : '0'}</strong>
+              <strong>{s ? (s.failed + s.unsettled + s.rateLimited).toLocaleString() : '—'}</strong>
             </div>
             <div className="dh-kpi-inline">
               <small>{t('Token 用量', 'Token usage')}</small>
@@ -297,7 +360,23 @@ export default function DispatchLogsView({
 
         {showProfiles && (
           <div className="dh-opt-drawer" data-hub-opt-drawer>
-            {!hasOptimizationDetails ? (
+            {reportStatus === 'loading' ? (
+              <p role="status" className="dh-sub" style={{ margin: 0 }}>
+                {t('正在读取调度统计…', 'Loading dispatch report…')}
+              </p>
+            ) : reportStatus === 'error' ? (
+              <div role="alert">
+                <span>{t('未能读取调度统计报告。', 'Could not load the dispatch report.')}</span>{' '}
+                <button type="button" onClick={() => setReportRetry(n => n + 1)}>{t('重试', 'Retry')}</button>
+              </div>
+            ) : reportStatus === 'unavailable' ? (
+              <p className="dh-sub" style={{ margin: 0 }}>
+                {t(
+                  '统计报告仅适用于「Agent 派工」来源。',
+                  'The dispatch report covers Agent pool jobs only.',
+                )}
+              </p>
+            ) : !hasOptimizationDetails ? (
               <p className="dh-sub" style={{ margin: 0 }}>
                 {t(
                   '暂无足够样本。开始派工后，后端会自动统计各路线的首过率、耗时并给出调序与故障恢复建议。',
@@ -348,6 +427,39 @@ export default function DispatchLogsView({
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                )}
+
+                {!!activeRemedies.length && (
+                  <div className="dh-errors-list" data-hub-active-remedies>
+                    <strong style={{ fontSize: 12 }}>{t('生效中的自动恢复暂停', 'Active Remedy Pauses')}</strong>
+                    {activeRemedies.slice(0, 4).map((raw, idx) => {
+                      const item = raw && typeof raw === 'object' ? raw : {};
+                      const patch = typeof item.patch_id === 'string' ? item.patch_id : '';
+                      const rule = typeof item.rule === 'string' ? item.rule : t('自动恢复', 'Remedy');
+                      const route = typeof item.route === 'string' ? item.route : '';
+                      const pool = typeof item.pool === 'string' ? item.pool : '';
+                      const until = typeof item.until === 'number' && Number.isFinite(item.until) ? item.until * 1000 : undefined;
+                      return (
+                        <div key={patch || idx} className="dh-error-item" data-active-remedy>
+                          <header>
+                            <span>
+                              <strong>{rule}</strong>
+                              {route ? ` · ${route}` : ''}
+                              {pool ? ` · ${pool}` : ''}
+                            </span>
+                            {until !== undefined && (
+                              <span className="dh-badge" data-tone="warn">
+                                {new Date(until).toLocaleString(zh ? 'zh-CN' : 'en-GB', {
+                                  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+                                })}
+                              </span>
+                            )}
+                          </header>
+                          {patch && <span className="dh-sub" style={{ margin: 0 }}><code>#{patch.slice(-8)}</code></span>}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -655,7 +767,7 @@ export default function DispatchLogsView({
         )}
       </section>
 
-      {decisionPrompt && decisionPrompt.task === visibleDetail && (
+      {decisionPrompt && sameVisibleTask(decisionPrompt.task, visibleDetail) && (
         <Prompt
           title={
             decisionPrompt.action === 'cancel'

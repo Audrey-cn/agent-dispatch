@@ -973,6 +973,16 @@ describe("P1-5: Multi-Client Inbound Parity (Codex /v1/responses & Claude /v1/me
     assert.ok(chunks.includes('"type":"signature_delta"'));
     assert.ok(chunks.includes('"signature":"sig_abc"'));
     assert.ok(chunks.includes('"input_tokens":420'));
+
+    const cached = createAnthropicSseTranslator("claude-sonnet-4");
+    const cachedOut = [
+      ...cached.transform('data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Done"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":12,"totalTokenCount":112,"cachedContentTokenCount":30}}\n\n'),
+      ...cached.finish(),
+    ].join("");
+    const delta = cachedOut.split("event: message_delta\ndata: ")[1]!.split("\n")[0]!;
+    assert.deepEqual(JSON.parse(delta).usage, {
+      input_tokens: 70, output_tokens: 12, cache_read_input_tokens: 30,
+    });
   });
 
   it("handles POST /v1/responses (non-stream & SSE), POST /v1/messages/count_tokens, and Anthropic-native error format", async () => {

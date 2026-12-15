@@ -24,6 +24,50 @@
 - 日志的动作只绑定当前来源、选中项与详情回执。未知用量不是零，部分用量是已知小计；覆盖率明确标注参与计量的次数。
 - 托盘窗口是网关内存中的 300 个秒级桶，独立于最多 100 条明细，重启或清空后归零。首输出是第一个有效输出的时间，不是首字节，也不把没有有效输出的请求算入均值。
 
+## 审查修复：P0 闭环与安全边界
+
+- 失败转移计费只以显式的 `backup` 标记判定，不再用 `plan.targets.indexOf(target) > 0` 推断。synergy、fast-tier 或 subagent 前插辅助 target 后，原主 target 仍按主路线受 `allowedBackups` 与预算检查，账单角色也不被误记为 `backup`。非首个槽位备份仍由 `DirectSlotPipeline` 显式标记为 backup。
+- 图片 sidecar 的结果在非 GenAI 入站协议中不再被转换器丢弃：OpenAI Chat 输出 `message.content` 的 `image_url` 数据 URL（流式为 `delta.content` 中的同形块），Anthropic 输出 `image` base64 块（流式为 `content_block_start` + `content_block_stop`），Responses 输出 `image_generation_call` 项（流式发出 `response.output_item.added`/`done`）。三种协议均不再出现付费生图后返回 200 空内容。
+- 图片 sidecar 错误正文改用共享脱敏格式，不把上游密钥原样返回客户端；上游返回的 `first.url` 改走公网地址校验、DNS 固定与逐跳重定向检查的二进制抓取（复用 URL Context 的边界），限制响应大小、显式拒绝非 `image/*` 类型；sidecar 的 JSON 响应与错误读取也设置字节上限。
+- `connect` 在 Windows 优先解析 `data_dir/bin/agent-dispatch.cmd`，冻结 worker 缺少受管入口时显式携带 `--cli`；使用同桌面一致的终端路径规则，POSIX 用 `shlex.quote`，PowerShell 用 `& '…'` 与单引号双写，SKILL 与 usage 示例按平台生成。控制字符、格式字符、行/段分隔符及 PowerShell 弯引号路径会被拒绝。
+- 发布工作流新增 `quality` job（Ruff、格式、Mypy、pytest）并让 `publish` 依赖它；headless job 在构建 wheel 后安装到临时环境并运行 `--version`、离线恢复演示、验收契约与 `integrations/release_contracts.py`，任何一步失败都阻止发布。
+
+复现验收：
+
+```sh
+cd mirage
+npm run typecheck
+npx vitest run packages/core/test/usage-budget.test.ts packages/core/test/capability-sidecars.test.ts packages/core/test/url-context-boundary.test.ts
+cd ..
+uv run --no-sync pytest -q tests/test_connect_and_pool.py tests/test_mirage_worker.py
+```
+
+## 审查修复：P1 信任边界、协议一致性与前后端可见性
+
+- Python 与桌面端的本地信任口径统一：受管 CLI/技能目录、可执行文件及其父目录拒绝组/其他可写位（`0o022`）、setuid/setgid/sticky 与未知所有者；`sync_pool` 的 CLI 可执行文件在 Python 侧同样做 realpath、普通文件/可执行位、所有者与父目录校验；`MIRAGE_DATA_DIR` 及项目私有目录要求 `0700`（`mode & 0o077 == 0`）。`connect` 支持 `CLAUDE_CONFIG_DIR`/`CODEX_HOME`，SKILL 用临时文件 + fsync + `os.replace` 原子发布，并拒绝软链或不可信目录；SKILL 内容改为按实际项目授权/路由渲染，已有 Skill 在池同步后自动刷新，不再宣称未授权岗位或读图能力。
+- 池同步授权绑定记录 `capabilities` 与受管 CLI `executable`，桌面与 Python 校验必须与实际岗位路线一致；任一项漂移都视为未同步并触发重同步。`connect` 的安装与刷新只写当前可信宿主配置目录。
+- 队列证据不变量：视觉任务剥离 Markdown 围栏后，回执与 observation 的 `artifact_sha256` 以最终保存产物为准重新计算。批量/级联把 `missing_credential`、`missing_environment`、`cli_unavailable`、`unsupported_platform`、`free_tier_unconfirmed` 统一按执行器预检门禁处理，不冒泡为未知异常。
+- Mirage 流式错误按入站协议收尾：Anthropic 补 `content_block_stop`、`event: error` 与 `message_stop`；Responses 发出 `response.failed`；OpenAI Chat 发协议错误帧与 `[DONE]`；已发送响应头后发生上游错误时由运行层按协议写入错误帧并结束流，保留可用的 `retryAfter`。Anthropic 流式 usage 与 `cache_read_input_tokens` 按非流式口径扣除缓存 token。仅修改上游配置也会触发 `routesChanged`，资源池绑定因此重建 HMAC。资源池目录、自动岗位与 CLI 底座会排除 `usageBudget` 判定的预算阻塞模型，派工前再次拒绝。**已知边界**：派工池使用合成槽位 `dispatch-pool:<upstreamId>`，用量预算 UI 尚未把该槽位映射为可配置的日预算条目；需要后续独立设计稳定映射。
+- 桌面可见性：`overview` 汇总桌面调试库与资源池库的待验收数量；任务日志、详情和侧栏在页面可见时每 4 秒低频率轮询，并继续响应 `onChange` 与窗口聚焦，外部 Agent 直接写入 `dispatch-project/jobs.sqlite3` 的任务会及时出现。详情刷新保留同任务已打开的验收确认，但任务状态/产物摘要变化会使旧确认失效。
+- UI 状态：任务统计报告按来源与周期绑定，切换或失败时进入 loading/error 并清空旧值，失败不再显示伪 0；错误提供重试，空样本提示只在成功拿到空报告时出现，优化明细渲染 `remedies.active`。调度总开关与通道开关保存失败时回读策略文件并显示错误。接入提示词在验证码过期、被替换或权限 scope 变化后清除并提示重新复制；仍在等待时显示校验状态。资源池首帧显示加载态，读取失败或 `synced:false` 时展示安全原因码并可直接重试同步（新增窄接口 `syncPool`）。
+- 桌面构建与冒烟隔离不再把自定义 `MIRAGE_DATA_DIR`/`MIRAGE_CONFIG_PATH`/`MIRAGE_PORT` 当作冒烟隔离，仅 `MIRAGE_UI_DEV_URL` 与 `MIRAGE_SMOKE_*` 生效。三处 CLI 校验共用 `trustedExecutable`，补父目录 write 位、setuid 与普通文件检查。
+- 发布工作流顶层权限降为 `contents: read`，仅 `publish` job 授予 `contents: write`；所有 checkout 设 `persist-credentials: false`；第三方 actions 固定到 commit SHA（checkout、setup-python、setup-node、upload-artifact、download-artifact、action-gh-release）。
+
+复现验收：
+
+```sh
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync mypy src modules/feedback-lab/src
+uv run --no-sync pytest -q
+cd mirage
+npm run typecheck
+npm test
+npm run build
+```
+
+定向回归还包括 `tests/test_connect_and_pool.py`、`tests/test_verification.py`、`tests/test_sessions.py`、`tests/test_vision.py`、`tests/test_batch.py`、`tests/test_cascade.py`、`tests/test_mirage_worker.py`，以及 Mirage 的 `midstream-errors.test.ts`、`protocol-completion.test.ts`、`dispatch-gateway.test.ts`、`dispatch-specialty.test.ts`、`dispatch-hub.test.ts`、`dispatch-host.test.ts`、`dispatch-pool-manager.test.ts`、`executable-trust.test.ts`。以上均为本地隔离夹具；真实 Electron 窗口、Windows 原生流程与 GitHub Actions 运行未在本机执行。
+
 ## 合成验证
 
 补修后的[一次性 macOS ARM64 实包探针](https://github.com/Audrey-cn/agent-dispatch/actions/runs/49526847011/job/152480526600)（`ff53a2a`）同样构建临时 `Mirage.app`，检查 arm64、`app.asar` 与包内 CLI 0.10.0rc8；没有上传、发布或使用发布签名，本轮探针也已移除。

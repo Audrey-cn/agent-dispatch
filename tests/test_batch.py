@@ -195,6 +195,22 @@ def test_original_task_resumes_after_explicit_extension_and_review(call, monkeyp
         assert go(call, path)["accepted"] == 2 and run.call_count == 2
 
 
+@pytest.mark.parametrize("reason", ["unsupported_platform", "free_tier_unconfirmed"])
+def test_preflight_gate_marks_batch_node_unavailable(call, monkeypatch, reason):
+    api(call, monkeypatch)
+    path = spec(local("fix", type="draft"))
+
+    def fail(*_args, **_kwargs):
+        raise ValueError(reason)
+
+    monkeypatch.setattr("agent_dispatch.batch._attempt", fail)
+    result = go(call, path, 1)
+    task = result["tasks"][0]
+    assert task["state"] == "pending"
+    assert task["blocked_by"] == reason and task["next_action"] == "check_executor"
+    assert result["accepted"] == 0 and result["attempts"] == 0
+
+
 def test_retry_scoped_to_original_claim(call, monkeypatch):
     q = api(call, monkeypatch)
     path = spec(local("fix", type="draft", expected_sha256=digest("ok"), retry_on_reject=True))

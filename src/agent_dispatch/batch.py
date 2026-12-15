@@ -25,7 +25,7 @@ from .research import project_queue
 from .routing import identifier
 from .selection import history_reader
 from .token_usage import TokenMeter
-from .worker import LOCAL_PROFILE, Binding, _attempt, _unique_fields, prepare_text
+from .worker import LOCAL_PROFILE, PREFLIGHT_GATES, Binding, _attempt, _unique_fields, prepare_text
 
 Json = dict[str, Any]
 SCHEMA = "agent-dispatch.batch/v1"
@@ -561,10 +561,7 @@ def _binding(project: Project, job: Job) -> Binding | None:
     return None
 
 
-_EXECUTOR_GATES = (
-    frozenset({"missing_credential", "missing_environment", "cli_unavailable"})
-    | pool_identity.ERRORS
-)
+_EXECUTOR_GATES = PREFLIGHT_GATES | pool_identity.ERRORS
 
 
 def _execute(q: Queue, project: Project, task: str, owner: str) -> str | None:

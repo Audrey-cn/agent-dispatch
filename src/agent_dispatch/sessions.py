@@ -21,7 +21,7 @@ def _trusted_bin_dir(directory: str) -> str | None:
         return None
     if not stat.S_ISDIR(info.st_mode):
         return None
-    if os.name == "posix" and (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o002):
+    if os.name == "posix" and (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022):
         return None
     return directory
 
@@ -34,12 +34,15 @@ def _trusted_node_dirs(executable: str) -> list[str]:
         if not candidate or not os.path.isabs(candidate):
             return
         try:
-            info = os.stat(candidate)
+            resolved = os.path.realpath(candidate)
+            info = os.lstat(resolved)
         except OSError:
             return
         if not stat.S_ISREG(info.st_mode) or not (info.st_mode & 0o111):
             return
-        for path in (os.path.dirname(candidate), os.path.dirname(os.path.realpath(candidate))):
+        if os.name == "posix" and (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022):
+            return
+        for path in (os.path.dirname(candidate), os.path.dirname(resolved)):
             trusted = _trusted_bin_dir(path)
             if trusted and trusted not in found:
                 found.append(trusted)
@@ -72,7 +75,9 @@ def _codex_path(executable: str) -> str:
         if directory and directory not in entries:
             entries.append(directory)
 
-    add(os.path.dirname(executable))
+    executable_dir = _trusted_bin_dir(os.path.dirname(executable))
+    if executable_dir:
+        add(executable_dir)
     for directory in _trusted_node_dirs(executable):
         add(directory)
     for part in os.defpath.split(os.pathsep):

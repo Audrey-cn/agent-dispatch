@@ -242,6 +242,22 @@ def test_retryable_empty_or_truncated(lab, first):
     assert s.run()["state"] == "accepted" and len(s.calls) == 2
 
 
+@pytest.mark.parametrize(
+    "reason",
+    ["cli_unavailable", "missing_environment", "unsupported_platform", "free_tier_unconfirmed"],
+)
+def test_preflight_gate_blocks_cascade_without_calling_model(lab, monkeypatch, reason):
+    s = lab
+
+    def fail(_self):
+        raise ValueError(reason)
+
+    monkeypatch.setattr("agent_dispatch.worker.Binding.preflight", fail)
+    result = s.run()
+    assert result["state"] == "blocked" and result["blocked_by"] == reason
+    assert len(s.calls) == 0
+
+
 def test_pending_task_cannot_run_outside_approved_plan(lab, monkeypatch):
     s = lab
     monkeypatch.delenv("FIXTURE_WORKER")

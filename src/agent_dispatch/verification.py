@@ -28,9 +28,7 @@ def _private(path: Path, *, directory: bool = False) -> None:
     info = path.lstat()
     if not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode):
         raise ValueError(_INVALID)
-    if os.name != "nt" and (
-        info.st_uid != os.getuid() or info.st_mode & (0o022 if directory else 0o077)
-    ):
+    if os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
         raise ValueError(_INVALID)
 
 

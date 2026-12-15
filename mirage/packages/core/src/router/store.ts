@@ -410,6 +410,7 @@ export class BridgeStore {
     if (!writeRoutes) {
       atomicWrite(join(this.dataDir, "upstreams.json"), jsonText(next));
       this.upstreams = next;
+      this.notifyRoutes(publish);
       this.options.afterChange?.(previous,next);
       return;
     }
@@ -503,7 +504,10 @@ export class BridgeStore {
       try {
         const old=this.upstreams;
         this.upstreams = validateUpstreams(JSON.parse(readFileSync(join(this.dataDir, "upstreams.json"), "utf8")));
-        if (file && JSON.stringify(old)!==JSON.stringify(this.upstreams)) this.options.afterChange?.(old,this.upstreams);
+        if (file && JSON.stringify(old)!==JSON.stringify(this.upstreams)) {
+          this.notifyRoutes(true);
+          this.options.afterChange?.(old,this.upstreams);
+        }
       } catch (error) {
         if (!isMissing(error)) throw error;
       }

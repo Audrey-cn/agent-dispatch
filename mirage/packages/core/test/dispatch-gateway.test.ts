@@ -651,4 +651,12 @@ it("builds an independent v2 dispatch pool catalog directly from upstreams with 
 
   expect(hits).toHaveLength(6);
   for (const hit of hits) expect(hit.headers.authorization).toBe("Bearer " + account);
+
+  // 6. Usage-budget blocks surface in the catalog and reject pool requests before any wire call.
+  mirage.usageBudget.setBalanceReader(id => id === "p" ? {
+    remaining: 0, exhausted: true, checkedAt: new Date().toISOString(), unit: "USD",
+  } : undefined);
+  expect(mirage.dispatchPoolCatalog().map(item => item.blocked)).toEqual(["exhausted", "exhausted"]);
+  expect((await call({ key: apiToken, endpoint }, { model: "pool-fast" })).status).toBe(402);
+  expect(hits).toHaveLength(6);
 });

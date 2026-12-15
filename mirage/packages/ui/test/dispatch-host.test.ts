@@ -355,3 +355,62 @@ it('uses a canonical managed worker directory for an ancestor alias but rejects 
   symlinkSync(other,project,process.platform === 'win32' ? 'junction' : 'dir');
   await expect(job.poolPage('review',0)).rejects.toThrow('Dispatch operation failed');
 });
+
+
+it('sums desktop and pool waiting counts for the sidebar overview', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'mirage-overview-'));
+  paths.push(base);
+  const dataDir = join(base, 'data');
+  mkdirSync(dataDir, { mode: 0o700 });
+  const zero = { total:0, count:0, json:0, summarize:0, prompt:0, reviewText:0, accepted:0,
+    review:0, pending:0, running:0, uncertain:0, other:0 };
+  const job = new DesktopDispatch({ program: process.execPath, args: ['-e', `
+    const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+    if (data.op !== "overview") process.exit(1);
+    const pool = data.db.includes("dispatch-project");
+    console.log(JSON.stringify({ok:true,result:{today:${JSON.stringify(zero)},waiting:pool?2:1,tasks:[]}}));
+  `] }, base, dataDir, {
+    dispatchRoutes: () => routes, dispatchRouteKey: id => id, openDispatch: () => { throw Error('not used'); },
+  });
+  expect(await job.overview()).toMatchObject({ waiting: 3, tasks: [], routeCount: routes.length, today: zero });
+  job.close();
+});
+
+it('keeps the desktop overview when the pool overview is unavailable', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'mirage-overview-fallback-'));
+  paths.push(base);
+  const dataDir = join(base, 'data');
+  mkdirSync(dataDir, { mode: 0o700 });
+  const zero = { total:0, count:0, json:0, summarize:0, prompt:0, reviewText:0, accepted:0,
+    review:0, pending:0, running:0, uncertain:0, other:0 };
+  const job = new DesktopDispatch({ program: process.execPath, args: ['-e', `
+    const data = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+    if (data.db.includes("dispatch-project")) process.exit(1);
+    console.log(JSON.stringify({ok:true,result:{today:${JSON.stringify(zero)},waiting:1,tasks:[]}}));
+  `] }, base, dataDir, {
+    dispatchRoutes: () => routes, dispatchRouteKey: id => id, openDispatch: () => { throw Error('not used'); },
+  });
+  expect(await job.overview()).toMatchObject({ waiting: 1, tasks: [], routeCount: routes.length });
+  job.close();
+});
+
+it('keeps desktop and pool overview worker calls sequential', async () => {
+  const { job } = setup('process.exit(1)');
+  const zero = { total:0, count:0, json:0, summarize:0, prompt:0, reviewText:0, accepted:0,
+    review:0, pending:0, running:0, uncertain:0, other:0 };
+  const internal = job as unknown as {
+    call: (op: string, fields?: Record<string, unknown>, usePool?: boolean) => Promise<unknown>;
+  };
+  let active = 0;
+  let peak = 0;
+  internal.call = async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    active -= 1;
+    return { today: zero, waiting: 1, tasks: [] };
+  };
+  expect(await job.overview()).toMatchObject({ waiting: 2 });
+  expect(peak).toBe(1);
+  job.close();
+});

@@ -12,7 +12,7 @@ from .project import Project, load_project
 from .queue import Queue
 from .research import project_queue
 from .routing import identifier
-from .worker import _attempt
+from .worker import PREFLIGHT_GATES, _attempt
 
 Json = dict[str, Any]
 
@@ -76,7 +76,7 @@ def cascade(
                 # A concurrent host won the claim. Don't issue a second request.
                 return cascade(project, q, path, approved=approved, managed_cli=managed_cli)
             if str(exc) not in {
-                "missing_credential",
+                *PREFLIGHT_GATES,
                 "pool_busy",
                 "pool_exhausted",
                 "pool_cooldown",

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,6 +55,7 @@ it('serializes agent path reads behind a model revocation and quota change', asy
   const manager = open();
   const exe = join(dir, 'fixture.exe');
   writeFileSync(exe, 'fixture only', { mode: 0o700 });
+  expect(await manager.state()).toMatchObject({ synced: false, error: 'not_synced' });
   expect(await manager.save(cfg)).toMatchObject({ synced: true, routeCount: 4, effectiveLimit: 500 });
   const [revoked, patched] = await Promise.all([
     manager.save({ ...cfg, limit: 7, enabledModels: [] }),
@@ -90,3 +91,64 @@ it('never publishes text-only vision pins even when the catalog permits image pa
   expect(await pin('fixture-vision', 'deepseek-flash')).toMatchObject({ synced: true, routeCount: 1 });
   expect(readPoolBinding(dir)?.routes.map(r => [r.id, r.model])).toEqual([['mirage-vision-01', 'fixture-vision']]);
 }, 60_000);
+
+it('treats missing route capabilities as a stale binding and resyncs', async () => {
+  const { dir, open } = fixture();
+  const cfg = {
+    enabledModels: [{ upstreamId: 'fixture', model: 'deepseek-flash' }],
+    enabledAgents: [], capabilities: ['docs'], limit: 500, adaptive: true,
+  };
+  const manager = open();
+  expect(await manager.save(cfg)).toMatchObject({ synced: true });
+  const keyPath = join(dir, 'dispatch-personal-key.json');
+  expect(readPoolBinding(dir)?.routes.find(route => route.kind === 'api')?.capabilities).toEqual(['docs']);
+
+  const stripCaps = JSON.parse(readFileSync(keyPath, 'utf8')) as {
+    routes: Array<{ capabilities?: string[]; executable?: string; kind: string }>;
+  };
+  for (const route of stripCaps.routes) delete route.capabilities;
+  writeFileSync(keyPath, JSON.stringify(stripCaps));
+  expect(await open().state()).toMatchObject({ synced: false, error: 'binding_stale' });
+  expect(await open().autoSync()).toMatchObject({ synced: true });
+  expect(readPoolBinding(dir)?.routes.every(route => route.capabilities?.length)).toBe(true);
+}, 60_000);
+
+it.skipIf(process.platform === 'win32')('treats a changed CLI executable as a stale binding and resyncs', async () => {
+  const { dir, open } = fixture();
+  const exe = join(dir, 'fixture-claude');
+  writeFileSync(exe, 'fixture only', { mode: 0o700 });
+  const cfg = {
+    enabledModels: [{ upstreamId: 'fixture', model: 'deepseek-flash' }],
+    enabledAgents: ['claude' as const], capabilities: ['docs'], limit: 500, adaptive: true,
+    customAgentPaths: { claude: exe },
+  };
+  const manager = open();
+  expect(await manager.save(cfg)).toMatchObject({ synced: true });
+  const keyPath = join(dir, 'dispatch-personal-key.json');
+  expect(readPoolBinding(dir)?.routes.find(route => route.kind === 'cli')?.executable).toBe(realpathSync(exe));
+
+  const changedExe = JSON.parse(readFileSync(keyPath, 'utf8')) as {
+    routes: Array<{ executable?: string; kind: string }>;
+  };
+  for (const route of changedExe.routes) {
+    if (route.kind === 'cli') route.executable = join(dir, 'other-claude');
+  }
+  writeFileSync(keyPath, JSON.stringify(changedExe));
+  expect(await open().state()).toMatchObject({ synced: false, error: 'binding_stale' });
+  expect(await open().autoSync()).toMatchObject({ synced: true });
+  expect(readPoolBinding(dir)?.routes.find(route => route.kind === 'cli')?.executable).toBe(realpathSync(exe));
+}, 60_000);
+
+it.skipIf(process.platform === 'win32')('rejects a custom agent executable from a group-writable directory', async () => {
+  const { dir, open } = fixture();
+  const bin = join(dir, 'writable-bin');
+  mkdirSync(bin, { mode: 0o700 });
+  const exe = join(bin, 'fixture-claude');
+  writeFileSync(exe, 'fixture only', { mode: 0o700 });
+  chmodSync(bin, 0o770);
+  try {
+    await expect(open().setCustomAgentPath('claude', exe)).rejects.toThrow('Selected file is not a trusted executable');
+  } finally {
+    chmodSync(bin, 0o700);
+  }
+});

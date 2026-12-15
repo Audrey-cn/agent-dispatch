@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -149,7 +150,8 @@ def test_connect_installs_skills_aligns_cli_and_verifies(
     )
     assert str(managed_cli) in skill_text
     assert str(data_dir / "dispatch-project") in skill_text
-    assert "--workspace <dir> --brief" in skill_text
+    assert "`docs`" in skill_text and "`review`" in skill_text
+    assert "--type vision" not in skill_text
     assert "inspect <task_id> --show-artifact" in skill_text
 
     if os.name == "posix":
@@ -157,6 +159,308 @@ def test_connect_installs_skills_aligns_cli_and_verifies(
         link = home / ".local" / "bin" / "agent-dispatch"
         assert link.is_symlink()
         assert os.readlink(link) == str(managed_cli)
+
+
+def test_connect_windows_prefers_cmd_entrypoint_and_powershell_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "mirage-data"
+    home = tmp_path / "user-home"
+    home.mkdir(mode=0o700)
+    (home / ".claude").mkdir(mode=0o700)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AGENT_DISPATCH_CONNECT_HOME", str(home))
+    bin_dir = data_dir / "bin"
+    bin_dir.mkdir(parents=True, mode=0o700)
+    cmd = bin_dir / "agent-dispatch.cmd"
+    cmd.write_text('@echo off\r\n"worker.exe" --cli %*\r\n', encoding="utf-8")
+    monkeypatch.setattr(connect, "_is_windows", lambda: True)
+
+    result = connect.connect(install_skills=True, align_cli=False)
+
+    assert result["connected"] is True
+    assert result["cli"] == str(cmd)
+    assert result["usage"].startswith('\'{"b":2,"a":1}\' | & \'')
+    assert str(cmd) in result["usage"]
+    skill = (home / ".claude" / "skills" / "agent-dispatch" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert f"& '{cmd}'" in skill
+    assert "printf" not in skill
+    assert "尚未初始化默认调度项目" in skill
+    assert "--workspace" not in skill
+    assert "inspect <task_id>" not in skill
+
+
+def test_connect_frozen_worker_fallback_keeps_cli_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "mirage-data"
+    home = tmp_path / "user-home"
+    home.mkdir(mode=0o700)
+    data_dir.mkdir(mode=0o700)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AGENT_DISPATCH_CONNECT_HOME", str(home))
+    exe = tmp_path / "mirage-dispatch"
+    exe.write_text("", encoding="utf-8")
+    monkeypatch.setattr(connect, "_is_windows", lambda: False)
+    monkeypatch.setattr(connect.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(connect.sys, "executable", str(exe))
+
+    result = connect.connect(install_skills=False, align_cli=False)
+
+    assert result["cli"] == str(exe.resolve())
+    assert f"{shlex.quote(str(exe.resolve()))} --cli" in result["usage"]
+
+
+def test_connect_rejects_control_characters_in_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "mirage\ndata"
+    home = tmp_path / "user-home"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AGENT_DISPATCH_CONNECT_HOME", str(home))
+    bin_dir = data_dir / "bin"
+    bin_dir.mkdir(parents=True, mode=0o700)
+    _make_fake_cli(bin_dir / "agent-dispatch")
+
+    with pytest.raises(ValueError, match="invalid_connect_path"):
+        connect.connect(install_skills=True, align_cli=False)
+
+
+def test_connect_quotes_posix_paths_with_single_quotes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "mi'rage data"
+    home = tmp_path / "user-home"
+    home.mkdir(mode=0o700)
+    (home / ".claude").mkdir(mode=0o700)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AGENT_DISPATCH_CONNECT_HOME", str(home))
+    mirage_setup.sync_pool(_sample_pool_payload(tmp_path, with_cli=False))
+    bin_dir = data_dir / "bin"
+    bin_dir.mkdir(mode=0o700)
+    cli = _make_fake_cli(bin_dir / "agent-dispatch")
+
+    result = connect.connect(install_skills=True, align_cli=False)
+
+    assert result["cli"] == str(cli)
+    skill = (home / ".claude" / "skills" / "agent-dispatch" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert shlex.quote(str(cli)) in skill
+    assert shlex.quote(str(data_dir / "dispatch-project")) in skill
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_connect_rejects_writable_home_and_skill_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "mirage-data"
+    data_dir.mkdir(mode=0o700)
+    (data_dir / "bin").mkdir(mode=0o700)
+    _make_fake_cli(data_dir / "bin" / "agent-dispatch")
+    home = tmp_path / "user-home"
+    home.mkdir(mode=0o700)
+    claude = home / ".claude"
+    claude.mkdir(mode=0o700)
+    outside = tmp_path / "outside"
+    outside.mkdir(mode=0o700)
+    (home / ".codex").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AGENT_DISPATCH_CONNECT_HOME", str(home))
+
+    home.chmod(0o770)
+    assert connect.connect(install_skills=True, align_cli=False)["skills_installed"] == []
+    home.chmod(0o700)
+
+    target_dir = claude / "skills" / "agent-dispatch"
+    target_dir.mkdir(parents=True, mode=0o755)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("safe", encoding="utf-8")
+    (target_dir / ".SKILL.md.tmp").symlink_to(victim)
+    (target_dir / "SKILL.md").symlink_to(victim)
+
+    result = connect.connect(install_skills=True, align_cli=False)
+    assert result["skills_installed"] == []
+    assert victim.read_text(encoding="utf-8") == "safe"
+    assert not (outside / "skills" / "agent-dispatch" / "SKILL.md").exists()
+
+
+def test_connect_respects_host_config_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data_dir = tmp_path / "mirage-data"
+    data_dir.mkdir(mode=0o700)
+    (data_dir / "bin").mkdir(mode=0o700)
+    _make_fake_cli(data_dir / "bin" / "agent-dispatch")
+    home = tmp_path / "user-home"
+    home.mkdir(mode=0o700)
+    claude_dir = tmp_path / "custom-claude"
+    claude_dir.mkdir(mode=0o700)
+    codex_dir = tmp_path / "custom-codex"
+    codex_dir.mkdir(mode=0o700)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("AGENT_DISPATCH_CONNECT_HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    monkeypatch.setenv("CODEX_HOME", str(codex_dir))
+
+    result = connect.connect(install_skills=True, align_cli=False)
+
+    assert result["skills_installed"]
+    assert (claude_dir / "skills" / "agent-dispatch" / "SKILL.md").is_file()
+    assert (codex_dir / "skills" / "agent-dispatch" / "SKILL.md").is_file()
+    assert not (home / ".claude").exists()
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "relative")
+    with pytest.raises(ValueError, match="invalid_connect_config_dir"):
+        connect.connect(install_skills=True, align_cli=False)
+
+
+def test_connect_skill_reflects_grants_and_sync_refreshes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "mirage-data"
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    home = tmp_path / "user-home"
+    home.mkdir(mode=0o700)
+    (home / ".claude").mkdir(mode=0o700)
+    monkeypatch.setenv("AGENT_DISPATCH_CONNECT_HOME", str(home))
+
+    first = mirage_setup.sync_pool(
+        {
+            "endpoint": "http://127.0.0.1:18765/v1/chat/completions",
+            "capabilities": ["code", "patch", "vision", "frontend"],
+            "limit": 100,
+            "adaptive": False,
+            "routes": [
+                {
+                    "id": "mirage-code-01",
+                    "kind": "api",
+                    "upstreamId": "provider-a",
+                    "provider": "Provider A",
+                    "model": "demo/model-fast",
+                    "token": "mdp_" + "1" * 64,
+                    "routeKey": "a" * 64,
+                    "capabilities": ["code", "patch"],
+                    "priority": 1,
+                },
+                {
+                    "id": "mirage-vision-01",
+                    "kind": "api",
+                    "upstreamId": "provider-a",
+                    "provider": "Provider A",
+                    "model": "demo/model-vision",
+                    "token": "mdp_" + "2" * 64,
+                    "routeKey": "b" * 64,
+                    "capabilities": ["vision"],
+                    "priority": 2,
+                },
+            ],
+        }
+    )
+    assert sorted(first["external"]) == ["code", "patch", "vision"]
+    connect.connect(install_skills=True, align_cli=False)
+    skill_file = home / ".claude" / "skills" / "agent-dispatch" / "SKILL.md"
+    skill = skill_file.read_text(encoding="utf-8")
+    assert "`code`" in skill and "`mirage-code-01`" in skill
+    assert "`vision`" in skill and "--workspace <dir> --brief" in skill
+    assert "frontend" not in skill
+    assert "`docs`" not in skill
+
+    second = mirage_setup.sync_pool(
+        {
+            "endpoint": "http://127.0.0.1:18765/v1/chat/completions",
+            "capabilities": ["frontend"],
+            "limit": 100,
+            "adaptive": False,
+            "routes": [
+                {
+                    "id": "mirage-frontend-01",
+                    "kind": "api",
+                    "upstreamId": "provider-b",
+                    "provider": "Provider B",
+                    "model": "demo/model-frontend",
+                    "token": "mdp_" + "3" * 64,
+                    "routeKey": "c" * 64,
+                    "capabilities": ["frontend"],
+                    "priority": 1,
+                }
+            ],
+        }
+    )
+    assert second["external"] == ["frontend"]
+    refreshed = skill_file.read_text(encoding="utf-8")
+    assert "`frontend`" in refreshed and "`mirage-frontend-01`" in refreshed
+    assert "`code`" not in refreshed and "`mirage-code-01`" not in refreshed
+    assert "`vision`" not in refreshed
+    assert "--workspace" not in refreshed
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX executable permissions")
+def test_sync_pool_rejects_untrusted_cli_executables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "mirage-data"
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    safe_dir = tmp_path / "safe-bin"
+    safe_dir.mkdir(mode=0o700)
+    exe = _make_fake_cli(safe_dir / "fake-claude")
+
+    def payload() -> dict[str, object]:
+        return {
+            "endpoint": "http://127.0.0.1:18765/v1/chat/completions",
+            "capabilities": ["summarize"],
+            "limit": 100,
+            "adaptive": False,
+            "routes": [
+                {
+                    "kind": "cli",
+                    "client": "claude",
+                    "executable": str(exe),
+                    "upstreamId": "provider-a",
+                    "provider": "Claude Code",
+                    "model": "demo/model-fast",
+                    "token": "mdp_" + "1" * 64,
+                    "routeKey": "a" * 64,
+                }
+            ],
+        }
+
+    result = mirage_setup.sync_pool(payload())
+    assert len(result["routes"]) == 1
+    project, _, _ = mirage_setup.bound_project(str(data_dir / "dispatch-project"), None)
+    resource = project.root / project.generation / "resource-01.json"
+    assert json.loads(resource.read_text(encoding="utf-8"))["argv"] == [str(exe.resolve())]
+
+    exe.chmod(0o775)
+    with pytest.raises(ValueError, match="invalid_personal_request"):
+        mirage_setup.sync_pool(payload())
+    exe.chmod(0o755)
+
+    safe_dir.chmod(0o777)
+    with pytest.raises(ValueError, match="invalid_personal_request"):
+        mirage_setup.sync_pool(payload())
+    safe_dir.chmod(0o700)
+
+    exe.chmod(0o4755)
+    with pytest.raises(ValueError, match="invalid_personal_request"):
+        mirage_setup.sync_pool(payload())
+    exe.chmod(0o755)
+    assert mirage_setup.sync_pool(payload())["routes"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory permissions")
+def test_sync_pool_requires_private_data_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "mirage-data"
+    data_dir.mkdir(mode=0o700)
+    data_dir.chmod(0o755)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data_dir))
+    with pytest.raises(ValueError, match="invalid_project"):
+        mirage_setup.sync_pool(_sample_pool_payload(tmp_path, with_cli=False))
+    data_dir.chmod(0o700)
+    assert mirage_setup.sync_pool(_sample_pool_payload(tmp_path, with_cli=False))["routes"]
 
 
 def test_connect_rejects_bad_code_without_side_effects(

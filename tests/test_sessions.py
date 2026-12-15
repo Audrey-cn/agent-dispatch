@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_dispatch import sessions
 from agent_dispatch.bridge import DispatchTools
 from agent_dispatch.cli import main
 from agent_dispatch.environment import RESERVED
@@ -248,3 +249,38 @@ def test_codex_launcher_resolves_sibling_node_even_with_minimal_path(tmp_path, m
     assert result.reported_success
     assert result.exit_code == 0
     assert f"codex-ok:{launcher}" in (result.artifact or "")
+
+
+def test_trusted_paths_reject_writable_dirs_files_and_executable_dir(tmp_path, monkeypatch):
+    directory = tmp_path / "bin"
+    directory.mkdir(mode=0o700)
+    assert sessions._trusted_bin_dir(str(directory)) == str(directory)
+    directory.chmod(0o775)
+    assert sessions._trusted_bin_dir(str(directory)) is None
+    directory.chmod(0o700)
+
+    prefix = tmp_path / "prefix"
+    bin_dir = prefix / "bin"
+    pkg_bin = prefix / "lib" / "node_modules" / "@openai" / "codex" / "bin"
+    bin_dir.mkdir(parents=True, mode=0o755)
+    pkg_bin.mkdir(parents=True, mode=0o755)
+    node = bin_dir / "node"
+    node.write_text("#!/bin/sh\n", encoding="utf-8")
+    node.chmod(0o775)
+    launcher = pkg_bin / "codex.js"
+    launcher.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert str(bin_dir) not in sessions._trusted_node_dirs(str(launcher))
+    node.chmod(0o755)
+    assert str(bin_dir) in sessions._trusted_node_dirs(str(launcher))
+
+    unsafe = tmp_path / "unsafe"
+    unsafe.mkdir()
+    unsafe.chmod(0o777)
+    untrusted = unsafe / "codex.js"
+    untrusted.write_text("#!/bin/sh\n", encoding="utf-8")
+    untrusted.chmod(0o755)
+    path_entries = sessions._codex_path(str(untrusted)).split(os.pathsep)
+    assert str(unsafe) not in path_entries
+    assert str(pkg_bin) in sessions._codex_path(str(launcher)).split(os.pathsep)

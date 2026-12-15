@@ -145,11 +145,35 @@ it('never falls through to real client locations during smoke or sandbox runs', 
   rmSync(join(cliDir,exe('codex')));
   expect(await registerDispatch('codex',setup(),'add')).toBe('missing');
   vi.stubEnv('MIRAGE_SMOKE_DISPATCH_REGISTRATION',undefined);
-  expect(await registerDispatch('claude',setup(),'add')).toBe('failed');
-  vi.stubEnv('MIRAGE_DATA_DIR',undefined);
   vi.stubEnv('MIRAGE_SMOKE_CAPTURE','1');
   expect(await registerDispatch('claude',setup(),'add')).toBe('failed');
+  vi.stubEnv('MIRAGE_DATA_DIR',undefined);
+  expect(await registerDispatch('claude',setup(),'add')).toBe('failed');
   expect(spawn).not.toHaveBeenCalled();
+});
+
+it('does not treat a custom data directory as smoke isolation', async () => {
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith('MIRAGE_SMOKE_')) vi.stubEnv(key, undefined);
+  }
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('MIRAGE_DATA_DIR', dir);
+  expect(await registerDispatch('claude',setup(),'add')).toBe('connected');
+  expect(existsSync(join(dir, 'other-claude', '.claude.json'))).toBe(true);
+  expect(existsSync(join(dir, 'agent-sandbox', '.claude.json'))).toBe(false);
+  expect(await registerDispatch('claude',setup(),'remove')).toBe('absent');
+});
+
+it.skipIf(process.platform === 'win32')('rejects an executable in a group-writable directory', async () => {
+  const { chmodSync } = await import('node:fs');
+  chmodSync(cliDir, 0o775);
+  try {
+    expect(await registerDispatch('claude',setup(),'add')).toBe('missing');
+    expect(spawn).not.toHaveBeenCalled();
+  } finally {
+    chmodSync(cliDir, 0o755);
+  }
 });
 
 it.skipIf(process.platform === 'win32')('refuses a symlinked client configuration', async () => {

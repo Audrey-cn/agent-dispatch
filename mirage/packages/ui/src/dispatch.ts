@@ -1,4 +1,4 @@
-import type { DispatchAPI, DispatchKind, DispatchRoute, DispatchTask } from './api/client';
+import type { DispatchAPI, DispatchKind, DispatchRoute, DispatchTask, HeadlessAccess, HeadlessControl } from './api/client';
 import type { Lang } from './i18n';
 
 export type Runtime = Awaited<ReturnType<DispatchAPI['status']>>;
@@ -74,6 +74,26 @@ export function dispatchPlan(plan: Plan, action: PlanAction): Plan {
       } };
     case 'dismiss':
       return plan.approval ? { ...plan, approval: undefined } : plan;
+  }
+}
+
+
+// Persist a permission switch; on failure re-read the file so the UI rolls back
+// instead of showing a locally toggled state that was never saved.
+export async function toggleHeadlessAccess(
+  api: Pick<DispatchAPI, 'setHeadlessAccess' | 'headlessAccess'>,
+  key: HeadlessControl,
+  policy: HeadlessAccess,
+): Promise<{ saved?: HeadlessAccess; error: boolean }> {
+  try {
+    if (!api.setHeadlessAccess) throw Error('unavailable');
+    const saved = await api.setHeadlessAccess(key, !policy[key], policy);
+    if (!saved) throw Error('invalid');
+    return { saved, error: false };
+  } catch {
+    let saved: HeadlessAccess | undefined;
+    try { saved = await api.headlessAccess?.(); } catch { /* Keep the last known state. */ }
+    return { saved, error: true };
   }
 }
 
