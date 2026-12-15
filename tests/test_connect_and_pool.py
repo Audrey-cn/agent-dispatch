@@ -610,13 +610,14 @@ def test_worker_sync_pool_cli_forwarding_and_pool_report(tmp_path: Path) -> None
         "MIRAGE_DATA_DIR": str(data_dir),
         "AGENT_DISPATCH_CONNECT_HOME": str(home),
         "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"),
+        "PYTHONIOENCODING": "cp1252",
     }
 
     # 1. --sync-pool via worker
     sync_proc = subprocess.run(
         [sys.executable, str(WORKER), "--sync-pool"],
         input=json.dumps(_sample_pool_payload(tmp_path, with_cli=False)),
-        text=True,
+        encoding="utf-8",
         capture_output=True,
         env=env,
         check=True,
@@ -640,7 +641,7 @@ def test_worker_sync_pool_cli_forwarding_and_pool_report(tmp_path: Path) -> None
             "worker-cli-1",
         ],
         input='{"k":1,"a":2}',
-        text=True,
+        encoding="utf-8",
         capture_output=True,
         env=env,
         check=True,
@@ -655,7 +656,7 @@ def test_worker_sync_pool_cli_forwarding_and_pool_report(tmp_path: Path) -> None
         proc = subprocess.run(
             [sys.executable, str(WORKER)],
             input=json.dumps(payload),
-            text=True,
+            encoding="utf-8",
             capture_output=True,
             env=env,
             check=True,

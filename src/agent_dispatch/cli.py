@@ -426,13 +426,18 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     return snapshot, cmd != "run" or snapshot["state"] == "accepted"
 
 
+def configure_stdio() -> None:
+    """Keep CLI output UTF-8 on hosts with a legacy code page."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper) and stream.encoding != "utf-8":
+            stream.reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     # Receipts include Chinese text even for ASCII-only tasks. Keep pipes UTF-8
     # on hosts with a legacy code page, without changing an embedding caller's IO.
     if argv is None:
-        for stream in (sys.stdout, sys.stderr):
-            if isinstance(stream, io.TextIOWrapper) and stream.encoding != "utf-8":
-                stream.reconfigure(encoding="utf-8")
+        configure_stdio()
     args = _parser().parse_args(argv)
     if args.db is None:
         args.db = args.project / "jobs.sqlite3"
