@@ -65,7 +65,7 @@ export default function TrayPopover({
               </span>
               <div>
                 <strong title={s.displayName}>{s.displayName}</strong>
-                <small>{s.targets[0]?.model || s.slotId}</small>
+                <small title={s.targets[0]?.model || s.slotId}>{s.targets[0]?.model || s.slotId}</small>
               </div>
               <select
                 aria-label={`${s.displayName} ${t.tray.primaryUpstream}`}

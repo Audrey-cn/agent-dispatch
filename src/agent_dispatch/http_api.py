@@ -318,6 +318,17 @@ def _request(
     deadline = stream.deadline if stream else monotonic() + timeout
     stopped, done = threading.Event(), threading.Event()
     wake, send_gate = threading.Event(), threading.Event()
+    settlement_lock = threading.Lock()
+    confirmed_limit: Execution | None = None
+
+    def cancel() -> Execution:
+        # The cancellation callback can block while the reader parses the response.
+        # Re-read the evidence after the callback, before shutting down the socket.
+        with settlement_lock:
+            stopped.set()
+            if confirmed_limit is not None:
+                return _cancelled_after_response(confirmed_limit)
+            return Execution(error="cancelled")
     result: bytes | Execution = Execution(error="network_error")
     transport: socket.socket | None = None
 
@@ -328,7 +339,7 @@ def _request(
         return Execution(error="progress_timeout" if due() < deadline else "timeout")
 
     def send() -> None:
-        nonlocal transport, result
+        nonlocal transport, result, confirmed_limit
         port = url.port or (443 if url.scheme == "https" else 80)
         try:
             with closing(connection(url.hostname or "", port, timeout=timeout)) as conn:
@@ -349,6 +360,10 @@ def _request(
                 conn.request("GET" if payload is None else "POST", path, payload, headers)
                 with conn.getresponse() as response:
                     result = _receive(response, limit, stream)
+                    if isinstance(result, Execution) and result.confirmed_http_429:
+                        with settlement_lock:
+                            if not stopped.is_set():
+                                confirmed_limit = result
         except TimeoutError:
             result = Execution(error="timeout")
         except (OSError, http.HTTPException, ValueError, OverflowError):
@@ -365,7 +380,7 @@ def _request(
             if done.is_set():
                 return result
             if cancelled():
-                return Execution(error="cancelled")
+                return cancel()
             if monotonic() >= due():
                 return expired()
             if notified:

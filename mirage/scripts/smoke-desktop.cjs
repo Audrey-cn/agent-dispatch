@@ -46,6 +46,94 @@ async function checkDock(deck) {
   assert.ok(visible(), 'delayed hide must not remove a reopened Dock icon');
 }
 
+async function checkTrayGeometry(deck) {
+  const { app, BrowserWindow } = require('electron');
+  const connection = await deck.webContents.executeJavaScript('window.mirageDesktop.getConnection()');
+  const headers = { Authorization: 'Bearer ' + connection.adminToken, 'Content-Type': 'application/json' };
+  const put = async (path, body) => {
+    const result = await fetch(connection.baseUrl + '/admin/' + path, {
+      method: 'PUT', headers, body: JSON.stringify(body),
+    });
+    assert.equal(result.status, 200, path);
+  };
+  const { DEFAULT_SANITIZER_FLAGS } = await import('@agy-mirage/core');
+  await put('upstreams', { version: 1, upstreams: ['fixture-a', 'fixture-b'].map(id => ({
+    id, name: 'Synthetic provider for the miniature tray ' + id, enabled: true,
+    protocol: 'openai', networkMode: 'direct', sanitizer: DEFAULT_SANITIZER_FLAGS,
+    apiKey: 'synthetic-fixture', baseUrl: 'http://127.0.0.1:1',
+  })) });
+  const existing = BrowserWindow.getAllWindows().find(item => item !== deck &&
+    new URL(item.webContents.getURL()).searchParams.get('mode') === 'tray');
+  const created = existing ? null : once(app, 'browser-window-created');
+  if (!existing?.isVisible()) await deck.webContents.executeJavaScript('window.mirageDesktop.showTray()');
+  const panel = existing ?? (await created)[1];
+  if (panel.webContents.isLoading() || !panel.webContents.getURL()) await once(panel.webContents, 'did-finish-load');
+  const contents = panel.webContents;
+  contents.setBackgroundThrottling(false);
+  assert.deepEqual(panel.getContentSize(), [368, 460]);
+  for (const count of [4, 14]) {
+    await put('routes', { version: 1, defaultSlotId: 'fixture-0',
+      slots: Array.from({length: count}, (_, i) => ({
+        slotId: 'fixture-' + i, displayName: '合成槽位 / Synthetic miniature tray fixture ' + i,
+        maxTokens: 8192, maxOutputTokens: 512, supportsImages: false,
+        targets: [{upstreamId: 'fixture-a', model: 'deepseek-v4-1-flash-economy-261017-fixture-' + i},
+          {upstreamId: 'fixture-b', model: 'fixture-backup-' + i}],
+      })) });
+    contents.send('mirage:refresh-state');
+    for (const lang of ['zh', 'en']) for (const theme of ['light', 'dark']) {
+      await contents.executeJavaScript(`(() => {
+        for (const [key, value] of [['mirage-lang', ${JSON.stringify(lang)}], ['mirage-theme', ${JSON.stringify(theme)}]]) {
+          localStorage.setItem(key, value);
+          dispatchEvent(new StorageEvent('storage', {key, newValue: value}));
+        }
+      })()`);
+      let result;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        result = await contents.executeJavaScript(`(() => {
+          const body = document.querySelector('.tray-body');
+          const list = document.querySelector('.tray-slots');
+          const rows = [...document.querySelectorAll('.tray-slot')];
+          if (!body || !list || rows.length !== ${count} ||
+              document.documentElement.dataset.theme !== ${JSON.stringify(theme)} ||
+              rows.some(row => row.querySelector('select').disabled)) return null;
+          const box = list.getBoundingClientRect();
+          const hit = el => {
+            const b = el.getBoundingClientRect();
+            return b.width > 0 && b.height > 0 && el.contains(document.elementFromPoint(b.x + b.width/2, b.y+b.height/2));
+          };
+          const inside = el => {
+            const b = el.getBoundingClientRect();
+            return b.width > 0 && b.left >= box.left && b.right <= box.right;
+          };
+          const first = rows[0].querySelector('small');
+          body.scrollTop = 0;
+          const firstHit = hit(rows[0].querySelector('select'));
+          body.scrollTop = body.scrollHeight;
+          const lastHit = hit(rows.at(-1).querySelector('select'));
+          return {
+            overflow: document.documentElement.scrollWidth > innerWidth ||
+              body.scrollWidth > body.clientWidth || list.scrollWidth > list.clientWidth,
+            fits: rows.every(row => inside(row) && inside(row.querySelector('select'))),
+            named: first.title === first.textContent && first.title.includes('261017'),
+            ellipsis: getComputedStyle(first).textOverflow === 'ellipsis',
+            firstHit, lastHit,
+            buttons: [...document.querySelectorAll('.tray-actions button')].map(hit),
+          };
+        })()`);
+        if (result) break;
+        await delay(50);
+      }
+      assert.ok(result, 'tray did not render ' + count + ' ' + lang + ' ' + theme);
+      assert.equal(result.overflow, false);
+      for (const check of ['fits', 'named', 'ellipsis', 'firstHit', 'lastHit']) assert.equal(result[check], true, check);
+      assert.equal(result.buttons.length, 2);
+      assert.ok(result.buttons.every(Boolean), 'both bottom actions must have a visible hit target');
+    }
+  }
+  await contents.executeJavaScript('window.mirageDesktop.openDeck()');
+  console.log('Tray geometry: 368×460, 4/14 slots, zh/en, light/dark passed');
+}
+
 async function launch() {
   const listener = require('node:net').createServer().listen(0, '127.0.0.1');
   await once(listener, 'listening');
@@ -1662,6 +1750,7 @@ async function smoke() {
     fixture.close();
   }
   if (process.platform === 'darwin') await checkDock(window);
+  await checkTrayGeometry(window);
   app.once('quit', (_event, code) => {
     if (code === 0)
       writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), process.platform);
