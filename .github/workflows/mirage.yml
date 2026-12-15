@@ -61,28 +61,3 @@ jobs:
           else
             node scripts/smoke-desktop.cjs
           fi
-
-      - name: One-off macOS arm64 unsigned candidate check
-        if: ${{ !cancelled() && runner.os == 'macOS' && runner.arch == 'ARM64' && github.event_name == 'pull_request' && github.head_ref == 'dot/mirage-preflight-062' }}
-        timeout-minutes: 12
-        shell: bash
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: |
-          set -euo pipefail
-          test "$(uname -m)" = arm64
-          echo "Platform: $(sw_vers -productVersion) / $(uname -m) / $(node --version)"
-          builder=$(node -p "require.resolve('electron-builder/package.json')")
-          test "$(node "$(dirname "$builder")/cli.js" --version)" = "26.0.12"
-          node "$(dirname "$builder")/cli.js" --version
-          out=$(mktemp -d "${RUNNER_TEMP}/mirage-unsigned.XXXXXX")
-          trap 'rm -rf "$out"' EXIT
-          node scripts/package-desktop.mjs --mac --arm64 --dir "-c.directories.output=$out" -c.mac.identity=null
-          bundle=$(find "$out" -name 'Mirage.app' -type d -print -quit)
-          test -n "$bundle"
-          test -f "$bundle/Contents/Resources/app.asar"
-          file "$bundle/Contents/MacOS/Mirage" | grep arm64
-          native="$bundle/Contents/Resources/dispatch/mirage-dispatch"
-          test -x "$native"
-          "$native" --cli --version | grep '0.10.0rc8'
-          echo 'Unsigned, unpacked macOS arm64 candidate verified; no upload or publish'

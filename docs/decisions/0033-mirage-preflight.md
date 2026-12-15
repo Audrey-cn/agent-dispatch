@@ -18,6 +18,8 @@
 
 ## 合成验证
 
+[一次性 macOS ARM64 实包探针](https://github.com/Audrey-cn/agent-dispatch/actions/runs/49516394091/job/152444062085)（`8a6260a`）：macOS 26.7.3、Node 22.23.5、electron-builder 26.0.12。通过原生冒烟和分页后，用 `--dir --publish never` 生成临时 `Mirage.app`；检查 arm64 Mach-O、`app.asar` 和内置 `mirage-dispatch --cli --version`（0.10.0rc8）。跳过 Electron 发布签名，没有上传或发布。探针通过后移除，不是长期 CI 流程。
+
 在 CI 环境用 `uv sync --locked` 后运行 `uv run --no-sync pytest` 和 Ruff/Mypy 门禁。在 `mirage/` 用 `npm ci`、`npm run typecheck`、`npm test`、`npm run build`、`npm run build:dispatch`、`node scripts/smoke-dispatch.mjs`。真实 Electron 回归执行 `node scripts/smoke-desktop.cjs`；GitHub Actions 默认再运行一次分页模式。Linux 无显示器使用 `xvfb-run -a` 并配置 Electron sandbox。Dock 只在 macOS 核验。编译、单测、原生冒烟及最终安装包验证应分别记录。
 
 手动运行分页模式（PowerShell）：
