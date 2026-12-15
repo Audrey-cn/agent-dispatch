@@ -135,6 +135,24 @@ it("does not let concurrent requests reserve the same remaining budget", async (
   expect((await report()).today[0]).toMatchObject({ pending: 0, spent: .00015 });
 });
 
+it("keeps the slot primary billable as primary when a synergy auxiliary target is prepended", async () => {
+  const { hits, responses, update, invoke, calls } = await fixture({
+    synergy: { enabled: true, auxiliaryRoles: [{ id: "design", kind: "frontend", target: target("other") }] },
+  });
+  responses.set("other", 503);
+  await update({
+    prices: [price("standard"), price("expensive"), price("other")],
+    slots: [{ ...standard, allowedBackups: [] }],
+  });
+  const response = await invoke({ model: "chat", messages: [{ role: "user", content: "Fix the CSS layout" }] });
+  expect(response.status).toBe(200);
+  expect(hits).toEqual(["other", "standard"]);
+  expect(calls()).toMatchObject([
+    { role: "frontend:design", statusCode: 503 },
+    { role: "primary", backup: false, estimatedUsd: 0.00027 },
+  ]);
+});
+
 it("separates a vision relay, primary 429 and paid fallback using the same model ID", async () => {
   const { hits, responses, update, invoke, calls, report, root, mirage } = await fixture({
     synergy: { enabled: true, auxiliaryRoles: [{ id: "eyes", kind: "vision", target: target("vision"), visionMode: "relay" }] },

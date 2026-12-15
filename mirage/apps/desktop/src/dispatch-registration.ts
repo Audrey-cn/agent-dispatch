@@ -10,6 +10,7 @@ import {
   editClientJson as applyEdits, modifyClientJson as modify, readClientJsonTree as parseTree,
 } from "@agy-mirage/core";
 import { createAgentInstallProbe } from "./agent-install.js";
+import { trustedExecutable } from "./dispatch-executable.js";
 
 type Host = "claude" | "codex";
 type Action = "status" | "add" | "remove";
@@ -44,18 +45,10 @@ function targetOf(setup: DispatchSetup): Target {
 function executable(home: string, host: Host, isolated: boolean): string | undefined {
   let found: string | undefined;
   const inspect = (path: string) => {
-    if (path.endsWith(".app") || (win && !path.endsWith(".exe"))) return;
-    const file = realpathSync(path);
-    const entry = lstatSync(file);
-    if (!entry.isFile()) return;
-    if (!win) {
-      const parent = lstatSync(dirname(file));
-      const owned = (uid: number) => uid === 0 || uid === process.getuid?.();
-      if (!(entry.mode & 0o111) || entry.mode & 0o6022 || !owned(entry.uid) ||
-          !owned(parent.uid) || parent.mode & 0o002) return;
-    }
-    found = file;
-    return entry;
+    const verified = trustedExecutable(path);
+    if (!verified) return;
+    found = verified.file;
+    return verified.entry;
   };
   if (isolated) {
     try { inspect(join(home, ".local/bin", win ? host + ".exe" : host)); } catch { /* Missing fixture. */ }
@@ -169,8 +162,8 @@ function smokeHome() {
 export async function registerDispatch(host: Host, setup: DispatchSetup, action: Action, dataDir?: string): Promise<State> {
   try {
     if ((host !== "claude" && host !== "codex") || !["status", "add", "remove"].includes(action)) return "failed";
-    const isolated = !!(process.env.MIRAGE_UI_DEV_URL || process.env.MIRAGE_DATA_DIR ||
-      process.env.MIRAGE_CONFIG_PATH || process.env.MIRAGE_PORT ||
+    // Only explicit smoke runs are isolated; custom data/port/config paths are normal installs.
+    const isolated = !!(process.env.MIRAGE_UI_DEV_URL ||
       Object.keys(process.env).some(k => k.startsWith("MIRAGE_SMOKE_")));
     const home = isolated ? smokeHome() : homedir();
     if (!isAbsolute(home)) return "failed";

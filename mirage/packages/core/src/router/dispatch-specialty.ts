@@ -257,7 +257,7 @@ export function resolveRoleAssignments(
 
     const ranked = candidates
       .map((item, index) => ({ item, index, score: scoreResourceForRole(item, role) }))
-      .filter((entry) => entry.score > 0)
+      .filter((entry) => entry.score > 0 && !entry.item.blocked)
       .sort((a, b) => b.score - a.score || a.index - b.index)
       .slice(0, maxAutoPerRole)
       .map((entry) => entry.item.ref);
@@ -308,7 +308,7 @@ export function selectCliBackingModel(
         role,
       ),
     }))
-    .filter((entry) => entry.score > 0)
+    .filter((entry) => entry.score > 0 && !entry.item.blocked)
     .sort((a, b) => b.score - a.score || a.index - b.index);
 
   if (ranked.length > 0) return ranked[0]!.item;

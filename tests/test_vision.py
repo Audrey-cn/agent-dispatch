@@ -486,6 +486,16 @@ def test_vision_accepts_single_markdown_json_fence_and_rejects_surrounding_prose
     r = q.inspect(t, show_artifact=True)
     assert r["state"] == "review"
     assert json.loads(r["artifact"])["answer"] == "Red"
+    from agent_dispatch.queue import digest
+
+    with q._connect() as db:
+        observation = json.loads(
+            db.execute("SELECT observation FROM attempts WHERE task_id=?", (t,)).fetchone()[0]
+        )
+        row = db.execute(
+            "SELECT artifact,artifact_sha256 FROM jobs WHERE task_id=?", (t,)
+        ).fetchone()
+    assert observation["artifact_sha256"] == row["artifact_sha256"] == digest(row["artifact"])
 
 
 @POSIX

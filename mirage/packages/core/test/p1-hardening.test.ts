@@ -171,4 +171,23 @@ describe("P1 security & streaming hardening regressions", () => {
       globalThis.fetch = prevFetch;
     }
   });
+
+  it("P1#21: notifies desktop listeners on upstream-only configuration changes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mirage-p1-upstreams-"));
+    try {
+      const store = new BridgeStore({ dataDir: dir });
+      const seen: boolean[] = [];
+      store.onRoutesChanged(publish => seen.push(publish));
+      const upstream = {
+        id: "u1", name: "Original", protocol: "openai" as const, baseUrl: "https://api.example.com/v1",
+        apiKey: "sk-first", enabled: true, sanitizer: { ...DEFAULT_SANITIZER_FLAGS },
+      };
+      store.setUpstreams({ version: 1, upstreams: [upstream] });
+      expect(seen).toEqual([true]);
+      store.setUpstreams({ version: 1, upstreams: [{ ...upstream, name: "Renamed" }] });
+      expect(seen).toEqual([true, true]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -404,6 +404,26 @@ def _cancel(queue: Queue, task: str) -> None:
         _event(db, task, "cancelled", "cancel_requested")
 
 
+def _empty_stats() -> dict[str, int]:
+    return dict.fromkeys(
+        (
+            "total",
+            "count",
+            "json",
+            "summarize",
+            "prompt",
+            "reviewText",
+            "accepted",
+            "review",
+            "pending",
+            "running",
+            "uncertain",
+            "other",
+        ),
+        0,
+    )
+
+
 def _stats(db: sqlite3.Connection, start_ms: int, end_ms: int) -> dict[str, int]:
     # Only small groups leave SQLite. Do not fetch briefs, artifacts, attempts
     # or individual receipts, and do not apply the history view's 30-row limit.
@@ -621,8 +641,13 @@ def _dispatch(data: Any) -> object:
     if "id" in data and not re.fullmatch(r"[0-9a-f]{32}", data["id"]):
         raise ValueError
     pool_mode = path.name == "jobs.sqlite3"
-    if pool_mode and not path.is_file() and op in ("list", "page"):
-        return [] if op == "list" else {"items": [], "total": 0}
+    if pool_mode and not path.is_file():
+        if op == "list":
+            return []
+        if op == "page":
+            return {"items": [], "total": 0}
+        if op == "overview":
+            return {"today": _empty_stats(), "waiting": 0, "tasks": []}
     if op == "run":
         job, binding = _prepare(data, path.parent)
     # Desktop jobs have their own IPC permissions, independent from external projects.

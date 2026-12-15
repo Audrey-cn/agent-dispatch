@@ -854,6 +854,18 @@ def test_model_templates_metadata_and_stats(db, gateway):
     assert TOKEN.encode() not in db.read_bytes() and b"second-lease" not in db.read_bytes()
 
 
+def test_pool_overview_without_queue_is_empty(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir(mode=0o700)
+    project = data / "dispatch-project"
+    project.mkdir(mode=0o700)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(data))
+    db = project / "jobs.sqlite3"
+    overview = success(db, op="overview", fromMs=0, toMs=1)
+    assert overview["waiting"] == 0 and overview["tasks"] == [] and overview["today"]["total"] == 0
+    assert not db.exists()
+
+
 def test_review_requires_presented_digest_and_legacy_history(db, gateway):
     request, requests, _, _, _ = gateway
     task = success(db, **request)

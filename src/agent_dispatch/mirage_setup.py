@@ -53,15 +53,45 @@ _INVALID = "personal_project_invalid"
 _CONFLICT = "personal_project_conflict"
 
 
-def _trusted_path(path: Path, *, directory: bool = False) -> None:
+def _trusted_path(path: Path, *, directory: bool = False, private: bool = False) -> None:
     meta = path.lstat()
     if (
         not (stat.S_ISDIR if directory else stat.S_ISREG)(meta.st_mode)
         or getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
         or (os.name == "posix" and (meta.st_uid != os.geteuid() or meta.st_mode & 0o022))
+        or (directory and private and os.name == "posix" and meta.st_mode & 0o077)
         or (not directory and meta.st_nlink != 1)
     ):
         raise ValueError("invalid_project")
+
+
+def _validate_cli_executable(executable: object) -> str:
+    if (
+        not isinstance(executable, str)
+        or not os.path.isabs(executable)
+        or not executable.isprintable()
+    ):
+        raise ValueError("invalid_personal_request")
+    try:
+        resolved = os.path.realpath(executable)
+        info = os.lstat(resolved)
+        if not stat.S_ISREG(info.st_mode) or not (info.st_mode & 0o111):
+            raise ValueError
+        if os.name == "posix":
+            if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o6022:
+                raise ValueError
+            parent = os.lstat(os.path.dirname(resolved))
+            if (
+                not stat.S_ISDIR(parent.st_mode)
+                or parent.st_uid not in (0, os.getuid())
+                or parent.st_mode & 0o022
+            ):
+                raise ValueError
+        else:
+            raise ValueError
+    except (OSError, ValueError):
+        raise ValueError("invalid_personal_request") from None
+    return resolved
 
 
 def bound_project(value: str, pin: str | None) -> tuple[Project, tuple[str, ...], str]:
@@ -145,7 +175,7 @@ def _personal_request(project: Project, pin: str) -> dict[str, Any]:
     """Match a local, private grant to exactly one pinned, task-brief-only API route."""
     path = project.root.parent / _KEY
     try:
-        _trusted_path(project.root.parent, directory=True)
+        _trusted_path(project.root.parent, directory=True, private=True)
         _trusted_path(path)
         if os.name == "posix" and (
             stat.S_IMODE(path.lstat().st_mode) != 0o600 or project.root.lstat().st_mode & 0o077
@@ -228,6 +258,8 @@ def _validate_pool_v2(project: Project, pin: str, record: dict[str, Any]) -> dic
                 "routeKey",
                 "keyEnv",
                 "client",
+                "capabilities",
+                "executable",
             }
         ):
             raise ValueError(_INVALID)
@@ -253,16 +285,27 @@ def _validate_pool_v2(project: Project, pin: str, record: dict[str, Any]) -> dic
         binding = reg.resolve(route_id)
         if binding.pool != _SYNC_POOL or binding.model != model:
             raise ValueError(_INVALID)
+        if "capabilities" in entry:
+            caps = entry["capabilities"]
+            if (
+                not isinstance(caps, list)
+                or not all(isinstance(c, str) and c in _POOL_CAPABILITIES for c in caps)
+                or len(set(caps)) != len(caps)
+                or sorted(caps) != sorted(reg.routes[route_id]["capabilities"])
+            ):
+                raise ValueError(_INVALID)
         if kind == "api":
             if (
                 binding.kind != "api"
                 or binding.endpoint != record["endpoint"]
                 or binding.key_env != key_env
+                or "executable" in entry
             ):
                 raise ValueError(_INVALID)
         elif kind == "cli":
             client = entry.get("client")
             expected_base = codex_base_url if client == "codex" else base_url
+            executable = entry.get("executable")
             if (
                 client not in ("claude", "codex")
                 or binding.kind != "cli"
@@ -270,6 +313,15 @@ def _validate_pool_v2(project: Project, pin: str, record: dict[str, Any]) -> dic
                 or binding.session.client != client
                 or binding.session.base_url != expected_base
                 or binding.session.key_env != key_env
+                or (
+                    executable is not None
+                    and (
+                        not isinstance(executable, str)
+                        or not os.path.isabs(executable)
+                        or not binding.argv
+                        or executable != binding.argv[0]
+                    )
+                )
             ):
                 raise ValueError(_INVALID)
         else:
@@ -302,7 +354,7 @@ def authorize_personal(project: Project, pin: str) -> list[str]:
                     raise ValueError(_INVALID)
         return []
     try:
-        _trusted_path(base, directory=True)
+        _trusted_path(base, directory=True, private=True)
         _trusted_path(key)
         if os.name == "posix" and (
             stat.S_IMODE(key.lstat().st_mode) != 0o600 or project.root.lstat().st_mode & 0o077
@@ -435,19 +487,10 @@ def _validate_sync_pool(data: object) -> dict[str, Any]:
             entry["priority"] = priority
         if kind == "cli":
             client = item["client"]
-            executable = item["executable"]
-            if (
-                os.name != "posix"
-                or client not in ("claude", "codex")
-                or not isinstance(executable, str)
-                or not os.path.isabs(executable)
-                or not executable.isprintable()
-                or not os.path.isfile(executable)
-                or not os.access(executable, os.X_OK)
-            ):
+            if client not in ("claude", "codex"):
                 raise ValueError("invalid_personal_request")
             entry["client"] = client
-            entry["executable"] = executable
+            entry["executable"] = _validate_cli_executable(item["executable"])
         cleaned_routes.append(entry)
     return {
         "endpoint": data["endpoint"],
@@ -615,14 +658,14 @@ def sync_pool(data: object) -> dict[str, Any]:
         raise ValueError(_INVALID)
     if not inspect:
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _trusted_path(base, directory=True)
+    _trusted_path(base, directory=True, private=True)
     root = base.resolve(strict=True) / "dispatch-project"
     key_path = root.parent / _KEY
     if root.is_symlink() or key_path.is_symlink():
         raise ValueError(_INVALID)
     if not inspect:
         root.mkdir(mode=0o700, exist_ok=True)
-    _trusted_path(root, directory=True)
+    _trusted_path(root, directory=True, private=True)
 
     if inspect:
         if "verify" in payload:
@@ -711,9 +754,11 @@ def sync_pool(data: object) -> dict[str, Any]:
                 "token": item["token"],
                 "routeKey": item["routeKey"],
                 "keyEnv": key_env,
+                "capabilities": row_caps,
             }
             if item["kind"] == "cli":
                 key_entry["client"] = item["client"]
+                key_entry["executable"] = item["executable"]
             key_routes.append(key_entry)
 
         checksum: str | None = None
@@ -748,6 +793,10 @@ def sync_pool(data: object) -> dict[str, Any]:
         key = dict(version=2, endpoint=req["endpoint"], pin=pin, routes=key_routes)
         _publish(root, manifest, key, desktop, req["limit"], explicit)
         published = True
+        with suppress(OSError, ValueError):
+            from . import connect as connect_module
+
+            connect_module.refresh_skills()
         external_grants = sorted(grants)
         return {
             "root": str(root),
@@ -787,7 +836,7 @@ def create_personal(data: object) -> bool:
     if ".." in base.parts or str(base).startswith(("//", "\\")) or base.is_symlink():
         raise ValueError(_INVALID)
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _trusted_path(base, directory=True)
+    _trusted_path(base, directory=True, private=True)
     root = base.resolve(strict=True) / "dispatch-project"
     key = root.parent / _KEY
     if root.is_symlink() or key.is_symlink():
@@ -846,9 +895,7 @@ def _project_root() -> Path:
             raise ValueError("invalid_project")
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = directory.lstat()
-        if os.name == "posix" and (
-            info.st_uid != os.getuid() or info.st_mode & (0o077 if directory == root else 0o022)
-        ):
+        if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
             raise ValueError("unsafe_project_directory")
     return root
 

@@ -7,6 +7,20 @@ function parseDataUrl(url: string): { mimeType: string; data: string } | undefin
   return m ? { mimeType: m[1]!, data: m[2]! } : undefined;
 }
 
+function inlineDataUrl(inline: NonNullable<GenAIPart["inlineData"]>): string {
+  return `data:${inline.mimeType};base64,${inline.data}`;
+}
+
+function imageGenerationItem(inline: NonNullable<GenAIPart["inlineData"]>) {
+  return {
+    id: `img_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
+    type: "image_generation_call" as const,
+    status: "completed" as const,
+    output_format: inline.mimeType.split("/")[1] || "png",
+    result: inline.data,
+  };
+}
+
 function safeJson(raw: unknown): Record<string, unknown> {
   if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
   if (typeof raw === "string") {
@@ -329,6 +343,10 @@ export function genAIFrameToOpenAIChat(frame: GenAIStreamFrame, model: string, i
   const parts = frame.candidates?.[0]?.content?.parts ?? [];
   const text = parts.filter(p => !p.thought && typeof p.text === "string").map(p => p.text!).join("");
   const reasoning = parts.filter(p => p.thought && typeof p.text === "string").map(p => p.text!).join("");
+  const images = parts.filter(p => p.inlineData).map(p => ({
+    type: "image_url" as const,
+    image_url: { url: inlineDataUrl(p.inlineData!) },
+  }));
   const toolCalls = parts.filter(p => p.functionCall).map((p, idx) => ({
     id: p.functionCall!.id || `call_${idx}_${randomUUID().slice(0, 8)}`,
     type: "function",
@@ -344,7 +362,9 @@ export function genAIFrameToOpenAIChat(frame: GenAIStreamFrame, model: string, i
       index: 0,
       message: {
         role: "assistant",
-        content: text || (toolCalls.length ? null : ""),
+        content: images.length
+          ? [...(text ? [{ type: "text", text }] : []), ...images]
+          : text || (toolCalls.length ? null : ""),
         ...(reasoning ? { reasoning_content: reasoning } : {}),
         ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
       },
@@ -377,6 +397,11 @@ export function genAIFrameToAnthropicMessage(frame: GenAIStreamFrame, model: str
         id: p.functionCall.id || `toolu_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
         name: p.functionCall.name,
         input: p.functionCall.args ?? {},
+      });
+    } else if (p.inlineData) {
+      content.push({
+        type: "image",
+        source: { type: "base64", media_type: p.inlineData.mimeType, data: p.inlineData.data },
       });
     }
   }
@@ -463,6 +488,8 @@ export function createOpenAISseTranslator(model: string) {
             type: "function",
             function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args ?? {}) },
           }];
+        } else if (p.inlineData) {
+          delta.content = [{ type: "image_url", image_url: { url: inlineDataUrl(p.inlineData) } }];
         } else continue;
         out.push("data: " + JSON.stringify({
           id, object: "chat.completion.chunk", created, model,
@@ -494,6 +521,18 @@ export function createOpenAISseTranslator(model: string) {
     },
     finish(): string[] {
       return [...translateFrames(parser.flush()), "data: [DONE]\n\n"];
+    },
+    error(status: number, message: string, retryAfter?: number): string[] {
+      const type = status === 400 ? "invalid_request_error"
+        : status === 401 ? "authentication_error"
+        : status === 429 ? "rate_limit_error"
+        : "api_error";
+      return [
+        "data: " + JSON.stringify({
+          error: { message, type, code: String(status), ...(retryAfter !== undefined ? { retryAfter } : {}) },
+        }) + "\n\n",
+        "data: [DONE]\n\n",
+      ];
     },
   };
 }
@@ -561,6 +600,13 @@ export function createAnthropicSseTranslator(model: string) {
           out.push(emit("content_block_start", { type: "content_block_start", index: blockIndex, content_block: { type: "tool_use", id: toolId, name: p.functionCall.name, input: {} } }));
           out.push(emit("content_block_delta", { type: "content_block_delta", index: blockIndex, delta: { type: "input_json_delta", partial_json: JSON.stringify(p.functionCall.args ?? {}) } }));
           out.push(emit("content_block_stop", { type: "content_block_stop", index: blockIndex }));
+        } else if (p.inlineData) {
+          closeActive(out);
+          blockIndex++;
+          out.push(emit("content_block_start", { type: "content_block_start", index: blockIndex, content_block: {
+            type: "image", source: { type: "base64", media_type: p.inlineData.mimeType, data: p.inlineData.data },
+          } }));
+          out.push(emit("content_block_stop", { type: "content_block_stop", index: blockIndex }));
         }
       }
     }
@@ -579,10 +625,27 @@ export function createAnthropicSseTranslator(model: string) {
         type: "message_delta",
         delta: { stop_reason: hasTools ? "tool_use" : stopReason, stop_sequence: null },
         usage: {
-          input_tokens: lastUsage?.promptTokenCount ?? 0,
+          input_tokens: Math.max(0, (lastUsage?.promptTokenCount ?? 0) - (lastUsage?.cachedContentTokenCount ?? 0)),
           output_tokens: lastUsage?.candidatesTokenCount ?? 0,
           ...(lastUsage?.cachedContentTokenCount ? { cache_read_input_tokens: lastUsage.cachedContentTokenCount } : {}),
         },
+      }));
+      out.push(emit("message_stop", { type: "message_stop" }));
+      return out;
+    },
+    error(status: number, message: string, retryAfter?: number): string[] {
+      const out: string[] = [];
+      ensureStart(out);
+      closeActive(out);
+      const type = status === 400 ? "invalid_request_error"
+        : status === 401 ? "authentication_error"
+        : status === 403 ? "permission_error"
+        : status === 404 ? "not_found_error"
+        : status === 429 ? "rate_limit_error"
+        : "api_error";
+      out.push(emit("error", {
+        type: "error",
+        error: { type, message, ...(retryAfter !== undefined ? { retryAfter } : {}) },
       }));
       out.push(emit("message_stop", { type: "message_stop" }));
       return out;
@@ -760,6 +823,9 @@ export function genAIFrameToOpenAIResponses(frame: GenAIStreamFrame, model: stri
       arguments: JSON.stringify(p.functionCall.args ?? {}),
     });
   }
+  for (const p of parts) {
+    if (p.inlineData) output.push(imageGenerationItem(p.inlineData));
+  }
   const usage = frame.usageMetadata;
   return {
     id,
@@ -848,6 +914,14 @@ export function createOpenAIResponsesSseTranslator(model: string) {
           out.push(emit("response.function_call_arguments.done", { ...ref, arguments: args }));
           out.push(emit("response.output_item.done", { output_index: output.length, item }));
           output.push(item);
+        } else if (p.inlineData) {
+          endMessage(out);
+          const item = imageGenerationItem(p.inlineData);
+          out.push(emit("response.output_item.added", { output_index: output.length, item: {
+            id: item.id, type: item.type, status: "in_progress", output_format: item.output_format,
+          } }));
+          out.push(emit("response.output_item.done", { output_index: output.length, item }));
+          output.push(item);
         }
       }
     }
@@ -882,6 +956,26 @@ export function createOpenAIResponsesSseTranslator(model: string) {
             input_tokens_details: { cached_tokens: lastUsage.cachedContentTokenCount ?? 0 },
             output_tokens_details: { reasoning_tokens: lastUsage.thoughtsTokenCount ?? 0 },
           } : undefined,
+        },
+      }));
+      return out;
+    },
+    error(status: number, message: string, retryAfter?: number): string[] {
+      if (finished) return [];
+      finished = true;
+      const out = translateFrames(parser.flush());
+      ensureStart(out);
+      endMessage(out, true);
+      out.push(emit("response.failed", {
+        response: {
+          id: respId,
+          object: "response",
+          created_at: created,
+          status: "failed",
+          model,
+          output,
+          output_text: fullText,
+          error: { code: String(status), message, ...(retryAfter !== undefined ? { retryAfter } : {}) },
         },
       }));
       return out;

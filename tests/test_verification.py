@@ -216,3 +216,14 @@ def test_windows_scope_matches_mirage_without_file_ids():
         _windows_scope("C:/Users/Ada/../测试/.AGY-MIRAGE/", 1_800_000_000_123_456_700, policy)
         == "ad48286e07349f882a5eb785915ec02cd0615cb6fc7dc39e92ec13ffedc95527"
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory permissions")
+def test_data_directory_must_be_private(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "exposed"
+    root.mkdir(mode=0o700)
+    root.chmod(0o755)
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(root))
+    challenge()
+    assert main(["verify", CODE]) == 2
+    assert not response().exists()

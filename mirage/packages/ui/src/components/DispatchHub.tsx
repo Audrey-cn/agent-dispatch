@@ -14,10 +14,28 @@ import type {
   HeadlessAccess,
   HeadlessControl,
 } from '../api/client';
+import { toggleHeadlessAccess } from '../dispatch';
 import { useLang } from '../i18n';
 import './dispatch-hub.css';
 
 type Receipt = Awaited<ReturnType<NonNullable<DispatchAPI['verification']>>>;
+const PROMPT_TTL_MS = 300_000;
+
+export function verificationTransition(
+  previous: Receipt | undefined,
+  next: Receipt | undefined,
+  prompt: ConnectPromptReceipt | undefined,
+  now = Date.now(),
+): 'verified' | 'expired' | null {
+  if (!prompt || !next) return null;
+  if (next.pending?.code === prompt.code && next.pending.expiresAt > now && now < prompt.expiresAt) {
+    return null;
+  }
+  const last = next.last;
+  const fresh = !!last && !last.stale && last.verifiedAt >= prompt.expiresAt - PROMPT_TTL_MS &&
+    (previous?.last ? last.verifiedAt > previous.last.verifiedAt : last.verifiedAt <= now);
+  return fresh ? 'verified' : 'expired';
+}
 
 const AGENT_LABELS: Record<string, string> = {
   claude: 'Claude Code',
@@ -48,9 +66,15 @@ export default function DispatchHub({
   const [policy, setPolicy] = useState<HeadlessAccess | undefined>(initial?.policy);
   const [receipt, setReceipt] = useState<Receipt | undefined>(initial?.receipt);
   const [busyAccess, setBusyAccess] = useState(false);
+  const [accessError, setAccessError] = useState(false);
 
-  const [promptInfo, setPromptInfo] = useState<ConnectPromptReceipt>();
-  const [promptNotice, setPromptNotice] = useState<'copied' | 'manual' | 'error'>();
+  const [promptInfo, setPromptInfoState] = useState<ConnectPromptReceipt>();
+  const promptRef = useRef<ConnectPromptReceipt | undefined>(undefined);
+  const setPromptInfo = useCallback((value?: ConnectPromptReceipt) => {
+    promptRef.current = value;
+    setPromptInfoState(value);
+  }, []);
+  const [promptNotice, setPromptNotice] = useState<'copied' | 'manual' | 'error' | 'expired'>();
 
   const prevReceipt = useRef<Receipt | undefined>(undefined);
 
@@ -62,15 +86,23 @@ export default function DispatchHub({
     if (acc.status === 'fulfilled') setPolicy(acc.value);
     if (ver.status === 'fulfilled') {
       const next = ver.value;
-      if (prevReceipt.current?.pending && next?.last && next.last.verifiedAt !== prevReceipt.current.last?.verifiedAt) {
+      const previous = prevReceipt.current;
+      const outcome = verificationTransition(previous, next, promptRef.current);
+      if (outcome === 'verified') {
         setPromptInfo(undefined);
         setPromptNotice(undefined);
+        window.dispatchEvent(new CustomEvent('mirage-agent-connected'));
+      } else if (outcome === 'expired') {
+        setPromptInfo(undefined);
+        setPromptNotice('expired');
+      } else if (!promptRef.current && previous?.pending && next?.last &&
+          next.last.verifiedAt !== previous.last?.verifiedAt) {
         window.dispatchEvent(new CustomEvent('mirage-agent-connected'));
       }
       prevReceipt.current = next;
       setReceipt(next);
     }
-  }, [api]);
+  }, [api, setPromptInfo]);
 
   useEffect(() => {
     void refreshAll();
@@ -89,9 +121,11 @@ export default function DispatchHub({
   const toggleMaster = async (key: HeadlessControl = 'enabled') => {
     if (!policy || !api.setHeadlessAccess || busyAccess) return;
     setBusyAccess(true);
+    setAccessError(false);
     try {
-      const saved = await api.setHeadlessAccess(key, !policy[key], policy);
-      setPolicy(saved);
+      const result = await toggleHeadlessAccess(api, key, policy);
+      if (result.saved) setPolicy(result.saved);
+      setAccessError(result.error);
     } finally {
       setBusyAccess(false);
       void refreshAll();
@@ -174,6 +208,11 @@ export default function DispatchHub({
               />
             </div>
           )}
+          {accessError && (
+            <p role="alert" data-access-error className="dh-sub" style={{ color: 'var(--danger)', margin: 0 }}>
+              {t('未能保存调度开关，已重新读取当前状态。', 'Could not save the dispatch switch. Current state was reloaded.')}
+            </p>
+          )}
         </article>
 
         {/* Right Card: 接入方式 */}
@@ -231,6 +270,14 @@ export default function DispatchHub({
           {promptNotice === 'error' && (
             <p role="alert" className="dh-sub" style={{ color: 'var(--danger)', margin: 0 }}>
               {t('暂时无法生成接入提示词，请确认内置调度引擎正常。', 'Unable to generate setup prompt.')}
+            </p>
+          )}
+          {promptNotice === 'expired' && (
+            <p role="alert" data-prompt-expired className="dh-sub" style={{ color: 'var(--danger)', margin: 0 }}>
+              {t(
+                '校验码已过期或权限已变更，请重新复制提示词。',
+                'The verification code expired or permissions changed. Copy the prompt again.',
+              )}
             </p>
           )}
 

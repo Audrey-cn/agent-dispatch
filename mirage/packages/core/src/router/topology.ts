@@ -535,7 +535,8 @@ export async function executeWithFailover(
         : { ...target, upstream: { ...target.upstream, apiKey: keyEntry.key } };
       const billing = {
         meter: ctx.meter, keyIndex: keyEntry.index, afterExhaustion,
-        backup: !!target.backup || plan.targets.indexOf(target) > 0,
+        // Slot backups carry an explicit flag; prepended auxiliary targets must not turn the primary into a backup.
+        backup: !!target.backup,
       };
       const retriesAllowed = (hasNextTarget || hasNextKey) ? 0 : maxRetries;
       const noteLimit = (error: UpstreamError, retrying = false) => {

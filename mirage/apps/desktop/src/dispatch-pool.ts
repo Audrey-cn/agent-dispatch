@@ -35,6 +35,7 @@ import {
   type SpecialtyRoleId,
 } from "@agy-mirage/core";
 import { createAgentInstallProbe } from "./agent-install.js";
+import { trustedExecutable } from "./dispatch-executable.js";
 import { cliInvocation, shellQuote } from "./dispatch-setup.js";
 
 type Worker = { program: string; args: string[] };
@@ -56,25 +57,7 @@ const defaultConfig = (): DispatchPoolConfig => ({
 });
 
 function inspectExecutable(candidate: string): string | undefined {
-  if (!isAbsolute(candidate) || candidate.endsWith(".app") || (win && !candidate.endsWith(".exe"))) {
-    return undefined;
-  }
-  try {
-    const file = realpathSync(candidate);
-    const entry = lstatSync(file);
-    if (!entry.isFile()) return undefined;
-    if (!win) {
-      const parent = lstatSync(dirname(file));
-      const owned = (uid: number) => uid === 0 || uid === process.getuid?.();
-      if (!(entry.mode & 0o111) || (entry.mode & 0o6022) || !owned(entry.uid) ||
-          !owned(parent.uid) || (parent.mode & 0o002)) {
-        return undefined;
-      }
-    }
-    return file;
-  } catch {
-    return undefined;
-  }
+  return trustedExecutable(candidate)?.file;
 }
 
 function findAgentBinary(home: string, host: "claude" | "codex", customPath?: string): string | undefined {
@@ -293,7 +276,7 @@ function validateConfig(raw: unknown): DispatchPoolConfig {
 
 async function runSyncPool(worker: Worker, dataDir: string, payload: object): Promise<{ pin: string; effectiveLimit?: number }> {
   const env: NodeJS.ProcessEnv = { MIRAGE_DATA_DIR: privateDispatchDirectory(dataDir) };
-  for (const key of ["HOME", "USERPROFILE", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"]) {
+  for (const key of ["HOME", "USERPROFILE", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
   const raw = await new Promise<string>((resolve, reject) => {
@@ -344,6 +327,8 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
     client?: "claude" | "codex";
     upstreamId: string;
     model: string;
+    capabilities: string[];
+    executable?: string;
   }> {
     const { catalogMap, detected, backingForRole, resolvedRoles } = resolveSnapshot(config);
     const out: Array<{
@@ -352,6 +337,8 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
       client?: "claude" | "codex";
       upstreamId: string;
       model: string;
+      capabilities: string[];
+      executable?: string;
     }> = [];
     for (const lane of resolvedRoles) {
       const laneCaps = ROLE_CAPABILITIES[lane.role].filter(c => config.capabilities.includes(c));
@@ -369,6 +356,7 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
             kind: "api",
             upstreamId: item.upstreamId,
             model: item.model,
+            capabilities: [...laneCaps].sort(),
           });
         } else {
           const info = detected.find(a => a.id === parsed.agentId);
@@ -381,6 +369,8 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
             client: parsed.agentId,
             upstreamId: roleBacking.upstreamId,
             model: roleBacking.model,
+            capabilities: [...laneCaps].sort(),
+            executable: info.executable,
           });
         }
       }
@@ -404,6 +394,8 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
       // Verify per-lane route IDs, executors, upstreams, and backing models match the resolved lineup.
       const expected = expectedRoutes(config);
       if (binding.routes.length !== expected.length) return false;
+      const sameCaps = (a: string[] | undefined, b: string[]) =>
+        Array.isArray(a) && a.length === b.length && a.every((value, index) => value === b[index]);
       for (let i = 0; i < expected.length; i++) {
         const cur = binding.routes[i];
         const exp = expected[i]!;
@@ -412,7 +404,9 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
           cur.kind !== exp.kind ||
           (cur.client ?? undefined) !== exp.client ||
           cur.upstreamId !== exp.upstreamId ||
-          cur.model !== exp.model
+          cur.model !== exp.model ||
+          !sameCaps(cur.capabilities, exp.capabilities) ||
+          (cur.executable ?? undefined) !== exp.executable
         ) {
           return false;
         }
@@ -433,13 +427,19 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
     let binding = null;
     try { binding = readPoolBinding(dataDir); } catch { binding = null; }
     let effectiveLimit: number | undefined;
-    if (binding && bindingMatchesCurrent(config)) {
+    let error: string | undefined;
+    if (!binding) {
+      error = "not_synced";
+    } else if (!bindingMatchesCurrent(config)) {
+      error = "binding_stale";
+    } else {
       try {
         const result = await runSyncPool(worker, dataDir, { verify: binding.pin, desktop: config });
         if (result.pin === binding.pin && binding.pin === readPoolBinding(dataDir)?.pin) {
           effectiveLimit = result.effectiveLimit;
         }
-      } catch { /* Do not report success for unreadable or drifted state. */ }
+      } catch { /* Do not expose worker details; report a safe reason code below. */ }
+      if (!Number.isSafeInteger(effectiveLimit)) error = "verify_failed";
     }
     const synced = Number.isSafeInteger(effectiveLimit);
     return {
@@ -450,6 +450,7 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
       cliPath,
       projectDir: canonicalProject,
       synced, effectiveLimit,
+      ...(synced ? {} : { error }),
       pin: binding?.pin,
       routeCount: binding?.routes.length ?? 0,
     };

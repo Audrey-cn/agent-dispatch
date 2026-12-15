@@ -73,6 +73,7 @@ const api: MirageDesktopBridge = {
       connectionSetup: () => ipcRenderer.invoke("mirage:dispatch", "connection-setup"),
       projectSetup: (choice: "personal" | "choose") => ipcRenderer.invoke("mirage:dispatch", "project-setup", choice),
       poolState: () => ipcRenderer.invoke("mirage:dispatch", "pool-state"),
+      syncPool: () => ipcRenderer.invoke("mirage:dispatch", "pool-sync"),
       savePoolLimit: (limit: number) => ipcRenderer.invoke("mirage:dispatch", "save-pool-limit", limit),
       savePool: (config: Parameters<NonNullable<DispatchAPI["savePool"]>>[0]) => ipcRenderer.invoke("mirage:dispatch", "save-pool", config),
       pickAgentBinary: (agent: "claude" | "codex") => ipcRenderer.invoke("mirage:dispatch", "pick-agent-binary", agent),

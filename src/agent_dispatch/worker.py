@@ -48,6 +48,17 @@ def check_tier(url: str) -> None:
         raise ValueError("free_tier_unconfirmed")
 
 
+PREFLIGHT_GATES = frozenset(
+    {
+        "missing_credential",
+        "missing_environment",
+        "cli_unavailable",
+        "unsupported_platform",
+        "free_tier_unconfirmed",
+    }
+)
+
+
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     obj = dict(pairs)
     if len(obj) != len(pairs):

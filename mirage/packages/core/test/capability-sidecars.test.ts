@@ -239,6 +239,164 @@ describe("Capability Sidecars: Web Search Cascade, Image Soft-Degradation & PDF/
     }
   });
 
+  it("returns generated images to OpenAI Chat, Anthropic and Responses inbound callers (stream and non-stream)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mirage-img-inbound-"));
+    const agyConfig = join(dir, "agy.json");
+    writeFileSync(agyConfig, JSON.stringify({ gateway: { enabled: false } }));
+    const tinyPngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+    const mock = await startMock((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        if (req.url === "/v1/images/generations") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ data: [{ b64_json: tinyPngB64, revised_prompt: "a blue cube" }] }));
+          return;
+        }
+        res.writeHead(404).end();
+      });
+    });
+    const mirage = createMirageServer({ port: 0, dataDir: dir, configPath: agyConfig, adminToken: "tok" });
+    try {
+      await mirage.start();
+      const base = `http://127.0.0.1:${mirage.port}`;
+      const H = { Authorization: "Bearer tok", "Content-Type": "application/json" };
+      mirage.store.setUpstreams({
+        version: 1,
+        upstreams: [{
+          id: "u-img", name: "Mock Flux", protocol: "openai",
+          baseUrl: `http://127.0.0.1:${mock.port}/v1`, apiKey: "sk-img",
+          enabled: true, sanitizer: { ...DEFAULT_SANITIZER_FLAGS },
+        }],
+      });
+      await fetch(`${base}/admin/capability-sidecars`, {
+        method: "PUT", headers: H,
+        body: JSON.stringify({ version: 1, image: { mode: "custom", upstreamId: "u-img", model: "flux-schnell" } }),
+      });
+      const headers = { ...H, "x-agy-bridge-token": mirage.bridgeToken };
+      const dataUrl = `data:image/png;base64,${tinyPngB64}`;
+
+      const chat = await fetch(`${base}/v1/chat/completions`, {
+        method: "POST", headers,
+        body: JSON.stringify({ model: "gpt-image-1", messages: [{ role: "user", content: "Draw a blue cube" }] }),
+      }).then(r => r.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
+      assert.deepEqual(chat.choices?.[0]?.message?.content, [
+        { type: "text", text: "a blue cube" },
+        { type: "image_url", image_url: { url: dataUrl } },
+      ]);
+
+      const chatStream = await fetch(`${base}/v1/chat/completions`, {
+        method: "POST", headers,
+        body: JSON.stringify({ model: "gpt-image-1", stream: true, messages: [{ role: "user", content: "Draw a blue cube" }] }),
+      }).then(r => r.text());
+      assert.ok(chatStream.includes('"type":"image_url"'));
+      assert.ok(chatStream.includes(dataUrl));
+      assert.ok(chatStream.includes("[DONE]"));
+
+      const anthropic = await fetch(`${base}/v1/messages`, {
+        method: "POST", headers,
+        body: JSON.stringify({ model: "gpt-image-1", max_tokens: 256, messages: [{ role: "user", content: "Draw a blue cube" }] }),
+      }).then(r => r.json()) as { content?: Array<Record<string, unknown>> };
+      assert.deepEqual(anthropic.content, [
+        { type: "text", text: "a blue cube" },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: tinyPngB64 } },
+      ]);
+
+      const anthropicStream = await fetch(`${base}/v1/messages`, {
+        method: "POST", headers,
+        body: JSON.stringify({ model: "gpt-image-1", max_tokens: 256, stream: true, messages: [{ role: "user", content: "Draw a blue cube" }] }),
+      }).then(r => r.text());
+      assert.ok(anthropicStream.includes('"content_block":{"type":"image","source":{"type":"base64","media_type":"image/png"'));
+      assert.ok(anthropicStream.includes("event: message_stop"));
+
+      const responses = await fetch(`${base}/v1/responses`, {
+        method: "POST", headers,
+        body: JSON.stringify({ model: "gpt-image-1", input: "Draw a blue cube" }),
+      }).then(r => r.json()) as { output?: Array<Record<string, unknown>> };
+      assert.ok(responses.output?.some(item => item.type === "image_generation_call" && item.result === tinyPngB64));
+
+      const responsesStream = await fetch(`${base}/v1/responses`, {
+        method: "POST", headers,
+        body: JSON.stringify({ model: "gpt-image-1", input: "Draw a blue cube", stream: true }),
+      }).then(r => r.text());
+      assert.ok(responsesStream.includes("event: response.output_item.done"));
+      assert.ok(responsesStream.includes('"type":"image_generation_call"'));
+      assert.ok(responsesStream.includes(tinyPngB64));
+      assert.ok(responsesStream.includes("event: response.completed"));
+    } finally {
+      await mirage.stop();
+      await mock.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("redacts upstream image sidecar errors and refuses private image URLs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mirage-img-guard-"));
+    const agyConfig = join(dir, "agy.json");
+    writeFileSync(agyConfig, JSON.stringify({ gateway: { enabled: false } }));
+    const privateRequests: string[] = [];
+    const mock = await startMock((req, res) => {
+      let raw = "";
+      req.on("data", c => { raw += c; });
+      req.on("end", () => {
+        if (req.method === "GET") {
+          privateRequests.push(req.url ?? "");
+          res.writeHead(200, { "content-type": "image/png" }).end("unexpected");
+          return;
+        }
+        if (req.url !== "/v1/images/generations") {
+          res.writeHead(404).end();
+          return;
+        }
+        const prompt = String((JSON.parse(raw || "{}") as { prompt?: string }).prompt ?? "");
+        if (prompt.includes("private")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ data: [{ url: `http://127.0.0.1:${req.socket.localPort}/private.png` }] }));
+          return;
+        }
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "bad key sk-live-secret1234567890" } }));
+      });
+    });
+    const mirage = createMirageServer({ port: 0, dataDir: dir, configPath: agyConfig, adminToken: "tok" });
+    try {
+      await mirage.start();
+      const base = `http://127.0.0.1:${mirage.port}`;
+      const H = { Authorization: "Bearer tok", "Content-Type": "application/json" };
+      mirage.store.setUpstreams({
+        version: 1,
+        upstreams: [{
+          id: "u-img", name: "Mock Flux", protocol: "openai",
+          baseUrl: `http://127.0.0.1:${mock.port}/v1`, apiKey: "sk-img",
+          enabled: true, sanitizer: { ...DEFAULT_SANITIZER_FLAGS },
+        }],
+      });
+      await fetch(`${base}/admin/capability-sidecars`, {
+        method: "PUT", headers: H,
+        body: JSON.stringify({ version: 1, image: { mode: "custom", upstreamId: "u-img", model: "flux-schnell" } }),
+      });
+      const headers = { ...H, "x-agy-bridge-token": mirage.bridgeToken };
+      const invoke = (text: string) => fetch(`${base}/v1/chat/completions`, {
+        method: "POST", headers,
+        body: JSON.stringify({ model: "gpt-image-1", messages: [{ role: "user", content: text }] }),
+      });
+
+      const leaked = await invoke("secret error");
+      assert.equal(leaked.status, 500);
+      const leakedText = await leaked.text();
+      assert.ok(!leakedText.includes("sk-live-secret1234567890"));
+      assert.ok(leakedText.includes("[REDACTED]"));
+
+      const privateUrl = await invoke("private url");
+      assert.equal(privateUrl.status, 502);
+      assert.ok((await privateUrl.text()).includes("not allowed"));
+      assert.deepEqual(privateRequests, []);
+    } finally {
+      await mirage.stop();
+      await mock.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("maps PDF inlineData to Anthropic native document block and safely downgrades non-image attachments on OpenAI", () => {
     const body: GenAIRequestBody = {
       contents: [{

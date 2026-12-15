@@ -117,12 +117,26 @@ export function Workspace({
         if (!invalid && version === current) setWaiting(value.waiting);
       }, () => { if (!invalid && version === current) setWaiting(undefined); });
     };
+    const visible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') update();
+    };
     const unsubscribe = api.onChange(() => {
       window.clearTimeout(timer);
       timer = window.setTimeout(update, 180);
     });
+    window.addEventListener('focus', visible);
+    // Pool jobs are written outside Electron IPC; a visible low-frequency poll keeps the badge current.
+    const poll = window.setInterval(visible, 4000);
+    document.addEventListener('visibilitychange', visible);
     update();
-    return () => { invalid = true; window.clearTimeout(timer); unsubscribe(); };
+    return () => {
+      invalid = true;
+      window.clearTimeout(timer);
+      window.clearInterval(poll);
+      window.removeEventListener('focus', visible);
+      document.removeEventListener('visibilitychange', visible);
+      unsubscribe();
+    };
   }, [api]);
   const navigate = (id: Page) => {
     setPage(id);

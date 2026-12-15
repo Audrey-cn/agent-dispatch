@@ -225,3 +225,18 @@ it("shares hard vision eligibility while honoring manual order among actual mult
   expect(vision(manualFirst, textBackup)).toEqual([manualFirst]);
   expect(vision(manualFirst, preferred)).toEqual([manualFirst, preferred]);
 });
+
+it("excludes blocked catalog models from automatic roles and CLI backing selection", () => {
+  const blocked = catalog.map(item => item.upstreamId === "mm"
+    ? { ...item, blocked: "exhausted" as const } : item);
+  const config = {
+    enabledModels: blocked.map(c => ({ upstreamId: c.upstreamId, model: c.model })),
+    enabledAgents: [], capabilities: ["frontend"], limit: 7, adaptive: true,
+  };
+  const plan = poolPlan(blocked, agents, config, false);
+  const frontend = plan.resolvedRoles.find(role => role.role === "frontend")?.candidates ?? [];
+  expect(frontend).not.toContain(apiResourceRef("mm", "MiniMax-M4"));
+  expect(frontend).toEqual([apiResourceRef("ds", "deepseek-v4-pro")]);
+  expect(selectCliBackingModel("frontend", blocked)?.upstreamId).toBe("ds");
+  expect(selectCliBackingModel("frontend", blocked.map(item => ({ ...item, blocked: "exhausted" as const })))).toBeUndefined();
+});

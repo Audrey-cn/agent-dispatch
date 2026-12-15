@@ -33,6 +33,7 @@ import type {
   RoleAssignmentRule,
   SpecialtyRoleId,
 } from '../api/client';
+import { toggleHeadlessAccess } from '../dispatch';
 import { useLang } from '../i18n';
 import { AgentLogo } from './AgentPoster';
 import './dispatch-hub.css';
@@ -123,6 +124,9 @@ export default function DispatchPoolView({
 
   const [policy, setPolicy] = useState<HeadlessAccess | undefined>(initial?.policy);
   const [busyAccess, setBusyAccess] = useState(false);
+  const [accessError, setAccessError] = useState(false);
+  const [loading, setLoading] = useState(!initial?.poolState);
+  const [loadError, setLoadError] = useState(false);
   const [poolState, setPoolState] = useState<DispatchPoolState | undefined>(initial?.poolState);
   const [draft, setDraft] = useState<DispatchPoolConfig | undefined>(initial?.poolState?.config);
   const [limitText, setLimitText] = useState(String(initial?.poolState?.config.limit ?? 500));
@@ -189,29 +193,41 @@ export default function DispatchPoolView({
     return true;
   }, [commitPool]);
 
-  useEffect(() => {
-    let epoch = 0;
-    const refresh = async () => {
-      const n = ++epoch;
-      const rev = revision.current;
+  const refreshEpoch = useRef(0);
+  const applyState = useCallback((acc: HeadlessAccess | undefined, state: DispatchPoolState) => {
+    setPolicy(acc);
+    setPoolState(state);
+    const next = session.dirty && !session.failedFull
+      ? { ...state.config, limit: session.dirty.limit } : session.dirty ?? state.config;
+    local.current = next;
+    setDraft(next);
+    if (editing.current === null) setLimitText(String(next.limit));
+    setSyncStatus(session.dirty ? 'error' : state.synced ? 'saved' : 'idle');
+  }, [session]);
+  const refresh = useCallback(async () => {
+    const n = ++refreshEpoch.current;
+    const rev = revision.current;
+    try {
       await session.pending;
-      try {
-        const [acc, state] = await Promise.all([api.headlessAccess?.(), api.poolState?.()]);
-        if (n !== epoch || rev !== revision.current || !state) return;
-        setPolicy(acc);
-        setPoolState(state);
-        const next = session.dirty && !session.failedFull
-          ? { ...state.config, limit: session.dirty.limit } : session.dirty ?? state.config;
-        local.current = next;
-        setDraft(next);
-        if (editing.current === null) setLimitText(String(next.limit));
-        setSyncStatus(session.dirty ? 'error' : state.synced ? 'saved' : 'idle');
-      } catch { if (n === epoch && rev === revision.current) setSyncStatus('error'); }
-    };
+      const [acc, state] = await Promise.all([api.headlessAccess?.(), api.poolState?.()]);
+      if (n !== refreshEpoch.current || rev !== revision.current) return;
+      if (!state) throw Error();
+      applyState(acc, state);
+      setLoadError(false);
+      setLoading(false);
+    } catch {
+      if (n === refreshEpoch.current && rev === revision.current) {
+        setLoadError(true);
+        setLoading(false);
+        setSyncStatus('error');
+      }
+    }
+  }, [api, session, applyState]);
+  useEffect(() => {
     void refresh();
     window.addEventListener('focus', refresh);
-    return () => { ++epoch; window.removeEventListener('focus', refresh); flushLimit(); };
-  }, [api, session, flushLimit]);
+    return () => { ++refreshEpoch.current; window.removeEventListener('focus', refresh); flushLimit(); };
+  }, [refresh, flushLimit]);
 
   useEffect(() => {
     if (!policyOpen) return;
@@ -246,11 +262,32 @@ export default function DispatchPoolView({
   const toggleChannel = async (key: HeadlessControl) => {
     if (!policy || !api.setHeadlessAccess || busyAccess) return;
     setBusyAccess(true);
+    setAccessError(false);
     try {
-      const saved = await api.setHeadlessAccess(key, !policy[key], policy);
-      setPolicy(saved);
+      const result = await toggleHeadlessAccess(api, key, policy);
+      if (result.saved) setPolicy(result.saved);
+      setAccessError(result.error);
     } finally {
       setBusyAccess(false);
+    }
+  };
+
+  const retryPool = async () => {
+    if (!poolState) setLoading(true);
+    setLoadError(false);
+    try {
+      const state = api.syncPool ? await api.syncPool() : await api.poolState?.();
+      if (!state) throw Error();
+      let acc: HeadlessAccess | undefined = policy;
+      try {
+        const latest = await api.headlessAccess?.();
+        if (latest) acc = latest;
+      } catch { /* Keep the current policy display. */ }
+      applyState(acc, state);
+      setLoading(false);
+      setLoadError(false);
+    } catch {
+      await refresh();
     }
   };
 
@@ -380,9 +417,58 @@ export default function DispatchPoolView({
   const editingLimit = draft && limitText !== String(draft.limit);
   const validLimit = /^[0-9]+$/.test(limitText) && Number.isSafeInteger(Number(limitText)) &&
     Number(limitText) >= 1 && Number(limitText) <= 10000;
+  const unsyncedReason = poolState?.error === 'binding_stale'
+    ? t('调度绑定已变化，需要重新同步。', 'The dispatch binding changed and must be re-synced.')
+    : poolState?.error === 'verify_failed'
+      ? t('同步校验未通过，请重试。', 'Sync verification failed. Retry to re-sync.')
+      : t('资源池尚未生成或同步绑定。', 'The dispatch pool binding has not been synced yet.');
+
+  if (loading && !poolState) {
+    return (
+      <div className="dispatch-hub" data-dispatch-pool="loading">
+        <p role="status" data-pool-loading>{t('正在读取资源池…', 'Loading dispatch pool…')}</p>
+      </div>
+    );
+  }
+  if (loadError && !poolState) {
+    return (
+      <div className="dispatch-hub" data-dispatch-pool="error">
+        <div className="dh-panel-notice" data-tone="danger" role="alert" data-pool-load-error>
+          <span>{t('无法读取资源池状态。', 'Could not load the dispatch pool state.')}</span>
+          <button type="button" className="secondary-button dh-tool-btn" data-pool-retry onClick={() => void retryPool()}>
+            <RefreshCw size={13} />
+            {t('重试', 'Retry')}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="dispatch-hub" data-dispatch-pool="ready">
+    <div className="dispatch-hub" data-dispatch-pool={loadError ? 'error' : 'ready'}>
+      {loadError && (
+        <div className="dh-panel-notice" data-tone="danger" role="alert" data-pool-load-error>
+          <span>{t('无法刷新资源池状态，当前显示上一次读取结果。', 'Could not refresh the dispatch pool state; showing the last known state.')}</span>
+          <button type="button" className="secondary-button dh-tool-btn" data-pool-retry onClick={() => void retryPool()}>
+            <RefreshCw size={13} />
+            {t('重试', 'Retry')}
+          </button>
+        </div>
+      )}
+      {accessError && (
+        <div className="dh-panel-notice" data-tone="danger" role="alert" data-access-error>
+          {t('未能保存权限开关，已重新读取当前状态。', 'Could not save the access switch; current state was reloaded.')}
+        </div>
+      )}
+      {poolState && !poolState.synced && syncStatus !== 'saving' && (
+        <div className="dh-panel-notice" data-tone="warn" role="alert" data-pool-unsynced>
+          <span>{unsyncedReason}</span>
+          <button type="button" className="secondary-button dh-tool-btn" data-pool-retry onClick={() => void retryPool()}>
+            <RefreshCw size={13} />
+            {t('重试同步', 'Retry sync')}
+          </button>
+        </div>
+      )}
       <div className="dh-toolbar">
         <p className="dh-sub" style={{ margin: 0 }}>
           {t(

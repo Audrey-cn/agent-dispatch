@@ -34,9 +34,21 @@ export function useDispatchRevision(api: DispatchAPI) {
       if (timer !== undefined) return;
       timer = window.setTimeout(() => { timer = undefined; setRevision(value => value + 1); }, 240);
     };
+    const visible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') changed();
+    };
     const close = api.onChange(changed);
-    window.addEventListener('focus', changed);
-    return () => { close(); window.clearTimeout(timer); window.removeEventListener('focus', changed); };
+    window.addEventListener('focus', visible);
+    // External agents write the pool database directly and emit no IPC event.
+    const poll = window.setInterval(visible, 4000);
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      close();
+      window.clearTimeout(timer);
+      window.clearInterval(poll);
+      window.removeEventListener('focus', visible);
+      document.removeEventListener('visibilitychange', visible);
+    };
   }, [api]);
   return [revision, () => setRevision(value => value + 1)] as const;
 }

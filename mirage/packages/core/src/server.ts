@@ -357,6 +357,47 @@ export function createMirageServer(options: MirageServerOptions = {}) {
     return undefined;
   }
 
+  function streamErrorFrames(
+    format: InboundFormat | undefined, status: number, message: string, modelName: string,
+    translator?: ReturnType<typeof makeInboundSseTranslator>, retryAfter?: number,
+  ): string[] {
+    const retry = retryAfter !== undefined ? { retryAfter } : {};
+    if (translator) return translator.error(status, message, retryAfter);
+    if (format === "anthropic") {
+      const errType = status === 400 ? "invalid_request_error"
+        : status === 401 ? "authentication_error"
+        : status === 403 ? "permission_error"
+        : status === 404 ? "not_found_error"
+        : status === 429 ? "rate_limit_error"
+        : "api_error";
+      return [
+        `event: error\ndata: ${JSON.stringify({ type: "error", error: { type: errType, message, ...retry } })}\n\n`,
+        `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
+      ];
+    }
+    if (format === "openai-responses") {
+      return [`event: response.failed\ndata: ${JSON.stringify({
+        type: "response.failed",
+        response: {
+          id: "resp_error", object: "response", created_at: Math.floor(Date.now() / 1000),
+          status: "failed", model: modelName, output: [], output_text: "",
+          error: { code: String(status), message, ...retry },
+        },
+      })}\n\n`];
+    }
+    if (format === "openai") {
+      const errType = status === 400 ? "invalid_request_error"
+        : status === 401 ? "authentication_error"
+        : status === 429 ? "rate_limit_error"
+        : "api_error";
+      return [
+        `data: ${JSON.stringify({ error: { message, type: errType, code: String(status), ...retry } })}\n\n`,
+        "data: [DONE]\n\n",
+      ];
+    }
+    return [`data: ${JSON.stringify({ error: { code: status, message, ...retry } })}\n\n`];
+  }
+
   async function runModel(
     req: IncomingMessage, res: ServerResponse, signal: AbortSignal, model: string, operation: string,
     body: GenAIRequestBody, inboundFormat: InboundFormat, grant?: ClientKey,
@@ -484,12 +525,12 @@ export function createMirageServer(options: MirageServerOptions = {}) {
     const task = isStream && inboundFormat === "genai" && !stateless &&
       matchesToken(header(req, "x-agy-bridge-token"), bridgeToken) ? tasks.open(body, slotId) : undefined;
     let activeTask: typeof task;
+    const sseTranslator = isStream ? makeInboundSseTranslator(model || slotId, inboundFormat) : undefined;
 
     try {
       const incomingHeaders = new Headers();
       const authorization = header(req, "authorization");
       if (authorization && !grant) incomingHeaders.set("authorization", authorization);
-      const sseTranslator = isStream ? makeInboundSseTranslator(model || slotId, inboundFormat) : undefined;
 
       // ── Capability Sidecar 2: 4-Tier Web Search Grounding Cascade ──
       let synthesizedGrounding: ReturnType<typeof buildGroundingMetadata> | undefined;
@@ -681,6 +722,13 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       statusCode = signal.aborted ? 499 : error instanceof UpstreamError ? error.statusCode : 500;
       if (statusCode === 429 && error instanceof UpstreamError) retryAfterSeconds = error.retryAfterSeconds;
       errorMessage = signal.aborted ? "Client disconnected" : error instanceof UpstreamError ? error.message : "Request failed";
+      if (res.headersSent && !res.writableEnded && !signal.aborted) {
+        const retryAfter = error instanceof UpstreamError ? error.retryAfterSeconds : undefined;
+        for (const item of streamErrorFrames(inboundFormat, statusCode, errorMessage, model || slotId, sseTranslator, retryAfter)) {
+          res.write(item);
+        }
+        res.end();
+      }
       throw error;
     } finally {
       const target = selected;
@@ -1230,6 +1278,8 @@ export function createMirageServer(options: MirageServerOptions = {}) {
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let grant: ClientKey | undefined;
     let inference = false;
+    let activeFormat: InboundFormat | undefined;
+    let activeModel = "";
     const controller = new AbortController();
     const { signal } = controller;
     const blocksRestart = req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
@@ -1396,6 +1446,8 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       }
       const dispatch = async (model: string, operation: string, body: GenAIRequestBody, format: InboundFormat) => {
         inference = operation !== "countTokens";
+        activeFormat = format;
+        activeModel = model;
         const allowed = checkModel(model);
         await runModel(req, res, signal, grant?.claudeDesktop ? allowed : model, operation, body, format, grant, finishSample);
         if (grant && !signal.aborted) clientKeys.note(grant.id, inference ? res.statusCode : undefined, allowed);
@@ -1434,7 +1486,7 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       throw new UpstreamError(404, "Unknown endpoint");
     } catch (error) {
       if (grant && inference) clientKeys.note(grant.id, signal.aborted ? 499 : error instanceof UpstreamError ? error.statusCode : 400);
-      if (signal.aborted || res.destroyed) return;
+      if (signal.aborted || res.destroyed || res.writableEnded) return;
       const upstream = error instanceof UpstreamError;
       const status = upstream ? (error.statusCode >= 400 ? error.statusCode : 502) : 400;
       const message = upstream ? error.message : "Invalid request or configuration";
@@ -1442,7 +1494,9 @@ export function createMirageServer(options: MirageServerOptions = {}) {
       const retryAfter = upstream ? error.retryAfterSeconds : undefined;
       if (retryAfter !== undefined && !res.headersSent) res.setHeader("Retry-After", retryAfter);
       if (res.headersSent) {
-        res.end("data: " + JSON.stringify({ error: { code: status, message, retryAfter } }) + "\n\n");
+        res.end(streamErrorFrames(activeFormat ?? (reqPath.startsWith("/v1/messages") ? "anthropic"
+          : reqPath === "/v1/responses" ? "openai-responses" : reqPath === "/v1/chat/completions" ? "openai" : undefined),
+        status, message, activeModel, undefined, retryAfter).join(""));
       } else if (reqPath.startsWith("/v1/messages")) {
         const errType = status === 400 ? "invalid_request_error"
           : status === 401 ? "authentication_error"

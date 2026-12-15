@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { readImage } from "./agent-files.js";
 
 export interface PersonalBinding {
@@ -21,6 +21,8 @@ export interface PoolBindingRoute {
   routeKey: string;
   keyEnv: string;
   client?: "claude" | "codex";
+  capabilities?: string[];
+  executable?: string;
 }
 
 export interface PoolBinding {
@@ -73,7 +75,11 @@ export function readPoolBinding(directory: string): PoolBinding | null {
     if (!route || (route.kind !== "api" && route.kind !== "cli") ||
         typeof route.id !== "string" || typeof route.upstreamId !== "string" ||
         typeof route.provider !== "string" || typeof route.model !== "string" ||
-        typeof route.keyEnv !== "string" || !validToken(route.token) || !validHex64(route.routeKey)) {
+        typeof route.keyEnv !== "string" || !validToken(route.token) || !validHex64(route.routeKey) ||
+        (route.capabilities !== undefined && (!Array.isArray(route.capabilities) ||
+          !route.capabilities.every(c => typeof c === "string"))) ||
+        (route.executable !== undefined && (route.kind !== "cli" || typeof route.executable !== "string" ||
+          !isAbsolute(route.executable)))) {
       throw Error("Invalid project binding");
     }
   }
