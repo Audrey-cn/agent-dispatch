@@ -94,7 +94,7 @@ it('never publishes text-only vision pins even when the catalog permits image pa
 
 it('treats missing route capabilities or a changed CLI executable as a stale binding and resyncs', async () => {
   const { dir, open } = fixture();
-  const exe = join(dir, 'fixture-claude');
+  const exe = join(dir, process.platform === 'win32' ? 'fixture-claude.exe' : 'fixture-claude');
   writeFileSync(exe, 'fixture only', { mode: 0o700 });
   const cfg = {
     enabledModels: [{ upstreamId: 'fixture', model: 'deepseek-flash' }],
@@ -121,7 +121,7 @@ it('treats missing route capabilities or a changed CLI executable as a stale bin
     routes: Array<{ executable?: string; kind: string }>;
   };
   for (const route of changedExe.routes) {
-    if (route.kind === 'cli') route.executable = join(dir, 'other-claude');
+    if (route.kind === 'cli') route.executable = join(dir, process.platform === 'win32' ? 'other-claude.exe' : 'other-claude');
   }
   writeFileSync(keyPath, JSON.stringify(changedExe));
   expect(await open().state()).toMatchObject({ synced: false, error: 'binding_stale' });
