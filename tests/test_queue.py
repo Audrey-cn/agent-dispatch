@@ -147,7 +147,9 @@ def test_api_cancellation_without_upstream_receipt_keeps_uncertain_slot(tmp_path
 
 
 def test_operator_limit_supersedes_grants_not_usage(tmp_path):
-    from agent_dispatch.queue import update_pool_limits
+    from dataclasses import replace
+
+    from agent_dispatch.queue import digest, update_pool_limits
 
     q = Queue(tmp_path / "db")
     for key in ("a", "b"):
@@ -157,7 +159,7 @@ def test_operator_limit_supersedes_grants_not_usage(tmp_path):
     with q._connect(write=True) as db:
         update_pool_limits(db, "example", 1, 2, False)
     assert q.pools()[0]["max_attempts"] == 4
-    task = q.submit(external("c"))
+    task = q.submit(replace(external("c"), expected_sha256=digest("right"), retry_on_reject=True))
     with q._connect(write=True) as db:
         update_pool_limits(db, "example", 1, 1, True)
     assert q.pool_status("example", Pool(1, 1))["reason"] == "pool_exhausted"
@@ -172,6 +174,7 @@ def test_operator_limit_supersedes_grants_not_usage(tmp_path):
     claim = q.claim(task, Pool(1, 10), timeout=1)
     with q._connect(write=True) as db:
         update_pool_limits(db, "example", 1, 3, True)
-    assert not q.finish(claim, Execution(reported_success=True), 1)
+    assert not q.finish(claim, Execution("wrong"), 1)
     assert q.inspect(task)["state"] == "failed"
+    assert q.inspect(task)["events"][-1]["reason"] == "digest_mismatch"
     assert q.pools()[0]["reserved_total"] == 3

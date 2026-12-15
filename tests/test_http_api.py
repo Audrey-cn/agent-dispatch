@@ -479,8 +479,12 @@ def test_visible_api_content_preserves_original_text_including_composed_emoji(ap
 
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("response_first", [False, True])
-def test_cancellation_during_transport_settlement(api, monkeypatch, stream, response_first):
+def test_cancellation_during_transport_settlement(
+    api, monkeypatch, tmp_path, stream, response_first
+):
     """Keep transport teardown pending even after Retry-After has been parsed."""
+    from agent_dispatch.queue import Job, Pool, Queue
+
     at_response = threading.Event()
     release_response = threading.Event()
     parsed = threading.Event()
@@ -543,6 +547,19 @@ def test_cancellation_during_transport_settlement(api, monkeypatch, stream, resp
         assert result.retry_after == (60 if response_first else None)
         assert result.http_status == (429 if response_first else None)
         assert result.reported_success is (False if response_first else None)
+        q = Queue(tmp_path / "queue.db")
+        limits = Pool(1, 2)
+        first = q.submit(Job("first", "test", "summarize", "fixture", "api", "sample", "d" * 64))
+        claim = q.claim(first, limits, timeout=2)
+        q.cancel(first)
+        assert not q.finish(claim, result, 1)
+        record = q.inspect(first)
+        assert record["state"] == ("cancelled" if response_first else "uncertain")
+        assert record["attempts"][0]["observation"]["retry_after"] == result.retry_after
+        status = q.pool_status("sample", limits)
+        assert bool(status["cooldown_until"]) is response_first
+        if response_first:
+            assert status["reason"] == "pool_cooldown"
     finally:
         release_response.set()
         teardown.set()

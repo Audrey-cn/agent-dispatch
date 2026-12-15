@@ -194,15 +194,34 @@ async function launch() {
     assert.equal(child.status, 0);
     if (env.MIRAGE_SMOKE_RESTORE === '1') assert.deepEqual(JSON.parse(readFileSync(config,'utf8')), {gateway:{enabled:true,url:'http://127.0.0.1:2222',wireProtocol:'genai'},sampleSetting:2});
     else assert.equal(readFileSync(config, 'utf8'), '{}');
-    assert.equal(readFileSync(join(root, 'passed'), 'utf8'), process.platform);
-    console.log('Desktop smoke passed on', process.platform, process.arch);
+    const stage = env.MIRAGE_SMOKE_PAGING === '1' ? 'paging:' : '';
+    assert.equal(readFileSync(join(root, 'passed'), 'utf8'), stage + process.platform);
+    console.log(stage ? 'Native paging (30 jobs, rank 21, prev/next, Enter/Escape) passed on' : 'Desktop smoke passed on', process.platform, process.arch);
   } finally {
     rmSync(root, { force: true, recursive: true, maxRetries: 5 });
   }
 }
 
 async function smoke() {
-  const { app } = require('electron');
+  const { app, ipcMain } = require('electron');
+  let delayedDetail;
+  const registeredHandle = ipcMain.handle;
+  // Only the test runner can hold a genuine worker receipt in transit. Writes
+  // still go through the unmodified native IPC handlers.
+  ipcMain.handle = function (channel, handler) {
+    if (channel !== 'mirage:dispatch') return registeredHandle.call(this, channel, handler);
+    return registeredHandle.call(this, channel, async (event, op, ...args) => {
+      const block = op === 'get' && delayedDetail?.id === args[0] ? delayedDetail : undefined;
+      if (!block) return handler(event, op, ...args);
+      delayedDetail = undefined;
+      try {
+        const receipt = await handler(event, op, ...args);
+        block.arrived = true;
+        await block.gate;
+        return receipt;
+      } finally { block.done = true; }
+    });
+  };
   assert.ok(process.env.MIRAGE_CONFIG_PATH && process.env.MIRAGE_DATA_DIR && process.env.MIRAGE_PORT);
   // This script runs as Electron's entry point, so supply the desktop package version.
   const current = require('../apps/desktop/package.json').version;
@@ -229,6 +248,7 @@ async function smoke() {
   const firstWindow = once(app, 'browser-window-created');
   await import('../apps/desktop/dist/main.js');
   const [, window] = await firstWindow;
+  ipcMain.handle = registeredHandle;
   if (process.platform === 'darwin') {
     Object.defineProperty(app, 'isPackaged', { value: false });
     const expected = join(process.resourcesPath, 'branding', 'MirageDock.png');
@@ -585,6 +605,7 @@ async function smoke() {
         await wait('[data-queue-detail="' + id + '"]');
         window.focus(); wc.focus();
         await evaluate('document.querySelector(' + JSON.stringify(row) + ').focus()');
+        await wait(row + ':focus');
         for (const keyCode of ['Enter', 'Escape']) {
           for (const type of ['keyDown','keyUp']) wc.sendInputEvent({type,keyCode});
           await wait(keyCode === 'Enter' ? '.job-detail h3:focus' : row + ':focus');
@@ -599,8 +620,9 @@ async function smoke() {
         await wait('[data-job="' + history[20] + '"]');
       }
     }
+    console.log('Paging: rank 21 verified by ID, previous/next and native Enter/Escape passed');
     app.once('quit', (_event, code) => {
-      if (code === 0) writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), process.platform);
+      if (code === 0) writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), 'paging:' + process.platform);
     });
     app.quit();
     return;
@@ -1183,17 +1205,59 @@ async function smoke() {
     await click('[data-filter=review]');
     await wait('[data-filter=review][aria-pressed=true]');
     await checkHeader('home', 'queue');
-    await wait('[data-queue=accept]:enabled');
+    const [taskA, taskB] = waiting.items;
+    const rowA = '[data-job="' + taskA.id + '"]';
+    const rowB = '[data-job="' + taskB.id + '"]';
+    const detailA = '[data-queue-detail="' + taskA.id + '"]';
+    const detailB = '[data-queue-detail="' + taskB.id + '"]';
+    await click(rowA);
+    await wait(detailA + ' [data-queue=accept]:enabled');
     assert.equal(await evaluate("document.querySelector('[data-queue=input]').textContent"),brief);
+
+    let release;
+    const block = {id:taskB.id, gate:new Promise(resolve => { release=resolve; }), arrived:false, done:false};
+    delayedDetail = block;
+    try {
+      await click(rowB);
+      await eventually(() => block.arrived, 'the synthetic IPC barrier must hold task B');
+      await wait('[data-log-detail=loading]');
+      assert.equal(await evaluate(`!!document.querySelector('[data-queue-detail],[data-queue=accept],[data-queue=reject],[data-queue=cancel],[data-queue=confirm]')`), false);
+      await click(rowA);
+      await wait(detailA + ' [data-queue=accept]:enabled');
+      release();
+      await eventually(() => block.done, 'the delayed task B receipt must be released');
+      await delay(100);
+      await wait(detailA + ' [data-queue=accept]:enabled');
+      assert.equal(await evaluate('!!document.querySelector(' + JSON.stringify(detailB) + ')'),false);
+    } finally {
+      release();
+      if (delayedDetail === block) delayedDetail = undefined;
+    }
+    const readTask = id => evaluate('window.mirageDesktop.dispatch.get(' + JSON.stringify(id) + ')');
+    const verifyDecision = async (task, state, reason) => {
+      let receipt;
+      for (let attempt = 0; attempt < 60; attempt++) {
+        try {
+          receipt = await readTask(task.id);
+          if (receipt.id === task.id && receipt.state === state && (!reason || receipt.reason === reason)) return;
+        } catch { /* The native worker pool can be temporarily busy on Windows. */ }
+        await delay(100);
+      }
+      assert.fail('No persisted ' + state + ' receipt for fixture ' + task.id + ': ' + receipt?.state + ' / ' + receipt?.reason);
+    };
     await click('.job-events summary');
     await checkWidth();
     await capture('tab3-logs-review');
-    await click('[data-queue=accept]:enabled');
-    await wait('[data-queue-detail="' + waiting.items[1].id + '"]');
-    await click('[data-queue=reject]:enabled');
+    await click(detailA + ' [data-queue=accept]:enabled');
+    await verifyDecision(taskA,'accepted');
+    await wait(detailB + ' [data-queue=reject]:enabled');
+    await click(detailB + ' [data-queue=reject]:enabled');
     await click('[data-queue=confirm]');
-    await wait('[data-dispatch-logs] .job-empty');
+    await verifyDecision(taskB,'failed','rejected');
+    await verifyDecision(taskA,'accepted');
+    await wait('[data-dispatch-logs] [data-log-page=empty]');
     assert.equal((await reviews()).total,0);
+    console.log('Delayed A/B receipts held old actions off; native reads confirmed A accepted and B rejected');
     await wait('[data-page=home]:not(:has([data-review-dot]))');
     await reload();
     await wait('[data-agent=access]');
@@ -1820,12 +1884,14 @@ if (process.versions.electron) {
   });
 } else {
   (async () => {
-    await launch();
+    const errors = [];
+    await launch().catch(error => errors.push(error));
     if (process.env.CI === 'true' && !Object.keys(process.env).some(key =>
       key.startsWith('MIRAGE_SMOKE_') && process.env[key] === '1')) {
       process.env.MIRAGE_SMOKE_PAGING = '1';
-      await launch();
+      await launch().catch(error => errors.push(error));
     }
+    if (errors.length) throw new AggregateError(errors, 'Native smoke failed');
   })().catch((error) => {
     console.error(error);
     process.exitCode = 1;

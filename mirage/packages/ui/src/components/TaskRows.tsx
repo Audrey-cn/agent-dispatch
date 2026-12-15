@@ -53,6 +53,11 @@ export function TaskRow({task, open, selected}: {
   const Icon = icons[task.kind] ?? MessageSquareText;
   const dest = task.executor === 'cli' ? ['CLI',task.model].filter(Boolean).join(' · ') : task.executor === 'claude' ? 'Claude Code · ' + task.model : task.executor === 'codex' ? 'Codex CLI · ' + task.model : task.model || (lang === 'zh' ? '本机工具' : 'On device');
   return <button type="button" className="job-row" data-job={task.id} onClick={event => open(event.detail === 0)}
+    onKeyDown={event => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      if (!event.repeat) open(true);
+    }}
     aria-current={selected ? 'true' : undefined}>
     <span className="job-symbol" data-kind={task.kind}><Icon size={16}/></span>
     <span className="job-description">
