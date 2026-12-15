@@ -124,9 +124,9 @@ export default function DispatchLogsView({
   function clear() {
     reader.clear(); setDetail(undefined); setDecisionPrompt(undefined); setArtifactCopied(false);
   }
-  function change(next: typeof source, category: DispatchFilter, at = 0) {
+  function change(next: typeof source, category: DispatchFilter, at = 0, explicitSource = false) {
     ++pages.current;
-    if (next !== source) manual.current = true;
+    if (explicitSource || next !== source) manual.current = true;
     anchor.current = undefined;
     clear(); setFocus(undefined); setTasks([]); setSelectedId(undefined); setProblem(false);
     setLoading(true); setDetailPending(false); setPageError(false); setActionError(false);
@@ -230,7 +230,7 @@ export default function DispatchLogsView({
   );
 
   return (
-    <div className="dispatch-hub" ref={panel} data-center={loading ? 'loading' : problem || pageError || actionError ? 'error' : 'ready'} data-dispatch-logs="ready"
+    <div className="dispatch-hub" ref={panel} data-center={loading ? 'loading' : problem || pageError || actionError ? 'error' : 'ready'} data-dispatch-logs="ready" data-log-source={source}
       onKeyDown={e => {
         if (e.key === 'Escape' && !decisionPrompt && (e.target as HTMLElement).closest('.job-detail')) {
           e.preventDefault(); e.stopPropagation();
@@ -415,18 +415,20 @@ export default function DispatchLogsView({
               <div className="dh-seg" role="group" aria-label={t('日志来源', 'Source')}>
                 <button
                   type="button"
+                  data-log-source-pick="pool"
                   aria-pressed={source === 'pool'}
                   onClick={() => {
-                    change('pool',filter);
+                    change('pool',filter,0,true);
                   }}
                 >
                   {t('Agent 派工', 'Agent pool')}
                 </button>
                 <button
                   type="button"
+                  data-log-source-pick="desktop"
                   aria-pressed={source === 'desktop'}
                   onClick={() => {
-                    change('desktop',filter);
+                    change('desktop',filter,0,true);
                   }}
                 >
                   {t('本机测试', 'Local tests')}

@@ -1,5 +1,5 @@
 // Run the compiled Electron app with isolated gateway, config and Chromium profiles.
-const { mkdtempSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
+const { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { once } = require('node:events');
@@ -188,8 +188,10 @@ async function launch() {
         env: { ...process.env, ...env },
       },
     );
+    const evidence = join(root, 'native-evidence');
+    if (existsSync(evidence)) console.log(readFileSync(evidence, 'utf8').trimEnd());
     const failure = join(root, 'failure');
-    if (require('node:fs').existsSync(failure)) throw Error(readFileSync(failure, 'utf8'));
+    if (existsSync(failure)) throw Error(readFileSync(failure, 'utf8'));
     if (child.error) throw child.error;
     assert.equal(child.status, 0);
     if (env.MIRAGE_SMOKE_RESTORE === '1') assert.deepEqual(JSON.parse(readFileSync(config,'utf8')), {gateway:{enabled:true,url:'http://127.0.0.1:2222',wireProtocol:'genai'},sampleSetting:2});
@@ -204,6 +206,15 @@ async function launch() {
 
 async function smoke() {
   const { app, ipcMain } = require('electron');
+  assert.ok(process.env.MIRAGE_CONFIG_PATH && process.env.MIRAGE_DATA_DIR && process.env.MIRAGE_PORT);
+  const chromiumProfile = join(process.env.MIRAGE_DATA_DIR, '..', 'profile');
+  mkdirSync(chromiumProfile, {recursive:true, mode:0o700});
+  app.setPath('userData',chromiumProfile);
+  app.setPath('sessionData',chromiumProfile);
+  assert.equal(app.getPath('userData'),chromiumProfile);
+  assert.equal(app.getPath('sessionData'),chromiumProfile);
+  const evidence = line => appendFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'native-evidence'), line + '\n');
+  evidence('Fresh Electron profile and session storage verified');
   let delayedDetail;
   const registeredHandle = ipcMain.handle;
   // Only the test runner can hold a genuine worker receipt in transit. Writes
@@ -213,16 +224,16 @@ async function smoke() {
     return registeredHandle.call(this, channel, async (event, op, ...args) => {
       const block = op === 'get' && delayedDetail?.id === args[0] ? delayedDetail : undefined;
       if (!block) return handler(event, op, ...args);
+      const receipt = await handler(event, op, ...args);
+      if (delayedDetail !== block) return receipt;
       delayedDetail = undefined;
       try {
-        const receipt = await handler(event, op, ...args);
         block.arrived = true;
         await block.gate;
         return receipt;
       } finally { block.done = true; }
     });
   };
-  assert.ok(process.env.MIRAGE_CONFIG_PATH && process.env.MIRAGE_DATA_DIR && process.env.MIRAGE_PORT);
   // This script runs as Electron's entry point, so supply the desktop package version.
   const current = require('../apps/desktop/package.json').version;
   app.getVersion = () => current;
@@ -620,7 +631,7 @@ async function smoke() {
         await wait('[data-job="' + history[20] + '"]');
       }
     }
-    console.log('Paging: rank 21 verified by ID, previous/next and native Enter/Escape passed');
+    evidence('Paging: rank 21 verified by ID, previous/next and native Enter/Escape passed');
     app.once('quit', (_event, code) => {
       if (code === 0) writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), 'paging:' + process.platform);
     });
@@ -718,6 +729,9 @@ async function smoke() {
     await wait('[data-cap-group=' + role + '][aria-checked=true]');
   }
   await capture('tab2-policy-modal');
+  const storedPool = await evaluate('window.mirageDesktop.dispatch.poolState()');
+  assert.equal(storedPool.projectDir,join(process.env.MIRAGE_DATA_DIR,'dispatch-project'));
+  evidence('IPC pool state is bound to the same temporary runner data directory');
   const policyDims = window.getSize();
   window.setContentSize(880,580);
   const usablePolicy = `(() => {
@@ -747,6 +761,7 @@ async function smoke() {
   await click('[data-section-page=dispatch-pool]');
   await wait('[data-pool-sync=saved]');
   assert.equal(await evaluate('window.mirageDesktop.dispatch.poolState().then(p=>p.config.limit)'),7);
+  evidence('880×580 Policy: five switch hit targets, labeled limit, and 500→7 persisted across navigation');
   if (process.platform === 'win32') {
     const state = await evaluate('window.mirageDesktop.dispatch.poolState()');
     const spaced = join(process.env.MIRAGE_DATA_DIR, 'fixture with spaces.cmd');
@@ -1206,6 +1221,25 @@ async function smoke() {
     await wait('[data-filter=review][aria-pressed=true]');
     await checkHeader('home', 'queue');
     const [taskA, taskB] = waiting.items;
+    await wait('[data-dispatch-logs][data-center]:not([data-center=loading])');
+    const origin = await evaluate(`(() => {
+      const logs = document.querySelector('[data-dispatch-logs]');
+      return {source: logs.dataset.logSource, status: logs.dataset.center,
+        listed: logs.querySelectorAll('[data-job]').length};
+    })()`);
+    const desktopReview = await reviews();
+    const poolReview = await evaluate('window.mirageDesktop.dispatch.poolPage("review",0)');
+    for (const task of [taskA, taskB]) {
+      assert.ok(desktopReview.items.some(row => row.id === task.id), 'fixture must belong to desktop');
+      assert.ok(!poolReview.items.some(row => row.id === task.id), 'fixture must not belong to pool');
+    }
+    evidence('Review source before explicit desktop choice: ' + JSON.stringify({
+      ...origin, desktop:desktopReview.total, pool:poolReview.total,
+    }));
+    // These review fixtures were created by the native editor; test the
+    // desktop source explicitly rather than depending on automatic selection.
+    await click('[data-log-source-pick=desktop]');
+    await wait('[data-dispatch-logs][data-log-source=desktop][data-center=ready]');
     const rowA = '[data-job="' + taskA.id + '"]';
     const rowB = '[data-job="' + taskB.id + '"]';
     const detailA = '[data-queue-detail="' + taskA.id + '"]';
@@ -1257,7 +1291,7 @@ async function smoke() {
     await verifyDecision(taskA,'accepted');
     await wait('[data-dispatch-logs] [data-log-page=empty]');
     assert.equal((await reviews()).total,0);
-    console.log('Delayed A/B receipts held old actions off; native reads confirmed A accepted and B rejected');
+    evidence('Delayed A/B receipts held old actions off; native reads confirmed A accepted and B rejected');
     await wait('[data-page=home]:not(:has([data-review-dot]))');
     await reload();
     await wait('[data-agent=access]');
@@ -1863,6 +1897,7 @@ async function smoke() {
   }
   if (process.platform === 'darwin') await checkDock(window);
   await checkTrayGeometry(window);
+  evidence('Tray geometry passed: 368×460; 4/14 slots; zh-CN/en; light/dark');
   app.once('quit', (_event, code) => {
     if (code === 0)
       writeFileSync(join(process.env.MIRAGE_DATA_DIR, '..', 'passed'), process.platform);
