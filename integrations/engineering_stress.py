@@ -242,6 +242,7 @@ def cli(root, *args):
     env = {TOKEN_ENV: TOKEN}
     if sys.platform == "win32":
         env["SystemRoot"] = os.environ["SystemRoot"]
+        env["USERPROFILE"] = str(root)
     p = subprocess.run(
         [sys.executable, "-I", "-B", "-m", "agent_dispatch", "--db", "queue", *args],
         cwd=root,

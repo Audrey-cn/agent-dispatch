@@ -7,6 +7,7 @@ import { syncBlocked, watchAgentCatalogs } from "./agent-sync.js";
 import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './mac-update.js';
 import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
 import { createDockVisibility } from './dock-visibility.js';
+import { isLocalUiUrl } from './local-ui.js';
 import { ResearchStore, dispatchStudy } from "./research.js";
 import { ResearchLink, readPair } from "./research-link.js";
 import { createHash } from "node:crypto";
@@ -66,6 +67,14 @@ function getUiDistIndex(): string {
   return app.isPackaged
     ? join(process.resourcesPath, "ui", "index.html")
     : join(__dirname, "../../../packages/ui/dist/index.html");
+}
+
+function isAllowedUiUrl(url: string): boolean {
+  const indices = [
+    join(process.resourcesPath, "ui", "index.html"),
+    join(__dirname, "../../../packages/ui/dist/index.html"),
+  ];
+  return indices.some(index => isLocalUiUrl(url, { devUrl: UI_DEV_URL, index }));
 }
 
 let cachedUpdate: UpdateState | undefined;
@@ -293,6 +302,11 @@ function attachInspectorNotifications(server: MirageServer): void {
 }
 
 function attachExternalLinkHandler(win: BrowserWindow): void {
+  win.webContents.on("will-navigate", (event, url) => {
+    if (isAllowedUiUrl(url)) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+  });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
       void shell.openExternal(url);
@@ -734,6 +748,16 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     }
     return deckWindow;
   };
+  const requireLocalUi = (event: Electron.IpcMainInvokeEvent) => {
+    const sender = [deckWindow, trayWindow].find(
+      win => win && !win.isDestroyed() && win.webContents === event.sender,
+    );
+    if (!sender || event.senderFrame !== event.sender.mainFrame ||
+        !isAllowedUiUrl(event.sender.mainFrame.url)) {
+      throw Error("Invalid sender");
+    }
+    return sender;
+  };
   ipcMain.handle("mirage:agents", (event, op: unknown, input: unknown) => {
     requireLocalDeck(event);
     if (installing || isQuitting || quitPromptOpen || !agents) throw Error("busy");
@@ -975,12 +999,12 @@ function setupIpc(research: ResearchStore, link: ResearchLink, study: ResearchSt
     void poolManager.autoSync().catch(() => {});
   });
   ipcMain.handle("mirage:get-connection", (event) => {
-    const isTray = trayWindow && !trayWindow.isDestroyed() && event.sender === trayWindow.webContents;
+    const sender = requireLocalUi(event);
     return {
       baseUrl: `http://127.0.0.1:${mirage?.port ?? PORT}`,
       adminToken: mirage?.adminToken ?? "",
       port: mirage?.port ?? PORT,
-      mode: isTray ? "tray" : "deck",
+      mode: sender === trayWindow ? "tray" : "deck",
     };
   });
   ipcMain.handle("mirage:open-deck", () => {

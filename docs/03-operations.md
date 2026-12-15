@@ -23,7 +23,7 @@
 python -c "print('first'); print('second')" | agent-dispatch submit --stdin --key pipe-count
 ```
 
-外部直连 API 也支持管道方式，保留固定绑定或 `--registry`、`--pool` 和 `--capability` 等授权参数。建议宿主直接向子进程写入 UTF-8 字节，避免 shell 转码。不要把个人正文放进命令行参数。原生 Windows 不支持依赖 POSIX 文件描述符的工作区读取、资料继承和受管 CLI 进程控制，这些操作可使用 WSL。
+外部直连 API 也支持管道方式，保留固定绑定或 `--registry`、`--pool` 和 `--capability` 等授权参数。建议宿主直接向子进程写入 UTF-8 字节，避免 shell 转码。不要把个人正文放进命令行参数。原生 Windows 支持本地工具、管道、直连 API、后台回收和受限工作区文件与视觉读图快照（`--workspace` / `vision`）；依赖 POSIX 文件描述符的资料继承与受管 CLI 进程控制请使用 WSL。
 
 ## 2. 外部执行配置
 

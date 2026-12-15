@@ -34,6 +34,7 @@ def host(root, *args):
     }
     if sys.platform == "win32":
         env["SystemRoot"] = os.environ["SystemRoot"]
+        env["USERPROFILE"] = str(root)
     cmd = [sys.executable, "-I", "-B", "-m", "agent_dispatch", "--project", "app", *args]
     with subprocess.Popen(
         cmd,

@@ -58,8 +58,11 @@ def test_root_intermediate_and_final_links_are_refused(tmp_path):
 
 def test_missing_file_directory_and_fifo_are_not_read(tmp_path):
     (tmp_path / "folder").mkdir()
-    os.mkfifo(tmp_path / "pipe")
-    for name in ("no-file", "folder", "pipe"):
+    names = ("no-file", "folder")
+    if os.name == "posix":
+        os.mkfifo(tmp_path / "pipe")
+        names += ("pipe",)
+    for name in names:
         with pytest.raises(ValueError, match="^brief_unavailable$"):
             read_brief(tmp_path, name)
 
@@ -74,6 +77,7 @@ def test_hard_link_to_private_data_is_rejected(tmp_path):
         read_brief(root, "brief")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX dir_fd snapshot")
 def test_final_link_substitution_after_stat_cannot_redirect_read(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     root.mkdir()
@@ -96,6 +100,7 @@ def test_final_link_substitution_after_stat_cannot_redirect_read(tmp_path, monke
     assert brief.is_symlink()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX dir_fd snapshot")
 def test_another_regular_file_substituted_between_stat_and_open(tmp_path, monkeypatch):
     brief = tmp_path / "brief"
     brief.write_bytes(b"initial")
@@ -135,6 +140,7 @@ def test_read_is_bounded_even_when_file_grows(tmp_path, monkeypatch, replacement
             read_brief(tmp_path, "brief")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows uses snapshot fallback")
 def test_platform_without_directory_descriptors_fails_closed(tmp_path, monkeypatch):
     monkeypatch.setattr(preflight, "_HAS_SAFE_OPEN", False)
     with pytest.raises(ValueError, match="^unsupported_platform$"):

@@ -134,6 +134,7 @@ def host(root, *args):
     env = {TOKEN_ENV: TOKEN}
     if sys.platform == "win32":
         env["SystemRoot"] = os.environ["SystemRoot"]
+        env["USERPROFILE"] = str(root)
     command = [
         sys.executable,
         "-I",

@@ -44,6 +44,23 @@ it('quotes the actual connection command with spaces and apostrophes', () => {
   expect(prompt).toContain((windows ? '& ' : '') + quoted + ' connect --code ' + code);
 });
 
+it('passes a custom MIRAGE_DATA_DIR through the connection prompt', () => {
+  const { dir, open } = fixture("Mirage user's pool ");
+  vi.stubEnv('MIRAGE_DATA_DIR', dir);
+  const { cliPath, code, prompt } = open().connectPrompt('en');
+  const windows = process.platform === 'win32';
+  const quoted = (value: string) => "'" + value.replaceAll("'", windows ? "''" : "'\\''") + "'";
+  const prefix = windows ? `$env:MIRAGE_DATA_DIR = ${quoted(dir)}; ` : `MIRAGE_DATA_DIR=${quoted(dir)} `;
+  expect(prompt).toContain(prefix + (windows ? '& ' : '') + quoted(cliPath) + ' connect --code ' + code);
+});
+
+it('rejects an unsafe custom MIRAGE_DATA_DIR before issuing a verification code', () => {
+  const { dir, open } = fixture();
+  vi.stubEnv('MIRAGE_DATA_DIR', join(dir, 'bad\npath'));
+  expect(() => open().connectPrompt('en')).toThrow('Invalid connection path');
+  expect(existsSync(join(dir, 'dispatch-verification.json'))).toBe(false);
+});
+
 it('rejects an ambiguous connection path before issuing a verification code', () => {
   const { dir, open } = fixture(process.platform === 'win32' ? 'Mirage’s pool ' : 'Mirage\nPool ');
   expect(() => open().connectPrompt('en')).toThrow('Invalid connection path');
