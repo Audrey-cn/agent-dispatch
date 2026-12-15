@@ -193,6 +193,8 @@ Screenshots from earlier versions use sample data. Usage and latency figures are
 
 Mirage supports direct client setup. Close the target app, open Clients, toggle the client, choose a slot and review the file list. Reopen the client, send one request and refresh to verify. Toggle again to restore. Batch actions are below the list. Antigravity has its own confirmation. [Compatibility and recovery](../docs/decisions/0025-client-takeover.md)
 
+Claude Code and Gemini CLI also offer Temporary launch in client details: pick a model and open the client in a separate terminal with a temporary environment-only key, without editing configuration files. The key is revoked when the process or Mirage exits. [Temporary launch decision (Chinese)](../docs/decisions/0034-mirage-client-launch.md).
+
 For local API access alone, skip the Antigravity bridge. Under Clients → Manual setup and keys, select the slots each client can use. Copy the new key immediately and enter it in the client along with its endpoint and slot ID. Send a message and check for the first successful request in Mirage. The default address is `127.0.0.1:18765`. Check the running app for the actual port.
 
 **Share routes across clients.** In our example, Antigravity displays Polaris and other clients use the model ID `polaris` for the same route. A slot with several reasoning levels can expose more than one ID. Copy the exact ID from Clients.

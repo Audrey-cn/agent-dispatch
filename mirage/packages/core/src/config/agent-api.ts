@@ -5,7 +5,7 @@ export const agentIds = [
   "codebuddy", "zcode", "qoder", "qoder-cn", "qoder-desktop", "qoder-desktop-cn", "workbuddy-global",
 ] as const;
 export type AgentId = typeof agentIds[number];
-export type AgentAction = "takeover" | "add" | "restore" | "forget";
+export type AgentAction = "takeover" | "add" | "restore" | "launch" | "forget";
 export type AgentIssue = "conflict" | "unsupported" | "unsafe" | "changed" | "invalid" | "missing" | "permission" | "revoked" | "failed" | "interrupted" | "busy" | "expired" | "unavailable";
 export interface AgentInfo {
   id: AgentId;
@@ -58,4 +58,13 @@ export interface AgentAPI {
   revealBackup?(id: AgentId): Promise<boolean>;
   preview(request: AgentRequest): Promise<AgentPlan>;
   apply(id: string): Promise<AgentResult[]>;
+}
+/** Main-process only. The renderer never receives these fields or the temporary key. */
+export interface AgentLaunchRequest {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+export interface AgentLaunchHandle {
+  exited: Promise<void>;
 }

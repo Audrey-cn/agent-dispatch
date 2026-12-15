@@ -15,7 +15,7 @@ import { AgentLogo, AgentPoster } from './AgentPoster';
 import './agent-access.css';
 
 export type AgentBridge = { restart?: () => void; state: Takeover; toggle: () => void; busy: boolean; refresh: () => void };
-type Action = 'add' | 'takeover' | 'restore' | 'forget';
+type Action = 'add' | 'takeover' | 'restore' | 'launch' | 'forget';
 type Operation = { action: Action; targets: AgentInfo[]; skipped?: AgentInfo[]; fullRestore?: boolean };
 type Outcome = { results: AgentResult[]; action: Action; conflicts: AgentInfo[] };
 type Props = { setupQoder?: (agent: AgentInfo) => void; onConnected?: (active: boolean) => void; openRoutes?: () => void; configure?: () => void; hasProviders?: boolean; api: AgentAPI; routes: Routes; bridge?: AgentBridge; manual: () => void; ccSwitch: () => void };
@@ -123,6 +123,7 @@ function actionTitle(action: Action, zh: boolean, undo = false) {
     case 'add': return zh ? '仅添加' : 'Add only';
     case 'takeover': return zh ? '接管' : 'Take over';
     case 'restore': return zh ? '还原配置' : 'Restore settings';
+    case 'launch': return zh ? '临时启动' : 'Temporary launch';
     case 'forget': return zh ? '忘记管理' : 'Forget client';
   }
 }
@@ -147,6 +148,7 @@ export function BatchControls({ managed, remaining, disabled, needsSetup, previe
 
 export function confirmLabel(action: Action, zh: boolean, count?: number) {
   if (action === 'forget') return zh ? '确认忘记' : 'Forget client';
+  if (action === 'launch') return zh ? '启动客户端' : 'Launch client';
   if (count === undefined || action === 'add') return actionTitle(action, zh);
   if (!count) return zh ? '无可应用项' : 'No eligible clients';
   if (zh) return (action === 'restore' ? '恢复 ' : '接管 ') + count + ' 个客户端';
@@ -265,7 +267,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, setupQoder,
     const hintId = 'agent-hint-' + a.id;
     const hint = clientHint(a, zh ? 'zh' : 'en');
     const changed = !api.sandbox && !stale && !review && !a.verified && applied?.action !== 'forget' &&
-      applied?.results.some(r => r.ok && r.id === a.id);
+      applied?.action !== 'launch' && applied?.results.some(r => r.ok && r.id === a.id);
     const step = changed && applied && clientStep(a, applied.action, zh);
     const selector = !automatic && a.state === 'added' && !a.verified;
     const undoButton = <button type="button" data-agent="setup" data-agent-action="undo"
@@ -399,6 +401,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, setupQoder,
 }
 
 function clientStep(a: AgentInfo, action: Action, zh: boolean) {
+  if (action === 'launch') return '';
   const steps: string[] = [];
   if (a.restart) {
     if (a.id === 'openclaw') steps.push(zh ? '重启 OpenClaw Gateway' : 'Restart the OpenClaw Gateway');
@@ -435,7 +438,7 @@ export function AgentOutcome({ outcome, clients, sandbox, busy, refresh, dismiss
   for (const r of results) {
     const a = clients.find(client => client.id === r.id);
     if (!r.ok) group(r.issue ?? 'failed', a?.name ?? r.id);
-    else if (a && !sandbox && action !== 'forget' && a.id !== 'antigravity') {
+    else if (a && !sandbox && action !== 'forget' && action !== 'launch' && a.id !== 'antigravity') {
       if (verify && active(a) && a.verified && !a.issue) { verified++; continue; }
       const step = clientStep(a, action, zh);
       if (step) steps.set(step, [...(steps.get(step) ?? []), a.name]);
@@ -448,10 +451,15 @@ export function AgentOutcome({ outcome, clients, sandbox, busy, refresh, dismiss
   return <div ref={result} className={'agent-result ' + (caution ? 'agent-caution' : 'agent-info')} data-agent="result">
     <div role="status" className="agent-result-body">
       {!results.length ? <strong>{zh ? '无法确认操作结果，请刷新核对。' : 'Outcome unconfirmed. Refresh to check.'}</strong>
-        : <strong>{zh ? '已完成 ' + done + ' 项' : done + ' completed'}
-          {!!missed && (zh ? ' · 跳过或未完成 ' + missed + ' 项' : ' · ' + missed + ' skipped or incomplete')}
-          {!!verified && (zh ? ' · 请求已验证 ' + verified + '/' + done : ' · Requests verified ' + verified + '/' + done)}
-        </strong>}
+        : action === 'launch' && done
+          ? <strong>{zh ? '已启动 ' + done + ' 个客户端' : done === 1 ? '1 client launched' : done + ' clients launched'}</strong>
+          : <strong>{zh ? '已完成 ' + done + ' 项' : done + ' completed'}
+            {!!missed && (zh ? ' · 跳过或未完成 ' + missed + ' 项' : ' · ' + missed + ' skipped or incomplete')}
+            {!!verified && (zh ? ' · 请求已验证 ' + verified + '/' + done : ' · Requests verified ' + verified + '/' + done)}
+          </strong>}
+      {!!done && action === 'launch' && <div>{zh
+        ? '客户端在新终端中启动，临时密钥在进程退出或 Mirage 退出时撤销。'
+        : 'The client started in a new terminal. The temporary key is revoked when the process exits or Mirage quits.'}</div>}
       {!!returned.length && <div data-agent="restored-added">
         {returned.join(zh ? '、' : ', ')} · {zh ? '已关闭接管，保留原先添加的 Mirage 模型。' : 'Takeover stopped. The previously added Mirage model was kept.'}
       </div>}
@@ -559,6 +567,9 @@ export function AgentDetails({ agent: a, close, disabled, start, manual, ccSwitc
         {sync && a.allSlots && a.id !== 'codex' && !a.issue && active(a) && a.catalogChanged && syncStatus !== 'done' &&
           <button className="secondary-button" data-agent="sync" disabled={disabled} onClick={() => void synchronize()}>
             {zh ? '同步列表' : 'Sync list'}</button>}
+        {a.actions.includes('launch') && !sandbox && a.id !== 'antigravity' &&
+          <button className="secondary-button" data-agent="launch" disabled={disabled}
+            onClick={() => start('launch')}>{zh ? '临时启动…' : 'Temporary launch…'}</button>}
         {actions.map(action => <button key={action} className="secondary-button" data-agent={action} disabled={disabled}
           onClick={() => start(action)}>{description(action)}…</button>)}
         {a.restoreToAdded && actions.includes('restore') &&
@@ -607,7 +618,8 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
   const [risk, acknowledge] = useState(false);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ request: AgentRequest; plan?: AgentPlan }>();
-  const needsModel = writing(action);
+  const needsModel = writing(action) || action === 'launch';
+  const launching = action === 'launch';
   const valid = !needsModel || options.some(o => o.id === model);
   const request = useMemo<AgentRequest>(() => ({
     ids: targets.map(a => a.id), action, ...(needsModel ? { model } : {}), ...(fullRestore ? { fullRestore } : {}),
@@ -634,9 +646,8 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
     targets.length === 1 && targets[0]?.id === 'dsh' && targets[0].state === 'off' &&
     targets[0].actions.includes('add') && blocked.some(item => item.issue === 'conflict');
   const allow = valid && eligible > 0 && (action !== 'forget' || risk);
-  const title = skipped
-    ? action === 'restore' ? (zh ? '预览批量恢复' : 'Preview batch restore') : (zh ? '预览批量接管' : 'Preview batch setup')
-    : singleAction + ' · ' + targets[0]?.name;
+  const title = skipped ? action === 'restore' ? (zh ? '预览批量恢复' : 'Preview batch restore') : (zh ? '预览批量接管' : 'Preview batch setup')
+    : (action === 'launch' ? (zh ? '临时启动' : 'Temporary launch') : singleAction) + ' · ' + targets[0]?.name;
   return <Prompt title={title} close={cancel}>
     <div className="agent-dialog" data-agent="preview" data-batch={!!skipped}>
       <div className="agent-preview-body">
@@ -645,28 +656,33 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
           <p className="agent-caution">{zh ? '若已手动选用 Mirage，请先切回原模型。恢复后该客户端的 Mirage 密钥会失效。'
             : 'Switch back to your original model first. Restoring revokes this client’s Mirage key.'}</p>}
         {needsModel ? <>
-          {desktop && <p className="agent-info">{zh
+          {!launching && desktop && <p className="agent-info">{zh
             ? '请先退出 Claude Desktop。接管启用第三方模式，菜单显示槽位名称和思考档位。网关别名只用于转发，实际模型由 Mirage 决定。'
             : 'Quit Claude Desktop first. In third-party mode, the picker shows slot names and effort tiers. Gateway aliases route to your Mirage models.'}</p>}
           <div className="agent-terms">
-            <p>{action === 'add'
+            <p>{launching
+              ? (zh ? '临时启动只在本次进程中使用 Mirage 网关，不修改客户端配置。' : 'The client uses the local Mirage gateway for this process only. Client settings are not changed.')
+              : action === 'add'
               ? (zh ? '保留当前默认模型，按需选择 Mirage。可在列表中撤销添加。' : 'Add Mirage and keep the current default. Undo the addition from the list.')
               : (zh ? '将默认连接设为 Mirage。关闭接管时还原之前的默认连接。' : 'New sessions default to Mirage. Switch off to restore the previous default.')}</p>
-            {upgrade && <small data-agent="upgrade-added">{zh
+            {!launching && upgrade && <small data-agent="upgrade-added">{zh
               ? '当前只添加了模型。关闭接管后，原先添加的 Mirage 模型仍可单独选用。'
               : 'The model is currently optional. It remains available for manual selection after you switch off takeover.'}</small>}
-            <small data-agent="all-slots">{zh
+            {!launching && <small data-agent="all-slots">{zh
               ? '每个客户端使用独立密钥，可访问全部槽位，包括今后新增的槽位。'
-              : 'Each client key covers all current and future slots. The default model is only the initial selection.'}</small>
-            <small>{zh ? '原配置仅备份在本机，可能含已有凭据。账号与订阅仍由原客户端管理。'
-              : 'Original settings are backed up on this device and may contain credentials. Accounts and subscriptions stay with the client.'}</small>
-            <small>{action === 'add'
+              : 'Each client key covers all current and future slots. The default model is only the initial selection.'}</small>}
+            {!launching && <small>{zh ? '原配置仅备份在本机，可能含已有凭据。账号与订阅仍由原客户端管理。'
+              : 'Original settings are backed up on this device and may contain credentials. Accounts and subscriptions stay with the client.'}</small>}
+            <small>{launching
+              ? (zh ? '临时密钥通过环境变量传入，进程退出或 Mirage 退出时撤销；已有配置或环境变量可能覆盖连接。请求可能产生费用。'
+                : 'The temporary key is passed through environment variables and revoked when the process exits or Mirage quits. Existing settings or environment variables may override the connection. Charges may apply.')
+              : action === 'add'
               ? (zh ? '在客户端选用 Mirage 模型后，请求经 Mirage 本机网关转发，可能产生费用。'
                 : 'Selecting the Mirage model routes requests through the local Mirage gateway to the selected model. Charges may apply.')
               : (zh ? '新会话的请求默认经 Mirage 本机网关转发，可能产生费用。'
                 : 'New sessions default to the local Mirage gateway, which forwards requests to the selected model. Charges may apply.')}</small>
           </div>
-          {targets.some(active) && <p className="agent-caution">{zh ? '将重新签发独立密钥，旧密钥失效。'
+          {!launching && targets.some(active) && <p className="agent-caution">{zh ? '将重新签发独立密钥，旧密钥失效。'
             : 'This reissues the client key and invalidates the previous one.'}</p>}
           <details className="agent-catalog" open={!options.length || undefined}>
             <summary>{zh ? '全部 ' + slotCount + ' 个槽位 · ' + catalog.length + ' 个模型 ID' :
@@ -677,7 +693,7 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
             <small>{desktop ? (zh ? '档位分别显示，默认项排在最前。' : 'Effort levels appear separately, with the default first.') : zh ? '可按 Model ID 调用。客户端内的列表受其支持范围限制。'
               : 'Request these IDs directly. The native picker may show a subset.'}</small>
           <label className="agent-model">{action === 'add' ? (zh ? '首选模型（保留原默认）' : 'Preferred model (keeps current default)') :
-            (zh ? '默认模型' : 'Default model')}
+            launching ? (zh ? '本次启动模型' : 'Launch model') : (zh ? '默认模型' : 'Default model')}
             <select data-agent="model" value={valid ? model : ''} disabled={!options.length} onChange={event => setModel(event.target.value)}>
               {!valid && <option value="">{zh ? '请选择有效模型' : 'Select a valid slot'}</option>}
               {options.map(o => <option key={o.id} value={o.id}>{desktop ? o.displayName : o.label}</option>)}
@@ -724,13 +740,14 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
           {[...blocked, ...ready].map(item => {
             const target = targets.find(a => a.id === item.id)!;
             const files = item.files.map(file => <code key={file}>{file}</code>);
-            const message = needsModel && !desktop && clientHint(target, lang);
+            const message = needsModel && !desktop && !launching && clientHint(target, lang);
             const hint = message && <small>{message}</small>;
+            const fileSummary = launching ? (zh ? '不修改文件' : 'No file changes')
+              : zh ? item.files.length + ' 个文件' : item.files.length + (item.files.length === 1 ? ' file' : ' files');
             if (skipped) return <details key={item.id} data-agent-plan={item.id} data-eligible={item.ok} open={!item.ok}>
               <summary>
                 <ChevronDown size={14}/><strong>{target.name}</strong>
-                <span>{item.ok ? (zh ? item.files.length + ' 个文件' : item.files.length + (item.files.length === 1 ? ' file' : ' files'))
-                  : zh ? '跳过' : 'Skipped'}</span>
+                <span>{item.ok ? fileSummary : zh ? '跳过' : 'Skipped'}</span>
               </summary>
               {!item.ok && <small className="agent-issue">{issueLabel(item.issue, zh)}</small>}
               {item.ok && action === 'restore' && item.restoreToAdded &&
