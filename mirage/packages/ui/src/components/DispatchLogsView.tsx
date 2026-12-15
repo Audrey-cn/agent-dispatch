@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -24,6 +24,23 @@ import { Prompt } from './Workspace';
 import './dispatch-hub.css';
 
 const PAGE_SIZE = 20;
+
+export class LogReader {
+  private epoch = 0;
+  private receipt?: {source: string; task: DispatchTask};
+  clear() { ++this.epoch; this.receipt = undefined; }
+  owns(source: string, id: string | undefined, task: DispatchTask) {
+    return this.receipt?.source === source && this.receipt.task === task && task.id === id;
+  }
+  async read(source: string, id: string, run: () => Promise<DispatchTask>, show: (row: DispatchTask) => void) {
+    this.clear();
+    const epoch = this.epoch;
+    const task = await run();
+    if (epoch !== this.epoch || task.id !== id) return;
+    this.receipt = {source, task};
+    show(task);
+  }
+}
 
 const LOG_FILTERS: Array<[DispatchFilter, string, string]> = [
   ['all', '全部', 'All'],
@@ -55,7 +72,7 @@ export default function DispatchLogsView({
   const zh = lang === 'zh';
   const t = (cn: string, en: string) => (zh ? cn : en);
 
-  const [source, setSource] = useState<'pool' | 'desktop'>(initialTaskId ? 'desktop' : 'pool');
+  const [source, setSource] = useState<'pool' | 'desktop'>(initialTaskId || !api.poolPage ? 'desktop' : 'pool');
   const [hasDesktopJobs, setHasDesktopJobs] = useState(Boolean(initialTaskId));
   const [filter, setFilter] = useState<DispatchFilter>(initialFilter);
   const [offset, setOffset] = useState(0);
@@ -76,6 +93,26 @@ export default function DispatchLogsView({
 
   const [revision, bumpRevision] = useDispatchRevision(api);
 
+  const [reader] = useState(() => new LogReader());
+  const panel = useRef<HTMLDivElement>(null);
+  const anchor = useRef(initialTaskId);
+  const manual = useRef(false);
+  const pages = useRef(0);
+  const entered = useRef(false);
+  const [start, setStart] = useState(0);
+  const [focus, setFocus] = useState<string>();
+  const [problem, setProblem] = useState(false);
+  function clear() {
+    reader.clear(); setDetail(undefined); setDecisionPrompt(undefined); setArtifactCopied(false);
+  }
+  function change(next: typeof source, category: DispatchFilter, at = 0) {
+    ++pages.current;
+    if (next !== source) manual.current = true;
+    anchor.current = undefined;
+    clear(); setFocus(undefined); setTasks([]); setSelectedId(undefined); setProblem(false);
+    setSource(next); setFilter(category); setStart(at); setOffset(at); bumpRevision();
+  }
+
   // Check if any legacy/manual desktop records exist so normal users aren't shown an empty source switch.
   useEffect(() => {
     let alive = true;
@@ -88,10 +125,12 @@ export default function DispatchLogsView({
         if (res.total > 0 && !initialTaskId && api.poolPage) {
           void api.poolPage('all', 0).then(
             (poolRes) => {
-              if (alive && poolRes.total === 0) setSource('desktop');
+              if (alive && !manual.current && poolRes.total === 0) {
+                ++pages.current; clear(); setTasks([]); setSelectedId(undefined); setStart(0); setSource('desktop');
+              }
             },
             () => {
-              if (alive) setSource('desktop');
+              // An error reading the pool is not permission to switch data sources.
             },
           );
         }
@@ -102,77 +141,74 @@ export default function DispatchLogsView({
     };
   }, [api, initialTaskId]);
 
-  const refreshQueue = useCallback(async () => {
+  useEffect(() => {
+    const ticket = ++pages.current;
+    const id = anchor.current;
     setLoading(true);
-    try {
-      const loader = source === 'pool' && api.poolPage ? api.poolPage : api.page;
-      const page = await loader(filter, offset, initialTaskId && source === 'desktop' ? initialTaskId : undefined);
-      setTasks(page.items);
-      setTotal(page.total);
-      setSelectedId((old) => (page.items.some((r) => r.id === old) ? old : page.items[0]?.id));
-    } catch {
-      setTasks([]);
-      setTotal(0);
-    } finally {
-      setLoading(false);
-    }
-  }, [api, filter, offset, source, initialTaskId]);
-
-  const refreshReport = useCallback(async () => {
-    if (!api.poolReport) return;
-    try {
-      setReport(await api.poolReport(reportDays));
-    } catch {
-      setReport(undefined);
-    }
-  }, [api, reportDays]);
+    const loader = source === 'pool' ? api.poolPage : api.page;
+    void (async () => {
+      if (!loader) throw Error();
+      const page = await loader(filter, start, id);
+      if (ticket !== pages.current) return;
+      if (id && (page.offset == null || !page.items.some(row => row.id === id))) throw Error();
+      clear();
+      if (!id && start && !page.items.length) { setStart(Math.max(0, start-PAGE_SIZE)); return; }
+      setOffset(page.offset ?? start); setTasks(page.items); setTotal(page.total);
+      setSelectedId(old => id ?? (page.items.some(row => row.id === old) ? old : page.items[0]?.id));
+      setProblem(false);
+    })().catch(() => {
+      if (ticket !== pages.current) return;
+      clear(); setTasks([]); setTotal(0); setSelectedId(undefined); setProblem(true);
+    }).finally(() => { if (ticket === pages.current) setLoading(false); });
+    return () => { ++pages.current; };
+  }, [api, source, filter, start, revision]);
 
   useEffect(() => {
-    void refreshQueue();
-  }, [refreshQueue, revision]);
+    let live = true;
+    void api.poolReport?.(reportDays).then(v => { if (live) setReport(v); }, () => { if (live) setReport(undefined); });
+    return () => { live = false; };
+  }, [api, reportDays, revision]);
 
   useEffect(() => {
-    void refreshReport();
-  }, [refreshReport, revision]);
+    const load = source === 'pool' ? api.poolGet : api.get;
+    if (!selectedId || !load || !tasks.some(row => row.id === selectedId)) return;
+    let live = true;
+    void reader.read(source, selectedId, () => load(selectedId), setDetail)
+      .catch(() => { if (live) setProblem(true); });
+    return () => { live = false; reader.clear(); };
+  }, [api, source, selectedId, tasks, reader]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setDetail(undefined);
-      return;
+    if (focus && detail?.id === focus) {
+      panel.current?.querySelector<HTMLElement>('.job-detail h3')?.focus();
+      setFocus(undefined);
     }
-    let alive = true;
-    const loader = source === 'pool' && api.poolGet ? api.poolGet : api.get;
-    void loader(selectedId).then(
-      (data) => {
-        if (alive) setDetail(data);
-      },
-      () => {
-        if (alive) setDetail(undefined);
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [api, source, selectedId, revision]);
+  }, [focus, detail]);
 
   const performTaskAction = async (action: 'accept' | 'reject' | 'cancel', task: DispatchTask) => {
-    if (decisionBusy) return;
-    setDecisionBusy(true);
-    setDecisionPrompt(undefined);
+    if (entered.current || task !== detail || !reader.owns(source, selectedId, task) ||
+      !tasks.some(row => row.id === task.id && row.state === task.state)) return;
+    entered.current = true; setDecisionBusy(true); setProblem(false); clear();
     try {
-      if (action === 'cancel') {
-        const fn = source === 'pool' && api.poolCancel ? api.poolCancel : api.cancel;
-        await fn(task.id);
-      } else if (canReview(task)) {
-        const fn = source === 'pool' && api.poolReview ? api.poolReview : api.review;
-        await fn(task.id, action === 'accept', task.artifactSha256!);
+      if (action === 'cancel' && task.state === 'pending') {
+        const cancel = source === 'pool' ? api.poolCancel : api.cancel;
+        if (!cancel) throw Error();
+        await cancel(task.id);
+      } else if (action !== 'cancel' && canReview(task)) {
+        const review = source === 'pool' ? api.poolReview : api.review;
+        if (!review) throw Error();
+        await review(task.id, action === 'accept', task.artifactSha256!);
       }
-      bumpRevision();
-    } finally {
-      setDecisionBusy(false);
-    }
+    } catch { setProblem(true); }
+    finally { entered.current = false; setDecisionBusy(false); bumpRevision(); }
   };
 
+  const tokens = (v?: {totalTokens:number|null; knownTokens?:number|null; meteredAttempts?:number; externalAttempts?:number}) => {
+    if (!v) return '—';
+    const label = v.totalTokens != null ? v.totalTokens.toLocaleString() : v.knownTokens != null
+      ? t('已知小计 ', 'Partial ') + v.knownTokens.toLocaleString() : t('未知','Unknown');
+    return v.externalAttempts ? label + ' · ' + t('计量 ', 'Metered ') + (v.meteredAttempts ?? 0) + '/' + v.externalAttempts : label;
+  };
   const s = report?.savings;
   const firstPassPct = s && s.tasks > 0 ? Math.round((s.firstPass / s.tasks) * 100) : null;
   const hasOptimizationDetails = Boolean(
@@ -180,7 +216,14 @@ export default function DispatchLogsView({
   );
 
   return (
-    <div className="dispatch-hub" data-center="ready" data-dispatch-logs="ready">
+    <div className="dispatch-hub" ref={panel} data-center={loading ? 'loading':'ready'} data-dispatch-logs="ready"
+      onKeyDown={e => {
+        if (e.key === 'Escape' && !decisionPrompt && (e.target as HTMLElement).closest('.job-detail')) {
+          e.preventDefault(); e.stopPropagation();
+          panel.current?.querySelector<HTMLElement>('.job-row[aria-current]')?.focus();
+        }
+      }}>
+      {problem && <button role="alert" onClick={() => { setProblem(false); clear(); bumpRevision(); }}>{t('请重新核对任务 · 刷新','Check task again · Refresh')}</button>}
       {/* Compact Top Summary & Optimization Strip */}
       <section className="dh-card dh-compact-card" data-hub-card="reports">
         <div className="dh-section-tabs">
@@ -199,7 +242,7 @@ export default function DispatchLogsView({
             </div>
             <div className="dh-kpi-inline">
               <small>{t('已测 Token', 'Measured tokens')}</small>
-              <strong>{s ? s.totalTokens.toLocaleString() : '0'}</strong>
+              <strong>{tokens(s)}</strong>
             </div>
           </div>
 
@@ -268,7 +311,7 @@ export default function DispatchLogsView({
                             </td>
                             <td>{p.firstPassRate !== null ? `${Math.round(p.firstPassRate * 100)}%` : '—'}</td>
                             <td>{p.medianMs !== null ? `${(p.medianMs / 1000).toFixed(2)}s` : '—'}</td>
-                            <td>{p.totalTokens.toLocaleString()}</td>
+                            <td>{tokens(p)}</td>
                             <td>
                               <span
                                 className="dh-badge"
@@ -342,8 +385,7 @@ export default function DispatchLogsView({
                   data-filter={id}
                   aria-pressed={filter === id}
                   onClick={() => {
-                    setFilter(id);
-                    setOffset(0);
+                    change(source,id);
                   }}
                 >
                   {zh ? cn : en}
@@ -356,8 +398,7 @@ export default function DispatchLogsView({
                   type="button"
                   aria-pressed={source === 'pool'}
                   onClick={() => {
-                    setSource('pool');
-                    setOffset(0);
+                    change('pool',filter);
                   }}
                 >
                   {t('Agent 派工', 'Agent pool')}
@@ -366,8 +407,7 @@ export default function DispatchLogsView({
                   type="button"
                   aria-pressed={source === 'desktop'}
                   onClick={() => {
-                    setSource('desktop');
-                    setOffset(0);
+                    change('desktop',filter);
                   }}
                 >
                   {t('本机测试', 'Local tests')}
@@ -375,7 +415,7 @@ export default function DispatchLogsView({
               </div>
             )}
           </div>
-          <button type="button" className="secondary-button dh-tool-btn" onClick={bumpRevision} disabled={loading}>
+          <button type="button" className="secondary-button dh-tool-btn" onClick={() => { clear(); bumpRevision(); }} disabled={loading}>
             <RefreshCw size={13} />
             {t('刷新', 'Refresh')}
           </button>
@@ -406,7 +446,7 @@ export default function DispatchLogsView({
                       className="icon-button"
                       disabled={offset === 0}
                       aria-label={t('上一页', 'Previous page')}
-                      onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                      data-logs-prev onClick={() => change(source,filter,Math.max(0,offset-PAGE_SIZE))}
                     >
                       <ChevronLeft size={14} />
                     </button>
@@ -415,7 +455,7 @@ export default function DispatchLogsView({
                       className="icon-button"
                       disabled={offset + PAGE_SIZE >= total}
                       aria-label={t('下一页', 'Next page')}
-                      onClick={() => setOffset((o) => o + PAGE_SIZE)}
+                      data-logs-next onClick={() => change(source,filter,offset+PAGE_SIZE)}
                     >
                       <ChevronRight size={14} />
                     </button>
@@ -428,7 +468,13 @@ export default function DispatchLogsView({
                     key={row.id}
                     task={row}
                     selected={row.id === selectedId}
-                    open={() => setSelectedId(row.id)}
+                    open={keyboard => {
+                      if (loading) return;
+                      manual.current = true;
+                      anchor.current = filter === 'all' ? row.id : undefined;
+                      setFocus(keyboard ? row.id : undefined);
+                      if (row.id !== selectedId) { clear(); setSelectedId(row.id); }
+                    }}
                   />
                 ))}
               </div>
@@ -437,7 +483,7 @@ export default function DispatchLogsView({
             {detail ? (
               <article className="job-panel job-detail" data-queue-detail={detail.id}>
                 <header>
-                  <h3>{taskName(detail.kind, lang)}</h3>
+                  <h3 tabIndex={-1}>{taskName(detail.kind, lang)}</h3>
                   <StateLabel task={detail} />
                 </header>
                 <div className="job-detail-body">
@@ -451,7 +497,7 @@ export default function DispatchLogsView({
                           ? 'Claude Code'
                           : detail.executor === 'codex'
                             ? 'Codex CLI'
-                            : detail.model
+                            : detail.executor === 'cli' ? 'CLI' : detail.model
                               ? 'API'
                               : t('本机', 'Local'),
                         detail.route,
@@ -580,7 +626,7 @@ export default function DispatchLogsView({
         )}
       </section>
 
-      {decisionPrompt && (
+      {decisionPrompt && decisionPrompt.task === detail && (
         <Prompt
           title={
             decisionPrompt.action === 'cancel'

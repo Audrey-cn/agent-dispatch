@@ -61,3 +61,33 @@ jobs:
           else
             node scripts/smoke-desktop.cjs
           fi
+
+  builder-lock-candidate:
+    name: Generate pinned builder lock for review
+    if: github.event_name == 'pull_request' && github.head_ref == 'dot/mirage-preflight-062'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate lock only (no install scripts)
+        shell: bash
+        run: |
+          cp package-lock.json "$RUNNER_TEMP/mirage-lock-before.json"
+          npm install --package-lock-only --ignore-scripts --save-dev --save-exact electron-builder@26.0.12
+          node --input-type=module <<'EOF'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const before = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP,'mirage-lock-before.json')));
+          const lock = JSON.parse(readFileSync('package-lock.json'));
+          const encode = x => JSON.stringify(x);
+          for (const [key, value] of Object.entries(lock.packages)) {
+            if (encode(value) !== encode(before.packages[key]))
+              console.log('LOCK_ENTRY ' + encode([key,value]));
+          }
+          for (const key of Object.keys(before.packages))
+            if (!(key in lock.packages)) console.log('LOCK_ENTRY ' + encode([key,null]));
+          console.log('LOCK_CANONICAL ' + createHash('sha256').update(encode(Object.entries(lock.packages).sort())).digest('hex'));
+          EOF

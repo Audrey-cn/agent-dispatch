@@ -512,3 +512,32 @@ def test_batch_approval_rejects_same_path_replacement_and_unbound_registered_pla
     with pytest.raises(ValueError, match="^stale_batch_plan$"):
         plan_batch(project, queue, path, info["plan_sha256"])
     assert call("batch-status", "one")["attempts"] == 0
+
+
+def test_copy_after_ticket_before_first_claim_never_executes(call, monkeypatch):
+    import shutil
+
+    from agent_dispatch.batch import run_batch
+
+    call("init")
+    project = load_project(Path("app"))
+    queue = Queue(Path("app/jobs.sqlite3"))
+    path = spec(local("unit"))
+    approved = plan_batch(project, queue, path)["plan_sha256"]
+    original = Queue.claim
+    swapped = []
+
+    def swap(self, *args, **kwargs):
+        copied = self.path.with_suffix(".copy")
+        shutil.copy2(self.path, copied)
+        copied.replace(self.path)
+        swapped.append(True)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Queue, "claim", swap)
+    with patch("agent_dispatch.worker.transform") as execute:
+        with pytest.raises(ValueError, match="^stale_batch_plan$"):
+            run_batch(project, queue, path, approved, workers=1)
+        execute.assert_not_called()
+    assert swapped == [True]
+    assert call("batch-status", "one")["attempts"] == 0

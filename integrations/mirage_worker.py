@@ -318,7 +318,10 @@ def _task(
     else:
         result["model"] = info["requested_model"]
         if info["kind"] == "cli":
-            result["executor"] = "claude"
+            attempts = record["attempts"]
+            last = (attempts[-1]["observation"] or {}) if attempts else {}
+            client = last.get("cli_client")
+            result["executor"] = client if client in ("claude", "codex") else "cli"
         if pool_mode:
             if info.get("route"):
                 result["route"] = info["route"]
@@ -435,6 +438,8 @@ def _quality(db: sqlite3.Connection, start_ms: int, end_ms: int) -> list[dict[st
             SELECT route_key AS routeKey,
                    json_extract(spec, '$.capability') AS kind,
                    json_extract(spec, '$.kind') AS transport,
+                   (SELECT json_extract(observation, '$.cli_client') FROM attempts
+                    WHERE task_id=j.task_id ORDER BY rowid DESC LIMIT 1) AS client,
                    CASE WHEN state='failed' AND
                        (SELECT reason FROM events WHERE task_id=j.task_id
                         ORDER BY seq DESC LIMIT 1)='rejected'
@@ -450,7 +455,8 @@ def _quality(db: sqlite3.Connection, start_ms: int, end_ms: int) -> list[dict[st
                count(*) FILTER (WHERE outcome='review') AS review,
                count(*) FILTER (WHERE outcome='uncertain') AS uncertain
         FROM outcomes
-        WHERE transport IN ('api','cli') AND kind IN ('prompt','summarize','review')
+        WHERE (transport='api' OR (transport='cli' AND client='claude'))
+          AND kind IN ('prompt','summarize','review')
         GROUP BY routeKey, kind, transport ORDER BY routeKey, kind, executor
         """,
         (start_ms / 1000, end_ms / 1000),
@@ -476,7 +482,10 @@ def _pool_report(path: Path, days: int) -> dict[str, Any]:
                 "jsonRepairs": 0,
                 "reworkRecovered": 0,
                 "rateLimited": 0,
-                "totalTokens": 0,
+                "totalTokens": None,
+                "knownTokens": None,
+                "meteredAttempts": 0,
+                "externalAttempts": 0,
                 "attempts": 0,
             },
             "profiles": [],
@@ -509,7 +518,10 @@ def _pool_report(path: Path, days: int) -> dict[str, Any]:
                 "uncertain": group["uncertain"],
                 "firstPassRate": round(first_ok / samples, 4) if samples else None,
                 "medianMs": ver.get("verified_task_median_ms"),
-                "totalTokens": (group.get("tokens") or {}).get("total_tokens", 0),
+                "totalTokens": group["usage"]["total_tokens"],
+                "knownTokens": group["observed"].get("total_tokens"),
+                "meteredAttempts": group["coverage"].get("total_tokens", 0),
+                "externalAttempts": group["attempts"],
                 "priorityDelta": adv.get("priority_delta", 0),
                 "adviceCode": reason_code,
                 "explanation": model_profiles._EXPLANATIONS.get(reason_code, ""),
@@ -556,7 +568,10 @@ def _pool_report(path: Path, days: int) -> dict[str, Any]:
             "jsonRepairs": rec["json_repairs"],
             "reworkRecovered": rec["verified_after_retry"],
             "rateLimited": rec["rate_limited"],
-            "totalTokens": usage["total_tokens"],
+            "totalTokens": usage["total_tokens"] if usage["attempts"] else None,
+            "knownTokens": usage["known_tokens"],
+            "meteredAttempts": usage["metered_attempts"],
+            "externalAttempts": usage["external_attempts"],
             "attempts": usage["attempts"],
         },
         "profiles": profiles,
@@ -661,9 +676,9 @@ def _sync_pool() -> None:
     from agent_dispatch.mirage_setup import sync_pool
     from agent_dispatch.private_files import encode_json
 
-    raw = sys.stdin.buffer.read(65537)
+    raw = sys.stdin.buffer.read(131073)
     try:
-        if len(raw) > 65536:
+        if len(raw) > 131072:
             raise ValueError
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     except (ValueError, RecursionError):

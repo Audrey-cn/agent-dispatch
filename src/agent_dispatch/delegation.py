@@ -343,6 +343,8 @@ def decide(
     project.require_current()
     try:
         selection = project.policy(kind, route or continued_route)
+        if selection is None:
+            queue.require_executor_access("local")
     except ValueError as exc:
         return retain(str(exc))
     persistent = strategy["requires_persistent"]

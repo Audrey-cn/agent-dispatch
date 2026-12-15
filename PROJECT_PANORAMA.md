@@ -1,5 +1,9 @@
 # 项目全景与对话交接
 
+## 2026-12-15 · Mirage 0.6.2 / Dispatch 0.10.0rc8（Draft 候选）
+
+参见[恢复边界、批次批准与验收方法](docs/decisions/0033-mirage-preflight.md)。仅使用合成夹具核查；没有发布或部署。
+
 ## 2026-12-14 · Mirage 0.6.1 与 Agent Dispatch 0.10.0rc7（三端真机 + 6 维度压测 10 项根修加固）
 
 围绕 macOS Apple Silicon、macOS Intel `x86_64`（`sv9`）与 Windows 11 `AMD64`（`sv1-win`）三端真机及 4 种上游协议（`openai`/`anthropic`/`openai-responses`/`google-native`）完成 6 维度并发、混沌故障、安全边界与重负载实测，集中修复 10 类真实生产问题：`sessions.py` 为 npm 包装的 Codex 自动解析受信任 `node` 目录并附加 `approval_policy="never"`；`dispatch-gateway.ts`/`server.ts` 为 Codex `/v1/responses` 输出标准 SSE 事件流并补模型一致校验；`research.py` 跳过 Mirage 托管项目及自动宿主的 PTY 交互提示；`dispatch-specialty.ts`/`dispatch-pool.ts` 改为逐岗位专长挑选 CLI 底座模型、硬排除文生图/视频等非对话模型、均衡首次默认池并补全 `bindingMatchesCurrent()` 漂移校验；`managed_cli.py`/`dispatch-gateway.ts` 兼容 CC Switch `[1M]`/`[1m]` 后缀；`vision.py`/`queue.py` 安全剥离单层外围 JSON 代码块；`mirage_setup.py`/`dispatch-gateway.ts` 将并发度提至 `6`、输出上限提至 `8192`、非流式超时提至 `110s` 并同步更新 `jobs.sqlite3` 限额；`preflight.py` 新增 Windows 原生安全文件快照 `_snapshot_windows()` 解除 Windows `vision`/工作区限制；`connect.py` 补全 `SKILL.md` 读图与验收示例。

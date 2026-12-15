@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.6.2",
+    "zh": [
+      "修复小窗长模型名挤出控件、主路切换丢失同供应商其他模型，以及近五分钟首输出统计。",
+      "资源池保存改用可恢复事务和回读，明确授权、追加限额及岗位暂停边界。",
+      "日志验收绑定当前数据源和任务，区分缺失、部分及有效的用量；收紧批次批准与取消结算。"
+    ],
+    "en": [
+      "Keep long model names inside the tray, retain peer models when switching a provider, and show five-minute first-output metrics.",
+      "Verify saved pool changes through a recoverable transaction and readback; preserve authorization, quota and pause boundaries.",
+      "Bind log actions to the active source and task, distinguish unknown and partial usage, and harden batch approval and cancellation settlement."
+    ]
+  },
+  {
     "version": "0.6.1",
     "zh": [
       "修复 Codex CLI 在最小 PATH 下找不到 node 及 /v1/responses 缺少 SSE 事件流导致的失败，跨协议（Anthropic/Gemini/OpenAI）稳定运行。",

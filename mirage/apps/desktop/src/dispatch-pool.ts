@@ -20,11 +20,10 @@ import {
   ROLE_CAPABILITIES,
   SPECIALTY_ROLE_IDS,
   beginVerification,
-  buildPoolCandidates,
+  poolPlan,
   parseResourceRef,
   readPoolBinding,
-  resolveRoleAssignments,
-  selectCliBackingModel,
+  normalizePool,
   selectDefaultPoolModels,
   type ConnectPromptReceipt,
   type createMirageServer,
@@ -210,8 +209,8 @@ function readSavedPoolConfig(dataDir: string): { config: DispatchPoolConfig; exi
   try {
     const path = join(dataDir, POOL_CONFIG_FILE);
     const info = lstatSync(path);
-    if (!info.isFile() || info.size > 65536) return { config: defaultConfig(), exists: false };
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<DispatchPoolConfig>;
+    if (!info.isFile() || info.size > 65536) throw Error("Cannot read saved pool");
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<DispatchPoolConfig> & {schema?: number};
     const enabledModels = Array.isArray(parsed.enabledModels)
       ? parsed.enabledModels.filter(
           (x): x is { upstreamId: string; model: string } =>
@@ -226,8 +225,10 @@ function readSavedPoolConfig(dataDir: string): { config: DispatchPoolConfig; exi
       : [...ALLOWED_CAPS];
     const capSet = new Set(rawCaps);
     // Upgrade legacy pre-5-role capability lists smoothly.
-    if (capSet.has("summarize") || capSet.has("extract") || capSet.has("draft")) capSet.add("docs");
-    if (capSet.has("patch")) capSet.add("code");
+    if (!parsed.schema) {
+      if (capSet.has("summarize") || capSet.has("extract") || capSet.has("draft")) capSet.add("docs");
+      if (capSet.has("patch")) capSet.add("code");
+    }
     const capabilities = [...capSet];
     const limit = typeof parsed.limit === "number" && Number.isSafeInteger(parsed.limit) &&
       parsed.limit >= 1 && parsed.limit <= 10000 ? parsed.limit : 500;
@@ -235,7 +236,7 @@ function readSavedPoolConfig(dataDir: string): { config: DispatchPoolConfig; exi
     const customAgentPaths = readCustomPaths(parsed.customAgentPaths);
     const roleAssignments = readRoleAssignments(parsed.roleAssignments);
     return {
-      config: {
+      config: normalizePool({
         enabledModels,
         enabledAgents,
         capabilities,
@@ -243,20 +244,13 @@ function readSavedPoolConfig(dataDir: string): { config: DispatchPoolConfig; exi
         adaptive,
         ...(customAgentPaths ? { customAgentPaths } : {}),
         ...(roleAssignments ? { roleAssignments } : {}),
-      },
+      }),
       exists: true,
     };
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw Error("Cannot read saved pool");
     return { config: defaultConfig(), exists: false };
   }
-}
-
-function writeSavedPoolConfig(dataDir: string, config: DispatchPoolConfig): void {
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const path = join(dataDir, POOL_CONFIG_FILE);
-  const tmp = join(dataDir, `.${POOL_CONFIG_FILE}.${process.pid}.tmp`);
-  writeFileSync(tmp, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
-  renameSync(tmp, path);
 }
 
 function validateConfig(raw: unknown): DispatchPoolConfig {
@@ -288,7 +282,7 @@ function validateConfig(raw: unknown): DispatchPoolConfig {
     typeof c === "string" && ALLOWED_CAPS.includes(c)))];
   const customAgentPaths = readCustomPaths(obj.customAgentPaths);
   const roleAssignments = readRoleAssignments(obj.roleAssignments);
-  return {
+  return normalizePool({
     enabledModels,
     enabledAgents,
     capabilities,
@@ -296,10 +290,10 @@ function validateConfig(raw: unknown): DispatchPoolConfig {
     adaptive: obj.adaptive,
     ...(customAgentPaths ? { customAgentPaths } : {}),
     ...(roleAssignments ? { roleAssignments } : {}),
-  };
+  });
 }
 
-async function runSyncPool(worker: Worker, dataDir: string, payload: object): Promise<{ pin: string; routes: unknown[] }> {
+async function runSyncPool(worker: Worker, dataDir: string, payload: object): Promise<{ pin: string; effectiveLimit?: number }> {
   const env: NodeJS.ProcessEnv = { MIRAGE_DATA_DIR: dataDir };
   for (const key of ["HOME", "USERPROFILE", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"]) {
     if (process.env[key]) env[key] = process.env[key];
@@ -317,12 +311,12 @@ async function runSyncPool(worker: Worker, dataDir: string, payload: object): Pr
     child.stdin?.on("error", () => reject(Error("Failed to write sync pool payload")));
     child.stdin?.end(JSON.stringify(payload));
   });
-  return JSON.parse(raw) as { pin: string; routes: unknown[] };
+  return JSON.parse(raw) as { pin: string; effectiveLimit?: number };
 }
 
 export function createDispatchPoolManager(dataDir: string, worker: Worker, server: () => Gateway) {
   const projectDir = join(dataDir, "dispatch-project");
-  let inflightSync: Promise<DispatchPoolState> | null = null;
+  let inflightSync: Promise<unknown> | null = null;
 
   function effectiveConfig(): { config: DispatchPoolConfig; saved: boolean } {
     const { config, exists } = readSavedPoolConfig(dataDir);
@@ -330,7 +324,7 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
     // Smart first-run defaults: auto-select installed local CLI agents and up to 6 balanced healthy models.
     const catalog = server().dispatchPoolCatalog();
     const detected = detectPoolAgents();
-    const enabledAgents = detected.filter(a => a.installed).map(a => a.id);
+    const enabledAgents = detected.filter(a => !win && a.installed).map(a => a.id);
     const enabledModels = selectDefaultPoolModels(catalog, 6);
     return {
       config: { ...config, enabledAgents, enabledModels },
@@ -342,31 +336,7 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
     const catalog = server().dispatchPoolCatalog();
     const detected = detectPoolAgents(homedir(), config.customAgentPaths);
     const catalogMap = new Map(catalog.map(item => [`${item.upstreamId}::${item.model}`, item]));
-    const selectedModels = config.enabledModels
-      .map(choice => catalogMap.get(`${choice.upstreamId}::${choice.model}`))
-      .filter((item): item is NonNullable<typeof item> => Boolean(item));
-    const fallbackBacking = selectedModels[0] ?? catalog.find(c => !c.blocked) ?? catalog[0];
-    const hasBacking = Boolean(fallbackBacking && !win);
-    const candidates = buildPoolCandidates(
-      catalog,
-      config.enabledModels,
-      detected,
-      config.enabledAgents,
-      hasBacking,
-    );
-    const rawResolvedRoles = resolveRoleAssignments(candidates, config.roleAssignments);
-    const backingForRole = (role: SpecialtyRoleId, mode: "auto" | "manual") =>
-      win ? undefined : selectCliBackingModel(role, selectedModels, catalog, mode === "manual");
-    const resolvedRoles = rawResolvedRoles.map((lane) => {
-      const roleBacking = backingForRole(lane.role, lane.mode);
-      if (roleBacking) return lane;
-      const filtered = lane.candidates.filter((ref) => !ref.startsWith("cli:"));
-      return {
-        ...lane,
-        candidates: filtered,
-        source: filtered.length > 0 ? lane.source : ("none" as const),
-      };
-    });
+    const { selectedModels, backingForRole, resolvedRoles } = poolPlan(catalog, detected, config, win);
     return { catalog, catalogMap, detected, selectedModels, backingForRole, resolvedRoles };
   }
 
@@ -455,14 +425,24 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
     }
   }
 
-  function state(): DispatchPoolState {
+  async function state(): Promise<DispatchPoolState> {
+    await recover();
     const cliPath = ensureCliEntrypoint(dataDir, worker);
     const { config } = effectiveConfig();
     const { catalog, detected, resolvedRoles } = resolveSnapshot(config);
     const agents = detected.map(({ executable: _exec, ...rest }) => rest);
     let binding = null;
     try { binding = readPoolBinding(dataDir); } catch { binding = null; }
-    const synced = !!binding && bindingMatchesCurrent(config);
+    let effectiveLimit: number | undefined;
+    if (binding && bindingMatchesCurrent(config)) {
+      try {
+        const result = await runSyncPool(worker, dataDir, { verify: binding.pin, desktop: config });
+        if (result.pin === binding.pin && binding.pin === readPoolBinding(dataDir)?.pin) {
+          effectiveLimit = result.effectiveLimit;
+        }
+      } catch { /* Do not report success for unreadable or drifted state. */ }
+    }
+    const synced = Number.isSafeInteger(effectiveLimit);
     return {
       catalog,
       agents,
@@ -470,13 +450,13 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
       resolvedRoles,
       cliPath,
       projectDir,
-      synced,
+      synced, effectiveLimit,
       pin: binding?.pin,
       routeCount: binding?.routes.length ?? 0,
     };
   }
 
-  async function performSave(config: DispatchPoolConfig): Promise<DispatchPoolState> {
+  async function performSave(config: DispatchPoolConfig, explicit: boolean): Promise<DispatchPoolState> {
     const gw = server();
     const { catalogMap, detected, backingForRole, resolvedRoles } = resolveSnapshot(config);
     const endpoint = `http://127.0.0.1:${gw.port}/v1/chat/completions`;
@@ -553,42 +533,45 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
       }
     }
 
-    await runSyncPool(worker, dataDir, {
-      endpoint,
+    const receipt = await runSyncPool(worker, dataDir, {
+      endpoint, desktop: config, explicit,
       capabilities: config.capabilities,
       limit: config.limit,
       adaptive: config.adaptive,
       routes: routes.slice(0, 48),
     });
-    writeSavedPoolConfig(dataDir, config);
-    ensureCliEntrypoint(dataDir, worker);
-    return state();
+    const next = await state();
+    if (!next.synced || next.pin !== receipt.pin) throw Error("Dispatch pool verification failed");
+    return next;
+  }
+
+  async function recover() {
+    if (existsSync(join(projectDir, ".config-lock")) || existsSync(join(projectDir, ".pool-pending"))) {
+      await runSyncPool(worker, dataDir, { recover: true });
+    }
+  }
+
+  async function serialize<T>(task: () => Promise<T>): Promise<T> {
+    const run = async () => { await recover(); return task(); };
+    const pending = inflightSync ? inflightSync.then(run, run) : run();
+    inflightSync = pending;
+    try { return await pending; }
+    finally { if (inflightSync === pending) inflightSync = null; }
   }
 
   async function save(rawConfig: unknown): Promise<DispatchPoolState> {
     const config = validateConfig(rawConfig);
-    const run = async () => performSave(config);
-    const pending = inflightSync ? inflightSync.then(run, run) : run();
-    inflightSync = pending;
-    try {
-      return await pending;
-    } finally {
-      if (inflightSync === pending) inflightSync = null;
-    }
+    return serialize(() => performSave(config, config.limit !== effectiveConfig().config.limit));
   }
 
-  // Self-healing sync: repairs port drift, credential updates, or initializes default pool silently.
   async function autoSync(): Promise<DispatchPoolState | null> {
-    try {
+    return serialize(async () => {
       const { config, saved } = effectiveConfig();
-      const catalog = server().dispatchPoolCatalog();
-      if (!saved && catalog.length === 0) return null;
-      if (!saved && existsSync(join(projectDir, "agent.json"))) return null;
-      if (bindingMatchesCurrent(config)) return state();
-      return await save(config);
-    } catch {
-      return null;
-    }
+      if (!saved && (!server().dispatchPoolCatalog().length || existsSync(join(projectDir, "agent.json")))) return null;
+      const current = await state();
+      if (current.synced) return current;
+      return performSave(validateConfig(config), false);
+    }).catch(() => null);
   }
 
   async function setCustomAgentPath(agentId: "claude" | "codex", binaryPath: string): Promise<DispatchPoolState> {
@@ -613,10 +596,11 @@ export function createDispatchPoolManager(dataDir: string, worker: Worker, serve
     const cliPath = ensureCliEntrypoint(dataDir, worker);
     if (!cliPath) throw Error("Dispatch CLI entrypoint unavailable");
     const challenge = beginVerification(dataDir);
-    const cmd = `${shellQuote(cliPath)} connect --code ${challenge.code}`;
+    const cmd = `${win ? "& " : ""}${shellQuote(cliPath)} connect --code ${challenge.code}`;
+    const shell = win ? "PowerShell" : "POSIX shell";
     const prompt = lang === "zh"
-      ? `请执行本机命令 ${cmd} 自动完成 Agent Dispatch 的接入、Skill 安装与连通性核对，只回报接入结果、当前是否允许新任务以及可用能力。若当前环境没有终端执行权限或命令返回错误，请直接说明原因并停止，不要搜索其他目录或修改任何文件。`
-      : `Run the local command ${cmd} to install the Agent Dispatch skill, align the CLI, and complete local verification. Report only the result, whether new tasks are allowed, and available capabilities. If you cannot run shell commands or the command fails, stop immediately and report the error without searching other folders or modifying any files.`;
+      ? `请在 ${shell} 执行本机命令 ${cmd} 自动完成 Agent Dispatch 的接入、Skill 安装与连通性核对，只回报接入结果、当前是否允许新任务以及可用能力。若当前环境没有终端执行权限或命令返回错误，请直接说明原因并停止，不要搜索其他目录或修改任何文件。`
+      : `In ${shell}, run the local command ${cmd} to install the Agent Dispatch skill, align the CLI, and complete local verification. Report only the result, whether new tasks are allowed, and available capabilities. If you cannot run shell commands or the command fails, stop immediately and report the error without searching other folders or modifying any files.`;
     return {
       code: challenge.code,
       expiresAt: challenge.expiresAt,

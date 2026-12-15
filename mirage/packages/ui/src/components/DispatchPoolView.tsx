@@ -20,8 +20,8 @@ import {
 } from 'lucide-react';
 import {
   ROLE_CAPABILITIES,
-  buildPoolCandidates,
-  resolveRoleAssignments,
+  poolPlan,
+  normalizePool,
 } from '../../../core/src/router/dispatch-specialty';
 import type {
   DispatchAPI,
@@ -98,6 +98,17 @@ export type DispatchPoolInitial = {
   poolState?: DispatchPoolState;
 };
 
+const sessions = new WeakMap<DispatchAPI, {pending?: Promise<boolean>; dirty?: DispatchPoolConfig}>();
+function sessionFor(api: DispatchAPI) {
+  let session = sessions.get(api);
+  if (!session) { session = {}; sessions.set(api, session); }
+  return session;
+}
+function fingerprint(c: DispatchPoolConfig) {
+  return JSON.stringify(normalizePool(c), (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]])) : v);
+}
+
 export default function DispatchPoolView({
   api,
   openProviders,
@@ -123,34 +134,56 @@ export default function DispatchPoolView({
   const [pickingAgent, setPickingAgent] = useState<'claude' | 'codex' | null>(null);
   const [pickError, setPickError] = useState('');
 
-  const saveTimer = useRef<number | undefined>(undefined);
-  const saveGen = useRef(0);
-
-  const refreshAll = useCallback(async (resetDraft = false) => {
-    const [acc, pool] = await Promise.allSettled([api.headlessAccess?.(), api.poolState?.()]);
-    if (acc.status === 'fulfilled') setPolicy(acc.value);
-    if (pool.status === 'fulfilled' && pool.value) {
-      const next = pool.value;
-      setPoolState(next);
-      setDraft((prev) => {
-        const chosen = !prev || resetDraft ? next.config : prev;
-        setLimitText(String(chosen.limit));
-        return chosen;
-      });
-      setSyncStatus((cur) => (cur === 'saving' ? cur : next.synced ? 'saved' : 'idle'));
-    }
-  }, [api]);
-
-  // Silently scan installed local agents and refresh catalog on tab mount and window focus.
-  useEffect(() => {
-    void refreshAll(true);
-    const onFocus = () => void refreshAll(false);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      window.removeEventListener('focus', onFocus);
-      window.clearTimeout(saveTimer.current);
+  const session = sessionFor(api);
+  const local = useRef(draft);
+  const revision = useRef(0);
+  const commitPool = useCallback((next: DispatchPoolConfig) => {
+    const rev = ++revision.current;
+    session.dirty = next;
+    setSyncStatus('saving');
+    const write = async () => {
+      try {
+        if (!api.savePool) throw Error();
+        const saved = await api.savePool(next);
+        const actual = await api.poolState?.();
+        if (!actual?.synced || saved.pin !== actual.pin || fingerprint(actual.config) !== fingerprint(next)) throw Error();
+        if (session.dirty === next) session.dirty = undefined;
+        if (rev !== revision.current) return false;
+        setPoolState(actual);
+        setSyncStatus('saved');
+        return true;
+      } catch {
+        if (rev === revision.current) setSyncStatus('error');
+        return false;
+      }
     };
-  }, [refreshAll]);
+    const pending = (session.pending ?? Promise.resolve()).then(write);
+    session.pending = pending;
+    return pending;
+  }, [api, session]);
+
+  useEffect(() => {
+    let epoch = 0;
+    const refresh = async () => {
+      const n = ++epoch;
+      const rev = revision.current;
+      await session.pending;
+      try {
+        const [acc, state] = await Promise.all([api.headlessAccess?.(), api.poolState?.()]);
+        if (n !== epoch || rev !== revision.current || !state) return;
+        setPolicy(acc);
+        setPoolState(state);
+        const next = session.dirty ?? state.config;
+        local.current = next;
+        setDraft(next);
+        setLimitText(String(next.limit));
+        setSyncStatus(session.dirty ? 'error' : state.synced ? 'saved' : 'idle');
+      } catch { if (n === epoch && rev === revision.current) setSyncStatus('error'); }
+    };
+    void refresh();
+    window.addEventListener('focus', refresh);
+    return () => { ++epoch; window.removeEventListener('focus', refresh); };
+  }, [api, session]);
 
   useEffect(() => {
     if (!policyOpen) return;
@@ -161,38 +194,24 @@ export default function DispatchPoolView({
     return () => window.removeEventListener('keydown', onKey);
   }, [policyOpen]);
 
-  const commitPool = useCallback(
-    async (nextConfig: DispatchPoolConfig) => {
-      if (!api.savePool) return;
-      const rev = ++saveGen.current;
-      setSyncStatus('saving');
-      try {
-        const saved = await api.savePool(nextConfig);
-        if (rev !== saveGen.current) return;
-        setPoolState(saved);
-        setSyncStatus('saved');
-      } catch {
-        if (rev === saveGen.current) setSyncStatus('error');
-      }
-    },
-    [api],
-  );
-
-  const updateDraft = useCallback(
-    (updater: (prev: DispatchPoolConfig) => DispatchPoolConfig) => {
-      setDraft((prev) => {
-        if (!prev) return prev;
-        const next = updater(prev);
-        window.clearTimeout(saveTimer.current);
-        setSyncStatus('saving');
-        saveTimer.current = window.setTimeout(() => {
-          void commitPool(next);
-        }, 380);
-        return next;
-      });
-    },
-    [commitPool],
-  );
+  const updateDraft = (fn: (prev: DispatchPoolConfig) => DispatchPoolConfig) => {
+    const prev = local.current;
+    if (!prev) return;
+    const next = normalizePool(fn(prev));
+    if (fingerprint(next) === fingerprint(prev)) return;
+    local.current = next;
+    setDraft(next);
+    void commitPool(next);
+  };
+  const finish = async () => {
+    const rev = revision.current;
+    if (session.dirty && syncStatus === 'error') {
+      if (await commitPool(session.dirty)) setPolicyOpen(false);
+      return;
+    }
+    await session.pending;
+    if (rev === revision.current && !session.dirty) setPolicyOpen(false);
+  };
 
   const toggleChannel = async (key: HeadlessControl) => {
     if (!policy || !api.setHeadlessAccess || busyAccess) return;
@@ -208,6 +227,7 @@ export default function DispatchPoolView({
   const toggleModel = (upstreamId: string, model: string) => {
     updateDraft((prev) => {
       const exists = prev.enabledModels.some((m) => m.upstreamId === upstreamId && m.model === model);
+      if (!exists && prev.enabledModels.length >= 30) return prev;
       return {
         ...prev,
         enabledModels: exists
@@ -234,7 +254,7 @@ export default function DispatchPoolView({
       const active = caps.some((c) => prev.capabilities.includes(c));
       if (active) {
         const next = prev.capabilities.filter((c) => !caps.includes(c));
-        return { ...prev, capabilities: next.length ? next : prev.capabilities };
+        return { ...prev, capabilities: next };
       }
       return { ...prev, capabilities: [...new Set([...prev.capabilities, ...caps])] };
     });
@@ -264,9 +284,13 @@ export default function DispatchPoolView({
     setPickingAgent(agentId);
     setPickError('');
     try {
+      await session.pending;
+      if (session.dirty) return;
       const updated = await api.pickAgentBinary(agentId);
       if (updated) {
         setPoolState(updated);
+        local.current = updated.config;
+        setLimitText(String(updated.config.limit));
         setDraft(updated.config);
         setSyncStatus(updated.synced ? 'saved' : 'idle');
       }
@@ -294,21 +318,11 @@ export default function DispatchPoolView({
 
   const agents = poolState?.agents ?? [];
   const installedCount = agents.filter((a) => a.installed).length;
-  const hasBackingModel = (poolState?.catalog.length ?? 0) > 0;
-  const needsModelBacking = (draft?.enabledAgents.length ?? 0) > 0 && !hasBackingModel;
-
-  // Compute live pool candidates & resolved 5-role lineup immediately on every toggle (zero lag).
-  const activeCandidates = useMemo(
-    () =>
-      buildPoolCandidates(
-        poolState?.catalog ?? [],
-        draft?.enabledModels ?? [],
-        agents,
-        draft?.enabledAgents ?? [],
-        hasBackingModel,
-      ),
-    [poolState?.catalog, draft?.enabledModels, agents, draft?.enabledAgents, hasBackingModel],
-  );
+  const win = typeof window !== 'undefined' && window.mirageDesktop?.platform === 'win32';
+  const plan = draft ? poolPlan(poolState?.catalog ?? [], agents, draft, win) : undefined;
+  const activeCandidates = plan?.candidates ?? [];
+  const needsModelBacking = !!draft && !!plan &&
+    (!activeCandidates.length || plan.selectedModels.length < draft.enabledModels.length);
 
   const candidateLabelMap = useMemo(() => {
     const map = new Map<PoolResourceRef, { short: string; full: string; kind: 'api' | 'cli' }>();
@@ -322,10 +336,7 @@ export default function DispatchPoolView({
     return map;
   }, [activeCandidates]);
 
-  const resolvedRoles = useMemo(
-    () => resolveRoleAssignments(activeCandidates, draft?.roleAssignments),
-    [activeCandidates, draft?.roleAssignments],
-  );
+  const resolvedRoles = plan?.resolvedRoles ?? [];
 
   const resolvedByRole = useMemo(
     () => new Map(resolvedRoles.map((r) => [r.role, r])),
@@ -337,9 +348,6 @@ export default function DispatchPoolView({
       Object.values(draft.roleAssignments).some((rule) => rule?.mode === 'manual'),
   );
 
-  const activeRoleCount = draft
-    ? SPECIALTY_ROLES.filter((g) => g.caps.some((c) => draft.capabilities.includes(c))).length
-    : 0;
 
   return (
     <div className="dispatch-hub" data-dispatch-pool="ready">
@@ -443,7 +451,7 @@ export default function DispatchPoolView({
           <div className="dh-panel-body" data-dimmed={policy?.agents === false}>
             {agents.map((agent) => {
               const checked = !!draft?.enabledAgents.includes(agent.id);
-              const disabled = !agent.installed || policy?.agents === false;
+              const disabled = !checked && (win || !agent.installed || policy?.agents === false);
               const checkId = `dh-pool-agent-${agent.id}`;
               return (
                 <div
@@ -496,10 +504,14 @@ export default function DispatchPoolView({
               <AlertTriangle size={14} style={{ flex: 'none', marginTop: 1 }} />
               <span>
                 {t(
-                  '受管本机 Agent 需通过本机网关转发计量，请先在「供应商」添加至少 1 个模型作为执行底座。',
-                  'Managed local agents meter through the local gateway. Add at least 1 provider model as backing.',
+                  '请重新选择可用的模型。CLI 不会使用勾选范围之外的模型。',
+                  'Reselect available models. CLI only uses selected models.',
                 )}
               </span>
+              {draft && plan && plan.selectedModels.length < draft.enabledModels.length &&
+                <button type="button" onClick={() => updateDraft(c => ({...c,
+                  enabledModels: plan.selectedModels.map(({upstreamId,model}) => ({upstreamId,model})),
+                }))}>{t('移除已失效选择','Remove stale selections')}</button>}
             </div>
           )}
         </section>
@@ -581,7 +593,7 @@ export default function DispatchPoolView({
                             type="checkbox"
                             className="dh-checkbox"
                             checked={checked}
-                            disabled={policy?.api === false}
+                            disabled={!checked && (policy?.api === false || (draft?.enabledModels.length ?? 0) >= 30)}
                             onChange={() => toggleModel(item.upstreamId, item.model)}
                           />
                         </span>
@@ -636,10 +648,7 @@ export default function DispatchPoolView({
             const rule = draft?.roleAssignments?.[roleDef.id];
             const isManual = rule?.mode === 'manual';
             const open = expandedRole === roleDef.id;
-            const eligibleOptions =
-              roleDef.id === 'vision'
-                ? activeCandidates.filter((c) => c.kind === 'api')
-                : activeCandidates;
+            const eligibleOptions = plan?.eligible(roleDef.id, true) ?? [];
 
             const primaryRef = resolved?.candidates[0];
             const backupRef = resolved?.candidates[1];
@@ -866,13 +875,12 @@ export default function DispatchPoolView({
               <section className="dh-modal-section">
                 <header className="dh-modal-section-head">
                   <strong>{t('启用的工程岗位', 'Enabled specialty roles')}</strong>
-                  <small>{t('默认全开，至少保留 1 项启用', 'All enabled by default; keep at least 1 active')}</small>
+                  <small>{t('暂停后清空主备', 'Pausing clears pins')}</small>
                 </header>
                 <div className="dh-cap-list">
                   {SPECIALTY_ROLES.map((group) => {
                     const Icon = group.icon;
                     const active = group.caps.some((c) => draft.capabilities.includes(c));
-                    const isLastActive = active && activeRoleCount <= 1;
                     return (
                       <div key={group.id} className="dh-cap-item" data-active={active}>
                         <span className="dh-cap-icon">
@@ -889,7 +897,6 @@ export default function DispatchPoolView({
                           data-cap-group={group.id}
                           aria-label={zh ? group.zh : group.en}
                           aria-checked={active}
-                          disabled={isLastActive}
                           onClick={() => toggleRoleCapability(group.caps)}
                         />
                       </div>
@@ -908,11 +915,14 @@ export default function DispatchPoolView({
                         'Stops automatic dispatch once reached to guard against loops (default 500).',
                       )}
                     </small>
+                     {poolState?.effectiveLimit != null && poolState.effectiveLimit > poolState.config.limit &&
+                       <small>{t('追加后上限', 'Extended limit')}: {poolState.effectiveLimit}</small>}
                   </div>
                   <input
                     type="number"
                     className="dh-limit-input"
                     data-pool-limit
+                     aria-label={t('累计调用安全上限', 'Cumulative attempt limit')}
                     min={1}
                     max={10000}
                     value={limitText}
@@ -936,8 +946,8 @@ export default function DispatchPoolView({
                   ? t('正在同步设置…', 'Syncing changes…')
                   : t('修改将自动保存并同步生效', 'Changes save and sync automatically')}
               </span>
-              <button type="button" className="primary-button" onClick={() => setPolicyOpen(false)}>
-                {t('完成', 'Done')}
+              <button type="button" className="primary-button" onClick={() => void finish()}>
+                {syncStatus === 'error' ? t('重试', 'Retry') : t('完成', 'Done')}
               </button>
             </div>
           </div>

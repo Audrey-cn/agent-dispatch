@@ -1,4 +1,5 @@
 import type {
+  DispatchPoolConfig,
   PoolAgentOption,
   PoolModelOption,
   PoolResourceRef,
@@ -166,7 +167,7 @@ export function scoreResourceForRole(candidate: PoolResourceCandidate, role: Spe
       return Math.max(1, 55 - blockedPenalty);
     }
     case "vision": {
-      if (candidate.supportsImages === false) return -1;
+      if (candidate.supportsImages !== true) return -1;
       if (VISION_TEXT_ONLY.test(sig)) return -1;
       if (VISION_TOP.test(sig)) return Math.max(1, 92 - blockedPenalty);
       // Unknown/custom provider endpoints remain eligible fallback unless explicitly marked non-vision.
@@ -188,7 +189,7 @@ export function buildPoolCandidates(
 
   for (const choice of enabledModels) {
     const item = catalogMap.get(`${choice.upstreamId}::${choice.model}`);
-    if (!item) continue;
+    if (!item || NON_CHAT_MODEL.test(item.model)) continue;
     const ref = apiResourceRef(item.upstreamId, item.model);
     if (seen.has(ref)) continue;
     seen.add(ref);
@@ -203,7 +204,7 @@ export function buildPoolCandidates(
     });
   }
 
-  if (hasBackingModel) {
+  if (hasBackingModel && out.length) {
     for (const agentId of enabledAgents) {
       const info = agents.find((a) => a.id === agentId);
       if (!info?.installed) continue;
@@ -239,14 +240,14 @@ export function resolveRoleAssignments(
       if (!ref) return false;
       const item = byRef.get(ref);
       if (!item) return false;
-      if (role === "vision" && item.kind === "cli") return false;
+      if (!manualFit(item, role)) return false;
       return true;
     };
 
     if (rule?.mode === "manual") {
       const pinned: PoolResourceRef[] = [];
       if (allowedByProtocol(rule.primary)) pinned.push(rule.primary!);
-      if (allowedByProtocol(rule.backup) && rule.backup !== rule.primary) pinned.push(rule.backup!);
+      if (rule.primary && allowedByProtocol(rule.backup) && rule.backup !== rule.primary) pinned.push(rule.backup!);
       return {
         role,
         mode: "manual",
@@ -284,11 +285,11 @@ export function resolveRoleAssignments(
 export function selectCliBackingModel(
   role: SpecialtyRoleId,
   selectedModels: readonly PoolModelOption[],
-  fallbackCatalog: readonly PoolModelOption[] = [],
+  _fallbackCatalog: readonly PoolModelOption[] = [],
   allowExcludedFallback = false,
 ): PoolModelOption | undefined {
   if (role === "vision") return undefined;
-  const pool = selectedModels.length > 0 ? selectedModels : fallbackCatalog;
+  const pool = selectedModels.filter(m => !NON_CHAT_MODEL.test(m.model));
   if (!pool.length) return undefined;
 
   const ranked = pool
@@ -352,4 +353,36 @@ export function selectDefaultPoolModels(
     depth += 1;
   }
   return picked;
+}
+
+
+export function manualFit(item: PoolResourceCandidate, role: SpecialtyRoleId) {
+  if (role === 'vision') return item.kind === 'api' && item.supportsImages === true
+    && !NON_CHAT_MODEL.test(item.model ?? '');
+  return !NON_CHAT_MODEL.test(item.model ?? '');
+}
+
+export function normalizePool(config: DispatchPoolConfig): DispatchPoolConfig {
+  const roleAssignments = { ...config.roleAssignments };
+  let capabilities = config.capabilities;
+  for (const role of SPECIALTY_ROLE_IDS) {
+    const rule = roleAssignments[role];
+    const caps = ROLE_CAPABILITIES[role];
+    if (rule?.mode === 'manual' && !rule.primary) capabilities = capabilities.filter(k => !caps.includes(k));
+    if (!caps.some(k => capabilities.includes(k))) delete roleAssignments[role];
+  }
+  return {...config, capabilities, roleAssignments: Object.keys(roleAssignments).length ? roleAssignments : undefined};
+}
+
+export function poolPlan(catalog: readonly PoolModelOption[], agents: readonly PoolAgentOption[], config: DispatchPoolConfig, win: boolean) {
+  const selectedModels = config.enabledModels.flatMap(m => catalog.filter(i => i.upstreamId === m.upstreamId && i.model === m.model));
+  const candidates = buildPoolCandidates(catalog, selectedModels, agents, config.enabledAgents, !win);
+  const backingForRole = (role: SpecialtyRoleId, mode: 'auto' | 'manual') =>
+    win ? undefined : selectCliBackingModel(role, selectedModels, [], mode === 'manual');
+  const eligible = (role: SpecialtyRoleId, manual: boolean) => candidates.filter(i =>
+    ROLE_CAPABILITIES[role].some(k => config.capabilities.includes(k)) &&
+    (!manual || manualFit(i, role)) && (i.kind === 'api' || !!backingForRole(role, manual ? 'manual' : 'auto')));
+  const resolvedRoles = SPECIALTY_ROLE_IDS.map((role, i) =>
+    resolveRoleAssignments(eligible(role, config.roleAssignments?.[role]?.mode === 'manual'), config.roleAssignments)[i]!);
+  return {selectedModels, candidates, backingForRole, eligible, resolvedRoles};
 }

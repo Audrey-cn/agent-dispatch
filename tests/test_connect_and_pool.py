@@ -471,3 +471,67 @@ def test_sync_pool_updates_existing_queue_limits_without_pool_limits_changed(
             "SELECT max_parallel, max_attempts FROM pools WHERE pool='mirage-pool'"
         ).fetchone()
     assert row == (6, 900)
+
+
+def test_desktop_sync_transaction(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    home = tmp_path / "private"
+    monkeypatch.setenv("MIRAGE_DATA_DIR", str(home))
+    payload = _sample_pool_payload(tmp_path, with_cli=False)
+    desktop = {k: payload[k] for k in ("adaptive", "limit", "capabilities")}
+    sync = mirage_setup.sync_pool
+    pin = sync(dict(payload, desktop=desktop))["pin"]
+    check = dict(verify=pin, desktop=desktop)
+    assert sync(check)["effectiveLimit"] == 150
+    root = home / "dispatch-project"
+    files = mirage_setup._pool_files(root)
+    before = [p.read_bytes() for p in files]
+    change = dict(payload, desktop=dict(desktop, limit=7), limit=7, explicit=True)
+    connect = sqlite3.connect
+
+    def fast(path, **kwargs):
+        return connect(path, **dict(kwargs, timeout=0.01))
+
+    with closing(connect(root / "jobs.sqlite3")) as db:
+        db.execute("INSERT INTO pools VALUES ('mirage-pool', 6, 150)")
+        db.commit()
+        db.execute("BEGIN IMMEDIATE")
+        with monkeypatch.context() as patch:
+            patch.setattr(sqlite3, "connect", fast)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                sync(change)
+        db.rollback()
+        assert [p.read_bytes() for p in files] == before
+        write = mirage_setup._atomic_write_private
+
+        def interrupt(path, value):
+            if path == files[2]:
+                raise KeyboardInterrupt
+            write(path, value)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(mirage_setup, "_atomic_write_private", interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                sync(change)
+        assert [p.read_bytes() for p in files] == before
+        assert sync(check)["effectiveLimit"] == 150
+        pending = root / ".pool-pending"
+        snapshot = [b.hex() for b in before]
+        write(pending, dict(generation="never-committed", before=snapshot))
+        write(files[0], {})
+        sync({"recover": True})
+        assert [p.read_bytes() for p in files] == before
+        result = sync(change)
+        current = json.loads(files[0].read_bytes())["generation"]
+        write(pending, dict(generation=current, before=snapshot))
+        sync({"recover": True})
+        verified = dict(verify=result["pin"], desktop=change["desktop"])
+        assert sync(verified)["effectiveLimit"] == 7
+        with pytest.raises(ValueError):
+            sync(dict(verified, desktop=dict(change["desktop"], capabilities=[])))
+        db.execute("UPDATE pools SET max_attempts=99")
+        db.commit()
+        with pytest.raises(ValueError):
+            sync(verified)

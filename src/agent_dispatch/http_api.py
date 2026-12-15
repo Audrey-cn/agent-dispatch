@@ -329,6 +329,7 @@ def _request(
             if confirmed_limit is not None:
                 return _cancelled_after_response(confirmed_limit)
             return Execution(error="cancelled")
+
     result: bytes | Execution = Execution(error="network_error")
     transport: socket.socket | None = None
 

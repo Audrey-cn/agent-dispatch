@@ -635,6 +635,7 @@ def run_batch(
 ) -> Json:
     _require(1 <= workers <= 32 and 0 <= wait_seconds <= 300, "invalid_batch_limits")
     plan = plan_batch(project, q, path, approved)
+    q = q.for_batch(plan["queue_sha256"])
     batch = plan["id"]
     owner = uuid4().hex
     started = time.monotonic()

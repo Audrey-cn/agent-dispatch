@@ -3,6 +3,8 @@ import {
   apiResourceRef,
   buildPoolCandidates,
   cliResourceRef,
+  poolPlan,
+  normalizePool,
   resolveRoleAssignments,
   selectCliBackingModel,
   selectDefaultPoolModels,
@@ -176,4 +178,24 @@ describe("dispatch-specialty 5-lane matching", () => {
       expect(resolved.get(role)?.candidates).toEqual([apiResourceRef("agnes", "agnes-2.5-flash")]);
     }
   });
+});
+
+
+it('requires selected live models, pauses a backup-only lane and keeps explicit failover', () => {
+  const config = {enabledModels:[{upstreamId:'gone', model:'gone'}],enabledAgents:['codex' as const],capabilities:['code','patch','vision'],limit:7,adaptive:true};
+  for (const c of [config,{...config,enabledModels:[]}]) {
+    expect(poolPlan(catalog,agents,c,false).candidates).toEqual([]);
+    expect(selectCliBackingModel('code',[],catalog,true)).toBeUndefined();
+  }
+  const models = [{...catalog[3]!,supportsImages:false}];
+  const authorized = {...config,enabledModels:models};
+  const backup = apiResourceRef(models[0]!.upstreamId, models[0]!.model);
+  const plan = poolPlan(models,agents,authorized,true);
+  expect(plan.candidates.map(r=>r.ref)).toEqual([backup]);
+  expect(plan.eligible('vision',true)).toEqual([]);
+  const paused = {mode:'manual' as const,backup};
+  expect(normalizePool({...authorized,roleAssignments:{code:paused}}).capabilities).toEqual(['vision']);
+  const lane = (primary?:string) => resolveRoleAssignments(plan.candidates,{code:{...paused,primary}})[2]!.candidates;
+  expect(lane()).toEqual([]);
+  expect(lane('api:missing::gone')).toEqual([backup]);
 });

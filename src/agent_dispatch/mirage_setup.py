@@ -21,6 +21,7 @@ from .local_tools import LOCAL_TYPES
 from .private_files import encode_json, read_regular, write_new
 from .project import SCHEMA as PROJECT_SCHEMA
 from .project import Project, initialize_project, load_project
+from .queue import Queue
 from .providers import model_identifier
 from .registry import compile_registry
 from .routing import identifier
@@ -198,7 +199,7 @@ def _validate_pool_v2(project: Project, pin: str, record: dict[str, Any]) -> dic
             r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1/chat/completions", record["endpoint"]
         )
         or not isinstance(record.get("routes"), list)
-        or len(record["routes"]) > 32
+        or len(record["routes"]) > 48
     ):
         raise ValueError(_INVALID)
     routes = record["routes"]
@@ -286,6 +287,8 @@ def authorize_personal(project: Project, pin: str) -> list[str]:
     base = access.directory()
     if project.root != base.resolve() / "dispatch-project":
         return []
+    if (project.root / ".config-lock").exists() or (project.root / ".pool-pending").exists():
+        raise ValueError("project_busy")
     key = base / _KEY
     if not key.exists() and not key.is_symlink():
         # Legacy terminal projects use their own credentials, never reserved names.
@@ -456,7 +459,7 @@ def _validate_sync_pool(data: object) -> dict[str, Any]:
 
 
 def _atomic_write_private(path: Path, payload: object) -> None:
-    encoded = encode_json(payload)
+    encoded = payload if isinstance(payload, bytes) else encode_json(payload)
     tmp = path.parent / f".{path.name}.{uuid4().hex}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -473,36 +476,140 @@ def _atomic_write_private(path: Path, payload: object) -> None:
         raise
 
 
-def _sync_pool_queue_limits(root: Path, max_parallel: int, max_attempts: int) -> None:
-    """Keep the Mirage-managed queue's pool limits aligned after operator pool updates."""
-    db_path = root / "jobs.sqlite3"
+def _pool_files(root: Path) -> tuple[Path, ...]:
+    return root / "agent.json", root.parent / _KEY, root.parent / "dispatch-pool.json"
+
+
+def _snapshot(path: Path) -> str | None:
     try:
-        info = db_path.lstat()
-    except OSError:
-        return
-    if not stat.S_ISREG(info.st_mode):
-        return
-    with suppress(sqlite3.Error, OSError):
-        with closing(sqlite3.connect(db_path, timeout=5, isolation_level=None)) as db:
+        _trusted_path(path)
+    except FileNotFoundError:
+        return None
+    return read_regular(path, 262144, _INVALID).hex()
+
+
+def _recover(root: Path, db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE IF NOT EXISTS mirage_sync(generation TEXT, attempts INT, digest TEXT)")
+    lock = root / ".config-lock"
+    if lock.is_dir():
+        raise ValueError("project_busy")
+    pending = root / ".pool-pending"
+    if pending.exists() or pending.is_symlink():
+        _trusted_path(pending)
+        log = json.loads(read_regular(pending, 2000000, _INVALID))
+        committed = db.execute(
+            "SELECT 1 FROM mirage_sync WHERE generation=?", (log["generation"],)
+        ).fetchone()
+        if not committed:
+            for path, old in zip(_pool_files(root), log["before"], strict=True):
+                if _snapshot(path) != old:
+                    if old is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        _atomic_write_private(path, bytes.fromhex(old))
+        pending.unlink()
+    if lock.exists() or lock.is_symlink():
+        _trusted_path(lock)
+        if lock.stat().st_size:
+            raise ValueError(_INVALID)
+        lock.unlink()
+
+
+def _verify(root: Path, db: sqlite3.Connection, pin: str, config: Any) -> dict[str, Any]:
+    from .queue import _extended_limit
+
+    project, _, _ = bound_project(str(root), pin)
+    _, key, desktop = _pool_files(root)
+    binding = json.loads(read_regular(key, 65536, _INVALID))
+    _validate_pool_v2(project, pin, binding)
+    if config is not None:
+        saved = json.loads(read_regular(desktop, 65536, _INVALID))
+        if saved != config:
+            raise ValueError(_INVALID)
+    record = db.execute(
+        "SELECT attempts, digest FROM mirage_sync WHERE generation=?", (project.generation,)
+    ).fetchone()
+    if not record or record[1] != hashlib.sha256(encode_json([binding, config])).hexdigest():
+        raise ValueError(_INVALID)
+    limit = record[0]
+    limits = db.execute(
+        "SELECT max_parallel,max_attempts FROM pools WHERE pool=?", (_SYNC_POOL,)
+    ).fetchone()
+    if limits and tuple(limits) != (_SYNC_MAX_PARALLEL, limit):
+        raise ValueError(_INVALID)
+    if project.registry:
+        for ref in project.registry.entries.values():
+            if ref.limits.max_attempts != limit or ref.limits.max_parallel != _SYNC_MAX_PARALLEL:
+                raise ValueError(_INVALID)
+    return {"pin": pin, "effectiveLimit": _extended_limit(db, _SYNC_POOL, limit)}
+
+
+def _sync_queue(root: Path) -> Queue:
+    path = root / "jobs.sqlite3"
+    if path.exists() or path.is_symlink():
+        _trusted_path(path)
+    return Queue(path)
+
+
+def _publish(
+    root: Path,
+    manifest: dict[str, Any],
+    key: dict[str, Any],
+    config: Any,
+    limit: int,
+    explicit: bool,
+) -> None:
+    from .queue import update_pool_limits
+
+    generation = manifest["generation"]
+    lock = root / ".config-lock"
+    pending = root / ".pool-pending"
+    queue = _sync_queue(root)
+    with queue._connect(write=True) as db:
+        _recover(root, db)
+        os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        try:
+            paths = _pool_files(root)
+            before = [_snapshot(p) for p in paths]
+            _atomic_write_private(pending, dict(generation=generation, before=before))
+            update_pool_limits(db, _SYNC_POOL, _SYNC_MAX_PARALLEL, limit, explicit)
+            db.execute("DELETE FROM mirage_sync")
+            digest = hashlib.sha256(encode_json([key, config])).hexdigest()
+            db.execute("INSERT INTO mirage_sync VALUES (?,?,?)", (generation, limit, digest))
+            for path, new in zip(paths, (manifest, key, config), strict=True):
+                if new is not None:
+                    _atomic_write_private(path, new)
+            _verify(root, db, key["pin"], config)
+            db.commit()
+        finally:
+            db.rollback()
             db.execute("BEGIN IMMEDIATE")
-            try:
-                if db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pools'"
-                ).fetchone():
-                    db.execute(
-                        "UPDATE pools SET max_parallel=?, max_attempts=? WHERE pool=?",
-                        (max_parallel, max_attempts, _SYNC_POOL),
-                    )
-                db.execute("COMMIT")
-            except BaseException:
-                with suppress(sqlite3.Error):
-                    db.execute("ROLLBACK")
-                raise
+            _recover(root, db)
 
 
 def sync_pool(data: object) -> dict[str, Any]:
     """Create or atomically update the Mirage multi-model & local-agent dispatch pool."""
-    req = _validate_sync_pool(data)
+    if not isinstance(data, dict):
+        raise ValueError(_INVALID)
+    payload = dict(data)
+    desktop = payload.pop("desktop", None)
+    explicit = payload.pop("explicit", False)
+    if type(explicit) is not bool:
+        raise ValueError(_INVALID)
+    if desktop is not None:
+        if not isinstance(desktop, dict):
+            raise ValueError(_INVALID)
+        desktop = {**desktop, "schema": 2}
+    inspect = payload.keys() == {"verify"} or payload == {"recover": True}
+    req = {} if inspect else _validate_sync_pool(payload)
+    if not inspect and desktop is not None:
+        if (
+            desktop.get("limit") != req["limit"]
+            or desktop.get("adaptive") != req["adaptive"]
+            or sorted(desktop.get("capabilities", [])) != req["capabilities"]
+            or len(encode_json(desktop)) > 65536
+        ):
+            raise ValueError(_INVALID)
     base = access.directory()
     if ".." in base.parts or str(base).startswith(("//", "\\")) or base.is_symlink():
         raise ValueError(_INVALID)
@@ -515,10 +622,22 @@ def sync_pool(data: object) -> dict[str, Any]:
     root.mkdir(mode=0o700, exist_ok=True)
     _trusted_path(root, directory=True)
 
+    if inspect:
+        if "verify" in payload:
+            path = root / "jobs.sqlite3"
+            _trusted_path(path)
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                db.execute("BEGIN")
+                if (root / ".config-lock").exists() or (root / ".pool-pending").exists():
+                    raise ValueError("project_busy")
+                return _verify(root, db, payload["verify"], desktop)
+        with _sync_queue(root)._connect(write=True) as db:
+            _recover(root, db)
+        return {}
+
     generation = uuid4().hex
     folder = root / generation
     folder.mkdir(mode=0o700)
-    tmp_manifest = root / f"{generation}.tmp"
     published = False
     base_url = req["endpoint"].removesuffix("/v1/chat/completions")
     codex_base_url = req["endpoint"].removesuffix("/chat/completions")
@@ -537,7 +656,7 @@ def sync_pool(data: object) -> dict[str, Any]:
             if not row_caps:
                 continue
             route_id = item.get("id") or f"{_SYNC_POOL}-{idx:02}"
-            key_env = f"{_POOL_KEY_PREFIX}{idx:02}"
+            key_env = f"{_POOL_KEY_PREFIX}{len(rows) + 1:02}"
             priority = item.get("priority", idx)
             config: dict[str, Any] = {
                 "version": 1,
@@ -623,37 +742,17 @@ def sync_pool(data: object) -> dict[str, Any]:
             "grants": grants,
             "adaptive": req["adaptive"],
         }
-        write_new(tmp_manifest, manifest)
-        lock = root / ".config-lock"
-        try:
-            lock.mkdir(mode=0o700)
-        except FileExistsError:
-            raise ValueError("project_busy") from None
-        try:
-            os.replace(tmp_manifest, root / "agent.json")
-            published = True
-        finally:
-            lock.rmdir()
-        project, _, pin = bound_project(str(root), None)
-        if project.root != root or project.generation != generation:
-            raise ValueError(_INVALID)
-        _atomic_write_private(
-            key_path,
-            {
-                "version": 2,
-                "endpoint": req["endpoint"],
-                "pin": pin,
-                "routes": key_routes,
-            },
-        )
-        _sync_pool_queue_limits(root, _SYNC_MAX_PARALLEL, req["limit"])
-        external_grants = sorted(project.grants)
+        pin = hashlib.sha256(encode_json([str(root), manifest])).hexdigest()
+        key = dict(version=2, endpoint=req["endpoint"], pin=pin, routes=key_routes)
+        _publish(root, manifest, key, desktop, req["limit"], explicit)
+        published = True
+        external_grants = sorted(grants)
         return {
             "root": str(root),
             "pin": pin,
             "capabilities": [*LOCAL_TYPES, *external_grants],
             "external": external_grants,
-            "adaptive": project.adaptive,
+            "adaptive": req["adaptive"],
             "limit": req["limit"],
             "routes": [
                 {
@@ -668,8 +767,7 @@ def sync_pool(data: object) -> dict[str, Any]:
             ],
         }
     except BaseException:
-        tmp_manifest.unlink(missing_ok=True)
-        if not published:
+        if not published and not (root / ".pool-pending").exists():
             shutil.rmtree(folder, ignore_errors=True)
         raise
 

@@ -190,6 +190,7 @@ export class MirageAdminClient {
  saveUsageBudget(period: StatsPeriod, revision: string, policy: BudgetPolicy) {
    return this.request<UsageBudgetReport>('/admin/usage-budget?period=' + period, 'PUT', { revision, policy });
  }
+ inspectorWindow(){return this.request<{requests:number;fixes:number;samples:number;firstOutputMs:number|null}>('/admin/inspector/window')}
  inspector(){return this.request<RecordEntry[]>('/admin/inspector')} clearInspector(resetStats=false){return this.request<void>(resetStats?'/admin/inspector?resetStats=1':'/admin/inspector','DELETE')}
  capabilities(){return this.request<{records:ModelCapabilityRecord[]}>('/admin/capabilities')}
  setCapabilityOverride(payload:{upstreamId:string;model:string;supportsImages?:boolean;supportsTools?:boolean;supportsThinking?:boolean}){return this.request<ModelCapabilityRecord>('/admin/capabilities','PUT',payload)}

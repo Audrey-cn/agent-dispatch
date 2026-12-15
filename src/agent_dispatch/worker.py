@@ -537,4 +537,7 @@ def _execute_attempt(
     except Exception:
         # An interrupted executor may already have consumed budget. Never replay here.
         result = Execution(error="execution_error")
-    return queue.finish(claim, result, time.perf_counter_ns() - start)
+    elapsed = time.perf_counter_ns() - start
+    if binding and binding.kind == "cli" and binding.session:
+        return queue.finish(claim, result, elapsed, cli_client=binding.session.client)
+    return queue.finish(claim, result, elapsed)

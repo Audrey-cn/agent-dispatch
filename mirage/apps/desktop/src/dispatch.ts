@@ -84,7 +84,7 @@ function task(row: DispatchTask, detail = false, poolMode = false): DispatchTask
   if (!row || typeof row.id !== "string" || !taskId.test(row.id) || !validKind ||
       typeof row.state !== "string" || !Number.isSafeInteger(row.createdAt)) throw Error("Invalid dispatch receipt");
   const {id, kind, state, createdAt, executor, model, slot, provider, route, pool, elapsedMs, reason, inputTokens, outputTokens} = row;
-  if ((executor !== undefined && (executor !== "claude" && executor !== "codex")) ||
+  if ((executor !== undefined && (executor !== "claude" && executor !== "codex" && executor !== "cli")) ||
       [model, slot, provider, route, pool, reason].some(v => v !== undefined && typeof v !== "string") ||
       [elapsedMs, inputTokens, outputTokens].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0))) {
     throw Error("Invalid dispatch receipt");

@@ -30,7 +30,7 @@ const zh={
   running:'运行中',subtitle:'本机模型网关',
   slots:'模型槽位',instant:'即时生效',
   primaryUpstream:'主上游',selectUpstream:'选择上游',noSlots:'暂无模型槽位',
-  last5min:'近 5 分钟',requests:'次请求',ttft:'毫秒 TTFT',sanitizations:'次清洗',
+  last5min:'近 5 分钟',requests:'次请求',sanitizations:'次清洗',
   restoreOfficial:'恢复官方直连',openDeck:'打开控制台',
   bridged:'已接管 Antigravity',unbridged:'未接管 Antigravity'
  },
@@ -191,7 +191,7 @@ const en:Dict={
   running:'Running',subtitle:'Local model gateway',
   slots:'Model slots',instant:'Applies instantly',
   primaryUpstream:'Primary upstream',selectUpstream:'Select upstream',noSlots:'No model slots yet',
-  last5min:'Last 5 min',requests:'req',ttft:'ms TTFT',sanitizations:'sanitized',
+  last5min:'Last 5 min',requests:'req',sanitizations:'sanitized',
   restoreOfficial:'Restore direct connection',openDeck:'Open console',
   bridged:'Antigravity taken over',unbridged:'Antigravity not taken over'
  },

@@ -275,3 +275,7 @@ npm run dev:sandbox
 <p align="center">
   <a href="./CONTRIBUTING.md">贡献指南</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/issues">反馈问题</a> · <a href="./LICENSE">MIT 许可证</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/actions/workflows/mirage.yml">CI</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/releases/latest">最新版本</a>
 </p>
+
+## 0.6.2 候选与验证
+
+Mirage 0.6.2 / Dispatch 0.10.0rc8 是预发布候选。见[资源池恢复、旧批次批准失效与隔离验证](../docs/decisions/0033-mirage-preflight.md)。Windows 复制出的接入命令适用于 PowerShell；路径含空格时保留引号和 `&`。

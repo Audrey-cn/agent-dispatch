@@ -847,7 +847,7 @@ export default function App() {
           lang={lang}
           routes={routes}
           upstreams={upstreams}
-          records={records}
+          client={client}
           takeover={takeover}
           port={offline ? undefined : status?.port}
           selectPrimary={selectPrimary}

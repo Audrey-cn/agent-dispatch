@@ -1036,3 +1036,5 @@ label.dh-flat-main {
   color: var(--accent);
   white-space: nowrap;
 }
+
+.dh-policy-dialog .modal-body {grid-auto-rows: max-content; min-height: 0; overflow-y: auto}

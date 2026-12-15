@@ -1783,3 +1783,41 @@ it("keeps old conflicting IDs editable without advertising or forwarding ambiguo
     { id: "mirage@effort-high" }, { id: "renamed" },
   ]);
 });
+
+
+it('promotes a route without removing peer models and persists both rotations', async () => {
+  const cfg = routes('A', 'B', 'B');
+  const targets = cfg.slots[0]!.targets;
+  targets.forEach((t, i) => { t.model = 'm' + (i + 1); });
+  const { admin, gateway, dataDir } = await setup(['A', 'B'].map(id => profile(id, 'openai', 'http://127.0.0.1:1')), cfg);
+  for (const upstreamId of ['B', 'A']) {
+    const previous = gateway.store.getRoutes().slots[0]!.targets;
+    const response = await admin('routes/primary', 'POST', { slotId: 'mirage', upstreamId, previous });
+    expect(response.status).toBe(200);
+    expect((await response.json()).slots[0].targets).toEqual(upstreamId === 'B'
+      ? [targets[1], targets[0], targets[2]] : targets);
+  }
+  await gateway.stop();
+  const restored = createMirageServer({ dataDir, port: 0, configPath: join(dataDir, 'fixture-config.json'), ccSwitchLiveStatePath: join(dataDir, 'fixture-switch.json') });
+  expect(restored.store.getRoutes().slots[0]!.targets).toEqual(targets);
+});
+
+it('aggregates visible output beyond 100 details and expires without new traffic', async () => {
+  const { gateway: { inspector }, admin } = await setup([profile('A', 'openai', 'http://127.0.0.1:1')]);
+  const now = Date.now();
+  const window = async () => (await admin('inspector/window')).json();
+  const empty = { requests: 0, fixes: 0, firstOutputMs: null, samples: 0 };
+  expect(await window()).toEqual(empty);
+  for (let i = 0; i < 121; i++) inspector.push({
+    id: String(i), timestamp: new Date(now).toISOString(), slotId: 'mirage', upstreamId: 'A',
+    upstreamName: 'A', protocol: 'openai', targetModel: 'm1', isStream: true, statusCode: 200,
+    totalMs: 5100, ttfbMs: 50, firstOutputMs: [2400, 2400][i], hasImages: false,
+    imageCount: 0, toolCount: 0, sanitizations: [], failoverAttempts: [],
+  });
+  expect(inspector.list()).toHaveLength(100);
+  expect(await window()).toEqual({ requests: 121, fixes: 0, firstOutputMs: 2400, samples: 2 });
+  expect(inspector.fiveMinutes(now + 299000).requests).toBe(121);
+  expect(inspector.fiveMinutes(now + 300000)).toEqual(empty);
+  expect((await admin('inspector', 'DELETE')).status).toBe(204);
+  expect(await window()).toEqual(empty);
+});

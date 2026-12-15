@@ -577,12 +577,17 @@ async function smoke() {
       assert.equal(await evaluate('document.querySelector(' + JSON.stringify(row) + ').querySelector("code").textContent'), '#' + id.slice(-8));
       if (rank === 21) {
         await capture('queue-page-two');
+        await click('[data-logs-prev]:enabled');
+        await wait('[data-job="' + history[0] + '"][aria-current=true]');
+        await click('[data-logs-next]:enabled');
+        await wait(row);
+        await wait('[data-queue-detail="' + id + '"]');
+        window.focus(); wc.focus();
         await evaluate('document.querySelector(' + JSON.stringify(row) + ').focus()');
-        await click(row);
-        await delay(150);
-        assert.equal(await evaluate('document.activeElement === document.querySelector(".job-detail h3")'),true,'Keyboard activation should focus the detail heading');
-        await evaluate('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
-        assert.equal(await evaluate('document.activeElement === document.querySelector(' + JSON.stringify(row) + ')'),true,'Escape should return to the selected row');
+        for (const keyCode of ['Enter', 'Escape']) {
+          for (const type of ['keyDown','keyUp']) wc.sendInputEvent({type,keyCode});
+          await wait(keyCode === 'Enter' ? '.job-detail h3:focus' : row + ':focus');
+        }
       }
       if (rank === 20) {
         // A new entry should move the rank without changing the selected record.
@@ -690,7 +695,49 @@ async function smoke() {
     await wait('[data-cap-group=' + role + '][aria-checked=true]');
   }
   await capture('tab2-policy-modal');
-  await click('[data-policy-modal] .icon-button');
+  const policyDims = window.getSize();
+  window.setContentSize(880,580);
+  const usablePolicy = `(() => {
+    if (innerWidth !== 880 || innerHeight !== 580) return false;
+    const body = document.querySelector('[data-policy-modal] .modal-body');
+    const controls = [...body.querySelectorAll('[data-cap-group]')];
+    const hit = el => { const r=el.getBoundingClientRect();return r.width > 0 && r.height > 0 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); };
+    return body.scrollHeight > body.clientHeight && controls.length === 5 &&
+      controls.every(el => {el.scrollIntoView({block:'center',behavior:'instant'});return !el.disabled && hit(el)}) &&
+      hit(document.querySelector('[data-policy-modal] .primary-button')) && !!body.querySelector('[data-pool-limit][aria-label]');
+  })()`;
+  await delay(300);
+  assert.equal(await evaluate(usablePolicy), true, '880×580 role controls, label and completion button');
+  window.setSize(...policyDims);
+  const setLimit = (limit, leave) => evaluate(`(() => {
+    const input = document.querySelector('[data-pool-limit]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(String(limit))});
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    if (${leave}) {
+      document.querySelector('[data-policy-modal] .icon-button').click();
+      document.querySelector('[data-section-page=queue]').click();
+    }
+  })()`);
+  assert.equal(await evaluate("document.querySelector('[data-pool-limit]').value"),'500');
+  await setLimit(7,true);
+  await wait('[data-dispatch-logs=ready]');
+  await click('[data-section-page=dispatch-pool]');
+  await wait('[data-pool-sync=saved]');
+  assert.equal(await evaluate('window.mirageDesktop.dispatch.poolState().then(p=>p.config.limit)'),7);
+  if (process.platform === 'win32') {
+    const state = await evaluate('window.mirageDesktop.dispatch.poolState()');
+    const spaced = join(process.env.MIRAGE_DATA_DIR, 'fixture with spaces.cmd');
+    require('node:fs').copyFileSync(state.cliPath, spaced);
+    const invocation = "& '" + spaced.replaceAll("'", "''") + "' --version";
+    const output = require('node:child_process').execFileSync('powershell.exe',
+      ['-NoProfile','-NonInteractive','-Command',invocation], {encoding:'utf8', timeout:10000});
+    assert.match(output, /^agent-dispatch\s+\S+/i);
+  }
+  await click('[data-open-policy]');
+  await wait('[data-pool-limit]');
+  await setLimit(500,false);
+  await click('[data-policy-modal] .primary-button');
+  await wait('[data-pool-sync=saved]');
   await wait('[data-pool-section=roles]');
   await click('[data-role-row=frontend] .dh-role-trigger');
   await wait('[data-role-editor=frontend]');
@@ -1771,7 +1818,14 @@ if (process.versions.electron) {
     require('electron').app.exit(1);
   });
 } else {
-  launch().catch((error) => {
+  (async () => {
+    await launch();
+    if (process.env.CI === 'true' && !Object.keys(process.env).some(key =>
+      key.startsWith('MIRAGE_SMOKE_') && process.env[key] === '1')) {
+      process.env.MIRAGE_SMOKE_PAGING = '1';
+      await launch();
+    }
+  })().catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });
