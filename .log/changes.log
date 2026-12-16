@@ -77,3 +77,4 @@
 2026-12-12 | mirage/, integrations/mirage_worker.py, docs/decisions/0026-client-portal.md | 0.5.1 客户端注册表、分组导航、固定肖像与行内海报、任务书、私下核对、比选和离线演练
 2026-12-12 | mirage/, docs/decisions/0027-workspace-review.md | 0.5.2 多视角交互审查、独立海报、直接恢复与备份保护，移除宿主 MCP 写入
 2026-12-16 | src/agent_dispatch/, mirage/packages/core/src/, mirage/apps/desktop/src/, mirage/packages/ui/src/, schemas/, scripts/, integrations/ | 执行优化交接 P0/P1/P2：网关认证头与 null-origin CORS 收紧、桌面 IPC 校验与池同步错误提示、共享同步契约与限额 JSON、队列只读/读写 API 与 queue_views、F 级复杂度基线与门禁、巨型文件拆分、ruff/ESLint 门禁、文档自动索引与 CHANGELOG
+2026-12-16 | integrations/mirage_worker.py, scripts/check_complexity.py, docs/decisions/0035-optimization-hardening.md | 扫描审查未覆盖项：拆分 mirage_worker._dispatch F(44)→C(13)，复杂度门禁纳入该文件；单测与全量检查通过
