@@ -266,7 +266,7 @@ def test_pin_immutable_commit(fixture, base):
 def test_only_review_artifact_with_matching_digest(fixture):
     f = fixture
     task = f.submit(diff())
-    with f.queue._connect(write=True) as db:
+    with f.queue.write() as db:
         db.execute("UPDATE jobs SET artifact_sha256=? WHERE task_id=?", ("b" * 64, task))
     with pytest.raises(ValueError, match="digest_mismatch"):
         check_patch(f.queue, task, f.repo, f.base, [CODE])

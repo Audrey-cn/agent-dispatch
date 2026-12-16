@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mirage Dispatch pool sync v1",
+  "$comment": "Shared Python/TypeScript contract for the desktop --sync-pool payload. Runtime validators additionally enforce loopback-only endpoints, trusted CLI executables, unique tokens/route ids and sorted capabilities.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["endpoint", "capabilities", "limit", "adaptive", "routes"],
+  "properties": {
+    "endpoint": {
+      "type": "string",
+      "pattern": "^http://127\\.0\\.0\\.1:([1-9][0-9]{0,4})/v1/chat/completions$",
+      "maxLength": 80
+    },
+    "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 9,
+      "items": {
+        "type": "string",
+        "enum": ["docs", "summarize", "extract", "draft", "frontend", "code", "patch", "review", "vision"]
+      }
+    },
+    "limit": {"type": "integer", "minimum": 1, "maximum": 10000},
+    "adaptive": {"type": "boolean"},
+    "routes": {
+      "type": "array",
+      "maxItems": 48,
+      "items": {"oneOf": [{"$ref": "#/$defs/apiRoute"}, {"$ref": "#/$defs/cliRoute"}]}
+    }
+  },
+  "$defs": {
+    "routeBase": {
+      "type": "object",
+      "required": ["kind", "upstreamId", "provider", "model", "token", "routeKey"],
+      "properties": {
+        "upstreamId": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{1,128}$"},
+        "provider": {"type": "string", "minLength": 1, "maxLength": 128},
+        "model": {"type": "string", "minLength": 1, "maxLength": 256},
+        "token": {"type": "string", "pattern": "^mdp_[a-f0-9]{64}$"},
+        "routeKey": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 9,
+          "items": {
+            "type": "string",
+            "enum": ["docs", "summarize", "extract", "draft", "frontend", "code", "patch", "review", "vision"]
+          }
+        },
+        "priority": {"type": "integer", "minimum": 1, "maximum": 1000}
+      }
+    },
+    "apiRoute": {
+      "allOf": [
+        {"$ref": "#/$defs/routeBase"},
+        {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {"kind": {"const": "api"}},
+          "additionalProperties": false,
+          "not": {"required": ["client", "executable"]}
+        }
+      ]
+    },
+    "cliRoute": {
+      "allOf": [
+        {"$ref": "#/$defs/routeBase"},
+        {
+          "type": "object",
+          "required": ["kind", "client", "executable"],
+          "properties": {
+            "kind": {"const": "cli"},
+            "client": {"enum": ["claude", "codex"]},
+            "executable": {"type": "string", "minLength": 1, "maxLength": 4096}
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

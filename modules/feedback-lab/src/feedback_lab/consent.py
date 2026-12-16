@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -59,12 +59,10 @@ def _create(path: Path) -> None:
             db.execute("PRAGMA user_version=1")
             for ddl in _SCHEMA:
                 db.execute(ddl)
-        try:
-            os.link(name, path)
-        except FileExistsError:
-            pass  # The concurrently created file is checked below.
+        with suppress(FileExistsError):
+            os.link(name, path)  # The concurrently created file is checked below.
     finally:
-        os.unlink(name)
+        Path(name).unlink()
 
 
 def _file(path: Path) -> None:

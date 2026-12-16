@@ -62,9 +62,7 @@ def _trusted_user_dir(path: Path) -> bool:
         return False
     if not stat.S_ISDIR(info.st_mode):
         return False
-    if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o022):
-        return False
-    return True
+    return not (os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o022))
 
 
 def _host_config_dir(env_name: str, default: Path) -> Path:
@@ -292,11 +290,11 @@ def _write_skill(target_dir: Path, content: bytes) -> str | None:
                 handle.flush()
                 os.fsync(handle.fileno())
             if os.name == "posix":
-                os.chmod(tmp, 0o644)
-            os.replace(tmp, skill_file)
+                Path(tmp).chmod(0o644)
+            Path(tmp).replace(skill_file)
         except BaseException:
             with suppress(OSError):
-                os.unlink(tmp)
+                Path(tmp).unlink()
             raise
     except OSError:
         return None
@@ -414,20 +412,20 @@ def _align_cli_link(home: Path, data_dir: Path) -> bool:
     dest = local_bin / "agent-dispatch"
     try:
         if dest.is_symlink():
-            current = os.readlink(dest)
+            current = str(dest.readlink())
             if current == str(managed):
                 return True
             if "agent-dispatch" not in current and "mirage-dispatch" not in current:
                 return False
             tmp = local_bin / f".agent-dispatch.{os.getpid()}.tmp"
             tmp.unlink(missing_ok=True)
-            os.symlink(str(managed), tmp)
-            os.replace(tmp, dest)
+            tmp.symlink_to(managed)
+            tmp.replace(dest)
             return True
         if dest.exists():
             # Never overwrite an operator-managed regular executable.
             return False
-        os.symlink(str(managed), dest)
+        dest.symlink_to(managed)
         return True
     except OSError:
         return False

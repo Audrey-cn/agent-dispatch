@@ -51,7 +51,7 @@ def _location(path: Path) -> Path:
         info = parent.lstat()
         if parent == path.parent:
             _private(info, directory=True)
-        elif sys.platform == "darwin" and info.st_uid == 0 and str(parent) in ("/tmp", "/var"):
+        elif sys.platform == "darwin" and info.st_uid == 0 and str(parent) in ("/tmp", "/var"):  # noqa: S108 - whitelisted macOS aliases
             continue  # System aliases of /private/tmp and /private/var.
         elif (
             not stat.S_ISDIR(info.st_mode)
@@ -123,7 +123,7 @@ def _publish(path: Path, lock: Path, prior: bytes | None, raw: bytes) -> None:
         else:
             if _read(path) != prior:
                 raise ValueError("inbox_changed")
-            os.replace(staged, path)
+            staged.replace(path)
     finally:
         staged.unlink(missing_ok=True)
 

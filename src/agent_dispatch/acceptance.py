@@ -29,9 +29,13 @@ def _json(raw: str) -> Any:
 
 def _get(data: Any, path: list[str | int]) -> Any:
     for key in path:
-        if type(key) is str and isinstance(data, dict) and key in data:
+        if type(key) is str and isinstance(data, dict):
+            if key not in data:
+                return _UNSET
             data = data[key]
-        elif type(key) is int and isinstance(data, list) and key < len(data):
+        elif type(key) is int and isinstance(data, list):
+            if key >= len(data):
+                return _UNSET
             data = data[key]
         else:
             return _UNSET

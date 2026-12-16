@@ -52,7 +52,7 @@ def host(tmp_path, monkeypatch, capfd):
         return research._lab(root, db, create=True).choose(enabled=True)["epoch"]
 
     def tags():
-        with Queue(db)._connect() as conn:
+        with Queue(db).read() as conn:
             if not conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='research_enrollment'"
             ).fetchone():

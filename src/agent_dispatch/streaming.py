@@ -229,7 +229,8 @@ def run_stream_api(
     result = _request(
         endpoint, secret, timeout=timeout, cancelled=cancelled, payload=payload, stream=reader
     )
-    assert isinstance(result, Execution)
+    if not isinstance(result, Execution):
+        raise ValueError("invalid_execution_result")
     if result.error not in ("cancelled", "timeout", "progress_timeout") and cancelled():
         result = _cancelled_after_response(result)
     return replace(

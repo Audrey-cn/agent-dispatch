@@ -299,7 +299,7 @@ def test_successful_probe_supersedes_same_registered_binding(queue):
 
 def test_old_worker_evidence_does_not_enable_new_rule(queue):
     task = finish(queue)
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         db.execute("UPDATE attempts SET claim_version=4 WHERE task_id=?", (task,))
     assert remedies.preview(queue, task)["reason"] == "no_matching_rule"
 

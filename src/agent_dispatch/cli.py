@@ -7,6 +7,7 @@ import os
 import shutil
 import sqlite3
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
@@ -230,147 +231,199 @@ def _submission_input(args: argparse.Namespace, inherit: bool) -> tuple[str, str
     return text, context
 
 
-def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
-    cmd = args.command
-    if cmd == "verify":
-        from .verification import verify
+def _verify_command(args: argparse.Namespace) -> tuple[object, bool]:
+    from .verification import verify
 
-        return verify(args.code, args.agent), True
-    if cmd == "connect":
-        from .connect import connect
+    return verify(args.code, args.agent), True
 
-        return (
-            connect(
-                code=args.code,
-                agent=args.agent,
-                install_skills=not args.no_skills,
-                align_cli=not args.no_cli_link,
-            ),
-            True,
-        )
-    if cmd == "access-status":
-        from .access import status
 
-        return status(), True
-    if cmd == "tokens":
-        return token_command(args), True
-    if cmd == "savings":
-        return savings_command(args), True
-    if cmd == "extend-pool":
-        return Queue(args.db).extend_pool(
-            args.pool, args.by, expected=args.if_max, execute=args.execute
-        ), True
-    managed = (
-        agent_command(args, _submission_input)
-        or cascade_command(args)
-        or contract_test_command(args)
-        or profile_command(args)
-        or shared_pool_command(args)
-        or research_command(args)
-        or remedy_command(args)
-        or study_command(args)
-        or delegation_command(args)
-        or batch_command(args)
-        or batch_results_command(args)
-        or forecast_command(args)
-        or delivery_command(args)
-        or workflow_command(args)
-        or free_command(args)
-        or probe_command(args)
-        or trial_command(args)
-        or patch_command(args)
-        or pack_command(args)
-        or window_command(args)
-        or provider_command(args)
-        or operation(args)
+def _connect_command(args: argparse.Namespace) -> tuple[object, bool]:
+    from .connect import connect
+
+    return (
+        connect(
+            code=args.code,
+            agent=args.agent,
+            install_skills=not args.no_skills,
+            align_cli=not args.no_cli_link,
+        ),
+        True,
     )
-    if managed is not None:
-        return managed
-    if cmd == "doctor":
-        known = ("claude", "codex", "hermes", "agy", "gemini", "opencode", "pi")
-        matches = [name for name in known if shutil.which(name)]
-        info: dict[str, object] = {
-            "path_matches": matches,
-            "live_probe": False,
-        }
-        if args.scan:
-            info["agents"] = {name: choices(name) for name in matches}
-        if args.binding:
-            binding = read_binding(args.binding)
-            info.update(route=binding.route, pool=binding.pool, model=binding.model)
-            info.update(binding.session_info())
-            try:
-                binding.preflight()
-            except ValueError as error:
-                return {**info, "preflight": str(error)}, False
-            info["preflight"] = "ready"
-        return info, True
-    if cmd == "setup":
-        configured = configure(args.binding, args.output, args.mode)
-        return configured, args.output is None or bool(configured["saved"])
-    if cmd == "plan":
-        result = plan(
-            read_config(args.profile),
-            args.capability,
-            local_only=args.local_only,
-            pool=args.pool,
-            route_id=args.route,
-        )
-        return result, result["selected"] is not None
-    if cmd == "demo":
-        receipt = run_demo(args.scenario)
-        body = (
-            demo_ledger(receipt)
-            if args.format == "ledger"
-            else {"demo": True, "scenario": args.scenario, **asdict(receipt)}
-        )
-        return body, receipt.outcome == "accepted"
-    if cmd == "submit":
-        vision = read_vision(args.workspace, args.image, args.region)
-        acceptance = read_contract(args.acceptance)
-        policy = selection_for(args)
-        if policy is not None:
-            text, context = _submission_input(args, policy.scope == "inherit")
-            queue = Queue(args.db)
-            task = policy.submit(
-                queue,
-                key=args.key,
-                text=text,
-                context=context,
-                retry_on_reject=args.retry_on_reject,
-                repair_json=args.repair_json,
-                expected_sha256=args.expect_sha256,
-                acceptance=acceptance,
-                vision=vision,
-            )
-            record = queue.inspect(task)
-            if policy.scope == "inherit":
-                record["warning"] = WARNING
-            return record, True
-        selected = read_binding(args.binding) if args.binding else None
-        text, context = _submission_input(args, bool(selected and selected.inherits))
-        job = prepare_text(
+
+
+def _access_status_command(args: argparse.Namespace) -> tuple[object, bool]:
+    from .access import status
+
+    return status(), True
+
+
+def _tokens_command(args: argparse.Namespace) -> tuple[object, bool]:
+    return token_command(args), True
+
+
+def _savings_command(args: argparse.Namespace) -> tuple[object, bool]:
+    return savings_command(args), True
+
+
+def _extend_pool_command(args: argparse.Namespace) -> tuple[object, bool]:
+    return Queue(args.db).extend_pool(
+        args.pool, args.by, expected=args.if_max, execute=args.execute
+    ), True
+
+
+_SIMPLE_COMMANDS: dict[str, Callable[[argparse.Namespace], tuple[object, bool]]] = {
+    "verify": _verify_command,
+    "connect": _connect_command,
+    "access-status": _access_status_command,
+    "tokens": _tokens_command,
+    "savings": _savings_command,
+    "extend-pool": _extend_pool_command,
+}
+
+
+def _managed_command(args: argparse.Namespace) -> tuple[object, bool] | None:
+    handlers: tuple[Callable[[], tuple[object, bool] | None], ...] = (
+        lambda: agent_command(args, _submission_input),
+        lambda: cascade_command(args),
+        lambda: contract_test_command(args),
+        lambda: profile_command(args),
+        lambda: shared_pool_command(args),
+        lambda: research_command(args),
+        lambda: remedy_command(args),
+        lambda: study_command(args),
+        lambda: delegation_command(args),
+        lambda: batch_command(args),
+        lambda: batch_results_command(args),
+        lambda: forecast_command(args),
+        lambda: delivery_command(args),
+        lambda: workflow_command(args),
+        lambda: free_command(args),
+        lambda: probe_command(args),
+        lambda: trial_command(args),
+        lambda: patch_command(args),
+        lambda: pack_command(args),
+        lambda: window_command(args),
+        lambda: provider_command(args),
+        lambda: operation(args),
+    )
+    for handler in handlers:
+        result = handler()
+        if result is not None:
+            return result
+    return None
+
+
+def _doctor_command(args: argparse.Namespace) -> tuple[object, bool]:
+    known = ("claude", "codex", "hermes", "agy", "gemini", "opencode", "pi")
+    matches = [name for name in known if shutil.which(name)]
+    info: dict[str, object] = {
+        "path_matches": matches,
+        "live_probe": False,
+    }
+    if args.scan:
+        info["agents"] = {name: choices(name) for name in matches}
+    if args.binding:
+        binding = read_binding(args.binding)
+        info.update(route=binding.route, pool=binding.pool, model=binding.model)
+        info.update(binding.session_info())
+        try:
+            binding.preflight()
+        except ValueError as error:
+            return {**info, "preflight": str(error)}, False
+        info["preflight"] = "ready"
+    return info, True
+
+
+def _setup_command(args: argparse.Namespace) -> tuple[object, bool]:
+    configured = configure(args.binding, args.output, args.mode)
+    return configured, args.output is None or bool(configured["saved"])
+
+
+def _plan_command(args: argparse.Namespace) -> tuple[object, bool]:
+    result = plan(
+        read_config(args.profile),
+        args.capability,
+        local_only=args.local_only,
+        pool=args.pool,
+        route_id=args.route,
+    )
+    return result, result["selected"] is not None
+
+
+def _demo_command(args: argparse.Namespace) -> tuple[object, bool]:
+    receipt = run_demo(args.scenario)
+    body = (
+        demo_ledger(receipt)
+        if args.format == "ledger"
+        else {"demo": True, "scenario": args.scenario, **asdict(receipt)}
+    )
+    return body, receipt.outcome == "accepted"
+
+
+def _submit_command(args: argparse.Namespace) -> tuple[object, bool]:
+    vision = read_vision(args.workspace, args.image, args.region)
+    acceptance = read_contract(args.acceptance)
+    policy = selection_for(args)
+    if policy is not None:
+        text, context = _submission_input(args, policy.scope == "inherit")
+        queue = Queue(args.db)
+        task = policy.submit(
+            queue,
+            key=args.key,
             text=text,
             context=context,
-            key=args.key,
-            profile=read_config(args.profile) if args.profile else LOCAL_PROFILE,
-            capability=args.capability,
-            route_id=args.route,
-            pool=args.pool,
+            retry_on_reject=args.retry_on_reject,
+            repair_json=args.repair_json,
             expected_sha256=args.expect_sha256,
             acceptance=acceptance,
             vision=vision,
-            retry_on_reject=args.retry_on_reject,
-            repair_json=args.repair_json,
-            binding=selected,
         )
-        queue = Queue(args.db)
-        snapshot = queue.inspect(queue.submit(job))
-        if selected and selected.inherits:
-            snapshot.update(selected.session_info())
-        return snapshot, True
-
+        record = queue.inspect(task)
+        if policy.scope == "inherit":
+            record["warning"] = WARNING
+        return record, True
+    selected = read_binding(args.binding) if args.binding else None
+    text, context = _submission_input(args, bool(selected and selected.inherits))
+    job = prepare_text(
+        text=text,
+        context=context,
+        key=args.key,
+        profile=read_config(args.profile) if args.profile else LOCAL_PROFILE,
+        capability=args.capability,
+        route_id=args.route,
+        pool=args.pool,
+        expected_sha256=args.expect_sha256,
+        acceptance=acceptance,
+        vision=vision,
+        retry_on_reject=args.retry_on_reject,
+        repair_json=args.repair_json,
+        binding=selected,
+    )
     queue = Queue(args.db)
+    snapshot = queue.inspect(queue.submit(job))
+    if selected and selected.inherits:
+        snapshot.update(selected.session_info())
+    return snapshot, True
+
+
+def _run_task(args: argparse.Namespace, queue: Queue, task: str) -> None:
+    if args.registry:
+        if args.binding:
+            raise ValueError("conflicting_selection")
+        registry = load_registry(args.registry)
+        job = queue.get_job(task)
+        ref = registry.entries.get(job.route)
+        if not job.pool or not ref:
+            raise ValueError("unregistered")
+        saved = Selection(registry, job.pool, job.capability, ref.scope)
+        run_job(queue, task, saved.binding_for(job))
+    else:
+        if queue.inspect(task).get("decision"):
+            raise ValueError("registry_required")
+        run_job(queue, task, read_binding(args.binding) if args.binding else None)
+
+
+def _task_command(args: argparse.Namespace, queue: Queue, cmd: str) -> tuple[object, bool]:
     if cmd == "list":
         return {"tasks": queue.recent(args.limit)}, True
     if cmd == "pools":
@@ -397,20 +450,7 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
 
         return start_task(queue, task, binding=args.binding, registry=args.registry), True
     if cmd == "run":
-        if args.registry:
-            if args.binding:
-                raise ValueError("conflicting_selection")
-            registry = load_registry(args.registry)
-            job = queue.get_job(task)
-            ref = registry.entries.get(job.route)
-            if not job.pool or not ref:
-                raise ValueError("unregistered")
-            saved = Selection(registry, job.pool, job.capability, ref.scope)
-            run_job(queue, task, saved.binding_for(job))
-        else:
-            if queue.inspect(task).get("decision"):
-                raise ValueError("registry_required")
-            run_job(queue, task, read_binding(args.binding) if args.binding else None)
+        _run_task(args, queue, task)
     elif cmd == "cancel":
         queue.cancel(task)
     elif cmd == "review":
@@ -424,6 +464,31 @@ def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
     snapshot = queue.inspect(task, show_artifact=cmd == "inspect" and args.show_artifact)
     # A review candidate is intentionally distinct from an accepted result.
     return snapshot, cmd != "run" or snapshot["state"] == "accepted"
+
+
+def _basic_command(args: argparse.Namespace, cmd: str) -> tuple[object, bool]:
+    if cmd == "doctor":
+        return _doctor_command(args)
+    if cmd == "setup":
+        return _setup_command(args)
+    if cmd == "plan":
+        return _plan_command(args)
+    if cmd == "demo":
+        return _demo_command(args)
+    if cmd == "submit":
+        return _submit_command(args)
+    return _task_command(args, Queue(args.db), cmd)
+
+
+def _dispatch(args: argparse.Namespace) -> tuple[object, bool]:
+    cmd = args.command
+    simple = _SIMPLE_COMMANDS.get(cmd)
+    if simple is not None:
+        return simple(args)
+    managed = _managed_command(args)
+    if managed is not None:
+        return managed
+    return _basic_command(args, cmd)
 
 
 def configure_stdio() -> None:
@@ -483,10 +548,12 @@ def main(argv: list[str] | None = None) -> int:
 
             clear_authorized_env(authorized_env)
     if args.command == "tokens" and not args.json:
-        assert isinstance(result, dict)
+        if not isinstance(result, dict):
+            raise ValueError("invalid_result")
         print(render(result, args.by_model))
     elif args.command == "savings" and not args.json:
-        assert isinstance(result, dict)
+        if not isinstance(result, dict):
+            raise ValueError("invalid_result")
         print(render_savings(result))
     elif args.command == "batch-results":
         sys.stdout.buffer.write(encode_json(result) + b"\n")

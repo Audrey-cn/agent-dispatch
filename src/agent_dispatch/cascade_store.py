@@ -83,6 +83,86 @@ def _hint(contract: str, evidence: Json) -> Json:
     return result
 
 
+def _transport_conflict(stage: Stage, job: Job, observation: Json, http: object) -> bool:
+    if observation.get("reported_success") is False:
+        return True
+    if stage.binding.metered_cli and (
+        observation.get("reported_success") is not True
+        or observation.get("exit_code") != 0
+        or http != 200
+        or (validated_executor_usage(job.kind, observation.get("usage")) or {}).get("total_tokens")
+        is None
+    ):
+        return True
+    if observation.get("tool_receipt") is not None:
+        return True
+    return http is not None and (type(http) is not int or not 200 <= http < 300)
+
+
+def _accepted_settled(row: Json, attempt: Json, state: str, reason: str) -> bool:
+    return (
+        state == attempt["state"] == "accepted"
+        and reason == "verified"
+        and attempt["settled_at"] is not None
+        and row["events"][-1]["reason"] == reason
+    )
+
+
+def _failed_settled(row: Json, attempt: Json, state: str, reason: str, observation: Json) -> bool:
+    return (
+        state == attempt["state"] == "failed"
+        and reason in QUALITY
+        and attempt["settled_at"] is not None
+        and row["events"][-1]["reason"] == reason
+        and not observation.get("tool_receipt")
+        and row["artifact"] is None
+    )
+
+
+def _validate_accepted(
+    item: Part, observation: Json, evidence: object, row: Json, body: object
+) -> None:
+    if (
+        not isinstance(body, str)
+        or digest(body) != row["artifact_sha256"]
+        or digest(body) != observation.get("artifact_sha256")
+        or not item.check(body)
+        or (item.contract and evidence != acceptance.verify(item.contract, body))
+        or observation.get("error")
+        or observation.get("tool_receipt") is not None
+        or observation.get("reported_success") is False
+    ):
+        raise ValueError(_CHANGED)
+
+
+def _validate_rejected(
+    item: Part,
+    observation: Json,
+    evidence: object,
+    reason: str,
+    body_hash: object,
+) -> None:
+    if (
+        observation.get("error") != ("truncated" if reason == "truncated" else None)
+        or (
+            reason == "check_failed"
+            and (
+                not item.contract
+                or not isinstance(evidence, dict)
+                or evidence.get("passed") is not False
+                or not evidence.get("failed")
+                or evidence.get("sha256") != digest(item.contract)
+            )
+        )
+        or (
+            reason in ("check_failed", "digest_mismatch")
+            and (not isinstance(body_hash, str) or not re.fullmatch("[a-f0-9]{64}", body_hash))
+        )
+        or (reason == "digest_mismatch" and (not item.expected or body_hash == item.expected))
+    ):
+        raise ValueError(_CHANGED)
+
+
 @dataclass
 class Snapshot:
     plan: Plan
@@ -93,9 +173,14 @@ class Snapshot:
     input_bytes: int = 0
     registered: bool = False
 
-    def _observe(
-        self, db: sqlite3.Connection, ref: sqlite3.Row, item: Part, stage: Stage, job: Job
-    ) -> tuple[str, str, Json]:
+    def _load_stored(
+        self,
+        db: sqlite3.Connection,
+        ref: sqlite3.Row,
+        item: Part,
+        stage: Stage,
+        job: Job,
+    ) -> tuple[Any, Json]:
         task = ref["task"]
         row = Queue._inspect(db, task, show_artifact=True)
         spec = db.execute("SELECT spec,submit_key FROM jobs WHERE task_id=?", (task,)).fetchone()
@@ -109,6 +194,12 @@ class Snapshot:
             or row["events"][-1]["state"] != row["state"]
         ):
             raise ValueError(_CHANGED)
+        return task, row
+
+    def _observe(
+        self, db: sqlite3.Connection, ref: sqlite3.Row, item: Part, stage: Stage, job: Job
+    ) -> tuple[str, str, Json]:
+        task, row = self._load_stored(db, ref, item, stage, job)
         trace: Json = dict(stage=stage.name, task_id=task)
         attempts, state = row["attempts"], row["state"]
         if not attempts and state in ("pending", "cancelled"):
@@ -123,96 +214,11 @@ class Snapshot:
         evidence = observation.get("verification") or {}
         body_hash = observation.get("artifact_sha256")
         model_ok = observation.get("model") == job.requested_model
-        passed = False
-        reason = a["reason"]
-        if state in ("running", "cancelling", "uncertain"):
-            status = "reconcile" if state == "uncertain" else "running"
-            reason = "effect_unknown" if state == "uncertain" else state
-        elif state == "cancelled":
-            status, reason = "failed", "cancelled"
-        elif (
-            observation.get("reported_success") is False
-            or (
-                stage.binding.metered_cli
-                and (
-                    observation.get("reported_success") is not True
-                    or observation.get("exit_code") != 0
-                    or http != 200
-                    or (validated_executor_usage(job.kind, observation.get("usage")) or {}).get(
-                        "total_tokens"
-                    )
-                    is None
-                )
-            )
-            or observation.get("tool_receipt") is not None
-            or (http is not None and (type(http) is not int or not 200 <= http < 300))
-        ):
-            status, reason = "review", "transport_conflict"
-        elif a["state"] == "review" or state == "review" or not model_ok:
-            status, reason = (
-                "review",
-                ("identity_unverified" if not model_ok else "review_required"),
-            )
-        elif (
-            state == a["state"] == "accepted"
-            and reason == "verified"
-            and a["settled_at"] is not None
-            and row["events"][-1]["reason"] == reason
-        ):
-            body = row["artifact"]
-            if (
-                not isinstance(body, str)
-                or digest(body) != row["artifact_sha256"]
-                or digest(body) != observation.get("artifact_sha256")
-                or not item.check(body)
-                or (item.contract and evidence != acceptance.verify(item.contract, body))
-                or observation.get("error")
-                or observation.get("tool_receipt") is not None
-                or observation.get("reported_success") is False
-            ):
-                raise ValueError(_CHANGED)
+        status, reason, passed, body = self._classify(
+            item, stage, job, row, a, observation, evidence, state, http, body_hash, model_ok, trace
+        )
+        if body is not None:
             self.bodies[item.id] = body
-            status, passed = "accepted", True
-        elif (
-            state == a["state"] == "failed"
-            and reason in QUALITY
-            and a["settled_at"] is not None
-            and row["events"][-1]["reason"] == reason
-            and not observation.get("tool_receipt")
-            and row["artifact"] is None
-        ):
-            if (
-                observation.get("error") != ("truncated" if reason == "truncated" else None)
-                or (
-                    reason == "check_failed"
-                    and (
-                        not item.contract
-                        or not isinstance(evidence, dict)
-                        or evidence.get("passed") is not False
-                        or not evidence.get("failed")
-                        or evidence.get("sha256") != digest(item.contract)
-                    )
-                )
-                or (
-                    reason in ("check_failed", "digest_mismatch")
-                    and (
-                        not isinstance(body_hash, str)
-                        or not re.fullmatch("[a-f0-9]{64}", body_hash)
-                    )
-                )
-                or (
-                    reason == "digest_mismatch"
-                    and (not item.expected or body_hash == item.expected)
-                )
-            ):
-                raise ValueError(_CHANGED)
-            if reason == "check_failed" and item.contract:
-                trace["check"] = _hint(item.contract, evidence)
-            status = "rejected"
-        else:
-            # A settled transport failure, operator reconciliation, or cancellation
-            # never licenses another provider request.
-            status, reason = "review", "non_quality_stop"
         self.input_bytes += len(job.brief.encode())
         self.rows.append(
             dict(
@@ -231,6 +237,53 @@ class Snapshot:
         )
         trace.update(reason=reason, attempt_id=a["attempt_id"])
         return status, reason, trace
+
+    def _classify(
+        self,
+        item: Part,
+        stage: Stage,
+        job: Job,
+        row: Json,
+        attempt: Json,
+        observation: Json,
+        evidence: Json,
+        state: str,
+        http: object,
+        body_hash: object,
+        model_ok: bool,
+        trace: Json,
+    ) -> tuple[str, str, bool, str | None]:
+        reason = attempt["reason"]
+        if state in ("running", "cancelling", "uncertain"):
+            return (
+                ("reconcile" if state == "uncertain" else "running"),
+                ("effect_unknown" if state == "uncertain" else state),
+                False,
+                None,
+            )
+        if state == "cancelled":
+            return "failed", "cancelled", False, None
+        if _transport_conflict(stage, job, observation, http):
+            return "review", "transport_conflict", False, None
+        if attempt["state"] == "review" or state == "review" or not model_ok:
+            return (
+                "review",
+                ("identity_unverified" if not model_ok else "review_required"),
+                False,
+                None,
+            )
+        if _accepted_settled(row, attempt, state, reason):
+            body = row["artifact"]
+            _validate_accepted(item, observation, evidence, row, body)
+            return "accepted", reason, True, body
+        if _failed_settled(row, attempt, state, reason, observation):
+            _validate_rejected(item, observation, evidence, reason, body_hash)
+            if reason == "check_failed" and item.contract:
+                trace["check"] = _hint(item.contract, evidence)
+            return "rejected", reason, False, None
+        # A settled transport failure, operator reconciliation, or cancellation
+        # never licenses another provider request.
+        return "review", "non_quality_stop", False, None
 
     def read(self, db: sqlite3.Connection) -> None:
         plan = self.plan

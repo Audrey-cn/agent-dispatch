@@ -22,7 +22,7 @@ Json = dict[str, Any]
 
 
 def _saved(q: Queue, plan: Plan) -> list[Json] | None:
-    with q._connect() as db:
+    with q.read() as db:
         if not db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflows_v1'"
         ).fetchone():
@@ -51,7 +51,7 @@ def _register(project: Project, q: Queue, plan: Plan, choices: list[Json], appro
     for node, choice in zip(plan.nodes, choices, strict=True):
         if choice["source"] == "auto":
             plan.call(project, q, node, preview=True, approved=choice["plan_sha256"], pin=True)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS workflows_v1("
             "id TEXT PRIMARY KEY,scope TEXT NOT NULL,plan_sha TEXT UNIQUE NOT NULL,"
@@ -76,7 +76,7 @@ def _register(project: Project, q: Queue, plan: Plan, choices: list[Json], appro
 def _handoff(q: Queue, approved: str, node: Node, candidate: str | None) -> str | None:
     if candidate is not None and not node.check(candidate):
         raise ValueError("workflow_check_failed")
-    with q._connect(write=candidate is not None) as db:
+    with q.write() if candidate is not None else q.read() as db:
         if candidate is not None:
             db.execute(
                 "INSERT INTO workflow_handoffs_v1 VALUES(?,?,?,?) "

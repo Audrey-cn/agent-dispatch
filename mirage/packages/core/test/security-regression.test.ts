@@ -88,6 +88,34 @@ it("never connects to a mapped loopback service or private IP", async () => {
   } finally { listener.close(); }
 });
 
+
+it("does not grant CORS to opaque origins and never accepts admin tokens in the query string", async () => {
+  const { base, server } = await fixture();
+  const opaque = await fetch(base + "/admin/client-key", {
+    headers: { Origin: "null", authorization: "Bearer " + server.adminToken },
+  });
+  expect(opaque.status).toBe(401);
+  expect(opaque.headers.get("access-control-allow-origin")).toBeNull();
+  const opaqueHeader = await fetch(base + "/admin/client-key", {
+    headers: { Origin: "null", "x-mirage-admin-token": server.adminToken },
+  });
+  expect(opaqueHeader.status).toBe(200);
+  expect(opaqueHeader.headers.get("access-control-allow-origin")).toBe("null");
+  const preflight = await fetch(base + "/admin/client-key", {
+    method: "OPTIONS",
+    headers: { Origin: "null", "access-control-request-headers": "x-mirage-admin-token" },
+  });
+  expect(preflight.status).toBe(204);
+  expect(preflight.headers.get("access-control-allow-origin")).toBe("null");
+  const deniedPreflight = await fetch(base + "/admin/client-key", {
+    method: "OPTIONS",
+    headers: { Origin: "null", "access-control-request-headers": "authorization" },
+  });
+  expect(deniedPreflight.headers.get("access-control-allow-origin")).toBeNull();
+  const query = await fetch(base + "/admin/client-key?token=" + server.adminToken);
+  expect(query.status).toBe(401);
+});
+
 it("blocks sandbox host discovery and import even with admin credentials", async () => {
   const { admin } = await fixture();
   for (const app of ["local-apps", "cc-switch"]) {

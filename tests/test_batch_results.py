@@ -181,7 +181,7 @@ def test_bad_evidence_aborts_page_and_legacy_single_read(cli, damage):
     fixed = pinned_batch(
         load_project(Path("project")), queue, ("unique-lines",), MANIFEST, args[-1]
     )
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         db.execute(damage)
     assert cli(*args, code=2) == "invalid_result_digest"
     with pytest.raises(ValueError, match="invalid_result_digest"):
@@ -213,6 +213,6 @@ def test_project_and_manifest_bound_for_cli_and_mcp(cli):
 
 def test_even_filtered_reads_recheck_registration_of_all_nodes(cli):
     args = run(cli, node("a", "one"), node("b", "two"))
-    with Queue(DB)._connect(write=True) as db:
+    with Queue(DB).write() as db:
         db.execute("UPDATE batch_nodes SET deps='[\"a\"]' WHERE name='b'")
     assert cli(*args, "--node", "a", code=2) == "stale_batch_plan"

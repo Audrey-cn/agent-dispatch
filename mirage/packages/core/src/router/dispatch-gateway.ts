@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { DISPATCH_LIMITS } from "../config/dispatch-contract.js";
 import type { IncomingMessage } from "node:http";
 import { executeAdapter, UpstreamError } from "../adapters/index.js";
 import {
@@ -25,8 +26,11 @@ const PATH = "/v1/chat/completions";
 const POOL_SLOT_PREFIX = "dispatch-pool:";
 const TTL = 120_000;
 const MAX_OUTPUT = 1024;
-const POOL_MAX_OUTPUT = 8192;
-const POOL_COMPLETION_TIMEOUT_MS = 110_000;
+// Shared with Python pool sync; the gateway completion timeout is 10s shorter
+// than the worker route timeout so the client gets a structured timeout first.
+const POOL_MAX_OUTPUT = DISPATCH_LIMITS.gateway.poolMaxOutputTokens;
+const POOL_COMPLETION_TIMEOUT_MS = DISPATCH_LIMITS.gateway.poolCompletionTimeoutMs;
+const COMPLETION_TIMEOUT_MS = DISPATCH_LIMITS.gateway.completionTimeoutMs;
 
 export interface DispatchSseResult {
   readonly __dispatchSse: string;
@@ -446,7 +450,7 @@ export function createDispatchGateway(deps: {
     const billing: UsageCall[] = [];
     const meter = usageBudget.meter(slot.slotId, limit, billing);
     const controller = new AbortController();
-    const timeoutMs = upstream.ttfbTimeoutMs ?? (opts.poolDirect ? POOL_COMPLETION_TIMEOUT_MS : 30_000);
+    const timeoutMs = upstream.ttfbTimeoutMs ?? (opts.poolDirect ? POOL_COMPLETION_TIMEOUT_MS : COMPLETION_TIMEOUT_MS);
     const timeout = setTimeout(() => controller.abort(new UpstreamError(504)), timeoutMs);
     const signal = AbortSignal.any([client, controller.signal]);
     let attempted = false;

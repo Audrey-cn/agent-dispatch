@@ -8,6 +8,7 @@ from itertools import groupby
 from operator import itemgetter
 from typing import Any, TypedDict
 
+from . import queue_views
 from .queue import Queue, digest
 from .token_usage import TOKEN_FIELDS, validated_executor_usage
 
@@ -105,21 +106,6 @@ j.task_id, j.state, json_extract(j.spec, '$.capability') AS capability,
          AS mismatch,
        CASE WHEN json_type(a.observation, '$.usage') = 'object'
             THEN json_extract(a.observation, '$.usage') END AS usage
-"""
-
-# A task has at most one retry. Bound the first scan before touching jobs.spec
-# (which may include a full conversation). Load *all* attempts of the selected
-# tasks, even when a retry lies on the boundary or followed unrelated work.
-_QUERY = f"""
-WITH recent AS (
-    SELECT task_id, max(seq) AS latest
-    FROM (SELECT a.task_id, a.rowid AS seq FROM attempts a
-          {{exclude_probes}} ORDER BY a.rowid DESC LIMIT ?)
-    GROUP BY task_id ORDER BY latest DESC LIMIT ?
-)
-SELECT {_FIELDS}
-FROM recent JOIN jobs j USING(task_id) JOIN attempts a USING(task_id)
-ORDER BY recent.latest DESC, a.rowid
 """
 
 
@@ -376,16 +362,8 @@ def report(queue: Queue, *, limit: int = 200) -> dict[str, Any]:
         raise ValueError("invalid_limit")
     identity = ("capability", "route", "pool", "binding_hash", "kind")
     groups: dict[tuple[str | None, ...], _Group] = {}
-    with queue._connect() as db:
-        # Synthetic availability checks must not dilute quality, including at the
-        # report limit boundary. Read-only v1 journals predate jobs.decision.
-        exclude = ""
-        if db.execute("PRAGMA user_version").fetchone()[0] >= 2:
-            exclude = (
-                "JOIN jobs AS probe ON probe.task_id=a.task_id "
-                "WHERE json_extract(probe.decision, '$.probe') IS NOT 1"
-            )
-        cursor = db.execute(_QUERY.format(exclude_probes=exclude), (limit * 2, limit))
+    with queue.read() as db:
+        cursor = queue_views.evidence_rows(db, _FIELDS, limit)
         for _, attempts in groupby(cursor, key=itemgetter("task_id")):
             rows = list(attempts)
             key = tuple(rows[0][name] for name in identity)

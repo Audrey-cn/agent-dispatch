@@ -384,7 +384,9 @@ def test_untrusted_or_stale_adapter_output_closes_gate_without_echo(cli, monkeyp
         {"error": "fake-secret-only"},
         {"windows": {}},
     ):
-        monkeypatch.setattr(window_commands, "plan_usage", lambda *a: {**actual, **changes})
+        monkeypatch.setattr(
+            window_commands, "plan_usage", lambda *a, _changes=changes: {**actual, **_changes}
+        )
         result = cli(REFRESH, 1)
         assert result["reason"] == "window_unknown"
         assert result["error"] == "invalid_response" and result["observed_at"] is None

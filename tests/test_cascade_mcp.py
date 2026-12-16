@@ -235,7 +235,9 @@ def test_unverified_result_never_returned(client, monkeypatch):
         {"id": "other"},
         {"plan_sha256": "0" * 64},
     ):
-        monkeypatch.setattr("agent_dispatch.cascade.cascade", lambda *a, **kw: result | damage)
+        monkeypatch.setattr(
+            "agent_dispatch.cascade.cascade", lambda *a, _damage=damage, **kw: result | _damage
+        )
         with pytest.raises(ValueError):
             pin.read_planned_part("one")
 

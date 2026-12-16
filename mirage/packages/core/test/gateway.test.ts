@@ -1422,7 +1422,7 @@ describe("CC Switch read-only importer & redacted config migration (M6)", () => 
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
     writeFileSync(configPath, JSON.stringify({ theme: "dark" }, null, 2));
 
-    let down = true;
+    const down = true;
     const primary = await mock((_req, res) => {
       if (down) { res.writeHead(503).end("down"); return; }
       emit(res, [openAIAnswer("ok")]);

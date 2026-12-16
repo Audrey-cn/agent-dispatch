@@ -157,7 +157,7 @@ def test_repaired_once_no_replay_no_usage_discount_no_private_text(tmp_path):
     assert snapshot["state"] == "accepted" and snapshot["artifact_sha256"] == digest(GOOD)
     assert snapshot["events"][-1]["reason"] == "verified"
     assert q.inspect(task, show_artifact=True)["artifact"] == GOOD
-    with q._connect() as db:
+    with q.read() as db:
         assert db.execute("SELECT original FROM json_repair_sources_v1").fetchone()[0] == FENCED
         assert db.execute("PRAGMA user_version").fetchone()[0] == 5
     handoff = receipt(snapshot)
@@ -188,7 +188,7 @@ def test_repaired_once_no_replay_no_usage_discount_no_private_text(tmp_path):
 def test_refuse_changed_private_evidence(tmp_path, damage):
     q = Queue(tmp_path / "db")
     task, _ = finish(q)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute(damage)
     with pytest.raises(ValueError, match="invalid_json_repair_evidence"):
         q.inspect(task, show_artifact=True)
@@ -499,7 +499,7 @@ def test_frozen_legacy_v5_wire_shape_and_new_opt_in_are_distinct(tmp_path):
     assert Job(**legacy, repair_json=True).serialize() == modern
     assert digest(old) != digest(modern)
     q = Queue(tmp_path / "db")
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute(
             "INSERT INTO jobs(task_id,submit_key,spec,state,created_at) "
             "VALUES('fixture','same',?,'pending',1)",
@@ -510,7 +510,7 @@ def test_frozen_legacy_v5_wire_shape_and_new_opt_in_are_distinct(tmp_path):
     assert not reopened.get_job("fixture").repair_json
     with pytest.raises(ValueError, match="key_conflict"):
         reopened.submit(Job(**legacy, repair_json=True))
-    with reopened._connect() as db:
+    with reopened.read() as db:
         assert db.execute("SELECT spec FROM jobs").fetchone()[0] == old
         assert (
             db.execute("SELECT 1 FROM sqlite_master WHERE name='json_repair_sources_v1'").fetchone()

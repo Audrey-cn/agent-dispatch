@@ -182,7 +182,7 @@ describe("Protocol Completion #2: responseMimeType & responseSchema structured J
     const agyConfig = join(dir, "agy.json");
     writeFileSync(agyConfig, JSON.stringify({ gateway: { enabled: false } }));
 
-    let seenTypes: string[] = [];
+    const seenTypes: string[] = [];
     const mock = createServer((req, res) => {
       let body = "";
       req.on("data", c => { body += c; });

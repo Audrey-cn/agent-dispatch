@@ -42,7 +42,8 @@ def _select(client: str, target: str, report: dict[str, object]) -> str:
     print(f"1. {MODES['empty']}（默认）", file=sys.stderr)
     if not report["error"]:
         modes = report["choices"]
-        assert isinstance(modes, dict)
+        if not isinstance(modes, dict):
+            raise ValueError("invalid_context_mode")
         print(f"2. {modes['inherit']}", file=sys.stderr)
     print("请选择模式，回车选 1 > ", file=sys.stderr, end="", flush=True)
     answer = sys.stdin.readline()
@@ -74,7 +75,8 @@ def configure(path: Path, output: Path | None, mode: str | None) -> dict[str, ob
     data.pop("context", None)
     binding = parse_binding(data, path.parent)
     session = binding.session
-    assert session is not None
+    if session is None:
+        raise ValueError("session_binding_required")
     client = session.client
     destination = urlsplit(session.base_url).netloc
     info: dict[str, object] = {
@@ -113,7 +115,8 @@ def configure(path: Path, output: Path | None, mode: str | None) -> dict[str, ob
             info["linked_instruction"] = True
         if mode == "inherit" and report["error"]:
             raise ValueError(str(report["error"]))
-    assert output is not None
+    if output is None:
+        raise ValueError("output_required")
     if os.name != "posix":
         raise ValueError("unsupported_platform")
     profile = ContextProfile.capture(client, mode)

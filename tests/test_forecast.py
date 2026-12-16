@@ -238,7 +238,7 @@ def test_summary_includes_only_paired_totals_and_does_not_drop_whole_failures(q)
 
 def test_detect_storage_damage_before_calibrating_or_attaching_inputs(q):
     record(q)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("UPDATE forecasts_v1 SET payload=?", (b"{}",))
     with pytest.raises(ValueError, match="forecast_corrupt"):
         run(q)
@@ -264,7 +264,7 @@ def test_existing_record_zero_is_valid_missing_database_not_created(q):
 def test_invalid_payload_even_with_recomputed_checksum_is_rejected(q):
     record(q)
     payload = b'{"unknown":"irrelevant"}'
-    with q._connect(write=True) as db:
+    with q.write() as db:
         checksum = forecast._signature(plan(1), GROUP, payload)
         db.execute("UPDATE forecasts_v1 SET payload=?,checksum=?", (payload, checksum))
     with pytest.raises(ValueError, match="forecast_corrupt"):

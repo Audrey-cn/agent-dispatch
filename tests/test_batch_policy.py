@@ -338,7 +338,7 @@ def test_continuation_refuses_changed_delivery_after_acceptance(host, inherited,
     task = host.seed("codex-02", inherit=True)
     inherited["continue_from"] = task
     # Simulate a damaged local record. Its accepted receipt still describes the original.
-    with Queue(host.db)._connect(write=True) as db:
+    with Queue(host.db).write() as db:
         db.execute("UPDATE jobs SET artifact=? WHERE task_id=?", ("replacement", task))
         if replace_digest:
             db.execute(

@@ -16,9 +16,32 @@ from .private_files import encode_json, read_regular, write_new
 
 # Self-reported labels only, matching Mirage's AgentId. Never inspect the host.
 AGENTS = frozenset(
-    "antigravity claude codex gemini opencode pi hermes grokbuild claude-desktop "
-    "openclaw mcode kimi dsh omp copilot copilot-vscode workbuddy codebuddy zcode "
-    "qoder qoder-cn qoder-desktop qoder-desktop-cn workbuddy-global".split()
+    [
+        "antigravity",
+        "claude",
+        "codex",
+        "gemini",
+        "opencode",
+        "pi",
+        "hermes",
+        "grokbuild",
+        "claude-desktop",
+        "openclaw",
+        "mcode",
+        "kimi",
+        "dsh",
+        "omp",
+        "copilot",
+        "copilot-vscode",
+        "workbuddy",
+        "codebuddy",
+        "zcode",
+        "qoder",
+        "qoder-cn",
+        "qoder-desktop",
+        "qoder-desktop-cn",
+        "workbuddy-global",
+    ]
 )
 _INVALID = "dispatch_verification_invalid"
 _TTL = 300_000
@@ -102,7 +125,8 @@ def verify(
             raise ValueError(_INVALID)
         policy = access.status()
         scope, created = pending["scope"], pending["createdAt"]
-        assert isinstance(scope, str) and isinstance(created, int)
+        if not isinstance(scope, str) or not isinstance(created, int):
+            raise ValueError(_INVALID)
         if not _matches(root, policy, scope):
             raise ValueError(_INVALID)
         now = time.time_ns() // 1_000_000

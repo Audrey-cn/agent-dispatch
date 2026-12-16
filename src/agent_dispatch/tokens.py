@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
+from . import queue_views
 from .feedback import FeedbackQueue
 from .providers import model_identifier
 from .routing import identifier
@@ -54,72 +55,7 @@ def _attempts(
     *,
     activity: bool = False,
 ) -> sqlite3.Cursor:
-    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    filters = []
-    params: list[object] = []
-    if bounds:
-        filters.append("a.started_at >= ? AND a.started_at < ?")
-        params.extend(bounds)
-    if scope != "queue":
-        table, column, predicate = {
-            "task": ("jobs", "task_id", "a.task_id=?"),
-            "batch": ("batches", "id", "a.task_id IN (SELECT task FROM batch_nodes WHERE batch=?)"),
-            "cascade": ("cascades", "id", "s.plan_sha=(SELECT plan_sha FROM cascades WHERE id=?)"),
-        }[scope]
-        if (
-            not identifier(key)
-            or table not in tables
-            or not db.execute(f"SELECT 1 FROM {table} WHERE {column}=?", (key,)).fetchone()
-        ):
-            raise ValueError(f"unknown_{scope}")
-        filters.append(predicate)
-        params.append(key)
-
-    # The indexed lookbacks intentionally include attempts before the time filter.
-    # A standalone lead run is not a takeover. A second ordinary attempt is a repair.
-    join, stage = "", ""
-    if "cascade_steps" in tables:
-        join = "LEFT JOIN cascade_steps s ON s.task = a.task_id"
-        stage = """
-            WHEN s.stage='lead' AND EXISTS (
-                SELECT 1 FROM cascade_steps p JOIN attempts prior ON prior.task_id=p.task
-                WHERE p.plan_sha=s.plan_sha AND p.part=s.part AND p.stage!='lead'
-            ) THEN 'takeover'
-            WHEN s.stage IN ('repair','lead','worker') THEN s.stage
-        """
-    probe = ""
-    if db.execute("PRAGMA user_version").fetchone()[0] >= 2:
-        probe = "WHEN json_extract(j.decision, '$.probe')=1 THEN 'probe'"
-    detail = ""
-    if activity:
-        # Group separate cascade stage jobs by the approved part. Do not project
-        # submitted text, credentials, answer bodies, or original repair inputs.
-        chain = "s.plan_sha, s.part" if join else "NULL AS plan_sha, NULL AS part"
-        detail = f"""
-          a.task_id, j.state AS job_state, a.reason, {chain},
-          json_type(a.observation,'$.json_repair') AS repair_type,
-        """
-    # Limit the projection to counters and configured identifiers. Never return
-    # provider text. Keep usage as a JSON object so booleans cannot turn into 1.
-    return db.execute(
-        f"""
-        SELECT {detail} a.state, a.pool, json_extract(j.spec,'$.kind') AS kind,
-          json_extract(j.spec,'$.requested_model') AS model,
-          json_type(a.observation,'$.model')='text' AND
-          json_extract(a.observation,'$.model')=json_extract(j.spec,'$.requested_model') AS verified,
-          CASE coalesce(json_type(a.observation,'$.usage'),'null')
-             WHEN 'object' THEN json_extract(a.observation,'$.usage')
-             WHEN 'null' THEN NULL ELSE 'false' END AS usage,
-          CASE {probe} {stage}
-             WHEN EXISTS (SELECT 1 FROM attempts earlier
-                          WHERE earlier.task_id=a.task_id AND earlier.rowid<a.rowid)
-             THEN 'repair' ELSE 'initial' END AS stage
-        FROM attempts a JOIN jobs j ON a.task_id=j.task_id {join}
-        WHERE {" AND ".join(filters) or "1"}
-        {"ORDER BY a.rowid" if activity else ""}
-        """,
-        params,
-    )
+    return queue_views.attempts(db, scope, key, bounds, activity=activity)
 
 
 def _aggregate(
@@ -224,7 +160,7 @@ def token_command(args: argparse.Namespace) -> Json:
     period, bounds = _window(args.days)
     scope = next((k for k in ("task", "batch", "cascade") if getattr(args, k) is not None), "queue")
     try:
-        with FeedbackQueue(args.db)._connect() as db:
+        with FeedbackQueue(args.db).read() as db:
             rows = _attempts(db, scope, getattr(args, scope, None), bounds)
             return _aggregate(rows, scope, period, args.host_tokens)
     except FileNotFoundError:

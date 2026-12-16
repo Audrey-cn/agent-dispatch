@@ -61,7 +61,8 @@ class Selection:
     ) -> tuple[dict[str, Any], Binding | None]:
         result = plan(self.registry.profile, self.capability, pool=self.pool, route_id=self.route)
         candidates, excluded = result["candidates"], result["excluded"]
-        assert isinstance(candidates, list) and isinstance(excluded, list)
+        if not isinstance(candidates, list) or not isinstance(excluded, list):
+            raise ValueError("invalid_selection")
         stats = None
         eligible: list[dict[str, Any]] = []
         resolved: dict[str, Binding] = {}

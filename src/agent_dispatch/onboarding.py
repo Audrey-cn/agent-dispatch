@@ -54,7 +54,7 @@ def initialize(
             "progress_timeout": progress_timeout,
             "reasoning_limit": reasoning_limit,
         }
-    directory = output or Path(".")
+    directory = output or Path()
     files: dict[str, object] = {}
     rows: list[dict[str, Any]] = []
     bindings: list[tuple[Path, Binding]] = []

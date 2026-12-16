@@ -267,7 +267,7 @@ After stopping the sandbox, choose the command for your task.
 | --- | --- |
 | Run the desktop app | `npm run start:desktop` |
 | Run the headless gateway | `npm run build:core`, then `npm run cli -- start --port 18765` |
-| Verify changes | `npm run typecheck && npm run build && npm test` |
+| Verify changes | `npm run lint && npm run typecheck && npm run build && npm test` |
 | Package on the target OS | `npm run dist:mac`, `npm run dist:win`, `npm run dist:linux` |
 
 The desktop app and CLI share a default port. Run one at a time or choose a different port. Explore the [protocol adapters](./packages/core/src/adapters), [schema and stream handling](./packages/core/src/sanitizer), [routing and circuit breakers](./packages/core/src/router), [configuration recovery](./packages/core/src/config/takeover.ts) and [update verification](./apps/desktop/src/updates.ts).

@@ -50,7 +50,8 @@ def _estimate(
     costs: Json = {}
     for stage in stages:
         source = lead if stage == "lead" else worker
-        assert source is not None
+        if source is None:
+            raise ValueError("invalid_strategy")
         key = "repair_lead" if stage == "lead" and "repair" in stages else stage
         history = worker if stage == "worker" else worker.get(key)
         if not reach:
@@ -58,7 +59,8 @@ def _estimate(
         reason = _evidence(history)
         if reason:
             return {"reason": reason, "stage": stage}
-        assert history is not None
+        if history is None:
+            raise ValueError("invalid_history")
         tokens = max(source["tokens"], history["tokens"])
         delay = max(source["wait_ms"], history["wait_ms"])
         expected = ceil(reach * tokens)

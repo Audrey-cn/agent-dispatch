@@ -74,7 +74,7 @@ def _history(project, queue, outcomes="yyyyy", *, route="sample-01", tokens=100,
             context="private-context" if binding.inherits else None,
         )
         if probe:
-            with queue._connect(write=True) as db:
+            with queue.write() as db:
                 db.execute("UPDATE jobs SET decision=? WHERE task_id=?", ('{"probe":true}', task))
         for state in "ny" if outcome == "r" else outcome:
             claim = queue.claim(task, binding.limits, timeout=1)
@@ -477,7 +477,7 @@ def test_costs_cannot_cross_subsidize_and_windows_checked(case):
         small = policy | {"budget": policy["budget"] | changes}
         assert decide(project, queue, "extract", small, retry_on_reject=True)["reason"] == reason
     now = time.time()
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         windows.bind(
             db, {"pool": "same", "units": {"cash": "USD", "allowance": "percent"}, "ttl": 60}, now
         )

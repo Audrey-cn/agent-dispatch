@@ -162,7 +162,8 @@ def _subscribe(source: str, key: str) -> dict[str, object]:
     raw = _fetch(source, automatic=False)
     verify_release(raw, key, now=_now())
     with cache(write=True, create=True) as db:
-        assert db is not None
+        if db is None:
+            raise ValueError("unsafe_update_cache")
         old = read(db)
         if old and old.enabled:
             raise ValueError("already_subscribed")

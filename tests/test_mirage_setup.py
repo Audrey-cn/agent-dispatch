@@ -215,3 +215,54 @@ def test_personal_key_never_injected_into_custom_project_even_with_matching_pin(
     with pytest.raises(ValueError, match="personal_project_invalid"):
         mirage_setup.authorize_personal(project, pin)
     assert env not in os.environ
+
+
+def test_dispatch_pool_sync_contract_matches_shared_schema():
+    import json
+
+    from agent_dispatch import dispatch_contract
+    from agent_dispatch.mirage_setup import _validate_sync_pool
+
+    root = Path(__file__).resolve().parents[1]
+    schema = json.loads(
+        (root / "schemas" / "dispatch-pool-sync-v1.schema.json").read_text(encoding="utf-8")
+    )
+    limits = json.loads((root / "schemas" / "dispatch-limits.json").read_text(encoding="utf-8"))
+    mirror = json.loads(
+        (
+            root / "mirage" / "packages" / "core" / "src" / "config" / "dispatch-limits.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert limits == mirror
+    assert limits["poolSync"]["maxParallel"] == dispatch_contract.POOL_SYNC_MAX_PARALLEL
+    assert limits["poolSync"]["maxTokens"] == dispatch_contract.POOL_SYNC_MAX_TOKENS
+    assert (
+        limits["poolSync"]["workerRouteTimeoutSeconds"]
+        == dispatch_contract.POOL_SYNC_WORKER_TIMEOUT_SECONDS
+    )
+    assert (
+        limits["gateway"]["poolCompletionTimeoutMs"]
+        == dispatch_contract.GATEWAY_POOL_COMPLETION_TIMEOUT_MS
+    )
+    assert set(schema["required"]) == {"endpoint", "capabilities", "limit", "adaptive", "routes"}
+    assert set(schema["properties"]["capabilities"]["items"]["enum"]) == set(
+        dispatch_contract.POOL_CAPABILITIES
+    )
+    golden = {
+        "endpoint": "http://127.0.0.1:18765/v1/chat/completions",
+        "capabilities": ["extract", "review", "summarize"],
+        "limit": 150,
+        "adaptive": True,
+        "routes": [
+            {
+                "kind": "api",
+                "upstreamId": "provider-a",
+                "provider": "Provider A",
+                "model": "demo/model-fast",
+                "token": "mdp_" + "a" * 64,
+                "routeKey": "1" * 64,
+            }
+        ],
+    }
+    cleaned = _validate_sync_pool(golden)
+    assert cleaned == {**golden, "capabilities": ["extract", "review", "summarize"]}

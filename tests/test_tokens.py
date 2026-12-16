@@ -150,7 +150,7 @@ def test_window_is_calendar_based_and_second_attempt_remains_repair(q, tokens):
     finish(q, task, {"total_tokens": 9}, ok=False)
     finish(q, task, {"total_tokens": 0})
     midnight = datetime.combine(date.today(), time.min).timestamp()
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("UPDATE attempts SET started_at=? WHERE state='failed'", (midnight - 1,))
         db.execute("UPDATE attempts SET started_at=? WHERE state='accepted'", (midnight,))
     one = tokens("--today")
@@ -159,7 +159,7 @@ def test_window_is_calendar_based_and_second_attempt_remains_repair(q, tokens):
     assert one["by_stage"]["repair"]["metered_attempts"] == 1
     assert tokens("--days", "2")["total_tokens"] == 9
     next_day = datetime.combine(date.today() + timedelta(days=1), time.min).timestamp()
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("UPDATE attempts SET started_at=?", (next_day,))
     assert tokens("--today")["attempts"] == 0
 
@@ -204,7 +204,7 @@ def test_not_truncated_by_profile_limit_or_signed_sql_integer(q, tokens):
     # Bulk insert synthetic receipts to exceed even the largest quality-profile window.
     t = submit(q, "first")
     finish(q, t, {"total_tokens": 2**62})
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.executemany(
             "INSERT INTO jobs(task_id,submit_key,spec,state,created_at) "
             "SELECT ?,?,spec,state,created_at FROM jobs WHERE task_id=?",

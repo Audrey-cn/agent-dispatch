@@ -57,7 +57,7 @@ def dispatch(
                 reason = "verified"
             else:
                 reason = "verification_failed"
-        except Exception:
+        except Exception:  # noqa: BLE001 - isolate untrusted verification
             # Keep raw exceptions out of the caller's model context and the receipt.
             reason = "execution_error" if states[-1] == "running" else "verification_error"
 

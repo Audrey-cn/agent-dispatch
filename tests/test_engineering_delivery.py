@@ -369,7 +369,7 @@ def test_cannot_reuse_another_tasks_matching_output(journal):
 def test_mutated_evidence_cannot_be_packaged(journal):
     j = journal
     assert j.execute()["state"] == "accepted"
-    with j.db._connect(write=True) as db:
+    with j.db.write() as db:
         db.execute("UPDATE jobs SET artifact = '[]' WHERE state='accepted'")
     with pytest.raises(ValueError, match="cascade_evidence_changed"):
         delivery.assemble_cascade(*j.args)

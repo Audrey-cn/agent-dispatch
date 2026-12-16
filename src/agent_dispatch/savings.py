@@ -7,8 +7,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import delivery, tokens
+from . import delivery, queue_views, tokens
 from .feedback import FeedbackQueue
+from .queue import schema_features
 
 Json = dict[str, Any]
 SCHEMA = "agent-dispatch.savings/v1"
@@ -53,10 +54,10 @@ def _activity(path: Path, days: int) -> Json:
             yield row
 
     try:
-        with FeedbackQueue(path)._connect() as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] != 5:
+        with FeedbackQueue(path).read() as db:
+            if not schema_features(db).is_current:
                 raise ValueError("unsupported_db_version")
-            rows = tokens._attempts(db, "queue", None, bounds, activity=True)
+            rows = queue_views.attempts(db, "queue", None, bounds, activity=True)
             usage = tokens._aggregate(observe(rows), "queue", period, None)
     except FileNotFoundError:
         raise ValueError("queue_not_found") from None

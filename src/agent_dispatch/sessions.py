@@ -6,6 +6,7 @@ import re
 import shutil
 import stat
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .environment import credential_value
@@ -13,10 +14,10 @@ from .http_api import validate_api
 
 
 def _trusted_bin_dir(directory: str) -> str | None:
-    if not directory or not os.path.isabs(directory):
+    if not directory or not Path(directory).is_absolute():
         return None
     try:
-        info = os.lstat(directory)
+        info = Path(directory).lstat()
     except OSError:
         return None
     if not stat.S_ISDIR(info.st_mode):
@@ -31,7 +32,7 @@ def _trusted_node_dirs(executable: str) -> list[str]:
     found: list[str] = []
 
     def consider_binary(candidate: str | None) -> None:
-        if not candidate or not os.path.isabs(candidate):
+        if not candidate or not Path(candidate).is_absolute():
             return
         try:
             resolved = os.path.realpath(candidate)
@@ -42,7 +43,7 @@ def _trusted_node_dirs(executable: str) -> list[str]:
             return
         if os.name == "posix" and (info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022):
             return
-        for path in (os.path.dirname(candidate), os.path.dirname(resolved)):
+        for path in (str(Path(candidate).parent), str(Path(resolved).parent)):
             trusted = _trusted_bin_dir(path)
             if trusted and trusted not in found:
                 found.append(trusted)
@@ -50,16 +51,16 @@ def _trusted_node_dirs(executable: str) -> list[str]:
     consider_binary(shutil.which("node"))
     # Handle realpath-resolved npm packages like `<prefix>/lib/node_modules/@openai/codex/bin/codex.js`
     # even when launched from macOS GUI apps where PATH is minimal (`/usr/bin:/bin`).
-    current = os.path.dirname(executable)
+    current = Path(executable).parent
     for _ in range(6):
-        consider_binary(os.path.join(current, "bin", "node"))
-        parent = os.path.dirname(current)
+        consider_binary(str(current / "bin" / "node"))
+        parent = current.parent
         if parent == current:
             break
         current = parent
-    home = os.path.expanduser("~")
+    home = Path.home()
     for fallback in (
-        os.path.join(home, ".local", "bin", "node"),
+        str(home / ".local" / "bin" / "node"),
         "/opt/homebrew/bin/node",
         "/usr/local/bin/node",
     ):
@@ -75,7 +76,7 @@ def _codex_path(executable: str) -> str:
         if directory and directory not in entries:
             entries.append(directory)
 
-    executable_dir = _trusted_bin_dir(os.path.dirname(executable))
+    executable_dir = _trusted_bin_dir(str(Path(executable).parent))
     if executable_dir:
         add(executable_dir)
     for directory in _trusted_node_dirs(executable):

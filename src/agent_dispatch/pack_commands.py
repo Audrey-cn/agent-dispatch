@@ -49,10 +49,7 @@ def pack_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     if args.action in ("subscribe", "status", "update", "approve", "unsubscribe"):
         return manage_updates(args)
     if args.action == "export":
-        if args.source:
-            raw = read_pack(args.source)
-        else:
-            raw = starter_bytes()
+        raw = read_pack(args.source) if args.source else starter_bytes()
         pack = parse_pack(raw)
         write_bytes(args.output, raw)
         return {**pack.summary(), "saved": True}, True

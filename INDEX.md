@@ -4,6 +4,8 @@
 
 | 文件 | 责任 |
 | --- | --- |
+| [优化交接 ADR](docs/decisions/0035-optimization-hardening.md) · [共享契约](schemas/dispatch-pool-sync-v1.schema.json) · [限额](schemas/dispatch-limits.json) · [Python 契约](src/agent_dispatch/dispatch_contract.py) · [报告查询](src/agent_dispatch/queue_views.py) · [IPC 安全](mirage/apps/desktop/src/ipc-security.ts) · [复杂度门禁](scripts/check_complexity.py) · [离线演练汇总](integrations/run_all.py) | P0 网关认证/桌面 IPC 与池同步提示、P1 共享契约/队列只读连接/复杂度与文件拆分、P2 规则与工程卫生。 |
+| [核心路由](mirage/packages/core/src/routes/handler.ts) · [路由中间件](mirage/packages/core/src/routes/middleware.ts) · [桌面 IPC 拆分](mirage/apps/desktop/src/ipc/context.ts) · [UI 钩子](mirage/packages/ui/src/useMirageData.ts) · [ESLint](mirage/eslint.config.js) · [索引生成](scripts/index_docs.py) · [变更日志](CHANGELOG.md) | 网关鉴权中间件、桌面 IPC 注册、UI 状态拆分、lint 门禁与文档自动索引。 |
 | [0.6.2 预发布验收](docs/decisions/0033-mirage-preflight.md) · [客户端临时启动](docs/decisions/0034-mirage-client-launch.md) · [启动器](mirage/apps/desktop/src/agent-launch.ts) · [临时密钥](mirage/packages/core/src/config/client-keys.ts) · [池同步与恢复](src/agent_dispatch/mirage_setup.py) · [队列](src/agent_dispatch/queue.py) · [限额/同步窄接口 `savePoolLimit`/`syncPool`](mirage/packages/core/src/config/dispatch-api.ts) · [路由计费](mirage/packages/core/src/router/topology.ts) · [入站协议](mirage/packages/core/src/adapters/inbound.ts) · [图片 sidecar](mirage/packages/core/src/capabilities/image-sidecar.ts) · [桌面可执行信任](mirage/apps/desktop/src/dispatch-executable.ts) · [本地 UI 校验](mirage/apps/desktop/src/local-ui.ts) · [用量分账](mirage/packages/ui/src/components/UsageBudgetPanel.tsx) · [桌面管理器回归](mirage/packages/ui/test/dispatch-pool-manager.test.ts) · [桌面原生冒烟](mirage/scripts/smoke-desktop.cjs) | 限额、授权、可恢复配置、任务回执、协议转换、本地信任、来源校验与原生布局的回归边界。 |
 | [调度中心架构](docs/decisions/0032-dispatch-hub-and-connect.md) · [调度中心](mirage/packages/ui/src/components/DispatchHub.tsx) · [调度资源池](mirage/packages/ui/src/components/DispatchPoolView.tsx) · [专长引擎](mirage/packages/core/src/router/dispatch-specialty.ts) · [任务日志](mirage/packages/ui/src/components/DispatchLogsView.tsx) · [命令弹窗](mirage/packages/ui/src/components/DispatchCommandsModal.tsx) · [独立池自愈](mirage/apps/desktop/src/dispatch-pool.ts) · [一键接入](src/agent_dispatch/connect.py) · [联测](tests/test_connect_and_pool.py) | 一底座双核心、3 Tab 原生 Agent 调度中心、5 大固定工程岗位自动排兵与硬隔离、全站设计元素统一、多模态 `vision` 转发与按实际授权渲染刷新的纯 CLI + Skill 接入 |
 | [首次设置](mirage/packages/ui/src/onboarding.ts) · [个人项目表单](mirage/packages/ui/src/components/DispatchPersonal.tsx) · [授权确认](mirage/apps/desktop/src/dispatch-onboarding.ts) · [自动接入](mirage/apps/desktop/src/dispatch-registration.ts) · [首次验收](mirage/scripts/smoke-first.cjs) | 新手引导、单模型授权、客户端注册与撤销、隔离验收 |
@@ -120,3 +122,193 @@
 | [tests](tests/) | 单元、进程竞争、回环 HTTP 与真实 stdio MCP 验证 |
 | [pyproject.toml](pyproject.toml) 与 [uv.lock](uv.lock) | 打包、开发工具和可选依赖 |
 | [CI](.github/workflows/ci.yml) 与 [变更日志](.log/changes.log) | 质量门禁和项目里程碑 |
+
+<!-- AUTO-INDEX:START -->
+## 自动索引
+
+由 `scripts/index_docs.py` 扫描生成；请勿手工编辑此区块。更新：
+`uv run --no-sync python scripts/index_docs.py --write`。
+
+### Python 模块
+
+| 模块 | 说明 |
+| --- | --- |
+| [src/agent_dispatch/__init__.py](src/agent_dispatch/__init__.py) | Local task dispatch and independent acceptance. |
+| [src/agent_dispatch/__main__.py](src/agent_dispatch/__main__.py) | (无模块说明) |
+| [src/agent_dispatch/acceptance.py](src/agent_dispatch/acceptance.py) | Inert, exact JSON checks. A subset can reject a candidate but cannot approve it. |
+| [src/agent_dispatch/access.py](src/agent_dispatch/access.py) | Per-user controls for headless jobs. They can restrict, never grant, access. |
+| [src/agent_dispatch/admission.py](src/agent_dispatch/admission.py) | Transaction-local admission and effect checks for an operator-approved batch. |
+| [src/agent_dispatch/agent_commands.py](src/agent_dispatch/agent_commands.py) | An operator-configured dispatch front end, using the same queue as the low-level CLI. |
+| [src/agent_dispatch/background.py](src/agent_dispatch/background.py) | Run exactly one authorized task in a detached worker, with a post-claim handshake. |
+| [src/agent_dispatch/backup.py](src/agent_dispatch/backup.py) | Portable v1 routing policy and opt-in curated text. No executable bindings or live state. |
+| [src/agent_dispatch/balance.py](src/agent_dispatch/balance.py) | Explicit account or key observations. Never write these amounts to an attempt pool. |
+| [src/agent_dispatch/batch.py](src/agent_dispatch/batch.py) | Operator-approved dependency graph over the ordinary project queue. |
+| [src/agent_dispatch/batch_results.py](src/agent_dispatch/batch_results.py) | Read one page of independently verified results from a single approved batch snapshot. |
+| [src/agent_dispatch/bridge.py](src/agent_dispatch/bridge.py) | Optional stdio bridge. Only the operator may provide bindings or an authorization scope. |
+| [src/agent_dispatch/briefing.py](src/agent_dispatch/briefing.py) | A small preflight for a supervising host. Never echo a task or infer a balance. |
+| [src/agent_dispatch/cascade.py](src/agent_dispatch/cascade.py) | Bounded, explicitly authorized API handoffs with minimal re-review. |
+| [src/agent_dispatch/cascade_cost.py](src/agent_dispatch/cascade_cost.py) | Account for every admitted attempt, including unsuccessful and unsettled work. |
+| [src/agent_dispatch/cascade_plan.py](src/agent_dispatch/cascade_plan.py) | Compile API sequences or a single opted-in managed client with an independent check. |
+| [src/agent_dispatch/cascade_store.py](src/agent_dispatch/cascade_store.py) | Replay linked attempts in order, deciding the next authorized part under a write lock. |
+| [src/agent_dispatch/cli.py](src/agent_dispatch/cli.py) | JSON CLI. Submitting a task never runs a program or opens a network connection. |
+| [src/agent_dispatch/cli_events.py](src/agent_dispatch/cli_events.py) | Bounded NDJSON protocol for explicitly supervised custom CLI adapters. |
+| [src/agent_dispatch/comparison.py](src/agent_dispatch/comparison.py) | Compare two already-executed jobs. Never start or retry either arm. |
+| [src/agent_dispatch/connect.py](src/agent_dispatch/connect.py) | One-command deterministic onboarding for any local desktop or CLI agent. |
+| [src/agent_dispatch/contract_tests.py](src/agent_dispatch/contract_tests.py) | Validate positive and negative controls with the same verifier as live jobs. |
+| [src/agent_dispatch/delegation.py](src/agent_dispatch/delegation.py) | Non-reserving comparison against doing the work in the host model. |
+| [src/agent_dispatch/delivery.py](src/agent_dispatch/delivery.py) | Replay a matched A/B/C engineering cohort from explicitly named read-only journals. |
+| [src/agent_dispatch/demo.py](src/agent_dispatch/demo.py) | A credential-free local workload and a UAEK-compatible export for its attempts. |
+| [src/agent_dispatch/discovery.py](src/agent_dispatch/discovery.py) | Explicit read-only model inventory for a trusted API binding. |
+| [src/agent_dispatch/dispatch_contract.py](src/agent_dispatch/dispatch_contract.py) | Shared Mirage dispatch pool sync contract (mirrored by schemas/dispatch-pool-sync-v1). |
+| [src/agent_dispatch/environment.py](src/agent_dispatch/environment.py) | Private paths and reserved environment names shared by transports. |
+| [src/agent_dispatch/evidence.py](src/agent_dispatch/evidence.py) | Read-only route evidence. A suggestion never grants consent or triggers another attempt. |
+| [src/agent_dispatch/execution.py](src/agent_dispatch/execution.py) | Transport observations. Only the independent verifier decides acceptance. |
+| [src/agent_dispatch/feedback.py](src/agent_dispatch/feedback.py) | Local, coarse research preview. No transport, raw identifiers or per-route groups. |
+| [src/agent_dispatch/forecast.py](src/agent_dispatch/forecast.py) | Compare pinned estimates with terminal receipts. No prompts or identifiers in reports. |
+| [src/agent_dispatch/free_models.py](src/agent_dispatch/free_models.py) | Operator-only Free tier evidence. This command never binds or runs a model. |
+| [src/agent_dispatch/http_api.py](src/agent_dispatch/http_api.py) | Direct HTTP transport and single-turn Chat Completions. No tools, retries or redirects. |
+| [src/agent_dispatch/inheritance.py](src/agent_dispatch/inheritance.py) | Read only selected Markdown sources. Never import a client's executable settings. |
+| [src/agent_dispatch/inventory.py](src/agent_dispatch/inventory.py) | Inspect known user instruction and skill locations without opening any files. |
+| [src/agent_dispatch/json_repair.py](src/agent_dispatch/json_repair.py) | Bounded, opt-in JSON formatting fixes. Never synthesize a field or a value. |
+| [src/agent_dispatch/ledger.py](src/agent_dispatch/ledger.py) | Export one terminal queue job as a UAEK task-cost ledger. |
+| [src/agent_dispatch/local_tools.py](src/agent_dispatch/local_tools.py) | Small deterministic transformations over the submitted UTF-8 snapshot only. |
+| [src/agent_dispatch/managed_cli.py](src/agent_dispatch/managed_cli.py) | One authorized Messages request for a single-turn, empty, managed Claude process. |
+| [src/agent_dispatch/mirage_setup.py](src/agent_dispatch/mirage_setup.py) | Operator-only project bootstrap for the bundled desktop. Never an MCP tool. |
+| [src/agent_dispatch/model_info.py](src/agent_dispatch/model_info.py) | Read a models.dev v1 snapshot. Only an explicit fetch contacts its fixed public URL. |
+| [src/agent_dispatch/model_profiles.py](src/agent_dispatch/model_profiles.py) | Quality evidence for an already scoped route. No discovery, I/O, grants or dispatch. |
+| [src/agent_dispatch/onboarding.py](src/agent_dispatch/onboarding.py) | Build an operator-reviewed group of routes without reading keys or probing services. |
+| [src/agent_dispatch/operations.py](src/agent_dispatch/operations.py) | CLI management operations. They cannot start a worker or call a provider. |
+| [src/agent_dispatch/optimization_history.py](src/agent_dispatch/optimization_history.py) | Reconstruct comparable initial attempts and conditional handoffs in one snapshot. |
+| [src/agent_dispatch/optimization_plan.py](src/agent_dispatch/optimization_plan.py) | Operator policy, same-pool admission and bounded estimates for automatic dispatch. |
+| [src/agent_dispatch/optimized_bridge.py](src/agent_dispatch/optimized_bridge.py) | Two closed MCP tools for authorized, verifiable text requests under a fixed policy. |
+| [src/agent_dispatch/optimizer.py](src/agent_dispatch/optimizer.py) | One request, one pinned decision. Route changes never re-plan an admitted intent. |
+| [src/agent_dispatch/pack_commands.py](src/agent_dispatch/pack_commands.py) | Explicit package installation and local-only research previews for operators. |
+| [src/agent_dispatch/pack_release.py](src/agent_dispatch/pack_release.py) | Detached trust anchor for a single self-contained stable release of the starter pack. |
+| [src/agent_dispatch/pack_store.py](src/agent_dispatch/pack_store.py) | Local, append-only data distribution. Pulling and using a pack are separate operations. |
+| [src/agent_dispatch/packs.py](src/agent_dispatch/packs.py) | Forward-readable distribution packs. Lacking a required feature never grants access. |
+| [src/agent_dispatch/patch_behavior.py](src/agent_dispatch/patch_behavior.py) | Reproduce a bug against two explicitly trusted Git snapshots. No candidate code here. |
+| [src/agent_dispatch/patch_check.py](src/agent_dispatch/patch_check.py) | Check a bounded unified diff against committed blobs without checking out or running it. |
+| [src/agent_dispatch/patch_commands.py](src/agent_dispatch/patch_commands.py) | Operator-only patch checks. No model can choose a repository or a check command. |
+| [src/agent_dispatch/patch_verify.py](src/agent_dispatch/patch_verify.py) | Replay a bounded patch against a pinned independent target. Never run the target. |
+| [src/agent_dispatch/plan_usage.py](src/agent_dispatch/plan_usage.py) | Read a MiniMax China subscription snapshot without assigning a dispatch budget. |
+| [src/agent_dispatch/pool_identity.py](src/agent_dispatch/pool_identity.py) | Transaction-local checks for optional, explicit account locks on a single queue. |
+| [src/agent_dispatch/preferences.py](src/agent_dispatch/preferences.py) | Turn an operator-curated snapshot into bounded, inert CLI prompt context. |
+| [src/agent_dispatch/preflight.py](src/agent_dispatch/preflight.py) | Read bounded task briefs, images and context under an operator-selected workspace. |
+| [src/agent_dispatch/private_files.py](src/agent_dispatch/private_files.py) | Create private JSON files without overwriting an existing operator profile. |
+| [src/agent_dispatch/probe.py](src/agent_dispatch/probe.py) | Opt-in, bounded capability samples on one registered text API route. |
+| [src/agent_dispatch/process.py](src/agent_dispatch/process.py) | Single-use, trusted POSIX CLI transport. Private directories are not an OS sandbox. |
+| [src/agent_dispatch/profile_commands.py](src/agent_dispatch/profile_commands.py) | Offline per-capability route evidence and operator-controlled ranking preview. |
+| [src/agent_dispatch/project.py](src/agent_dispatch/project.py) | Local operator configuration. New generations never mutate running jobs or credentials. |
+| [src/agent_dispatch/project_bridge.py](src/agent_dispatch/project_bridge.py) | One stdio endpoint for a fixed set of operator-approved project task types. |
+| [src/agent_dispatch/project_wizard.py](src/agent_dispatch/project_wizard.py) | One local setup session. Model discovery is the only optional network step. |
+| [src/agent_dispatch/provider_commands.py](src/agent_dispatch/provider_commands.py) | Operator-only tooling for reviewed API presets and explicit read-only queries. |
+| [src/agent_dispatch/providers.py](src/agent_dispatch/providers.py) | Reviewed data only. No upstream scripts, credential values or model defaults. |
+| [src/agent_dispatch/queue.py](src/agent_dispatch/queue.py) | Single-host job journal. No external calls are made inside a transaction. |
+| [src/agent_dispatch/queue_views.py](src/agent_dispatch/queue_views.py) | Read-only report queries over the dispatch queue journal. |
+| [src/agent_dispatch/quota.py](src/agent_dispatch/quota.py) | Optional operator-observed attempt budgets. All writes share the queue transaction. |
+| [src/agent_dispatch/receipt.py](src/agent_dispatch/receipt.py) | Bounded task handoff. Only evidence needed for the next decision leaves this module. |
+| [src/agent_dispatch/recovery.py](src/agent_dispatch/recovery.py) | Map trusted queue facts to a bounded host action. Never replay a task here. |
+| [src/agent_dispatch/registry.py](src/agent_dispatch/registry.py) | Local registration of operator-approved bindings. Never persist commands or secrets here. |
+| [src/agent_dispatch/remedies.py](src/agent_dispatch/remedies.py) | Local, operator-approved responses to specific journal evidence. |
+| [src/agent_dispatch/research.py](src/agent_dispatch/research.py) | Optional operator-side adapter. Routine dispatch never calls a collector or reads a pack. |
+| [src/agent_dispatch/research_pack.py](src/agent_dispatch/research_pack.py) | Read-only bridge from paired research evidence to a specific starter pack. |
+| [src/agent_dispatch/routing.py](src/agent_dispatch/routing.py) | Static route preview. This module never resolves credentials or starts executors. |
+| [src/agent_dispatch/runtime.py](src/agent_dispatch/runtime.py) | Synchronous, bounded dispatch. Only an independent verifier can accept a result. |
+| [src/agent_dispatch/savings.py](src/agent_dispatch/savings.py) | Account for activity in one queue or compare an explicitly matched cohort. |
+| [src/agent_dispatch/selection.py](src/agent_dispatch/selection.py) | Select only before submission. Each job remains on its pinned binding for its lifetime. |
+| [src/agent_dispatch/sessions.py](src/agent_dispatch/sessions.py) | Per-attempt CLI state and fixed arguments for trusted headless clients. |
+| [src/agent_dispatch/setup.py](src/agent_dispatch/setup.py) | Operator-only onboarding. Nothing in this module starts a CLI or connects to a service. |
+| [src/agent_dispatch/shared_pools.py](src/agent_dispatch/shared_pools.py) | Operator-only shared-account enrollment. No requests, transfers, or credential output. |
+| [src/agent_dispatch/sse.py](src/agent_dispatch/sse.py) | Bounded SSE reader for Chat Completions. Only dispatch complete data events. |
+| [src/agent_dispatch/strategy.py](src/agent_dispatch/strategy.py) | Compare authorized single-pool strategies using observed conditional outcomes. |
+| [src/agent_dispatch/streaming.py](src/agent_dispatch/streaming.py) | Opt-in Chat Completions streaming. Only final, complete text can become an artifact. |
+| [src/agent_dispatch/study.py](src/agent_dispatch/study.py) | Prospective registration for trial/v1. No execution, credentials or uploads. |
+| [src/agent_dispatch/study_store.py](src/agent_dispatch/study_store.py) | A private, bounded append-only SQLite journal, separate from the dispatch queue. |
+| [src/agent_dispatch/task_grade.py](src/agent_dispatch/task_grade.py) | Offline triage. Untrusted text can only restrict an operator-approved task. |
+| [src/agent_dispatch/token_usage.py](src/agent_dispatch/token_usage.py) | Validate provider counters once, without deriving missing totals or adding subsets. |
+| [src/agent_dispatch/tokens.py](src/agent_dispatch/tokens.py) | On-demand, read-only executor usage. One queue snapshot, one row per claim. |
+| [src/agent_dispatch/trials.py](src/agent_dispatch/trials.py) | Read-only, contract-pinned A/B/C trial accounting. No executor or scheduler calls. |
+| [src/agent_dispatch/update_cache.py](src/agent_dispatch/update_cache.py) | One private subscription per operator. Never infer a trust root from a workspace. |
+| [src/agent_dispatch/updates.py](src/agent_dispatch/updates.py) | One opt-in stable feed for data, independent of dispatch, credentials and feedback. |
+| [src/agent_dispatch/verification.py](src/agent_dispatch/verification.py) | Complete a user-initiated local Mirage check without running any tasks. |
+| [src/agent_dispatch/vision.py](src/agent_dispatch/vision.py) | Single-image, review-only vision relay. Only the operator can select a local file. |
+| [src/agent_dispatch/waiting.py](src/agent_dispatch/waiting.py) | Wait for journal changes, without reserving resources or starting workers. |
+| [src/agent_dispatch/window_commands.py](src/agent_dispatch/window_commands.py) | Operator-only window configuration. Only an explicit refresh contacts a provider. |
+| [src/agent_dispatch/windows.py](src/agent_dispatch/windows.py) | Per-pool observations, independent of the local budget for execution attempts. |
+| [src/agent_dispatch/worker.py](src/agent_dispatch/worker.py) | Bind an operator-selected route to a single trusted executor. |
+| [src/agent_dispatch/workflow.py](src/agent_dispatch/workflow.py) | Execute a fixed engineering DAG. Accepted bytes only flow to local transformations. |
+| [src/agent_dispatch/workflow_bridge.py](src/agent_dispatch/workflow_bridge.py) | Expose a single reviewed workflow. No arbitrary submissions, supplies or paths. |
+| [src/agent_dispatch/workflow_plan.py](src/agent_dispatch/workflow_plan.py) | Closed, read-only workflow manifests and immutable, per-node delegation decisions. |
+| [modules/feedback-lab/src/feedback_lab/__init__.py](modules/feedback-lab/src/feedback_lab/__init__.py) | Offline, transport-free feedback and research interfaces. |
+| [modules/feedback-lab/src/feedback_lab/__main__.py](modules/feedback-lab/src/feedback_lab/__main__.py) | One strict JSON request on stdin, one verdict on stdout. No file or network access. |
+| [modules/feedback-lab/src/feedback_lab/consent.py](modules/feedback-lab/src/feedback_lab/consent.py) | Private, scoped permission and bounded local staging. No transport or event log. |
+| [modules/feedback-lab/src/feedback_lab/contribution.py](modules/feedback-lab/src/feedback_lab/contribution.py) | One local, explicitly enrolled question. No plugins loaded from data, no sender. |
+| [modules/feedback-lab/src/feedback_lab/inbox.py](modules/feedback-lab/src/feedback_lab/inbox.py) | One offline inbox per public question and period. No account or consent database. |
+| [modules/feedback-lab/src/feedback_lab/review.py](modules/feedback-lab/src/feedback_lab/review.py) | Evaluate local paired evidence. No network, storage, signing or publication. |
+
+### 设计文档
+
+| 文档 | 标题 |
+| --- | --- |
+| [docs/01-design.md](docs/01-design.md) | 产品与架构边界 |
+| [docs/02-acceptance.md](docs/02-acceptance.md) | 验收场景与试点评估 |
+| [docs/03-operations.md](docs/03-operations.md) | 提交、执行和回收 |
+| [docs/04-mcp.md](docs/04-mcp.md) | MCP 标准输入输出接入 |
+| [docs/05-sessions.md](docs/05-sessions.md) | CLI 会话隔离和偏好迁移 |
+| [docs/06-routing.md](docs/06-routing.md) | 在指定额度池内派工 |
+| [docs/07-providers.md](docs/07-providers.md) | 供应商接入与模型资料 |
+| [docs/08-upstream.md](docs/08-upstream.md) | 上游调查与采纳建议 |
+| [docs/09-packs.md](docs/09-packs.md) | 分发包、版本兼容与本地反馈 |
+| [docs/10-stable.md](docs/10-stable.md) | 单一稳定通道与 Mirage 接入 |
+| [docs/11-supervision.md](docs/11-supervision.md) | 派工监督、独立验收与回收 |
+| [docs/12-background.md](docs/12-background.md) | 宿主离开后继续完成一次派工 |
+| [docs/13-vision.md](docs/13-vision.md) | 让视觉模型回答原图上的具体问题 |
+| [docs/14-patch-check.md](docs/14-patch-check.md) | 在临时副本检查候选补丁 |
+| [docs/15-trials.md](docs/15-trials.md) | 按每份合格交付比较三种工作方式 |
+| [docs/16-probe.md](docs/16-probe.md) | 在登记库里单独核验一条文本 API 路线 |
+| [docs/17-free.md](docs/17-free.md) | 只考虑免费档时如何核对目录 |
+| [docs/18-agent.md](docs/18-agent.md) | Agent Dispatch 0.10.0rc8 使用指南 |
+| [docs/19-stress.md](docs/19-stress.md) | 工程压力测试与复跑 |
+| [docs/20-design-audit.md](docs/20-design-audit.md) | 从最初立项到 0.1.0 的技术核对 |
+| [docs/21-roadmap.md](docs/21-roadmap.md) | 0.1.1 的立项复核与下一步 |
+| [docs/22-batch.md](docs/22-batch.md) | 批量派工与断线恢复 |
+| [docs/23-delegation.md](docs/23-delegation.md) | 什么时候值得委派 |
+| [docs/24-remedies.md](docs/24-remedies.md) | 根据工单故障短暂停用绑定，离线复验修订稿 |
+| [docs/25-study.md](docs/25-study.md) | 连续工程试点 |
+| [docs/26-batch-stress.md](docs/26-batch-stress.md) | 两个宿主争用同一额度池 |
+| [docs/27-feedback-lab.md](docs/27-feedback-lab.md) | 可独立移植的反馈与研究模块 |
+| [docs/28-pool-scheduling.md](docs/28-pool-scheduling.md) | 多池并行、等待与恢复 |
+| [docs/29-mixed-stress.md](docs/29-mixed-stress.md) | 双宿主、双池混合负载 |
+| [docs/30-batch-results.md](docs/30-batch-results.md) | 按需回收一批验收结果 |
+| [docs/31-model-profiles.md](docs/31-model-profiles.md) | 用本机工单判断同池模型适合做什么 |
+| [docs/32-shared-pools.md](docs/32-shared-pools.md) | 多个 Key 共用一个本地额度池 |
+| [docs/33-engineering-checks.md](docs/33-engineering-checks.md) | 工程补丁的独立复验 |
+| [docs/34-contract-tests.md](docs/34-contract-tests.md) | 在派工前验证验收规则 |
+| [docs/35-pilot-diagnostics.md](docs/35-pilot-diagnostics.md) | 三组复盘与 JSON 断言编写试点 |
+| [docs/36-cascade.md](docs/36-cascade.md) | 只返工和接管未通过的部分 |
+| [docs/37-cascade-cost.md](docs/37-cascade-cost.md) | 比较同一工程交付的两种派工方式 |
+| [docs/38-engineering-delivery.md](docs/38-engineering-delivery.md) | 离线派工质量审计工具的交付与复验 |
+| [docs/39-cascade-mcp.md](docs/39-cascade-mcp.md) | 在 MCP 中只开放一份多模型接管计划 |
+| [docs/40-cascade-stress.md](docs/40-cascade-stress.md) | 三个 CLI 宿主同时恢复同一份接管计划 |
+| [docs/41-cascade-pilot.md](docs/41-cascade-pilot.md) | 0.6.0 工程试点与接管失败复盘 |
+| [docs/42-tokens.md](docs/42-tokens.md) | 一行看懂派工用了多少 Token |
+| [docs/43-task-grade.md](docs/43-task-grade.md) | 自动分级与只读 MCP |
+| [docs/44-strategy.md](docs/44-strategy.md) | 组合派工怎么选 |
+| [docs/45-forecast.md](docs/45-forecast.md) | 预估复盘与有限校准 |
+| [docs/46-optimize-rehearsal.md](docs/46-optimize-rehearsal.md) | 自动派工回环演练 |
+| [docs/47-optimize.md](docs/47-optimize.md) | 让宿主按任务选择是否委派 |
+| [docs/48-optimization-pilot.md](docs/48-optimization-pilot.md) | 真实模型试点 计量回归用例 |
+| [docs/49-managed-optimization.md](docs/49-managed-optimization.md) | 受管 Claude Code 单轮委派 |
+| [docs/50-workflow.md](docs/50-workflow.md) | 按批准的工程步骤自动派工 |
+| [docs/51-delivery.md](docs/51-delivery.md) | 工程任务三组交付核算 |
+| [docs/52-engineering-pilot.md](docs/52-engineering-pilot.md) | 发行规则试点与现场复核 |
+| [docs/53-release-candidate.md](docs/53-release-candidate.md) | 0.9.0rc1 发行前复验 |
+| [docs/54-json-repair.md](docs/54-json-repair.md) | 在本机修复 JSON 格式，再按原规则验收 |
+| [docs/55-savings.md](docs/55-savings.md) | 本周做了多少，哪些节省能核实 |
+| [docs/56-economy.md](docs/56-economy.md) | 把主模型的复核成本算进派工决策 |
+| [docs/57-supervisor.md](docs/57-supervisor.md) | 换个项目，让主 Agent 继续当总工 |
+| [docs/58-mirage.md](docs/58-mirage.md) | Mirage Desktop 与独立 Agent Dispatch |
+| [docs/README.md](docs/README.md) | 设计文档 |
+| [docs/handoff-2026-12-15-optimization.md](docs/handoff-2026-12-15-optimization.md) | 优化设计交接稿 · 2026-12-15 |
+| [docs/quick-reference.md](docs/quick-reference.md) | Agent Dispatch 0.10.0rc8 命令速查 |
+<!-- AUTO-INDEX:END -->

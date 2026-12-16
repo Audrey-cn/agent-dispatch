@@ -97,7 +97,8 @@ def operation(args: argparse.Namespace) -> tuple[object, bool] | None:
         return load_registry(args.registry).inventory(Queue(args.db)), True
     if cmd == "recommend":
         policy = selection_for(args)
-        assert policy is not None
+        if policy is None:
+            raise ValueError("registry_required")
         preview, binding = policy.choose(Queue(args.db))
         return preview, binding is not None
     if cmd == "quota":

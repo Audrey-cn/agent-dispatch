@@ -140,7 +140,8 @@ def _sample(
             }
         # Recovery may have fenced a late response. The existing reservation
         # still counts, and its unresolved attempt must remain visible.
-    assert task is not None
+    if task is None:
+        raise ValueError("invalid_probe")
     row = receipt(queue.inspect(task))
     sample = {
         k: row[k]

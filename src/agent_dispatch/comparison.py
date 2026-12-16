@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 from .evidence import _FIELDS, _Group
-from .queue import Job, Queue
+from .queue import Job, Queue, schema_features
 
 
 def _contract(job: Job) -> tuple[object, ...]:
@@ -23,19 +23,19 @@ def _contract(job: Job) -> tuple[object, ...]:
 def _side(queue: Queue, task: str, job: Job) -> dict[str, Any]:
     # Job specs are immutable. Only terminal results are usable, so an earlier
     # read cannot become stale while we collect the second side of the pair.
-    with queue._connect() as db:
+    with queue.read() as db:
         if job.repair_json:
             # Check the private repair source before trusting the summary flag.
             Queue._inspect(db, task)
         if (
-            db.execute("PRAGMA user_version").fetchone()[0] >= 2
+            schema_features(db).has_decision
             and db.execute(
                 "SELECT 1 FROM jobs WHERE task_id=? AND json_extract(decision,'$.probe')=1", (task,)
             ).fetchone()
         ):
             raise ValueError("comparison_probe")
         rows = db.execute(
-            f"SELECT {_FIELDS} FROM jobs j JOIN attempts a USING(task_id) "
+            f"SELECT {_FIELDS} FROM jobs j JOIN attempts a USING(task_id) "  # noqa: S608
             "WHERE j.task_id=? ORDER BY a.rowid",
             (task,),
         ).fetchall()

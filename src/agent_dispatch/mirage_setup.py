@@ -16,6 +16,13 @@ from uuid import uuid4
 
 from . import access
 from .agent_commands import add_agent_commands
+from .dispatch_contract import (
+    POOL_CAPABILITIES,
+    POOL_SYNC_MAX_PARALLEL,
+    POOL_SYNC_MAX_TOKENS,
+    POOL_SYNC_WORKER_TIMEOUT_SECONDS,
+    validate_sync_pool,
+)
 from .inheritance import ContextProfile
 from .local_tools import LOCAL_TYPES
 from .private_files import encode_json, read_regular, write_new
@@ -24,7 +31,6 @@ from .project import Project, initialize_project, load_project
 from .providers import model_identifier
 from .queue import Queue
 from .registry import compile_registry
-from .routing import identifier
 from .worker import _unique_fields, parse_binding
 
 _PERSONAL_ENV = "MIRAGE_DISPATCH_PERSONAL_TOKEN"
@@ -32,22 +38,12 @@ _POOL_KEY_PREFIX = "MIRAGE_DISPATCH_POOL_KEY_"
 _KEY = "dispatch-personal-key.json"
 _POOL = "mirage-personal"
 _SYNC_POOL = "mirage-pool"
-_SYNC_MAX_PARALLEL = 6
-_SYNC_MAX_TOKENS = 8192
-_SYNC_TIMEOUT = 120
+_SYNC_MAX_PARALLEL = POOL_SYNC_MAX_PARALLEL
+_SYNC_MAX_TOKENS = POOL_SYNC_MAX_TOKENS
+_SYNC_TIMEOUT = POOL_SYNC_WORKER_TIMEOUT_SECONDS
 _ROUTE = _POOL + "-01"
 _CAPABILITIES = {"summarize", "review", "extract"}
-_POOL_CAPABILITIES = {
-    "docs",
-    "summarize",
-    "extract",
-    "draft",
-    "frontend",
-    "code",
-    "patch",
-    "review",
-    "vision",
-}
+_POOL_CAPABILITIES = set(POOL_CAPABILITIES)
 _FIELDS = {"endpoint", "model", "routeKey", "token"}
 _INVALID = "personal_project_invalid"
 _CONFLICT = "personal_project_conflict"
@@ -68,7 +64,7 @@ def _trusted_path(path: Path, *, directory: bool = False, private: bool = False)
 def _validate_cli_executable(executable: object) -> str:
     if (
         not isinstance(executable, str)
-        or not os.path.isabs(executable)
+        or not Path(executable).is_absolute()
         or not executable.isprintable()
     ):
         raise ValueError("invalid_personal_request")
@@ -80,7 +76,7 @@ def _validate_cli_executable(executable: object) -> str:
         if os.name == "posix":
             if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o6022:
                 raise ValueError
-            parent = os.lstat(os.path.dirname(resolved))
+            parent = os.lstat(Path(resolved).parent)
             if (
                 not stat.S_ISDIR(parent.st_mode)
                 or parent.st_uid not in (0, os.getuid())
@@ -317,7 +313,7 @@ def _validate_pool_v2(project: Project, pin: str, record: dict[str, Any]) -> dic
                     executable is not None
                     and (
                         not isinstance(executable, str)
-                        or not os.path.isabs(executable)
+                        or not Path(executable).is_absolute()
                         or not binding.argv
                         or executable != binding.argv[0]
                     )
@@ -397,108 +393,7 @@ def clear_authorized_env(keys: list[str]) -> None:
 
 
 def _validate_sync_pool(data: object) -> dict[str, Any]:
-    if (
-        not isinstance(data, dict)
-        or data.keys() != {"endpoint", "capabilities", "limit", "adaptive", "routes"}
-        or not isinstance(data["endpoint"], str)
-        or not (
-            match := re.fullmatch(
-                r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1/chat/completions", data["endpoint"]
-            )
-        )
-        or int(match[1]) > 65535
-        or type(data["limit"]) is not int
-        or not 1 <= data["limit"] <= 10000
-        or type(data["adaptive"]) is not bool
-        or not isinstance(data["capabilities"], list)
-        or len(data["capabilities"]) > len(_POOL_CAPABILITIES)
-        or not all(isinstance(c, str) and c in _POOL_CAPABILITIES for c in data["capabilities"])
-        or len(set(data["capabilities"])) != len(data["capabilities"])
-        or not isinstance(data["routes"], list)
-        or len(data["routes"]) > 48
-    ):
-        raise ValueError("invalid_personal_request")
-    cleaned_routes: list[dict[str, Any]] = []
-    seen_tokens: set[str] = set()
-    seen_ids: set[str] = set()
-    for item in data["routes"]:
-        if not isinstance(item, dict):
-            raise ValueError("invalid_personal_request")
-        kind = item.get("kind")
-        if kind not in ("api", "cli"):
-            raise ValueError("invalid_personal_request")
-        required = {"kind", "upstreamId", "provider", "model", "token", "routeKey"}
-        if kind == "cli":
-            required = required | {"client", "executable"}
-        optional = {"id", "capabilities", "priority"}
-        if not required <= item.keys() <= (required | optional):
-            raise ValueError("invalid_personal_request")
-        model = item["model"]
-        token = item["token"]
-        route_key = item["routeKey"]
-        upstream_id = item["upstreamId"]
-        provider = item["provider"]
-        if (
-            not isinstance(model, str)
-            or not model_identifier(model)
-            or not isinstance(token, str)
-            or not re.fullmatch("mdp_[a-f0-9]{64}", token)
-            or token in seen_tokens
-            or token in model
-            or not isinstance(route_key, str)
-            or not re.fullmatch("[a-f0-9]{64}", route_key)
-            or not isinstance(upstream_id, str)
-            or not re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", upstream_id)
-            or not isinstance(provider, str)
-            or not provider.strip()
-            or not provider.isprintable()
-            or len(provider) > 128
-        ):
-            raise ValueError("invalid_personal_request")
-        seen_tokens.add(token)
-        entry: dict[str, Any] = {
-            "kind": kind,
-            "upstreamId": upstream_id,
-            "provider": provider,
-            "model": model,
-            "token": token,
-            "routeKey": route_key,
-        }
-        if "id" in item:
-            custom_id = item["id"]
-            if not isinstance(custom_id, str) or not identifier(custom_id) or custom_id in seen_ids:
-                raise ValueError("invalid_personal_request")
-            seen_ids.add(custom_id)
-            entry["id"] = custom_id
-        if "capabilities" in item:
-            item_caps = item["capabilities"]
-            if (
-                not isinstance(item_caps, list)
-                or not 1 <= len(item_caps) <= len(_POOL_CAPABILITIES)
-                or not all(isinstance(c, str) and c in _POOL_CAPABILITIES for c in item_caps)
-                or len(set(item_caps)) != len(item_caps)
-            ):
-                raise ValueError("invalid_personal_request")
-            entry["capabilities"] = sorted(item_caps)
-        if "priority" in item:
-            priority = item["priority"]
-            if type(priority) is not int or not 1 <= priority <= 1000:
-                raise ValueError("invalid_personal_request")
-            entry["priority"] = priority
-        if kind == "cli":
-            client = item["client"]
-            if client not in ("claude", "codex"):
-                raise ValueError("invalid_personal_request")
-            entry["client"] = client
-            entry["executable"] = _validate_cli_executable(item["executable"])
-        cleaned_routes.append(entry)
-    return {
-        "endpoint": data["endpoint"],
-        "capabilities": sorted(data["capabilities"]),
-        "limit": data["limit"],
-        "adaptive": data["adaptive"],
-        "routes": cleaned_routes,
-    }
+    return validate_sync_pool(data, _validate_cli_executable)
 
 
 def _atomic_write_private(path: Path, payload: object) -> None:
@@ -511,8 +406,8 @@ def _atomic_write_private(path: Path, payload: object) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         if os.name == "posix":
-            os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
+            Path(tmp).chmod(0o600)
+        Path(tmp).replace(path)
     except BaseException:
         with suppress(OSError):
             tmp.unlink()
@@ -608,7 +503,7 @@ def _publish(
     lock = root / ".config-lock"
     pending = root / ".pool-pending"
     queue = _sync_queue(root)
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         _recover(root, db)
         os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         try:
@@ -645,14 +540,17 @@ def sync_pool(data: object) -> dict[str, Any]:
         desktop = {**desktop, "schema": 2}
     inspect = payload.keys() == {"verify"} or payload == {"recover": True}
     req = {} if inspect else _validate_sync_pool(payload)
-    if not inspect and desktop is not None:
-        if (
+    if (
+        not inspect
+        and desktop is not None
+        and (
             desktop.get("limit") != req["limit"]
             or desktop.get("adaptive") != req["adaptive"]
             or sorted(desktop.get("capabilities", [])) != req["capabilities"]
             or len(encode_json(desktop)) > 65536
-        ):
-            raise ValueError(_INVALID)
+        )
+    ):
+        raise ValueError(_INVALID)
     base = access.directory()
     if ".." in base.parts or str(base).startswith(("//", "\\")) or base.is_symlink():
         raise ValueError(_INVALID)
@@ -676,7 +574,7 @@ def sync_pool(data: object) -> dict[str, Any]:
                 if (root / ".config-lock").exists() or (root / ".pool-pending").exists():
                     raise ValueError("project_busy")
                 return _verify(root, db, payload["verify"], desktop)
-        with _sync_queue(root)._connect(write=True) as db:
+        with _sync_queue(root).write() as db:
             _recover(root, db)
         return {}
 

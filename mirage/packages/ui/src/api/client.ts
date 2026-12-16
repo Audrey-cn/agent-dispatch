@@ -32,16 +32,14 @@ export type ContinuationTrace = {
 export type SanitizerAuditEvent = {continuation?:ContinuationTrace; rule:'desktop_handoff'|'continuation_stopped'|'schema_cleanup'|'schema_int64_coerced'|'thinking_effort_mapped'|'role_normalized'|'tool_id_mapped'|'max_tokens_clamped'|'stream_options_downgraded'|'think_tag_extracted'|'tool_json_salvaged'|'tool_arg_coerced'|'image_downgraded'|'google_bearer_stripped'|'synergy_routed'|'failover_triggered'|'rate_limit_skipped'|'rate_limited'|'transient_retry'|'circuit_breaker_skipped'|'prompt_cache_injected'|'prompt_cache_downgraded'|'vision_relayed'|'key_rotated'|'history_images_pruned'|'context_overflow_failover'|'context_overflow_compacted'|'response_control_filtered'|'tool_arguments_missing'|'tool_arguments_retry'|'thinking_runaway_rescued'|'web_search_routed'|'web_search_synthesized'|'image_sidecar_routed'|'image_sidecar_unconfigured'|'attachment_downgraded'|'pdf_document_mapped'|'tool_config_mapped'|'structured_output_mapped'|'url_context_fetched'|'history_tool_output_folded'|'fast_tier_routed'|'subagent_routed'; detail:string; count?:number}
 export interface DiscoveredModel {id:string; displayName:string; category:string; isNoise:boolean}
 export interface FetchModelsResult {ok:boolean; latencyMs:number; models:DiscoveredModel[]; totalCount:number; filteredNoiseCount:number; error?:string; unsupportedListing?:boolean; networkAdvice?:NetworkAdvice}
-export interface CcSwitchCandidate {sourceId:string; appType:string; name:string; protocol:Protocol; baseUrl:string; defaultModel?:string; hasApiKey:boolean; apiKeyMasked:string; alreadyExists:boolean}
+export interface CcSwitchCandidate extends ImportMatch {sourceId:string; appType:string; name:string; protocol:Protocol; baseUrl:string; defaultModel?:string; hasApiKey:boolean; apiKeyMasked:string; alreadyExists:boolean}
 export interface CcSwitchPreview {dbExists:boolean; dbPath:string; candidates:CcSwitchCandidate[]}
-export interface LocalImportCandidate {sourceId:string; source:'cc-switch'|'claude-code'|'codex'|'gemini-cli'|'opencode'|'smart-paste'; sourceLabel:string; appType:string; name:string; protocol:Protocol; baseUrl:string; defaultModel?:string; enabledModels?:string[]; hasApiKey:boolean; apiKeyMasked:string; alreadyExists:boolean; planHint?:string}
+export interface LocalImportCandidate extends ImportMatch {sourceId:string; source:'cc-switch'|'claude-code'|'codex'|'gemini-cli'|'opencode'|'smart-paste'; sourceLabel:string; appType:string; name:string; protocol:Protocol; baseUrl:string; defaultModel?:string; enabledModels?:string[]; hasApiKey:boolean; apiKeyMasked:string; alreadyExists:boolean; planHint?:string}
 export interface LocalAppsPreview {sources:{id:string;label:string;count:number}[]; candidates:LocalImportCandidate[]}
 export interface ParsedPasteCandidate extends LocalImportCandidate {apiKey:string; confidence:'high'|'medium'}
 export interface ConfigBundle {version:1; exportedAt:string; upstreams:Upstream[]; routes:Routes}
 export interface Upstream { repair?: string[]; allowUnauthenticated?: boolean; importSources?: string[] }
 export interface ImportMatch { fingerprint: string; duplicateOf?: string; poolTargets: Array<{id: string; name: string}> }
-export interface LocalImportCandidate extends ImportMatch {}
-export interface CcSwitchCandidate extends ImportMatch {}
 export interface ImportChoice { sourceId: string; action?: 'separate'|'skip'|'pool'; poolId?: string; fingerprint?: string }
 export interface ParsedImport extends Partial<ImportChoice> {
  name: string; protocol: Protocol; baseUrl: string; apiKey: string; defaultModel?: string; enabledModels?: string[];
@@ -118,7 +116,7 @@ declare global { interface Window { mirageDesktop?: {version?():Promise<string>;
   researchExport?(sha256:string):Promise<'saved'|'cancelled'>;
   researchDelivery?(action:ResearchDeliveryAction):Promise<ResearchStatus>;
   remindLater?(version:string):Promise<void>;
-  installUpdate?(version:string):Promise<UpdateState|undefined>;cancelUpdate?():Promise<void>;highlights?(legacy:boolean,ack:boolean):Promise<string|null>;manageBridge?():Promise<void>;showTray?():Promise<void>;routesChanged?(restart?:boolean):Promise<void>;setLanguage?(lang:'zh'|'en'):Promise<void>;platform?:string;getConnection():Promise<Connection>;openDeck():Promise<void>;getPrefs?():Promise<DesktopPrefs>;setPrefs?(patch:Partial<DesktopPrefs>):Promise<DesktopPrefs>;onNavigate?(cb:(page:string)=>void):()=>void;onOpenDiagnostics?(cb:()=>void):()=>void;onRefreshState?(cb:()=>void):()=>void;onUpdateAvailable?(cb:(info:UpdateState)=>void):()=>void} } }
+  installUpdate?(version:string):Promise<UpdateState|undefined>;cancelUpdate?():Promise<void>;highlights?(legacy:boolean,ack:boolean):Promise<string|null>;manageBridge?():Promise<void>;showTray?():Promise<void>;routesChanged?(restart?:boolean):Promise<void>;setLanguage?(lang:'zh'|'en'):Promise<void>;platform?:string;getConnection():Promise<Connection>;openDeck():Promise<void>;getPrefs?():Promise<DesktopPrefs>;setPrefs?(patch:Partial<DesktopPrefs>):Promise<DesktopPrefs>;getPoolSyncError?():Promise<string|null>;onPoolSyncError?(cb:(message:string|null)=>void):()=>void;onNavigate?(cb:(page:string)=>void):()=>void;onOpenDiagnostics?(cb:()=>void):()=>void;onRefreshState?(cb:()=>void):()=>void;onUpdateAvailable?(cb:(info:UpdateState)=>void):()=>void} } }
 export interface LocalHistory {
  days:number; entries:{ id:string; timestamp:string; slotId:string; upstreamId:string; targetModel:string; statusCode:number;totalMs:number;tokens?:number;failovers:number }[];
 }
@@ -146,7 +144,7 @@ export class MirageAdminClient {
  changedAntigravity(result:object) { return this.changedFiles.has(result) }
  private async request<T>(path:string, method='GET', body?:unknown):Promise<T> {
   const res=await fetch(this.connection.baseUrl.replace(/\/$/,'')+path,{
-   method, headers:{Authorization:`Bearer ${this.connection.adminToken}`,...(body===undefined?{}:{'Content-Type':'application/json'})},
+   method, headers:{'x-mirage-admin-token':this.connection.adminToken,...(body===undefined?{}:{'Content-Type':'application/json'})},
    body:body===undefined?undefined:JSON.stringify(body)
   });
   if(res.status===409 || res.status===423 || (path==="/admin/sync" && res.status===502))throw new Error(String(res.status));
@@ -166,7 +164,7 @@ export class MirageAdminClient {
  clientKey(){return this.request<{key:string}>('/admin/client-key')}
  switchPrimary(slotId:string,upstreamId:string,previous:Target[]){return this.request<Routes>('/admin/routes/primary','POST',{slotId,upstreamId,previous})}
  routes(){return this.request<Routes>('/admin/routes?versioned=1')} saveRoutes(v:Routes){return this.request<Routes>('/admin/routes','PUT',v)}
- upstreams(){return this.request<{version:1;upstreams:Upstream[]}>('/admin/upstreams')} saveUpstreams(upstreams:Upstream[]){return this.request<{version:1;upstreams:Upstream[]}>('/admin/upstreams','PUT',{version:1,upstreams:upstreams.map(({apiKeyMasked,hasApiKey,apiKeyCount,apiKey,apiKeys,...rest})=>({...rest,...(apiKeys?.length?{apiKeys,apiKey:apiKeys[0]}:apiKey!==undefined?{apiKey}:hasApiKey?{}:{apiKey:''})}))})}
+ upstreams(){return this.request<{version:1;upstreams:Upstream[]}>('/admin/upstreams')} saveUpstreams(upstreams:Upstream[]){return this.request<{version:1;upstreams:Upstream[]}>('/admin/upstreams','PUT',{version:1,upstreams:upstreams.map(({apiKeyMasked:_apiKeyMasked,hasApiKey,apiKeyCount:_apiKeyCount,apiKey,apiKeys,...rest})=>({...rest,...(apiKeys?.length?{apiKeys,apiKey:apiKeys[0]}:apiKey!==undefined?{apiKey}:hasApiKey?{}:{apiKey:''})}))})}
  fetchModels(payload:{upstreamId?:string; protocol?:Protocol; baseUrl?:string; apiKey?:string; customHeaders?:Record<string,string>; anthropicVersion?:string; networkMode?:NetworkMode}){return this.request<FetchModelsResult>('/admin/upstreams/fetch-models','POST',payload)}
  previewCcSwitch(){return this.request<CcSwitchPreview>('/admin/import/cc-switch/preview')}
  applyCcSwitch(items:Array<ImportChoice & {appType:string}>){return this.request<ImportResult>('/admin/import/cc-switch/apply','POST',{items})}
@@ -205,7 +203,38 @@ export class MirageAdminClient {
   return this.request<{restarted:boolean;opened?:boolean;simulated?:boolean;busy?:boolean;message:string}>(
    '/admin/antigravity/restart'+(launchOnly?'?launchOnly=1':''),'POST')
  }
- stream(onRecord:(r:RecordEntry)=>void,onError?:()=>void){const u=new URL('/admin/inspector/stream',this.connection.baseUrl);u.searchParams.set('token',this.connection.adminToken);const s=new EventSource(u);s.onmessage=e=>{try{onRecord(JSON.parse(e.data) as RecordEntry)}catch{}};if(onError)s.onerror=onError;return s}
+ stream(onRecord:(r:RecordEntry)=>void,onError?:()=>void){
+  const controller=new AbortController();
+  let retry: ReturnType<typeof setTimeout>|undefined;
+  const stream: {onopen?:()=>void;close:()=>void}={close:()=>{controller.abort();if(retry)clearTimeout(retry)}};
+  const url=new URL('/admin/inspector/stream',this.connection.baseUrl).toString();
+  const connect=async()=>{
+   try{
+    const res=await fetch(url,{headers:{'x-mirage-admin-token':this.connection.adminToken},signal:controller.signal});
+    if(!res.ok||!res.body)throw Error(String(res.status));
+    stream.onopen?.();
+    const reader=res.body.getReader();const decoder=new TextDecoder();let buffer='';
+    while(true){
+     const {done,value}=await reader.read();
+     if(done)break;
+     buffer+=decoder.decode(value,{stream:true});
+     let match:RegExpExecArray|null;
+     while((match=/\r?\n\r?\n/.exec(buffer))){
+      const block=buffer.slice(0,match.index);buffer=buffer.slice(match.index+match[0].length);
+      for(const line of block.split(/\r?\n/)){
+       if(!line.startsWith('data: '))continue;
+       try{onRecord(JSON.parse(line.slice(6)) as RecordEntry)}catch{}
+      }
+     }
+    }
+   }catch{}
+   if(controller.signal.aborted)return;
+   onError?.();
+   retry=setTimeout(()=>void connect(),2000);
+  };
+  void connect();
+  return stream;
+ }
  takeover(){return this.request<Takeover>('/admin/takeover/status')} preview(source?:string){return this.request<{before:unknown;after:unknown}>(source?`/admin/takeover/preview?source=${encodeURIComponent(source)}`:'/admin/takeover/preview')} apply(expected?:string){return this.request<Takeover>('/admin/takeover/apply'+(expected?'?expected='+encodeURIComponent(expected):''),'POST')} restore(source:string, expected?:string){return this.request<Takeover>('/admin/takeover/restore','POST',{source,expected})}
  probe(slotId:string){return this.request<ProbeResult>('/admin/probe','POST',{slotId,multimodal:true})}
  probeSynergy(slotId:string,live=true){return this.request<SynergyProbeResult>('/admin/synergy/probe','POST',{slotId,live})}

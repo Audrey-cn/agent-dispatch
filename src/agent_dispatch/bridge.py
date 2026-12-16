@@ -33,7 +33,7 @@ def _allows_background() -> bool:
         current = jobs.QueryInformationJobObject(None, jobs.JobObjectExtendedLimitInformation)
         flags = current["BasicLimitInformation"]["LimitFlags"]
         return not (flags & jobs.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional Win32 APIs
         # An unavailable job query must not turn an unknown lifetime into a promise.
         return False
 
@@ -130,7 +130,8 @@ class DispatchTools:
                 **({"warning": WARNING, "max_context_bytes": MAX_CONTEXT_BYTES} if inherit else {}),
             }
         job = self.template
-        assert job is not None
+        if job is None:
+            raise ValueError("invalid_binding")
         try:
             self.queue.require_access(job)
         except ValueError as exc:
@@ -182,7 +183,8 @@ class DispatchTools:
             except ValueError:
                 raise ValueError("unknown_task") from None
             return
-        assert self.template is not None
+        if self.template is None:
+            raise ValueError("invalid_binding")
         expected = replace(self.template, key=job.key, brief=job.brief, context=job.context)
         if job != expected:
             raise ValueError("unknown_task")
@@ -205,7 +207,8 @@ class DispatchTools:
                 vision=self.vision,
             )
             return self._summary(task_id)
-        assert self.template is not None
+        if self.template is None:
+            raise ValueError("invalid_binding")
         check_context(self.binding, context)
         task = replace(self.template, key=digest("mcp/" + key), brief=text, context=context)
         return self._summary(self.queue.submit(task))

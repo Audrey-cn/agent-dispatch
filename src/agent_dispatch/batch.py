@@ -178,7 +178,8 @@ def _prior(q: Queue, project: Project, row: Json) -> tuple[str | None, str | Non
     selection = project.policy(prior.capability, prior.route)
     if not selection or selection.scope != "inherit" or not selection.binding_for(prior).session:
         raise ValueError("invalid_continuation")
-    assert prior.context
+    if not prior.context:
+        raise ValueError("invalid_continuation")
     return (
         prior.context
         + "\n"
@@ -361,7 +362,7 @@ def plan_batch(project: Project, q: Queue, path: Path, approved: str | None = No
     batch = spec["id"]
     manifest = _hash(spec)
     project_id = _project_key(project)
-    with q._connect() as db:
+    with q.read() as db:
         queue_sha = q.database_identity(db)
         previous = _registered_plan(db, spec, project_id, approved)
         if previous is not None:
@@ -381,7 +382,7 @@ def plan_batch(project: Project, q: Queue, path: Path, approved: str | None = No
         return dict(info, registered=False)
     _require(info["plan_sha256"] == approved, "stale_batch_plan")
     project.require_current()
-    with q._connect(write=True) as db:
+    with q.write() as db:
         _require(q.database_identity(db) == queue_sha, "stale_batch_plan")
         previous = _registered_plan(db, spec, project_id, approved)
         if previous is not None:
@@ -427,7 +428,7 @@ def plan_batch(project: Project, q: Queue, path: Path, approved: str | None = No
 
 def _summary(q: Queue, batch: str, unavailable: dict[str, str] | None = None) -> Json:
     # Read all receipts and proofs under the same snapshot. Gate reads may latch expiry.
-    with q._connect(write=True) as db:
+    with q.write() as db:
         rows = db.execute(
             "SELECT n.task,n.name,n.effect_key,n.baseline,p.applied FROM batch_nodes n "
             "LEFT JOIN batch_proofs p ON n.task=p.task WHERE n.batch=? ORDER BY n.rowid",
@@ -509,7 +510,7 @@ def _ticket(
     pauses: dict[tuple[str, str | None], float] | None = None,
 ) -> str:
     # A ticket is a short-lived place in line, never a reservation or authorization.
-    with q._connect(write=True) as db:
+    with q.write() as db:
         now = time.time()
         db.execute("DELETE FROM batch_tickets WHERE expires<=?", (now,))
         n = admission.node(db, task)
@@ -596,7 +597,7 @@ def _execute(q: Queue, project: Project, task: str, owner: str) -> str | None:
         }:
             raise
     finally:
-        with q._connect(write=True) as db:
+        with q.write() as db:
             db.execute("DELETE FROM batch_tickets WHERE owner=? AND task=?", (owner, task))
 
     return None
@@ -638,7 +639,7 @@ def run_batch(
     started = time.monotonic()
     deadline = started + wait_seconds
     active: dict[Future[str | None], str] = {}
-    with q._connect() as db:
+    with q.read() as db:
         ids = [
             r[0]
             for r in db.execute(
@@ -664,7 +665,7 @@ def run_batch(
                         if failure:
                             unavailable[finished] = failure
                         delay = 0.015
-                with q._connect() as db:
+                with q.read() as db:
                     states = {
                         r[0]: r[1]
                         for r in db.execute(
@@ -730,7 +731,7 @@ def run_batch(
                 if scheduled:
                     delay = 0.015
     finally:
-        with q._connect(write=True) as db:
+        with q.write() as db:
             db.execute("DELETE FROM batch_tickets WHERE owner=?", (owner,))
     result = _summary(q, batch, unavailable)
     return dict(result, elapsed_ms=round(1000 * (time.monotonic() - started)), plan_sha256=approved)
@@ -764,7 +765,7 @@ def batch_command(args: argparse.Namespace) -> tuple[object, bool] | None:
         return None
     q = project_queue(args.project, args.db)
     if args.command == "confirm-effect":
-        with q._connect(write=True) as db:
+        with q.write() as db:
             return admission.confirm(
                 db,
                 args.task,

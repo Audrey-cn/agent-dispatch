@@ -51,7 +51,8 @@ def _profile(data: object) -> dict[str, Any]:
 
 def _preferences(data: object) -> dict[str, Any]:
     render_preferences(data)
-    assert isinstance(data, dict)
+    if not isinstance(data, dict):
+        raise ValueError("invalid_preferences")
     return data
 
 
@@ -240,7 +241,7 @@ def _publish(
                 ),
             )
             project.require_current()
-            os.replace(pointer, root / "agent.json")
+            pointer.replace(root / "agent.json")
         except BaseException:
             shutil.rmtree(folder)
             raise
@@ -294,7 +295,8 @@ def restore_project(
         ):
             raise ValueError("project_binding_mismatch")
         priorities[k] = row["priority"]
-        assert project.registry
+        if not project.registry:
+            raise ValueError("project_binding_mismatch")
         project.registry.resolve(k)
     incoming = _validate_grants(project.registry, {k: v for k, v in types.items() if v is not None})
     grants = {}

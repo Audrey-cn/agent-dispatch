@@ -25,10 +25,10 @@ def parse_cursors(values: list[str]) -> dict[str, int]:
 def _changes(queue: Queue, after: dict[str, int]) -> list[dict[str, Any]]:
     # Count only per-task events. A global sequence would leak unrelated activity.
     marks = ",".join("?" for _ in after)
-    with queue._connect() as db:
+    with queue.read() as db:
         revisions = dict(
             db.execute(
-                "SELECT task_id,COUNT(*) FROM events WHERE task_id IN ("
+                "SELECT task_id,COUNT(*) FROM events WHERE task_id IN ("  # noqa: S608
                 + marks
                 + ") GROUP BY task_id",
                 tuple(after),

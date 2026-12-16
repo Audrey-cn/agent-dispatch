@@ -9,8 +9,18 @@ uv sync --locked
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 uv run --no-sync mypy src
+uv run --no-sync python scripts/check_complexity.py
+uv run --no-sync python scripts/index_docs.py --check
 uv run --no-sync pytest -q --cov=agent_dispatch --cov-report=term-missing
 uv run --no-sync agent-dispatch demo --scenario recover
+```
+
+Mirage 工程（`mirage/`）检查：
+
+```bash
+npm run lint
+npm run typecheck
+npm test
 ```
 
 测试默认走本地输入和隔离夹具。真实模型、付费调用、其他设备和用户工作区都放在单独的显式集成测试中。任何真实派工开始前说明执行器、模型、额度池、任务和预计时间，结束时给出耗时、验收与返工结果。未测的消耗保留未知。

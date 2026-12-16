@@ -141,7 +141,7 @@ def _source(path: Path, window: Window, metric: str = FIRST) -> Iterator[Observa
 
     if not path.exists():
         return
-    with FeedbackQueue(path)._connect() as db:
+    with FeedbackQueue(path).read() as db:
         if not db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_enrollment'"
         ).fetchone():

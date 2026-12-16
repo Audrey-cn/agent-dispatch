@@ -91,7 +91,7 @@ export default function UpstreamsVault({
    if(!text.trim())return;
    setImportModal(m=>m?{...m,pasteText:text}:null);
    await runSmartParse(text);
-  }catch(e){setImportModal(m=>m?{...m,error:L('无法自动读取剪贴板，请直接在下方 Cmd+V 粘贴','Clipboard access blocked — paste directly below')}:null)}
+  }catch{setImportModal(m=>m?{...m,error:L('无法自动读取剪贴板，请直接在下方 Cmd+V 粘贴','Clipboard access blocked — paste directly below')}:null)}
  };
  const runUnifiedImport=async()=>{
   if(!importModal || importModal.importing)return;

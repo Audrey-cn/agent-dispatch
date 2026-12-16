@@ -68,7 +68,7 @@ def _run_snapshot(files: dict[str, str], test: str) -> list[list[Any]]:
         root = Path(directory).resolve()
         env = private_env(root)
         if os.name == "nt":
-            env.update(SystemRoot=os.environ["SystemRoot"], TEMP=env["TMPDIR"], TMP=env["TMPDIR"])
+            env.update(SystemRoot=os.environ["SystemRoot"], TEMP=env["TMPDIR"], TMP=env["TMPDIR"])  # noqa: SIM112
         work = root / "work"
         work.mkdir(mode=0o700)
         for name, content in files.items():
@@ -76,7 +76,7 @@ def _run_snapshot(files: dict[str, str], test: str) -> list[list[Any]]:
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             write_bytes(target, content.encode())
         try:
-            proc = subprocess.run(
+            proc = subprocess.run(  # noqa: S603
                 [sys.executable, "-I", "-S", "-B", "-X", "utf8", "-c", _RUNNER, Path(test).name],
                 cwd=work,
                 env=env,

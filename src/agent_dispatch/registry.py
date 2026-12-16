@@ -30,7 +30,8 @@ def scope(binding: Binding) -> str:
 
 def _routes(profile: object) -> dict[str, dict[str, Any]]:
     plan(profile, "validate")
-    assert isinstance(profile, dict)
+    if not isinstance(profile, dict):
+        raise ValueError("invalid_profile")
     if len(profile["routes"]) > _MAX_ROUTES:
         raise ValueError("registry_too_large")
     return {row["id"]: row for row in profile["routes"]}

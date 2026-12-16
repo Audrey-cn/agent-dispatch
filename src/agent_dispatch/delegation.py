@@ -225,7 +225,8 @@ def _evaluate(
         return "unresolved_history"
     external_per_attempt: int | None = 0
     if binding:
-        assert advice is not None
+        if advice is None:
+            raise ValueError("invalid_delegation")
         candidate["samples"] = group.get("tasks", 0)
         candidate["quality_samples"] = advice["samples"]
         if advice["reason"] in ("binding_model_changed", "model_unreported"):

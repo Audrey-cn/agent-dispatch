@@ -22,6 +22,8 @@ export * from "./capabilities/fast-tier.js";
 export * from "./capabilities/mcp-server.js";
 export * from "./config/takeover.js";
 export type * from "./config/dispatch-api.js";
+export type * from "./config/dispatch-contract.js";
+export { DISPATCH_LIMITS } from "./config/dispatch-contract.js";
 export type * from "./config/agent-api.js";
 export { AgentManager } from "./config/agent-manager.js";
 export { ccSwitchImportUrl } from "./config/cc-switch-link.js";

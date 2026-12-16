@@ -82,7 +82,7 @@ def _private(secret: bytes) -> "Ed25519PrivateKey":
     private, _ = _crypto()
     try:
         return private.from_private_bytes(secret)
-    except Exception:
+    except Exception:  # noqa: BLE001 - crypto backend error boundary
         raise ValueError("invalid_signing_key") from None
 
 
@@ -90,7 +90,7 @@ def public_key(secret: bytes) -> str:
     key = _private(secret)
     try:
         return key.public_key().public_bytes_raw().hex()
-    except Exception:
+    except Exception:  # noqa: BLE001 - crypto backend error boundary
         raise ValueError("invalid_signing_key") from None
 
 
@@ -108,7 +108,7 @@ def sign_release(raw: bytes, secret: bytes, *, issued: int, expires: int) -> byt
     key = _private(secret)
     try:
         signature = key.sign(encode_json(document)).hex()
-    except Exception:
+    except Exception:  # noqa: BLE001 - crypto backend error boundary
         raise ValueError("release_signing_failed") from None
     return encode_json({**document, "signature": signature})
 
@@ -153,7 +153,7 @@ def verify_release(raw: bytes, key: str, *, now: int | None) -> Release:
     signature = bytes.fromhex(document.pop("signature"))
     try:
         public.from_public_bytes(bytes.fromhex(key)).verify(signature, encode_json(document))
-    except Exception:
+    except Exception:  # noqa: BLE001 - crypto backend error boundary
         raise ValueError("release_signature_invalid") from None
     if document["sha256"] != hashlib.sha256(payload).hexdigest():
         raise ValueError("release_checksum_mismatch")

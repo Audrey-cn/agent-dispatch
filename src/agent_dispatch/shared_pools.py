@@ -164,16 +164,15 @@ def _bind(
             raise ValueError("key_window_not_shared")
     current = identity.tags(db, pool)
     changed = members_by_hash != current
-    if changed:
-        if (
-            view.get("error") == "refreshing"
-            or db.execute(
-                "SELECT 1 FROM jobs WHERE state IN ('running','cancelling','review','uncertain','pending') "
-                "AND json_extract(spec,'$.pool')=? LIMIT 1",
-                (pool,),
-            ).fetchone()
-        ):
-            raise ValueError("pool_identity_unsettled")
+    if changed and (
+        view.get("error") == "refreshing"
+        or db.execute(
+            "SELECT 1 FROM jobs WHERE state IN ('running','cancelling','review','uncertain','pending') "
+            "AND json_extract(spec,'$.pool')=? LIMIT 1",
+            (pool,),
+        ).fetchone()
+    ):
+        raise ValueError("pool_identity_unsettled")
     revision = existing[1] if existing else None
     quota = db.execute("SELECT observed_at FROM quota_snapshots WHERE pool=?", (pool,)).fetchone()
     plan = hmac.digest(
@@ -255,7 +254,7 @@ def shared_pool_command(args: argparse.Namespace) -> tuple[object, bool] | None:
     project = load_project(args.project)
     members = _members(project)
     queue = Queue(args.db)
-    with queue._connect(write=args.guard_action == "bind") as db:
+    with queue.write() if args.guard_action == "bind" else queue.read() as db:
         if args.guard_action == "audit":
             return _audit(db, members)
         return _bind(db, project, members, args.pool, args.account, args.if_plan), True

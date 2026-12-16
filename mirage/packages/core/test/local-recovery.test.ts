@@ -302,7 +302,7 @@ it("signals only the request that actually changed Antigravity settings", async 
   const { app, path, api } = await fixture();
   const send = async (endpoint: string, body: unknown, method = "POST", code = 200) => {
     const res = await fetch("http://127.0.0.1:" + app.port + "/admin/" + endpoint, {
-      method, headers: { Authorization: "Bearer " + app.adminToken, "Content-Type": "application/json", Origin: "null" },
+      method, headers: { "x-mirage-admin-token": app.adminToken, "Content-Type": "application/json", Origin: "null" },
       body: JSON.stringify(body),
     });
     await res.json();

@@ -146,7 +146,7 @@ def test_registered_plan_integrity_and_single_claim_guard(call, monkeypatch):
     task = call("batch-status", "one")["tasks"][0]["task_id"]
     with pytest.raises(ValueError, match="batch_required"):
         q.claim(task, None, timeout=1)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute("UPDATE batches SET plan=json_set(plan,'$.tasks',json('[]'))")
     assert call("batch", path, rc=2)["error"] == "stale_batch_plan"
     assert not q.inspect(task)["attempts"]
@@ -167,12 +167,12 @@ def test_changed_job_or_resources_cannot_resume(call, change):
     project = load_project(Path("app"))
     approval = plan_batch(project, q, path)["plan_sha256"]
     plan_batch(project, q, path, approval)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         db.execute(change)
     assert (
         call("batch", path, "--execute", "--if-plan", approval, rc=2)["error"] == "stale_batch_plan"
     )
-    with q._connect() as db:
+    with q.read() as db:
         assert db.execute("SELECT count(*) FROM attempts").fetchone()[0] == 0
 
 
@@ -409,12 +409,12 @@ def test_target_applies_once_before_worker_loses_receipt(call, writer):
 
 def test_v4_upgrade_rejects_pre_upgrade_workers(tmp_path):
     q = Queue(tmp_path / "q")
-    with q._connect(write=True) as db:
+    with q.write() as db:
         for table in ("batch_proofs", "batch_tickets", "batch_nodes", "batches", "remedy_patches"):
             db.execute("DROP TABLE " + table)
         db.execute("PRAGMA user_version=4")
     q = Queue(q.path)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         with pytest.raises(sqlite3.IntegrityError, match="unsupported_db_version"):
             db.execute(
@@ -519,7 +519,7 @@ def test_batch_approval_rejects_same_path_replacement_and_unbound_registered_pla
 
     approved = plan_batch(project, queue, path)["plan_sha256"]
     plan_batch(project, queue, path, approved)
-    with queue._connect(write=True) as db:
+    with queue.write() as db:
         info = json.loads(db.execute("SELECT plan FROM batches").fetchone()[0])
         info.pop("queue_sha256")
         del info["plan_sha256"]

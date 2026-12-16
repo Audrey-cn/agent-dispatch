@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [ADR 0035](decisions/0035-optimization-hardening.md) | 优化交接执行：网关认证头/CORS、桌面 IPC 边界、共享契约、队列只读连接与复杂度门禁 |
 | [ADR 0034](decisions/0034-mirage-client-launch.md) | 客户端临时启动：环境变量注入临时密钥、不写配置、受信任可执行文件与清理边界 |
 | [ADR 0033](decisions/0033-mirage-preflight.md) | 0.6.2 预发布：队列批准、资源池恢复、用量可见性和合成验证 |
 | [ADR 0032](decisions/0032-dispatch-hub-and-connect.md) | 一底座双核心、全页 Agent 调度中心、独立资源池与一句提示词接入 |

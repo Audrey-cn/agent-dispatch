@@ -159,25 +159,40 @@ def test_operator_limit_supersedes_grants_not_usage(tmp_path):
         task = q.submit(external(key))
         q.finish(q.claim(task, Pool(1, 2), timeout=1), Execution("ok"), 1)
     q.extend_pool("example", 2, expected=2, execute=True)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         update_pool_limits(db, "example", 1, 2, False)
     assert q.pools()[0]["max_attempts"] == 4
     task = q.submit(replace(external("c"), expected_sha256=digest("right"), retry_on_reject=True))
-    with q._connect(write=True) as db:
+    with q.write() as db:
         update_pool_limits(db, "example", 1, 1, True)
     assert q.pool_status("example", Pool(1, 1))["reason"] == "pool_exhausted"
     with pytest.raises(ValueError, match="pool_exhausted"):
         q.claim(task, Pool(1, 1), timeout=1)
     assert q.pools()[0]["reserved_total"] == 2
-    with q._connect(write=True) as db:
+    with q.write() as db:
         update_pool_limits(db, "example", 1, 10, True)
         row = db.execute("SELECT * FROM pool_extension_history").fetchone()
         assert (row["previous_limit"], row["new_limit"], row["replacement_limit"]) == (2, 4, 1)
     assert q.pools()[0]["max_attempts"] == 10
     claim = q.claim(task, Pool(1, 10), timeout=1)
-    with q._connect(write=True) as db:
+    with q.write() as db:
         update_pool_limits(db, "example", 1, 3, True)
     assert not q.finish(claim, Execution("wrong"), 1)
     assert q.inspect(task)["state"] == "failed"
     assert q.inspect(task)["events"][-1]["reason"] == "digest_mismatch"
     assert q.pools()[0]["reserved_total"] == 3
+
+
+def test_read_connection_is_read_only_and_schema_features_are_centralized(tmp_path):
+    import sqlite3
+
+    from agent_dispatch.queue import schema_features
+
+    q = Queue(tmp_path / "db")
+    with q.read() as db:
+        features = schema_features(db)
+        assert features.supported and features.has_decision and features.is_current
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            db.execute("INSERT INTO pools VALUES ('example', 1, 1)")
+    with q.write() as db:
+        db.execute("INSERT INTO pools VALUES ('example', 1, 1)")

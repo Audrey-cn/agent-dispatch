@@ -151,7 +151,7 @@ def _local(
         plan_sha256=intent,
         reason="deterministic_tool",
         state="preview",
-        token_summary="本地工具 0 Token",
+        token_summary="本地工具 0 Token",  # noqa: S106 - token summary text, not a secret
         estimated_external_tokens=0,
     )
     if preview:
@@ -302,7 +302,7 @@ def optimize(
         part["acceptance"] = json.loads(contract)
     else:
         part["expected_sha256"] = expected_sha256
-    with queue._connect() as db:
+    with queue.read() as db:
         pin = _pin(db, key, intent)
     if pin is None:
         if inspect_only:
@@ -311,7 +311,7 @@ def optimize(
         best = decision["selected"]
         if not best:
             # The same intent might have acquired the last slot during preflight.
-            with queue._connect() as db:
+            with queue.read() as db:
                 pin = _pin(db, key, intent)
             if not pin:
                 return _retain({**base, **decision}, approved)
@@ -327,9 +327,10 @@ def optimize(
             if preview and not pin_only:
                 base.update(candidates=decision["candidates"], excluded=decision["excluded"])
             else:
-                with queue._connect(write=True) as db:
+                with queue.write() as db:
                     pin = _pin(db, key, intent, pin)
-    assert pin is not None
+    if pin is None:
+        raise ValueError("optimization_unavailable")
     _check(pin["approval"], approved)
     best = pin["selected"]
     data = _manifest(p, kind, part, intent, best)
