@@ -28,6 +28,8 @@ node scripts/smoke-dispatch.mjs
 
 修复前对照（同一 0.10.0rc9 冻结代码）：默认环境 `uncertain/network_error`（0 Token、约 33–49ms）；设置 `SSL_CERT_FILE=/etc/ssl/cert.pem` 后通过。Windows 内置 CLI 使用系统证书库，SV9 独立 uv tool 使用宿主 Python 默认路径，均不属此问题。
 
+2026-12-16 随 Mirage 0.6.4 / Dispatch 0.10.0rc10 发布（发布与滚动更新记录见 [ADR 0038](0038-release-0.6.4.md)）：清空 `SSL_CERT_FILE`/`SSL_CERT_DIR` 后，本机 arm64 与 SV9 x64 已安装内置 CLI 各完成 1 次真实 JSON 抽取（1.12 秒/33 Token、1.23 秒/35 Token，均 `accepted`/`verified`、`model_matches=true`）。
+
 ## 回退与限制
 
 如运行时钩子造成异常，可移除 `build-dispatch.mjs` 中的 `--runtime-hook` 与证书断言后重建；临时绕过可在外部启动时显式设置 `SSL_CERT_FILE`。外部覆盖不适用于桌面自己派生的 worker 环境（白名单会剥离该变量），因此正式修复必须随冻结包发布。
