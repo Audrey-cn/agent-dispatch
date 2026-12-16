@@ -601,7 +601,7 @@ def _pool_report(path: Path, days: int) -> dict[str, Any]:
     }
 
 
-def _dispatch(data: Any) -> object:
+def _call_operation(data: Any) -> tuple[str, dict[str, Any]]:
     if not isinstance(data, dict) or not isinstance(data.get("op"), str):
         raise ValueError
     op = data["op"]
@@ -617,6 +617,10 @@ def _dispatch(data: Any) -> object:
             fields.update(("executor", "executable"))
     if data.keys() != fields or any(type(data[k]) is not _FIELD_TYPES.get(k, str) for k in fields):
         raise ValueError
+    return op, data
+
+
+def _validate_call_bounds(data: dict[str, Any], op: str) -> None:
     if op in ("stats", "overview", "quality") and not (
         0 <= data["fromMs"] < data["toMs"] < 2**53
         and data["toMs"] - data["fromMs"] <= 367 * 86_400_000
@@ -626,7 +630,9 @@ def _dispatch(data: Any) -> object:
         raise ValueError
     if op == "review" and not re.fullmatch(r"[0-9a-f]{64}", data["artifactSha256"]):
         raise ValueError
-    path = _database(data["db"])
+
+
+def _early_result(data: dict[str, Any], op: str, path: Path) -> object | None:
     if op == "pool_report":
         if not 1 <= data["days"] <= 365:
             raise ValueError
@@ -638,6 +644,52 @@ def _dispatch(data: Any) -> object:
         return {"outcome": example.outcome, "attempts": [a.reason for a in example.attempts]}
     if op == "status":
         return {"version": version("agent-dispatch"), "protocol": 2}
+    return None
+
+
+def _snapshot(queue: Queue, op: str, data: dict[str, Any], pool_mode: bool) -> object | None:
+    if op not in ("stats", "overview", "quality"):
+        return None
+    # A single process and database snapshot for a cold start, even when
+    # the gateway is still connecting. Never copy prompts to the overview.
+    with queue._connect(write=op == "overview") as db:
+        if op == "quality":
+            return _quality(db, data["fromMs"], data["toMs"])
+        counts = _stats(db, data["fromMs"], data["toMs"])
+        if op == "stats":
+            return counts
+        waiting = db.execute("SELECT count(*) FROM jobs WHERE state='review'").fetchone()[0]
+        rows = db.execute(
+            "SELECT task_id FROM jobs ORDER BY created_at DESC,rowid DESC LIMIT 4"
+        ).fetchall()
+        return {
+            "today": counts,
+            "waiting": waiting,
+            "tasks": [_task(db, row[0], detail=False, pool_mode=pool_mode) for row in rows],
+        }
+
+
+def _apply_task(
+    queue: Queue, op: str, data: dict[str, Any], prepared: tuple[Job, Binding | None] | None
+) -> str:
+    if prepared is not None:
+        job, binding = prepared
+        return _run(queue, job, binding, data)
+    task = data["id"]
+    if op == "review":
+        queue.review(task, data["artifactSha256"], accept=data["accept"])
+    elif op == "cancel":
+        _cancel(queue, task)
+    return task
+
+
+def _dispatch(data: Any) -> object:
+    op, data = _call_operation(data)
+    _validate_call_bounds(data, op)
+    path = _database(data["db"])
+    early = _early_result(data, op, path)
+    if early is not None:
+        return early
     if "id" in data and not re.fullmatch(r"[0-9a-f]{32}", data["id"]):
         raise ValueError
     pool_mode = path.name == "jobs.sqlite3"
@@ -648,43 +700,20 @@ def _dispatch(data: Any) -> object:
             return {"items": [], "total": 0}
         if op == "overview":
             return {"today": _empty_stats(), "waiting": 0, "tasks": []}
-    if op == "run":
-        job, binding = _prepare(data, path.parent)
+    prepared = _prepare(data, path.parent) if op == "run" else None
     # Desktop jobs have their own IPC permissions, independent from external projects.
     queue = Queue(path, headless=False)
     queue.recover()
-    if op in ("stats", "overview", "quality"):
-        # A single process and database snapshot for a cold start, even when
-        # the gateway is still connecting. Never copy prompts to the overview.
-        with queue._connect(write=op == "overview") as db:
-            if op == "quality":
-                return _quality(db, data["fromMs"], data["toMs"])
-            counts = _stats(db, data["fromMs"], data["toMs"])
-            if op == "stats":
-                return counts
-            waiting = db.execute("SELECT count(*) FROM jobs WHERE state='review'").fetchone()[0]
-            rows = db.execute(
-                "SELECT task_id FROM jobs ORDER BY created_at DESC,rowid DESC LIMIT 4"
-            ).fetchall()
-            return {
-                "today": counts,
-                "waiting": waiting,
-                "tasks": [_task(db, row[0], detail=False, pool_mode=pool_mode) for row in rows],
-            }
+    snapshot = _snapshot(queue, op, data, pool_mode)
+    if snapshot is not None:
+        return snapshot
     if op == "list":
         return _page(queue, "all", 0, 30, pool_mode=pool_mode)["items"]
     if op == "page":
         return _page(
             queue, data["filter"], data["offset"], task=data.get("id"), pool_mode=pool_mode
         )
-    if op == "run":
-        task = _run(queue, job, binding, data)
-    else:
-        task = data["id"]
-        if op == "review":
-            queue.review(task, data["artifactSha256"], accept=data["accept"])
-        elif op == "cancel":
-            _cancel(queue, task)
+    task = _apply_task(queue, op, data, prepared)
     with queue._connect(write=True) as db:
         return _task(db, task, pool_mode=pool_mode)
 

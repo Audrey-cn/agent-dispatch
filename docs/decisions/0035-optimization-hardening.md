@@ -12,7 +12,7 @@
 - **Electron IPC 与导航**：所有 `ipcMain` 处理器校验 `event.sender` 是已登记窗口、`senderFrame` 是主帧且 URL 为本地 UI；需要 deck 身份的入口继续单独校验。`will-navigate` 与 `will-redirect` 共用白名单守卫，外部 http(s) 交给系统浏览器。`set-prefs` 只接受已知布尔/枚举/字符串字段，拒绝未知字段或错误类型。调度池同步失败记录到系统错误日志（脱敏）并经事件通知 UI；NoticeBar 显示失败与重试入口，重试走同一 `syncPool` 接口。
 - **共享契约**：`schemas/dispatch-pool-sync-v1.schema.json` 描述同步载荷与 CLI/API 路由；`schemas/dispatch-limits.json` 定义并发、输出上限与超时关系，并在 `packages/core/src/config/dispatch-limits.json` 镜像以保证打包内容自包含。Python 与 TypeScript 各有契约测试，校验常量、字段、黄金载荷和超时关系（worker 120s / 网关池请求 110s / 普通请求 30s，10s 余量是刻意保留）。
 - **队列连接**：`Queue` 提供 `read()`（SQLite URI `?mode=ro`）与 `write()` 上下文；`schema_features(db)` 集中判断 schema 支持范围与可选列。报告类 SQL 移到 `queue_views.py`，不改变 v5 表结构或迁移。
-- **复杂度与断言**：7 个 F 级函数拆分到 ≤20；`scripts/check_complexity.py` 以 `scripts/complexity-baseline.json` 记录现存 E/F 函数，CI 阻止新增或恶化，降到阈值以下后可 `--write` 收紧基线。生产代码中的运行时 `assert` 改为显式 `ValueError`/`OSError`，B904 补异常链来源。不改变错误码语义，只让 `python -O` 下仍执行校验。
+- **复杂度与断言**：7 个 F 级函数拆分到 ≤20；`scripts/check_complexity.py` 以 `scripts/complexity-baseline.json` 记录现存 E/F 函数，CI 阻止新增或恶化，降到阈值以下后可 `--write` 收紧基线。生产代码中的运行时 `assert` 改为显式 `ValueError`/`OSError`，B904 补异常链来源。不改变错误码语义，只让 `python -O` 下仍执行校验。后续审查未覆盖项时扫描 `integrations/mirage_worker.py`，将 `_dispatch` 从 F(44) 拆分为校验、早返、快照与任务落盘辅助函数（C(13)），并把该文件纳入复杂度门禁扫描；其余 D 级函数留待按需拆分。
 - **结构与工程卫生**：拆分 `server.ts` 路由、桌面 `main.ts` IPC、`App.tsx` 状态 hooks 与两个巨型 UI 组件；扩展 ruff 规则（`B/SIM/PTH/BLE/S`，安全边界处附理由 `noqa`）；Mirage 增加 ESLint（typescript-eslint recommended + react-hooks）；移除根 `mirage/package.json` 的误导版本号；全景页历史迁入 `CHANGELOG.md`，`INDEX.md` 增加生成/校验的自动索引区块；离线演练提供 `integrations/run_all.py` 计时汇总。
 
 ## 验收与边界

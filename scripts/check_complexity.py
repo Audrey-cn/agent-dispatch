@@ -15,7 +15,17 @@ BASELINE = Path(__file__).with_name("complexity-baseline.json")
 
 def current() -> dict[str, int]:
     result = subprocess.run(
-        [sys.executable, "-m", "radon", "cc", "-j", "-n", "E", "src"],
+        [
+            sys.executable,
+            "-m",
+            "radon",
+            "cc",
+            "-j",
+            "-n",
+            "E",
+            "src",
+            "integrations/mirage_worker.py",
+        ],
         cwd=ROOT,
         check=True,
         capture_output=True,
