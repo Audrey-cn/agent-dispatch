@@ -192,6 +192,6 @@ MIRAGE_SMOKE_CLAUDE=1 node scripts/smoke-dispatch.mjs
 MIRAGE_SMOKE_CLAUDE=1 node scripts/smoke-desktop.cjs
 ```
 
-在无桌面的 Linux 环境用 Xvfb 启动 Electron。原生构建使用当前系统与架构，分别运行 `npm run dist:mac`、`npm run dist:win` 或 `npm run dist:linux`。桌面包内置执行器，不要求最终用户安装 Python。开发模式使用仓库根目录的隔离环境。
+在无桌面的 Linux 环境用 Xvfb 启动 Electron。原生构建使用当前系统与架构，分别运行 `npm run dist:mac`、`npm run dist:win` 或 `npm run dist:linux`。桌面包内置执行器，不要求最终用户安装 Python。macOS 桌面包内置的 `mirage-dispatch` 在默认环境通过打包运行时钩子使用包内 `certifi` CA 证书（可由 `SSL_CERT_FILE`/`SSL_CERT_DIR` 显式覆盖），构建时同时核对钩子与证书文件；修改后需重建内置执行器才能生效。开发模式使用仓库根目录的隔离环境。
 
 CI 在仓库根目录分别校验两个发行物。原 Mirage 的发布工作流留在子目录，仅作迁移参考。发布前还要完成目标平台实机验证、签名和更新渠道确认。本文所述桌面功能需要完整仓库或相应的桌面包，独立 Python 发行物不包含桌面工程。

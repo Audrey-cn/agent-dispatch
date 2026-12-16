@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [ADR 0037](decisions/0037-macos-cli-certificates.md) | macOS 内置 CLI 证书信任路径：打包运行时 CA 回退与验证 |
 | [ADR 0036](decisions/0036-release-0.6.3.md) | 0.6.3 收版：版本统一、双语发布说明、收版检查与滚动更新边界 |
 | [ADR 0035](decisions/0035-optimization-hardening.md) | 优化交接执行：网关认证头/CORS、桌面 IPC 边界、共享契约、队列只读连接与复杂度门禁 |
 | [ADR 0034](decisions/0034-mirage-client-launch.md) | 客户端临时启动：环境变量注入临时密钥、不写配置、受信任可执行文件与清理边界 |

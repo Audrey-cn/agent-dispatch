@@ -288,12 +288,14 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "agent-dispatch", extra = ["mcp"] },
+    { name = "certifi" },
     { name = "pyinstaller" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "agent-dispatch", extras = ["mcp"], directory = "../../../" },
+    { name = "certifi", specifier = ">=2024.2.2" },
     { name = "pyinstaller", specifier = ">=6.16,<7" },
 ]
 

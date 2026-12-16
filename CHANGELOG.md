@@ -2,6 +2,10 @@
 
 历史版本与里程碑从 [PROJECT_PANORAMA.md](PROJECT_PANORAMA.md) 迁入，全景页只保留当前状态与下一阶段。近期也见 [.log/changes.log](.log/changes.log)。
 
+## 2026-12-16 · 修复 macOS 内置 CLI 证书信任路径
+
+macOS 桌面包内置的 `mirage-dispatch`（`agent-dispatch` 入口）默认使用 OpenSSL 编译时遗留的 Python framework 证书目录，直连 HTTPS 会以 `network_error` 失败。新增 PyInstaller 运行时钩子，在 macOS 且未显式设置 `SSL_CERT_FILE`/`SSL_CERT_DIR` 时使用随包 `certifi/cacert.pem`；`dispatch-build` 显式声明 `certifi` 并在构建/冒烟时校验钩子与证书文件。重建后的内置 CLI 在清空证书环境变量的情况下通过真实模型 HTTPS 验收。见 [ADR 0037](docs/decisions/0037-macos-cli-certificates.md)。
+
 ## 2026-12-16 · Mirage 0.6.3 / Dispatch 0.10.0rc9（收版检查）
 
 自 `v0.6.2` 起的收版范围包括 P0/P1/P2 审计加固、客户端临时启动、优化交接（网关认证头与 Origin/Host 收紧、桌面 IPC 边界、共享同步契约与限额配置、队列只读连接/视图查询、复杂度门禁）、`mirage_worker` 派工入口拆分及 Windows CI 路径修复。双语发布说明见 [releases.json](mirage/packages/ui/src/releases.json)，版本统一、收版检查与滚动更新边界见 [ADR 0036](docs/decisions/0036-release-0.6.3.md)。
