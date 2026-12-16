@@ -13,6 +13,11 @@
   <a href="#下载桌面版"><strong>下载 Mirage 桌面版</strong></a> · <a href="#怎么组合">怎么组合</a> · <a href="#出错怎么办">出错怎么办</a> · <a href="#实测账单">实测账单</a> · <a href="#三步上手">无密钥 CLI 演练</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/Audrey-cn/agent-dispatch/actions/workflows/ci.yml"><img src="https://github.com/Audrey-cn/agent-dispatch/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Audrey-cn/agent-dispatch/releases/latest"><img src="https://img.shields.io/github/v/release/Audrey-cn/agent-dispatch?label=Mirage" alt="Latest release"></a>
+</p>
+
 > **桌面开箱即用**：[下载 Mirage 最新正式版](https://github.com/Audrey-cn/agent-dispatch/releases/latest)（macOS Apple 芯片 & Intel · Windows x64 · Linux x64，内置 Agent Dispatch CLI）。一个软件提供**双核心**：**模型编排与多客户端网关** + **独立 Agent 调度中心**。[Mirage 桌面版说明](mirage/README.md) · [English](mirage/README_EN.md)
 
 **派工什么时候更费 Token？** [一次发行规则试点](docs/52-engineering-pilot.md#实际结果)共测了三题。自动派工合计比主模型独做少用 112 Token，第三题却从独做的 **401** 增至 **980**。[看逐项账单](#实测账单)或[在本机试一次拒收与重试](#三步上手)。
