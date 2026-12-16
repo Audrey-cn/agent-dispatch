@@ -2,6 +2,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [ADR 0038](decisions/0038-release-0.6.4.md) | 0.6.4 补丁收版：macOS 内置 CLI 证书修复、版本统一、收版检查与滚动更新 |
 | [ADR 0037](decisions/0037-macos-cli-certificates.md) | macOS 内置 CLI 证书信任路径：打包运行时 CA 回退与验证 |
 | [ADR 0036](decisions/0036-release-0.6.3.md) | 0.6.3 收版：版本统一、双语发布说明、收版检查与滚动更新边界 |
 | [ADR 0035](decisions/0035-optimization-hardening.md) | 优化交接执行：网关认证头/CORS、桌面 IPC 边界、共享契约、队列只读连接与复杂度门禁 |

@@ -278,6 +278,6 @@ npm run dev:sandbox
   <a href="./CONTRIBUTING.md">贡献指南</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/issues">反馈问题</a> · <a href="./LICENSE">MIT 许可证</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/actions/workflows/mirage.yml">CI</a> · <a href="https://github.com/Audrey-cn/agent-dispatch/releases/latest">最新版本</a>
 </p>
 
-## 0.6.3 发布候选与验证
+## 0.6.4 补丁版本与验证
 
-Mirage 0.6.3 / Dispatch 0.10.0rc9 是发布候选。见[收版检查与滚动更新](../docs/decisions/0036-release-0.6.3.md)及[历史预发布验收](../docs/decisions/0033-mirage-preflight.md)。Windows 复制出的接入命令适用于 PowerShell；路径含空格时保留引号和 `&`。
+Mirage 0.6.4 / Dispatch 0.10.0rc10 包含 macOS 内置 CLI 证书修复。见[补丁收版检查与滚动更新](../docs/decisions/0038-release-0.6.4.md)、[证书修复决策](../docs/decisions/0037-macos-cli-certificates.md)及[历史预发布验收](../docs/decisions/0033-mirage-preflight.md)。Windows 复制出的接入命令适用于 PowerShell；路径含空格时保留引号和 `&`。

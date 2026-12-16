@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.6.4",
+    "zh": [
+      "修复 macOS 内置 CLI 默认 HTTPS 证书路径错误：冻结运行时自动使用随包 CA 证书，真实模型直连无需再设置 SSL_CERT_FILE。",
+      "构建阶段校验运行时钩子与证书文件，并在冒烟测试中清除证书环境变量覆盖；重建后的 CLI 通过真实 HTTPS 验收。"
+    ],
+    "en": [
+      "Fix the default HTTPS certificate path in the bundled macOS CLI: frozen builds now use the bundled CA bundle automatically, so direct model calls no longer require SSL_CERT_FILE.",
+      "Verify the runtime hook and CA file during packaging and run smoke tests with certificate overrides cleared; the rebuilt CLI passed a live HTTPS check."
+    ]
+  },
+  {
     "version": "0.6.3",
     "zh": [
       "网关管理认证改用请求头并收紧本地 Origin/Host 与桌面 IPC 边界；客户端临时启动只经环境变量下发临时密钥，不写入配置。",

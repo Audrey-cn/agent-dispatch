@@ -64,7 +64,7 @@ def test_check_without_project_even_when_paused(capsys, tmp_path):
         verified=True,
         source="cli",
         agent="",
-        version="0.10.0rc9",
+        version="0.10.0rc10",
         verifiedAt=result["verifiedAt"],
         access=access.status(),
     )
