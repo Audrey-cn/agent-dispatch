@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.6.3",
+    "zh": [
+      "网关管理认证改用请求头并收紧本地 Origin/Host 与桌面 IPC 边界；客户端临时启动只经环境变量下发临时密钥，不写入配置。",
+      "资源池同步失败写入错误日志并在界面提示重试，派工同步契约与限额配置共享单一来源；队列增加只读连接与视图查询。",
+      "修复 Windows 接入入口、worker CLI 与界面测试路径问题，补充 Windows 原生 Python CI，并拆分 Mirage worker 派工入口纳入复杂度门禁。",
+      "新增 ESLint 与扩展 Ruff 检查、文档自动索引和双语发布说明校验。"
+    ],
+    "en": [
+      "Move gateway admin authentication to request headers, tighten local Origin/Host and desktop IPC boundaries, and launch clients with temporary environment-only keys without writing configuration.",
+      "Log pool-sync failures with a retry notice in the UI, share one source for dispatch sync contracts and limits, and add read-only queue connections and views.",
+      "Fix Windows connection commands, worker CLI and UI test paths, add native Windows Python CI, and split the Mirage worker dispatch entry under the complexity gate.",
+      "Add ESLint and broader Ruff checks, an automated documentation index, and bilingual release-note validation."
+    ]
+  },
+  {
     "version": "0.6.2",
     "zh": [
       "修复小窗长模型名挤出控件、主路切换丢失同供应商其他模型，以及近五分钟首输出统计。",

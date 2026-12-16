@@ -2,7 +2,7 @@
 
 ## 2026-12-16 · 优化交接执行（P0/P1/P2）
 
-按 [优化交接稿](docs/handoff-2026-12-15-optimization.md) 落地安全、结构、契约与工程卫生改进，决策与验收边界见 [ADR 0035](docs/decisions/0035-optimization-hardening.md)。历史版本记录已移至 [CHANGELOG.md](CHANGELOG.md)。
+当前收版候选为 Mirage 0.6.3 / Dispatch 0.10.0rc9，见 [ADR 0036](docs/decisions/0036-release-0.6.3.md)。按 [优化交接稿](docs/handoff-2026-12-15-optimization.md) 落地安全、结构、契约与工程卫生改进，决策与验收边界见 [ADR 0035](docs/decisions/0035-optimization-hardening.md)。历史版本记录已移至 [CHANGELOG.md](CHANGELOG.md)。
 
 - P0：网关 `Origin: null` 仅接受 `x-mirage-admin-token` 且不再接受查询串令牌；桌面 IPC 统一发送方校验、prefs 白名单、导航/重定向守卫；调度池同步失败写入系统错误日志并在界面提示重试。
 - P1：共享同步契约与限额 JSON（`schemas/` 与 core 镜像，契约测试防止漂移）；队列公开只读/读写连接与 `schema_features(db)`，SQL 报告逻辑集中于 `queue_views.py`；7 个 F 级函数降至 ≤20，新增 `radon` E/F 基线门禁；拆分桌面 `main.ts`、核心 `server.ts`、UI `App.tsx`/`LiveInspector.tsx`/`CapabilitiesDeck.tsx`。

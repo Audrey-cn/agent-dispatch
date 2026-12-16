@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-dispatch"
-version = "0.10.0rc8"
+version = "0.10.0rc9"
 description = "Dispatch, supervise and verify local, model API and CLI jobs from one agent"
 readme = "README.md"
 requires-python = ">=3.11"

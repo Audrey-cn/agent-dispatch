@@ -2,6 +2,10 @@
 
 历史版本与里程碑从 [PROJECT_PANORAMA.md](PROJECT_PANORAMA.md) 迁入，全景页只保留当前状态与下一阶段。近期也见 [.log/changes.log](.log/changes.log)。
 
+## 2026-12-16 · Mirage 0.6.3 / Dispatch 0.10.0rc9（收版检查）
+
+自 `v0.6.2` 起的收版范围包括 P0/P1/P2 审计加固、客户端临时启动、优化交接（网关认证头与 Origin/Host 收紧、桌面 IPC 边界、共享同步契约与限额配置、队列只读连接/视图查询、复杂度门禁）、`mirage_worker` 派工入口拆分及 Windows CI 路径修复。双语发布说明见 [releases.json](mirage/packages/ui/src/releases.json)，版本统一、收版检查与滚动更新边界见 [ADR 0036](docs/decisions/0036-release-0.6.3.md)。
+
 ## 2026-12-16 · 客户端临时启动（延续暂停分支契约）
 
 从旧分支 `codex/mirage-agent-adapter-wip` 留下的 `AgentLaunch` 契约出发，按当前主线适配器架构补齐了不写配置的临时启动：Claude Code 与 Gemini CLI 在客户端详情中选择模型后，由桌面主进程通过受信任可执行文件和独立终端启动，临时密钥只经环境变量传入并在进程退出、Mirage 退出或下次启动时清理；预览/应用接口不暴露密钥、路径或参数，隔离模式不可用。见 [ADR 0034](docs/decisions/0034-mirage-client-launch.md) 与[桌面指南](docs/58-mirage.md)。

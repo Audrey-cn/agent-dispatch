@@ -1,3 +1,3 @@
 """Local task dispatch and independent acceptance."""
 
-__version__ = "0.10.0rc8"
+__version__ = "0.10.0rc9"

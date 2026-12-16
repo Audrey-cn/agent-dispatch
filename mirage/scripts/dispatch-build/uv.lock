@@ -11,7 +11,7 @@ constraints = [{ name = "cryptography", marker = "platform_machine == 'x86_64' a
 
 [[package]]
 name = "agent-dispatch"
-version = "0.10.0rc8"
+version = "0.10.0rc9"
 source = { directory = "../../../" }
 
 [package.optional-dependencies]
@@ -32,6 +32,7 @@ dev = [
     { name = "mypy", specifier = ">=1.13,<2" },
     { name = "pytest", specifier = ">=8,<10" },
     { name = "pytest-cov", specifier = ">=6,<8" },
+    { name = "radon", specifier = ">=6,<7" },
     { name = "ruff", specifier = ">=0.10,<1" },
 ]
 
