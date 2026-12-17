@@ -1,0 +1,106 @@
+[data-vision-fallback] {
+  display: grid;
+  gap: 7px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+[data-vision-fallback] .group-model-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+[data-vision-fallback] small {
+  display: block;
+  font-size: 11px;
+}
+.vision-recommendation {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.vision-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.vision-action {
+  justify-self: start;
+}
+.vision-live-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+[data-vision-fallback], [data-vision-advanced] .disclosure-body {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.vision-recommendation, [data-vision-fallback] small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-vision-advanced] .text-button {
+  justify-self: start;
+}
+.slot-editor .form-grid > .slot-auto-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.slot-editor .slot-auto-check input {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.slot-editor .slot-auto-check small, .slot-policy small {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.slot-editor [data-slot-advanced] > .disclosure-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.slot-policy {
+  display: grid;
+  gap: 5px;
+}
+.slot-policy > label, .slot-policy-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.slot-policy > label strong {
+  font-size: 12px;
+  color: var(--text);
+}
+.slot-policy select {
+  width: min(55%, 192px);
+  text-overflow: ellipsis;
+}
+.slot-policy-status .text-button {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.slot-editor .slot-policy + [data-vision-fallback] {
+  border-top: 0;
+  padding-top: 0;
+  color: var(--muted);
+}
+.slot-editor .slot-policy + [data-vision-fallback] .form-grid {
+  margin-top: 0;
+}
+.slot-editor .slot-policy:not(:first-child), .slot-editor .slot-policy ~ .form-grid {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.slot-editor .slot-backups .disclosure-body {
+  padding: 0;
+  grid-template-columns: minmax(0, 1fr);
+}

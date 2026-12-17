@@ -1,0 +1,329 @@
+import { searchIntent } from "../adapters/search-tools.js";
+import { dispatchFetch } from "../adapters/transport.js";
+import type {
+  GenAIGroundingMetadata, GenAIRequestBody, UpstreamProfile,
+} from "../types.js";
+import type { CapabilitySidecarsConfig, WebSearchMode } from "./sidecars-store.js";
+
+export interface WebSearchResultItem {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface WebSearchExecutionResult {
+  provider: "tavily" | "bocha" | "brave" | "searxng" | "google-news-rss" | "bing-rss" | "wikipedia" | "live-weather" | "tech-api";
+  query: string;
+  results: WebSearchResultItem[];
+  elapsedMs: number;
+  fallbackNotes: string[];
+}
+
+export function hasWebSearchTool(body: GenAIRequestBody): boolean {
+  return (body.tools ?? []).some(
+    tool => tool.googleSearch !== undefined || tool.googleSearchRetrieval !== undefined,
+  );
+}
+
+export function stripWebSearchTools(body: GenAIRequestBody): GenAIRequestBody {
+  if (!body.tools?.length) return body;
+  const cleaned = body.tools
+    .map(tool => {
+      const { googleSearch: _gs, googleSearchRetrieval: _gsr, ...rest } = tool;
+      return rest;
+    })
+    .filter(tool => Object.keys(tool).length > 0);
+  return {
+    ...body,
+    tools: cleaned.length ? cleaned : undefined,
+    ...(searchIntent(body) === "requested" && body.toolConfig?.functionCallingConfig?.mode === "ANY"
+      ? { toolConfig: undefined } : {}),
+  };
+}
+
+export function extractSearchQuery(body: GenAIRequestBody): string {
+  // A follow-up tool result must never reissue an earlier user's search.
+  const turn = body.contents?.at(-1);
+  if (!turn || (turn.role && turn.role !== "user") ||
+      turn.parts.some(p => p.functionResponse || p.functionCall)) return "";
+  return turn.parts.filter(p => !p.thought && typeof p.text === "string" && p.text.trim())
+    .map(p => p.text!.trim()).join(" ").replace(/\s+/g, " ").trim().slice(0, 260);
+}
+
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function parseBingRssXml(xml: string, maxResults = 5): WebSearchResultItem[] {
+  const items: WebSearchResultItem[] = [];
+  const itemRe = /<item>([\s\S]*?)<\/item>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = itemRe.exec(xml)) !== null && items.length < maxResults) {
+    const block = match[1] ?? "";
+    const title = decodeXmlEntities(/<title>([\s\S]*?)<\/title>/i.exec(block)?.[1] ?? "");
+    const url = decodeXmlEntities(/<link>([\s\S]*?)<\/link>/i.exec(block)?.[1] ?? "");
+    const snippet = decodeXmlEntities(/<description>([\s\S]*?)<\/description>/i.exec(block)?.[1] ?? "");
+    if (title && url && /^https?:\/\//i.test(url)) {
+      items.push({ title, url, snippet: snippet.slice(0, 320) });
+    }
+  }
+  return items;
+}
+
+async function searchTavily(query: string, apiKey: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
+  const res = await dispatchFetch("https://api.tavily.com/search", {
+    method: "POST", redirect: "error",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      api_key: apiKey,
+      query,
+      max_results: maxResults,
+      search_depth: "basic",
+      include_answer: false,
+    }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+  });
+  if (!res.ok) throw new Error(`Tavily HTTP ${res.status}`);
+  const data = await res.json() as { results?: Array<{ title?: string; url?: string; content?: string }> };
+  return (data.results ?? [])
+    .filter(r => r.title && r.url)
+    .slice(0, maxResults)
+    .map(r => ({ title: r.title!, url: r.url!, snippet: (r.content ?? "").slice(0, 320) }));
+}
+
+async function searchBocha(query: string, apiKey: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
+  const res = await dispatchFetch("https://api.bochaai.com/v1/web-search", {
+    method: "POST", redirect: "error",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({ query, count: maxResults, summary: true }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+  });
+  if (!res.ok) throw new Error(`Bocha HTTP ${res.status}`);
+  const data = await res.json() as {
+    data?: { webPages?: { value?: Array<{ name?: string; url?: string; snippet?: string; summary?: string }> } };
+  };
+  return (data.data?.webPages?.value ?? [])
+    .filter(r => r.name && r.url)
+    .slice(0, maxResults)
+    .map(r => ({ title: r.name!, url: r.url!, snippet: (r.summary || r.snippet || "").slice(0, 320) }));
+}
+
+async function searchBrave(query: string, apiKey: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
+  const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${maxResults}`;
+  const res = await dispatchFetch(url, {
+    method: "GET", redirect: "error",
+    headers: { Accept: "application/json", "X-Subscription-Token": apiKey },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+  });
+  if (!res.ok) throw new Error(`Brave HTTP ${res.status}`);
+  const data = await res.json() as { web?: { results?: Array<{ title?: string; url?: string; description?: string }> } };
+  return (data.web?.results ?? [])
+    .filter(r => r.title && r.url)
+    .slice(0, maxResults)
+    .map(r => ({ title: r.title!, url: r.url!, snippet: (r.description ?? "").slice(0, 320) }));
+}
+
+async function searchSearxng(query: string, baseUrl: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
+  const target = new URL(baseUrl);
+  target.pathname = target.pathname.replace(/\/+$/, "") + (target.pathname.endsWith("/search") ? "" : "/search");
+  target.searchParams.set("q", query);
+  target.searchParams.set("format", "json");
+  const res = await dispatchFetch(target.toString(), {
+    method: "GET", redirect: "error",
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+  });
+  if (!res.ok) throw new Error(`SearXNG HTTP ${res.status}`);
+  const data = await res.json() as { results?: Array<{ title?: string; url?: string; content?: string }> };
+  return (data.results ?? [])
+    .filter(r => r.title && r.url)
+    .slice(0, maxResults)
+    .map(r => ({ title: r.title!, url: r.url!, snippet: (r.content ?? "").slice(0, 320) }));
+}
+
+async function fetchBingRssEndpoint(host: string, query: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
+  const url = `https://${host}/search?q=${encodeURIComponent(query)}&format=rss`;
+  const res = await dispatchFetch(
+    url,
+    {
+      method: "GET",
+      redirect: "error",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "application/rss+xml, application/xml, text/xml, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+      },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+    },
+    "auto",
+  );
+  if (!res.ok) throw new Error(`Bing RSS (${host}) HTTP ${res.status}`);
+  const xml = await res.text();
+  return parseBingRssXml(xml, maxResults);
+}
+
+const DEGRADED_HOST_RE = /(?:^|\.)(?:dictionary\.cambridge\.org|iciba\.com|youdao\.com|rili\.com\.cn|tthuangli\.com|zzhuangli\.com|douyin\.com|iesdouyin\.com|tiktok\.com|kuaishou\.com|xiaohongshu\.com)$/i;
+export function isDegradedBingBatch(query: string, items: WebSearchResultItem[]): boolean {
+  if (!items.length) return true;
+  // Bing CN RSS strips `site:` operators and substitutes dictionary/unrelated pages
+  if (/\bsite:\S+/i.test(query)) return true;
+  const wantsVideo = /抖音|tiktok|快手|小红书|视频/i.test(query);
+  const multiTerm = query.trim().split(/\s+/).length >= 2 || query.trim().length >= 8;
+  let junkCount = 0;
+  for (const item of items) {
+    try {
+      const parsed = new URL(item.url);
+      const isJunkHost = !wantsVideo && (DEGRADED_HOST_RE.test(parsed.hostname) || parsed.pathname.startsWith("/dict/"));
+      const isBareRoot = multiTerm && (parsed.pathname === "/" || parsed.pathname === "");
+      if (isJunkHost || isBareRoot) junkCount++;
+    } catch {
+      junkCount++;
+    }
+  }
+  return junkCount / items.length >= 0.6;
+}
+
+async function searchBingRss(query: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
+  for (const host of ["cn.bing.com", "www.bing.com"]) {
+    try {
+      const items = await fetchBingRssEndpoint(host, query, maxResults, signal);
+      if (items.length > 0 && !isDegradedBingBatch(query, items)) return items;
+    } catch (err) {
+      if (signal.aborted) throw err;
+    }
+  }
+  return [];
+}
+
+export function resolveGeminiSearchUpstream(
+  config: CapabilitySidecarsConfig,
+  upstreams: UpstreamProfile[],
+): UpstreamProfile | undefined {
+  const { mode, geminiUpstreamId, geminiModel } = config.search;
+  if (mode !== "gemini" || !geminiUpstreamId) return;
+  return upstreams.find(u => u.id === geminiUpstreamId && u.enabled && !u.repair &&
+    u.protocol === "google-native" && u.apiKey && (geminiModel || u.defaultModel));
+}
+
+export async function runExternalSearchCascade(
+  query: string,
+  config: CapabilitySidecarsConfig,
+  resolvedKeys: { tavily?: string; bocha?: string; brave?: string },
+  signal: AbortSignal,
+): Promise<WebSearchExecutionResult> {
+  const started = performance.now();
+  const maxResults = config.search.maxResults ?? 5;
+  const mode: WebSearchMode = config.search.mode;
+  // Keep the exported name for API compatibility. One selection authorizes
+  // one service, never the next configured key or an unrelated free service.
+  let run: (() => Promise<WebSearchResultItem[]>) | undefined;
+  switch (mode) {
+    case "tavily":
+      if (resolvedKeys.tavily) run = () => searchTavily(query, resolvedKeys.tavily!, maxResults, signal);
+      break;
+    case "bocha":
+      if (resolvedKeys.bocha) run = () => searchBocha(query, resolvedKeys.bocha!, maxResults, signal);
+      break;
+    case "brave":
+      if (resolvedKeys.brave) run = () => searchBrave(query, resolvedKeys.brave!, maxResults, signal);
+      break;
+    case "searxng":
+      if (config.search.searxngUrl) run = () => searchSearxng(query, config.search.searxngUrl!, maxResults, signal);
+      break;
+    case "bing-rss":
+      run = () => searchBingRss(query, maxResults, signal);
+      break;
+    default:
+      throw new Error("An external search service must be selected");
+  }
+  const fallbackNotes: string[] = [];
+  let results: WebSearchResultItem[] = [];
+  if (run && query.trim()) {
+    try {
+      signal.throwIfAborted();
+      results = await run();
+      if (!results.length) fallbackNotes.push(mode + ": empty results");
+    } catch (err) {
+      if (signal.aborted) throw err;
+      fallbackNotes.push(mode + ": search failed");
+    }
+  } else fallbackNotes.push(mode + ": missing configuration or query");
+  return { provider: mode, query, results, elapsedMs: Math.round(performance.now() - started), fallbackNotes };
+}
+
+export function buildGroundingMetadata(
+  query: string,
+  results: WebSearchResultItem[],
+): GenAIGroundingMetadata {
+  return {
+    webSearchQueries: [query],
+    groundingChunks: results.map(item => ({
+      web: { uri: item.url, title: item.title },
+    })),
+    groundingSupports: results.length
+      ? [{
+          segment: { startIndex: 0, endIndex: 0, text: "" },
+          groundingChunkIndices: results.map((_, idx) => idx),
+        }]
+      : [],
+  };
+}
+
+export function buildGroundedRequestBody(
+  originalBody: GenAIRequestBody,
+  searchResult: WebSearchExecutionResult,
+): GenAIRequestBody {
+  const cleaned = stripWebSearchTools(originalBody);
+  const formatted = searchResult.results.length
+    ? searchResult.results
+        .map((r, i) => `[${i + 1}] ${r.title}\nURL: ${r.url}\nSnippet: ${r.snippet}`)
+        .join("\n\n")
+    : "(No live web results were returned for this query.)";
+
+  const isFreeFallback = searchResult.provider === "bing-rss" || searchResult.provider === "google-news-rss" || searchResult.provider === "wikipedia";
+  const groundingPolicy =
+    `Strict grounding rules: (1) Base your answer ONLY on the retrieved snippets below and cite sources with [1], [2], etc. ` +
+    `(2) NEVER fill in missing facts from pretraining memory while attributing them to the cited URLs. ` +
+    `(3) If the retrieved snippets do not contain the requested details, explicitly state that the search results did not cover it` +
+    (isFreeFallback
+      ? ` (note: Dispatch is currently using the no-key free fallback engine; for deep technical docs or full-page recall, configure a free Tavily/Bocha/Brave API key in Dispatch -> Capabilities -> Web Search).`
+      : `.`);
+
+  const injectedBlock =
+    `[Dispatch Live Web Search · provider=${searchResult.provider} · query="${searchResult.query}"]\n` +
+    `${groundingPolicy}\n\n${formatted}`;
+
+  // Inject ephemeral search results into the latest user turn instead of mutating systemInstruction,
+  // preserving prefix prompt-cache hits across multi-turn conversations.
+  const contents = [...(cleaned.contents ?? [])];
+  for (let i = contents.length - 1; i >= 0; i--) {
+    const turn = contents[i];
+    if (turn && (!turn.role || turn.role === "user")) {
+      contents[i] = {
+        ...turn,
+        parts: [{ text: injectedBlock }, ...(turn.parts ?? [])],
+      };
+      return { ...cleaned, contents };
+    }
+  }
+
+  const existingSys = cleaned.systemInstruction?.parts ?? cleaned.system_instruction?.parts ?? [];
+  return {
+    ...cleaned,
+    systemInstruction: {
+      parts: [...existingSys, { text: injectedBlock }],
+    },
+  };
+}

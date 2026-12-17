@@ -1,0 +1,10 @@
+.providers-page .icon-actions .provider-delete:is(:hover,:focus-visible) {
+  background:var(--warn-tint); color:var(--warn);
+}
+.provider-removal {display:grid; min-width:0; gap:12px; overflow-wrap:anywhere}
+.provider-removal ul {
+  display:grid; gap:7px; list-style:none; margin:0; padding:12px; border-radius:9px;
+  max-height:min(35vh,280px); overflow:auto; background:var(--soft); font-size:13px; line-height:1.5;
+}
+.provider-removal .primary-button[data-danger=true] {background:#c63536; border-color:#c63536; color:white}
+.provider-removal [role=alert] {color:var(--warn)}

@@ -1,0 +1,90 @@
+{
+  "name": "@dispatch/desktop",
+  "version": "1.0.3",
+  "description": "Dispatch — Local AI gateway and protocol compatibility tools",
+  "homepage": "https://github.com/Audrey-cn/agent-dispatch",
+  "author": {
+    "name": "Audrey-cn",
+    "email": "audrey-cn@users.noreply.github.com"
+  },
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "desktopName": "dispatch.desktop",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "start": "electron .",
+    "dist:mac": "node ../../scripts/package-desktop.mjs --mac"
+  },
+  "dependencies": {
+    "@dispatch/core": "*"
+  },
+  "devDependencies": {
+    "electron": "35.7.5"
+  },
+  "build": {
+    "appId": "com.audrey.dispatch",
+    "productName": "Dispatch",
+    "electronVersion": "35.7.5",
+    "directories": {
+      "output": "../../release"
+    },
+    "files": [
+      "dist/**/*",
+      "node_modules/@dispatch/core/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "extraResources": [
+      {
+        "from": "branding",
+        "to": "branding",
+        "filter": [
+          "*.png",
+          "icon.ico",
+          "CLIENT-NOTICES.txt"
+        ]
+      },
+      {
+        "from": "../../packages/ui/dist",
+        "to": "ui"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "branding/icon.icns"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "branding/icon.ico"
+    },
+    "linux": {
+      "executableName": "dispatch",
+      "maintainer": "Audrey-cn <audrey-cn@users.noreply.github.com>",
+      "artifactName": "Dispatch-${version}-linux-${arch}.${ext}",
+      "category": "Development",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "branding/icon.png"
+    },
+    "portable": {
+      "artifactName": "Dispatch.${version}.exe"
+    },
+    "nsis": {
+      "artifactName": "Dispatch.Setup.${version}.exe",
+      "installerIcon": "branding/icon.ico",
+      "uninstallerIcon": "branding/icon.ico"
+    }
+  }
+}

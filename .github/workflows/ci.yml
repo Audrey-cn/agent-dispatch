@@ -1,109 +1,104 @@
-name: CI
+name: Dispatch CI
 
 on:
   push:
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      package_desktop:
+        description: 在目标系统上打包并上传安装包
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  quality:
-    runs-on: ubuntu-latest
+  desktop:
+    name: 检查 Dispatch (${{ matrix.platform }}-${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
-    env:
-      UV_PYTHON: ${{ matrix.python }}
+        include:
+          - { os: macos-15, platform: mac, arch: arm64 }
+          - { os: macos-15-intel, platform: mac, arch: x64 }
+          - { os: windows-latest, platform: win, arch: x64 }
+          - { os: ubuntu-24.04, platform: linux, arch: x64 }
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          python-version: ${{ matrix.python }}
-      - name: Install locked environment
-        id: locked
-        run: |
-          python -m pip install uv
-          uv sync --locked --extra mcp --python ${{ matrix.python }}
-      - name: Ruff lint
-        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
-        run: uv run --no-sync ruff check .
-      - name: Ruff format
-        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
-        run: uv run --no-sync ruff format --diff .
-      - name: Index docs are current
-        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
-        run: uv run --no-sync python scripts/index_docs.py --check
-      - name: Mypy
-        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
-        run: uv run --no-sync mypy src modules/feedback-lab/src
-      - name: Complexity gate
-        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
-        run: uv run --no-sync python scripts/check_complexity.py
-      - name: Pytest
-        if: ${{ !cancelled() && steps.locked.outcome == 'success' }}
-        run: uv run --no-sync pytest -q --cov=agent_dispatch --cov=feedback_lab --cov-report=term-missing
-      - name: Verify standalone lab and host without the lab
-        run: |
-          uv build --wheel --out-dir "$RUNNER_TEMP/lab-wheel" modules/feedback-lab
-          uv venv "$RUNNER_TEMP/lab-only"
-          PY="$RUNNER_TEMP/lab-only/bin/python"
-          uv pip install --python "$PY" --no-index "$RUNNER_TEMP"/lab-wheel/*.whl
-          "$PY" -I -c 'import importlib.util; assert not importlib.util.find_spec("agent_dispatch")'
-          "$PY" -I modules/feedback-lab/examples/portable.py
-          node modules/feedback-lab/examples/review.mjs "$PY"
-          mkdir "$RUNNER_TEMP/core"
-          cp -R src README.md pyproject.toml "$RUNNER_TEMP/core/"
-          uv build --wheel --out-dir "$RUNNER_TEMP/core-wheel" "$RUNNER_TEMP/core"
-          uv venv "$RUNNER_TEMP/core-only"
-          uv pip install --python "$RUNNER_TEMP/core-only/bin/python" --no-index "$RUNNER_TEMP"/core-wheel/*.whl
-          D="$RUNNER_TEMP/core-only/bin/agent-dispatch"
-          cd "$RUNNER_TEMP/core"
-          "$D" init
-          "$D" research status | "$PY" -I -c 'import json,sys; assert json.load(sys.stdin)["state"] == "unavailable"'
-          printf '{"b":2,"a":1}' | "$D" ask --type json --key no-lab | "$PY" -I -c 'import json,sys; assert json.load(sys.stdin)["state"] == "accepted"'
-      - name: Test offline behavior
-        run: |
-          uv run --no-sync agent-dispatch plan examples/profile.json --capability summarize
-          uv run --no-sync agent-dispatch demo --scenario recover
-          uv run --no-sync agent-dispatch check-acceptance --suite examples/contract-cases.json
-          uv run --no-sync agent-dispatch init
-          uv run --no-sync agent-dispatch profiles --type count
-          uv run --no-sync agent-dispatch pool-guard audit
-          printf '{"z":1,"a":2}' | uv run --no-sync agent-dispatch ask --type json --key ci-json
-          uv run --no-sync agent-dispatch savings --json
-          uv run --no-sync agent-dispatch research metrics
-          uv run --no-sync agent-dispatch tokens --today
-          uv run --no-sync agent-dispatch tokens --days 7 --json
-          uv run --no-sync agent-dispatch decide --type count --policy examples/delegation-total.json --compact
-          uv run --no-sync agent-dispatch trial report examples/trial.json
-          uv run --no-sync agent-dispatch skill --output .agent-dispatch/skills/agent-dispatch
-          uv run --no-sync python integrations/run_all.py
-          uv run --no-sync agent-dispatch forecast
-          uv run --no-sync agent-dispatch submit --workspace examples --brief brief.txt --key ci
-      - name: Check release candidate contents and local workflow
-        run: |
-          uv run --no-sync python integrations/release_contracts.py
-          PLAN=$(uv run --no-sync agent-dispatch workflow examples/workflow.json | python -c 'import json,sys;print(json.load(sys.stdin)["plan_sha256"])')
-          uv run --no-sync agent-dispatch workflow examples/workflow.json --if-plan "$PLAN" --execute
-          uv run --no-sync agent-dispatch workflow examples/workflow.json --if-plan "$PLAN" --result count
-          git archive --format=zip --prefix=agent-dispatch/ -o "$RUNNER_TEMP/source.zip" HEAD -- . ':(exclude)mirage' ':(exclude)integrations/mirage_worker.py' ':(exclude)tests/test_mirage_worker.py' ':(exclude).github/workflows/mirage.yml' ':(exclude).github/workflows/release-mirage.yml'
-          uv build --wheel --out-dir "$RUNNER_TEMP/candidate"
-          uv run --no-sync python -I integrations/check_candidate.py "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP"/candidate/*.whl
-
-  windows:
-    name: Windows Python tests
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          python-version: "3.11"
-      - name: Install locked environment
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: 核对系统、CPU、工作区和锁文件版本
+        env:
+          TARGET: ${{ matrix.platform }}-${{ matrix.arch }}
         run: |
-          python -m pip install uv
-          uv sync --locked --extra mcp --python 3.11
-      - name: Pytest
-        run: uv run --no-sync pytest -q
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const platform = { darwin: 'mac', win32: 'win', linux: 'linux' }[process.platform];
+          assert.equal(platform + '-' + process.arch, process.env.TARGET);
+          const { version } = require('./package.json');
+          const lock = require('./package-lock.json');
+          assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+          assert.equal(lock.version, version);
+          for (const dir of ['', 'packages/core', 'packages/cli', 'packages/ui', 'apps/desktop']) {
+            const pkg = require('./' + (dir ? dir + '/' : '') + 'package.json');
+            assert.equal(pkg.version, version, pkg.name);
+            assert.equal(lock.packages[dir].version, version, dir);
+          }
+          const desktop = require('./apps/desktop/package.json');
+          assert.equal(desktop.devDependencies.electron, desktop.build.electronVersion);
+          NODE
+      - name: 安装 Linux 桌面运行依赖
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libnotify4 libxtst6
+      - run: npm ci
+      - name: 配置 Electron 的 Chromium 沙箱
+        if: runner.os == 'Linux'
+        run: |
+          helper=node_modules/electron/dist/chrome-sandbox
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm run check:vision
+      # 打包脚本本身先构建，再执行相同的 Electron 冒烟测试。
+      - name: 运行隔离桌面冒烟测试
+        if: ${{ !inputs.package_desktop }}
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a npm run smoke
+          else
+            npm run smoke
+          fi
+      - name: 原生打包并运行桌面冒烟测试
+        if: inputs.package_desktop
+        run: node scripts/package-desktop.mjs --${{ matrix.platform }} --${{ matrix.arch }}
+      - name: 上传桌面安装包
+        if: inputs.package_desktop
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dispatch-${{ matrix.platform }}-${{ matrix.arch }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/Dispatch-*.dmg
+            release/Dispatch-*.zip
+            release/Dispatch.*.exe
+            release/Dispatch-*.AppImage
+            release/Dispatch-*.deb

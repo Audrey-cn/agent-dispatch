@@ -1,0 +1,43 @@
+{
+  "name": "dispatch-monorepo",
+  "private": true,
+  "type": "module",
+  "description": "Dispatch — Local AI gateway and protocol compatibility tools",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "npm run build --workspace=@dispatch/core && npm run build --workspace=@dispatch/cli && npm run build --workspace=@dispatch/ui && npm run build --workspace=@dispatch/desktop",
+    "build:core": "npm run build --workspace=@dispatch/core && npm run build --workspace=@dispatch/cli",
+    "typecheck": "tsc -b packages/core packages/cli apps/desktop && npm run typecheck --workspace=@dispatch/ui",
+    "lint": "eslint packages apps scripts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "cli": "tsx packages/cli/src/index.ts",
+    "dev:ui": "npm run dev --workspace=@dispatch/ui",
+    "predev:sandbox": "npm run build --workspace=@dispatch/core",
+    "dev:sandbox": "node scripts/dev-sandbox.mjs",
+    "start:desktop": "npm run build && npm run start --workspace=@dispatch/desktop",
+    "dist:mac": "node scripts/package-desktop.mjs --mac",
+    "dist:win": "node scripts/package-desktop.mjs --win --x64",
+    "dist:linux": "node scripts/package-desktop.mjs --linux --x64",
+    "check:vision": "node scripts/check-vision.mjs",
+    "smoke": "node scripts/smoke-desktop.cjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.15.0",
+    "electron-builder": "26.0.12",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^3.1.2"
+  },
+  "version": "1.0.3"
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@dispatch/cli",
+  "version": "1.0.3",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "dispatch": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@dispatch/core": "*"
+  }
+}

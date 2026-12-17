@@ -1,0 +1,19 @@
+.slot-backups > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.slot-backups .slot-backup-model {
+  flex: 1.5;
+  min-width: 0;
+}
+.slot-backups .slot-backup-model select {
+  width: 100%;
+}
+.slot-backups .slot-backup-add {
+  justify-self: start;
+}
+@media (max-width: 560px) {
+  .slot-backups .slot-backup-model {
+    flex: 1 1 40%;
+  }
+}

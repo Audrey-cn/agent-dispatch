@@ -1,0 +1,66 @@
+[
+  {
+    "version": "1.0.3",
+    "zh": [
+      "Dispatch 专注于本地网关与协议修复。客户端用一个开关接管或恢复，单模型和编排组在同一页管理。",
+      "从 Mirage 首次升级请先退出旧版，再手动安装 Dispatch。保留网关配置和恢复快照，归档可核实的旧接入。独立派工与 Python 执行器已移除。",
+      "搜索默认跟随主模型。单模型可共享识图代读和故障备援，在请求详情中查看实际调用并跳转配置。",
+      "扩展能力分区保存，浏览器、代码调研和轻量任务可以分别开关。新安装默认关闭生图分流，已有选择保留。",
+      "统一桌面控件与窄窗口排版。体检中切换供应商网络后可直接查看保存结果。"
+    ],
+    "en": [
+      "Dispatch focuses on local gateway and protocol compatibility. Connect or restore clients with one switch and manage models and groups on the same page.",
+      "Quit Mirage and install Dispatch manually. Gateway settings and snapshots carry over. Verified old integrations are archived. Task dispatch and the Python worker have been removed.",
+      "Search follows the primary by default. Single models can share a reader and a backup. Request details show actual calls and link to their settings.",
+      "Save extensions separately and switch browser, research and utility routing independently. Image generation routing starts off on new installs. Existing choices are kept.",
+      "Desktop controls and compact layouts are more consistent. The health check shows network changes in the provider row."
+    ]
+  },
+  {
+    "version": "1.0.2",
+    "localOnly": true,
+    "zh": [
+      "联网搜索默认跟随主模型。要使用其他模型或服务，请在扩展能力中明确选择。",
+      "原生识图优先，明确拒收时由已配置的代读模型接手。单模型的例外设置移至编辑 → 高级设置。",
+      "从请求详情可直接配置搜索、代读或备援。体检切换网络后在原行显示结果。"
+    ],
+    "en": [
+      "Search stays with the primary by default. Choose another model or service explicitly under Extensions.",
+      "Native vision takes priority. A configured reader can help after an explicit image rejection. Per-model exceptions are under Edit → Advanced settings.",
+      "Request details link to search, reader and backup settings. Network changes in the health check show their result inline."
+    ]
+  },
+  {
+    "version": "1.0.1",
+    "localOnly": true,
+    "zh": [
+      "升级时保留网关与恢复快照，自动归档能核实归属的旧插件和接入说明。客户端接入改用单个开关。",
+      "模型名称默认跟随所选模型。点击图片、备援或思考即可编辑，测试结果直接显示在按钮上。供应商列表可删除未使用的配置。",
+      "扩展能力新增识图代读和故障备援，默认关闭。仅作用于单模型，槽位设置优先。"
+    ],
+    "en": [
+      "Upgrades keep gateway settings and recovery snapshots, and archive verified legacy integrations. Each client now has one switch.",
+      "Slot names follow model changes until renamed. Edit vision, backups and thinking in one place. Test results stay on the button. Unused providers can be removed.",
+      "Capabilities now offers optional reader and backup defaults for individual models. Slot rules take priority. Both defaults start off."
+    ]
+  },
+  {
+    "version": "1.0.0",
+    "localOnly": true,
+    "zh": [
+      "Dispatch 专注于模型网关和兼容修复。客户端可分别接管或恢复原配置，使用原生连接的客户端仍保留原来的登录方式。",
+      "单模型和编排组共享同一份列表。可以为文本模型指定图片代读，或按需设置辅助模型和故障备援。",
+      "扩展能力回到侧栏。在请求与用量中查看客户端、模型、修复详情和已知用量。"
+    ],
+    "en": [
+      "Dispatch focuses on the model gateway and compatibility. Connect or restore each client separately. Clients using their native connection retain their original sign-in.",
+      "Models and groups share one list. Add an image reader to a text model, or configure auxiliary roles and backups as needed.",
+      "Capabilities are in the sidebar. Usage & logs shows clients, models, repairs and reported token usage."
+    ]
+  },
+  {
+    "version": "0.6.4",
+    "zh": ["修复 macOS 内置命令行工具的 HTTPS 证书路径。"],
+    "en": ["Fixed HTTPS certificate lookup for the bundled macOS CLI."]
+  }
+]

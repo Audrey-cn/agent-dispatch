@@ -1,0 +1,168 @@
+import { mapImages } from "../media.js";
+import { guarded } from "./guarded.js";
+import { isPublicHttpUrl } from "../capabilities/url-context.js";
+import { parseModelEffort } from "../sanitizer/index.js";
+import type { GenAIFunctionResponse, GenAIPart, GenAIStreamFrame } from "../types.js";
+import { imageUrlMime, normalizeImageMime, UNKNOWN_IMAGE_MIME } from "./image-mime.js";
+import {
+  type AdapterContext, type AdapterResult, UpstreamError,
+  events, createSseWriter, imagePlaceholder, maxTokens, post, readJson, requireOk,
+} from "./shared.js";
+
+export const executeGoogleNative = guarded(requestUpstream);
+
+type NamedMedia = { displayName?: unknown };
+
+function mediaName(value: NamedMedia): { displayName?: string } {
+  return typeof value.displayName === "string" ? { displayName: value.displayName } : {};
+}
+
+// Pruning and vision relay can leave text in the shared attachment list. Gemini's
+// FunctionResponsePart only accepts media. Keep the text scoped to its tool call.
+function nativeToolResult(part: GenAIPart & { function_response?: GenAIFunctionResponse }, ctx: AdapterContext): GenAIPart {
+  const field = part.functionResponse ? "functionResponse" : "function_response";
+  const tool = part[field];
+  if (!tool || (tool.parts !== undefined && !Array.isArray(tool.parts))) return part;
+  const { parts, response, ...call } = tool;
+  let result = response !== null && typeof response === "object" && !Array.isArray(response)
+    ? response : { output: response };
+  const text: string[] = [];
+  const media: GenAIPart[] = [];
+  for (const attachment of parts ?? []) {
+    if (!attachment || typeof attachment !== "object") throw new UpstreamError(400, "Invalid Google tool attachment");
+    const { text: label, inlineData, fileData } = nativeMedia(attachment, ctx);
+    if (typeof label === "string") text.push(label);
+    if (inlineData) media.push({ inlineData: { mimeType: inlineData.mimeType, data: inlineData.data, ...mediaName(inlineData as NamedMedia) } });
+    else if (fileData) media.push({ fileData: { mimeType: fileData.mimeType, fileUri: fileData.fileUri, ...mediaName(fileData as NamedMedia) } });
+    else if (label === undefined) throw new UpstreamError(400, "Unsupported Google tool attachment");
+  }
+  if (text.length) {
+    ctx.audits.push({rule:"google_tool_attachment_text", detail:"Moved attachment text into the matching tool response", count:text.length});
+    let key = "attachmentText";
+    for (let i = 2; Object.hasOwn(result, key); i++) key = "attachmentText" + i;
+    result = { ...result, [key]: text.join("\n") };
+  }
+  return {
+    ...part,
+    [field]: { ...call, response: result, ...(media.length ? { parts: media } : {}) },
+  };
+}
+
+function nativeMedia(part: GenAIPart & {
+  inline_data?: { mime_type: string; data: string; display_name?: string };
+  file_data?: { mime_type?: string; file_uri: string; display_name?: string };
+}, ctx: AdapterContext): GenAIPart {
+  const { inline_data, file_data, ...rest } = part;
+  const inlineData = rest.inlineData ?? (inline_data && { mimeType: inline_data.mime_type, data: inline_data.data,
+    ...mediaName({ displayName: inline_data.display_name }) });
+  const fileData = rest.fileData ?? (file_data && { mimeType: file_data.mime_type, fileUri: file_data.file_uri,
+    ...mediaName({ displayName: file_data.display_name }) });
+  delete rest.inlineData;
+  delete rest.fileData;
+  const inlineMime = inlineData && normalizeImageMime(inlineData.mimeType, inlineData.data);
+  const uri = fileData?.fileUri;
+  const fileMime = fileData?.mimeType;
+  const downgradeInline = ctx.upstream.sanitizer.downgradeImagesToText && /^image\//i.test(inlineMime ?? "");
+  const downgradeFile = ctx.upstream.sanitizer.downgradeImagesToText && /^image\//i.test(fileMime ?? "");
+  if (uri !== undefined && !downgradeFile && !isPublicHttpUrl(uri) && !/^gs:\/\/[a-z0-9._-]+\/.+/i.test(uri)) {
+    throw new UpstreamError(400, "Google attachment URL must be public HTTP or HTTPS or a Google Cloud Storage URI");
+  }
+  const concreteFileMime = uri !== undefined && fileMime?.toLowerCase() === UNKNOWN_IMAGE_MIME ? imageUrlMime(uri) : fileMime;
+  if (uri !== undefined && !downgradeFile && (!concreteFileMime || concreteFileMime === UNKNOWN_IMAGE_MIME)) {
+    throw new UpstreamError(400, "Google fileData requires an explicit MIME type. Supply a URL with a recognized image extension, inline data, or GenAI fileData with mimeType");
+  }
+  if (downgradeInline || downgradeFile) {
+    rest.text = [
+      rest.text,
+      ...(downgradeInline ? [imagePlaceholder(inlineMime!, ctx.audits)] : []),
+      ...(downgradeFile ? [imagePlaceholder(fileMime!, ctx.audits)] : []),
+    ].filter(value => value !== undefined).join("\n");
+  }
+  return {
+    ...rest,
+    ...(!downgradeInline && inlineData ? { inlineData: { ...inlineData, mimeType: inlineMime! } } : {}),
+    ...(!downgradeFile && fileData ? { fileData: { ...fileData, mimeType: concreteFileMime } } : {}),
+  };
+}
+
+async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
+  const headers = new Headers(ctx.upstream.customHeaders);
+  if (/^Bearer\s/i.test(ctx.incomingHeaders?.get("authorization") ?? "") ||
+      /^Bearer\s/i.test(headers.get("authorization") ?? "")) {
+    ctx.audits.push({ rule: "google_bearer_stripped", detail: "Stripped Authorization Bearer header" });
+  }
+  headers.delete("authorization");
+  headers.set("x-goog-api-key", ctx.upstream.apiKey);
+  const url = new URL(ctx.upstream.baseUrl);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+    throw new UpstreamError(400, "Invalid upstream URL");
+  }
+  const base = url.pathname.replace(/\/+$/, "").replace(/\/models(?:\/.*)?$/, "");
+  const model = parseModelEffort(ctx.model).slotId.replace(/^models\//, "");
+  const operation = ctx.countTokens ? "countTokens" : ctx.isStream ? "streamGenerateContent" : "generateContent";
+  url.pathname = (base || "/v1beta") + "/models/" + encodeURIComponent(model) + ":" + operation;
+  if (ctx.isStream) url.searchParams.set("alt", "sse");
+  else url.searchParams.delete("alt");
+  url.searchParams.delete("key");
+  const limit = maxTokens(ctx.body, ctx.upstream, ctx.options, ctx.audits);
+  const generation = ctx.body.generationConfig;
+  const thinking = generation?.thinkingConfig;
+  const body = { ...ctx.body };
+  if (body.contents) {
+    // Only the first parallel call per step of the current turn requires a signature.
+    // Preserve native signatures byte for byte. Imported history may never have had one.
+    // https://docs.cloud.google.com/gemini/platform/models/capabilities/thinking/thought-signatures
+    const requiresSignature = /^gemini-(?:[3-9]|[1-9]\d+)(?:[.-]|$)/i.test(model);
+    const boundary = body.contents.findLastIndex(turn => turn.role === "user" &&
+      !turn.parts.some(p => p.functionResponse));
+    let unsigned = 0;
+    body.contents = body.contents.map((turn,index) => {
+      const source = ctx.upstream.sanitizer.downgradeImagesToText
+        ? mapImages(turn, p => ({ text: imagePlaceholder(p.inlineData?.mimeType ?? p.fileData?.mimeType ?? "image/*", ctx.audits) }))
+        : turn;
+      const parts: GenAIPart[] = source.parts.flatMap(part => {
+        const normalized = nativeToolResult(nativeMedia(part, ctx), ctx);
+        if (normalized.text === undefined || (!normalized.inlineData && !normalized.fileData)) return [normalized];
+        const { text, ...attachment } = normalized;
+        return [{ text }, attachment];
+      });
+      if (requiresSignature && index > boundary && turn.role === "model") {
+        const first = parts.find(part => part.functionCall);
+        if (first && !first.thoughtSignature) {
+          // nativeMedia returns a fresh object. Do not modify the shared request or other targets.
+          first.thoughtSignature = "skip_thought_signature_validator";
+          unsigned++;
+        }
+      }
+      return { ...source, parts };
+    });
+    if (unsigned) ctx.audits.push({
+      rule: "google_unsigned_tool", count: unsigned,
+      detail: "Imported tool history has no original signature. Gemini reasoning continuity may be reduced.",
+    });
+  }
+  if (!ctx.countTokens && limit !== generation?.maxOutputTokens) {
+    body.generationConfig = { ...generation, maxOutputTokens: limit };
+  }
+  if (thinking?.thinkingLevel && thinking.thinkingBudget !== undefined) {
+    const { thinkingBudget: _budget, ...thinkingConfig } = thinking;
+    body.generationConfig = { ...body.generationConfig, thinkingConfig };
+  }
+  const response = await post(ctx, url, headers, body);
+  await requireOk(response);
+  if (!ctx.isStream) {
+    const result = await readJson<GenAIStreamFrame>(response);
+    return { response: result, usage: result.usageMetadata };
+  }
+
+  const write = createSseWriter(ctx);
+  let usage: AdapterResult["usage"];
+  let emitted = false;
+  for await (const frame of events<GenAIStreamFrame>(response)) {
+    usage = frame.usageMetadata ?? usage;
+    await write(frame);
+    emitted = true;
+  }
+  if (!emitted) throw new UpstreamError(502, "Upstream sent no SSE frames");
+  return { usage };
+}

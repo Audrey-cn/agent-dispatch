@@ -1,0 +1,107 @@
+name: Dispatch 桌面打包和发布
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: 核对发布版本和中英文说明
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - id: check
+        shell: bash
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          node scripts/release-notes.mjs "v$version" > release-notes.md
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  packages:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      package_desktop: true
+
+  checksums:
+    name: 验证八个安装包并生成 SHA-256 校验清单
+    needs: [version, packages]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dispatch-*
+          path: artifacts
+          merge-multiple: true
+      - shell: bash
+        working-directory: artifacts
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          files=(
+            "Dispatch-$VERSION.dmg"
+            "Dispatch-$VERSION-arm64.dmg"
+            "Dispatch-$VERSION-mac.zip"
+            "Dispatch-$VERSION-arm64-mac.zip"
+            "Dispatch.Setup.$VERSION.exe"
+            "Dispatch.$VERSION.exe"
+            "Dispatch-$VERSION-linux-amd64.deb"
+            "Dispatch-$VERSION-linux-x86_64.AppImage"
+          )
+          test "$(find . -type f | wc -l)" -eq "${#files[@]}"
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: checksums
+          path: artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    name: 创建 GitHub Release
+    needs: [version, checksums]
+    # 即使手动选择版本标签，手动运行也只上传工作流产物。
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name == format('v{0}', needs.version.outputs.version) && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: 复核校验清单并发布
+        working-directory: artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check --strict SHA256SUMS.txt
+          mapfile -t files < <(cut -c 67- SHA256SUMS.txt)
+          test "${#files[@]}" -eq 8
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Dispatch $GITHUB_REF_NAME" --notes-file release-notes.md \
+            SHA256SUMS.txt "${files[@]}"

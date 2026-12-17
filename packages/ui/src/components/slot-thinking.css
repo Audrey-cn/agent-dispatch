@@ -1,0 +1,39 @@
+.slot-thinking .efforts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.slot-thinking .switch-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  gap: 6px;
+}
+.slot-thinking .auto-effort {
+  margin-left: auto;
+  font-size: 12px;
+}
+.slot-thinking .muted {
+  font-size: 12px;
+}
+.slot-thinking > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.slot-editor .modal-body {
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  scroll-padding: 14px;
+}
+.slot-editor .modal-body > .disclosure + .disclosure {
+  margin-top: 0;
+}
+.slot-editor .form-grid > label, .slot-editor .form-grid > label :is(select,input) {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.slot-editor [data-slot-advanced] .text-button {
+  justify-self: start;
+}
