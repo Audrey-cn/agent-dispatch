@@ -1,3 +1,4 @@
+import type { ChangePrimary } from './PrimaryProvider';
 import {editedSlotName,slotNameForModel} from '../../../core/src/router/slot-name';
 import {inheritedFallbacks,prefersNative} from '../fallbacks';
 import {changeFallbackMode, fallbackMode, sameDestination, SlotFallbackMode, type FallbackRole} from './SlotFallbackMode';
@@ -39,7 +40,7 @@ export interface Props {
  guided?:{providerId?:string;closed:(saved:boolean)=>void};
  onSortingChange?:(active:boolean)=>void;
  inspect:(r:RecordEntry)=>void;selectedSlot:string;selectSlot:(id:string)=>void;
- records:RecordEntry[];choose:(s:Slot,id:string)=>Promise<void>;editor:string|null;clearEditor:()=>void;probeSynergy:(id:string)=>Promise<SynergyProbeResult>;
+ records:RecordEntry[];choose:ChangePrimary;editor:string|null;clearEditor:()=>void;probeSynergy:(id:string)=>Promise<SynergyProbeResult>;
  routes:Routes;upstreams:Upstream[];save:(r:Routes,autoSlotId?:string)=>Promise<boolean>;
  capabilities?:ModelCapabilityRecord[];
  onSaveCapabilityOverride?:(payload:{upstreamId:string;model:string;supportsImages?:boolean;supportsThinking?:boolean})=>Promise<void>;

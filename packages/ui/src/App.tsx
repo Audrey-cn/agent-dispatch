@@ -219,10 +219,10 @@ export default function App() {
   const syncMessage = (latest: Takeover | null | undefined, fallback: string) =>
     !latest ? L('已保存。暂时无法确认 Antigravity 的同步状态。','Saved. Could not confirm Antigravity sync.')
     : latest.status === 'external_drift' ? localSave : fallback;
-  const selectPrimary = async (slot: Routes['slots'][number], upstreamId: string) => {
+  const selectPrimary = async (slot: Routes['slots'][number], upstreamId: string, expectedModel: string) => {
     if (!client) return;
     try {
-      const saved = await client.switchPrimary(slot.slotId, upstreamId, slot.targets);
+      const saved = await client.switchPrimary(slot.slotId, upstreamId, slot.targets, expectedModel);
       setRoutes(saved);
       const restart = client.changedAntigravity(saved);
       void window.dispatchDesktop?.routesChanged?.(restart);

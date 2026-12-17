@@ -2072,6 +2072,24 @@ it("keeps old conflicting IDs editable without advertising or forwarding ambiguo
 });
 
 
+it('rejects a stale primary menu without replacing the selected model', async () => {
+  const source = profile('source', 'openai', 'http://127.0.0.1:1');
+  const other = { ...profile('other', 'openai', 'http://127.0.0.1:1'), defaultModel: 'remote-source' };
+  const { gateway, admin } = await setup([source, other], routes('source'));
+  const previous = gateway.store.getRoutes().slots[0]!.targets;
+  const change = () => admin('routes/primary', 'POST', {
+    slotId: 'dispatch', upstreamId: 'other', previous, expectedModel: 'remote-source',
+  });
+  for (const defaultModel of ['different', '']) {
+    gateway.store.setUpstreams({ version: 1, upstreams: [source, { ...other, defaultModel }] });
+    expect((await change()).status).toBe(409);
+    expect(gateway.store.getRoutes().slots[0]!.targets).toEqual(previous);
+  }
+  gateway.store.setUpstreams({ version: 1, upstreams: [source, other] });
+  expect((await change()).status).toBe(200);
+  expect(gateway.store.getRoutes().slots[0]!.targets).toEqual([{ upstreamId: 'other', model: 'remote-source' }]);
+});
+
 it('promotes a route without removing peer models and persists both rotations', async () => {
   const cfg = routes('A', 'B', 'B');
   const targets = cfg.slots[0]!.targets;

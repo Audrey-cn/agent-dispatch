@@ -123,9 +123,11 @@ async function checkTrayGeometry(deck) {
           if (!rows.every((row, index) => {
             const select = row.querySelector('select');
             return row.querySelector('small')?.textContent === 'deepseek-v4-1-flash-economy-261017-fixture-' + index &&
-              select && !select.disabled && select.value === 'fixture-a' &&
+              select && !select.disabled && select.value === 'fixture-a' && select.options.length === 2 &&
               ['fixture-a', 'fixture-b'].every(id => [...select.options].some(option =>
-                option.value === id && !option.disabled && option.textContent === 'Synthetic provider for the miniature tray ' + id));
+                option.value === id && !option.disabled &&
+                option.textContent.includes('Synthetic provider for the miniature tray ' + id) &&
+                option.textContent.includes((id === 'fixture-a' ? 'deepseek-v4-1-flash-economy-261017-fixture-' : 'fixture-backup-') + index)));
           })) return null;
           const box = list.getBoundingClientRect();
           const hit = el => {
@@ -161,6 +163,51 @@ async function checkTrayGeometry(deck) {
       assert.equal(result.buttons.length, 2);
       assert.ok(result.buttons.every(Boolean), 'both bottom actions must have a visible hit target');
     }
+  }
+  // Both windows must ignore the second enabled provider until it is eligible.
+  const primary = {upstreamId:'fixture-a', model:'fixture-primary'};
+  const backup = {upstreamId:'fixture-b', model:'fixture-reserve'};
+  const windows = [[deck.webContents, '.pick-primary'], [contents, '.tray-slot']];
+  const setTargets = async targets => {
+    await put('routes', { version:1, defaultSlotId:'solo', slots:[{
+      slotId:'solo', displayName:'Solo', maxTokens:8192, maxOutputTokens:512, supportsImages:false, targets,
+    }] });
+    for (const [renderer] of windows) renderer.send('dispatch:refresh-state');
+  };
+  const checkPrimary = async (active, multiple) => {
+    for (const [renderer, selector] of windows) {
+      let ready;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        ready = await renderer.executeJavaScript(`(() => {
+          const fields = document.querySelectorAll('${selector}');
+          if (fields.length !== 1) return false;
+          const select = fields[0].querySelector('select');
+          const fixed = fields[0].querySelector('[data-primary-static]');
+          if (!${multiple}) return !select && fixed && fixed.textContent.includes('fixture-a');
+          return !fixed && select && !select.disabled && select.value === '${active}' &&
+            select.options.length === 2 && ${JSON.stringify([primary, backup])}.every(target =>
+              [...select.options].some(option => option.value === target.upstreamId && !option.disabled &&
+                option.textContent.includes(target.upstreamId) && option.textContent.includes(target.model)));
+        })()`);
+        if (ready) break;
+        await delay(50);
+      }
+      assert.ok(ready, selector + ' should show ' + active + (multiple ? ' with both options' : ' as plain text'));
+    }
+  };
+  await deck.webContents.executeJavaScript("document.querySelector('.rail [data-page=routing]').click()");
+  await setTargets([primary]);
+  await checkPrimary('fixture-a', false);
+  await setTargets([primary, backup]);
+  await checkPrimary('fixture-a', true);
+  for (const [renderer, selector] of windows) {
+    const next = renderer === contents ? 'fixture-a' : 'fixture-b';
+    await renderer.executeJavaScript(`(() => {
+      const field = document.querySelector('${selector} select');
+      field.value = '${next}';
+      field.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
+    await checkPrimary(next, true);
   }
   await contents.executeJavaScript('window.dispatchDesktop.openDeck()');
   console.log('Tray geometry: 368×460, 4/14 slots, zh/en, light/dark passed; refresh of existing tray=' + !!existing);
@@ -1076,6 +1123,10 @@ async function smoke() {
     await click('.modal-card .modal-header .icon-button');
     await evaluate(`(() => {
       const request = window.fetch;
+      window.restoreProviderPreview = () => {
+        window.fetch = request;
+        delete window.restoreProviderPreview;
+      };
       window.fetch = async (url, options) => {
         const res = await request(url,options);
         if (!String(url).endsWith('/admin/upstreams') || options.method!=='GET') return res;
@@ -1120,6 +1171,7 @@ async function smoke() {
       assert.deepEqual(alignment,{count:7,icons:6,overflow:false,aligned:true});
       await capture('providers-'+width);
     }
+    await evaluate('window.restoreProviderPreview()');
     window.setSize(...original);
     evidence('Reload showed the previous summary without inference. Seven fixture providers aligned at 1190 and 880 px.');
   } finally {
@@ -1131,6 +1183,7 @@ async function smoke() {
   await wait('.setting-appearance select');
   if (process.platform === 'darwin') await checkDock(window);
   await checkTrayGeometry(window);
+  evidence('Deck and tray share a static sole provider, two explicit choices and bidirectional primary switches.');
   evidence('Tray geometry passed: refreshed all fixture SKUs and supplier options; 368×460; 4/14 slots; zh-CN/en; light/dark');
   app.once('quit', (_event, code) => {
     if (code === 0)

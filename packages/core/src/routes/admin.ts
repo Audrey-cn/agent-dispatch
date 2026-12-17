@@ -319,7 +319,7 @@ export async function handleAdmin(
       return json(res, 200, revision !== undefined ? routesView() : saved);
     }
     case "POST /admin/routes/primary": {
-      const { slotId, upstreamId, previous } = object(await readBody(req));
+      const { slotId, upstreamId, previous, expectedModel } = object(await readBody(req));
       const routes = store.getRoutes();
       const slot = routes.slots.find(s => s.slotId === slotId);
       if (!slot || JSON.stringify(slot.targets) !== JSON.stringify(previous)) {
@@ -327,9 +327,15 @@ export async function handleAdmin(
       }
       const upstream = typeof upstreamId === "string" && store.getUpstream(upstreamId);
       if (!upstream || !upstream.enabled) throw new UpstreamError(409, "Upstream unavailable");
-      const target = slot.targets.find(t => t.upstreamId === upstream.id) ??
-        { upstreamId: upstream.id, model: upstream.defaultModel || slot.targets[0]?.model || slot.slotId };
-      const model = parseModelEffort(target.model || upstream.defaultModel || slot.slotId).slotId;
+      const bound = slot.targets.find(t => t.upstreamId === upstream.id);
+      const target = bound ?? { upstreamId: upstream.id, model: upstream.defaultModel || slot.targets[0]?.model || slot.slotId };
+      const resolvedModel = target.model || upstream.defaultModel || slot.slotId;
+      // Older clients send only the target list. New menus also bind the displayed model.
+      if (expectedModel !== undefined && (expectedModel !== resolvedModel ||
+          (!bound && (!upstream.defaultModel || upstream.defaultModel !== slot.targets[0]?.model)))) {
+        throw new UpstreamError(409, "Provider model changed");
+      }
+      const model = parseModelEffort(resolvedModel).slotId;
       if (target !== slot.targets[0]) {
         const old = slot.targets[0];
         const previousModel = old && (old.model || store.getUpstream(old.upstreamId)?.defaultModel);

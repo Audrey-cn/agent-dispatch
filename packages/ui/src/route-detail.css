@@ -113,6 +113,9 @@
   background-size: 14px;
 }
 .pick-primary select:disabled { cursor: default; }
+[data-primary-static] { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-primary [data-primary-static] { margin-top: 6px; line-height: 1.5; color: var(--route-quiet); font-size: 12.5px; }
+.tray-slot [data-primary-static] { color: var(--muted); font-size: 12px; text-align: right; }
 .path-rows { padding-bottom: 7px; }
 .path-item { gap: 9px; min-height: 37px; }
 .path-item svg { color: var(--muted); }

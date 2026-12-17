@@ -4,21 +4,19 @@
 
 在常用客户端里选择模型，用同一个本机入口接入不同供应商。Dispatch 转换请求、修复不兼容的参数与工具回执，并在「请求与用量」中记录实际发生的转发、辅助调用及备援。
 
-## [Dispatch v1.0.4](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.4) · 更新与下载
+## [Dispatch v1.0.5](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.5) · 更新与下载
 
-- **首次配置**　35 个预设按品牌和套餐分组。选择套餐即可填写对应地址、协议和候选模型。新建模型时自动建议上下文、输出上限与思考档位，也能从 CC Switch 导入已有参数。[查看预设规则](docs/model-presets.md)
-- **网关体检**　首次确认后，每轮会向主模型发送可能计费的简短请求。同一供应商的相同主模型只测一次。重开弹窗可查看结果，重启应用后保留摘要。点击「重新体检」才会再测。
-- **网络与接入**　连续两次检测结果一致才建议切换线路。供应商与单模型显示品牌图标，协议与网络模式分别对齐。Claude Code、Claude Desktop 等同品牌客户端相邻显示。
-- **软件更新**　优先通过 GitHub 稳定版链接检查版本。若已确认新版本，但 API 遇到限流（403 或 429），可继续用对应版本的 SHA-256 清单校验安装包。
+- **主供应商**　「模型编排」和托盘使用同一份候选列表。没有其他可选供应商时，直接显示当前供应商和型号。有其他选择时，下拉菜单会标出切换后的型号。
+- **更换型号**　要使用同一供应商的另一个型号，请在「模型编排」中选择槽位，点击「编辑 → 目标模型」。升级保留原有槽位和备援顺序。
 
 | 平台 | 安装包 | 其他格式 |
 | --- | --- | --- |
-| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-arm64-mac.zip) |
-| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-mac.zip) |
-| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch.Setup.1.0.4.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch.1.0.4.exe) |
-| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-linux-x86_64.AppImage) |
+| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-mac.zip) |
+| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch.Setup.1.0.5.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch.1.0.5.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-linux-x86_64.AppImage) |
 
-[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
+[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
 
 ## 从旧版升级
 
@@ -28,13 +26,13 @@
 
 **仍在使用 Mirage 0.6.x**　先备份配置，等请求结束并退出 Mirage，再手动安装上表中的 Dispatch。旧版更新器无法跨品牌安装。首次启动会迁移默认目录中的供应商、模型槽位和接管恢复快照，归档能核实归属的旧接入。编辑过的说明和归属不明的配置保留待核对。自定义目录、旧应用和登录项请按[升级与恢复指南](docs/upgrade.md)处理。
 
-**升级后核对**　回到「软件更新」确认版本为 v1.0.4，检查供应商、模型槽位和「客户端接入」开关。升级会保留已保存的供应商地址。曾使用火山方舟旧预设的用户，请核对地址和密钥是否属于预期的计费套餐。
+**升级后核对**　回到「软件更新」确认版本为 v1.0.5，检查供应商、模型槽位和「客户端接入」开关。升级会保留已保存的供应商地址。曾使用火山方舟旧预设的用户，请核对地址和密钥是否属于预期的计费套餐。
 
 此前已接管 Antigravity（反重力）的用户可按需运行「网关体检」，确认显示「Antigravity 接管状态正常」，并核对网关地址与快照数量。运行体检可能计费。若客户端原来使用原生连接，保持开关关闭即可。
 
 ## 先连接一个模型
 
-1. 在「供应商 → 添加供应商」选择套餐，核对地址和协议后填写密钥。从候选项中选择模型，也可以拉取账户目录或手填模型 ID。候选项不代表账户已有权限。支持 OpenAI Chat Completions、Responses、Anthropic Messages 与 Google Gemini 原生接口。
+1. 在「供应商 → 添加供应商」选择套餐，核对地址和协议后填写密钥。从候选项中选择模型，也可以拉取账户目录或手填模型 ID。候选项不代表账户已有权限。支持 OpenAI Chat Completions、Responses、Anthropic Messages 与 Google Gemini 原生接口。[查看预设规则](docs/model-presets.md)
 2. 在「模型编排」添加单模型并查看测试结果。连通性与识图检测可能消耗真实额度。纯文本模型可使用「扩展能力」中的识图代读。
 3. 在「客户端接入」选择目标客户端并打开网关接管。按提示重启或新建会话。支持手动接入的客户端可使用页面中的地址与专用密钥。
 4. 发送一条短消息，在「请求与用量」核对客户端、上游、修复、耗时与已知用量。关闭接管开关可按记录还原连接。若提示外部改动，先核对差异。
@@ -42,6 +40,8 @@
 开启接管时请保持网关运行。使用原生订阅的客户端可以保持关闭。桌面版和 CLI 若共用一份客户端配置，改动会同时生效。
 
 ## 管理模型
+
+主供应商菜单只列出已启用的供应商。当前槽位已配置的备援可以切换为主供应商，原主模型会排在它后面。其他供应商只有在默认型号与当前型号一致时才会出现在菜单里。切换操作从下一次请求生效。
 
 点击思考行配置客户端档位。显示名称默认跟随所选模型，手动命名后固定，清空可恢复。点击测试按钮复测，更多菜单里有测试详情。
 

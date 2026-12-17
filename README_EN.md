@@ -2,21 +2,19 @@
 
 A local AI gateway for model selection, protocol conversion, tool call compatibility and request diagnostics. [Download Dispatch](https://github.com/Audrey-cn/agent-dispatch/releases/latest) · [中文](README.md)
 
-## [Dispatch v1.0.4](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.4) · Changes and downloads
+## [Dispatch v1.0.5](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.5) · Changes and downloads
 
-- **First setup** · Choose from 35 presets grouped by provider and plan. Dispatch fills in the endpoint and protocol, suggests models, and offers context limits, output limits and reasoning levels. You can also import settings from CC Switch. [How presets work](docs/model-presets.md)
-- **Health checks** · After a one-time confirmation, each scan sends a short, potentially billable request to each primary model once per provider. Reopening shows the results. A summary survives restarts. Select **Re-scan** to run another check.
-- **Network and clients** · Network recommendations require two consistent checks. Providers and individual models show brand icons. Protocol and network mode align separately. Related clients such as Claude Code and Claude Desktop appear together.
-- **Software updates** · Dispatch checks the GitHub stable release link first. Once the version is known, it can verify the installer against that release’s SHA-256 list even if the API is rate-limited (403 or 429).
+- **Primary provider** · Model orchestration and the tray show the same choices. When there is no alternative, both display the current provider and model as plain text. Otherwise, each menu option shows the model it will use.
+- **Changing models** · To choose another model from the same provider, select the slot in **Model orchestration** and open **Edit → Target model**. Upgrading preserves slots and backup order.
 
 | Platform | Installer | Alternative |
 | --- | --- | --- |
-| macOS · Apple silicon | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-arm64-mac.zip) |
-| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-mac.zip) |
-| Windows x64 | [Installer](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch.Setup.1.0.4.exe) | [Portable](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch.1.0.4.exe) |
-| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-linux-x86_64.AppImage) |
+| macOS · Apple silicon | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-mac.zip) |
+| Windows x64 | [Installer](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch.Setup.1.0.5.exe) | [Portable](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch.1.0.5.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-linux-x86_64.AppImage) |
 
-[SHA-256 checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/SHA256SUMS.txt) · [Full changelog](CHANGELOG.md) · macOS builds are not notarized by Apple.
+[SHA-256 checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/SHA256SUMS.txt) · [Full changelog](CHANGELOG.md) · macOS builds are not notarized by Apple.
 
 ## Upgrade
 
@@ -26,13 +24,15 @@ A local AI gateway for model selection, protocol conversion, tool call compatibi
 
 **Coming from Mirage 0.6.x** · Back up your settings, wait for active requests to finish, quit Mirage and install Dispatch manually. The old updater cannot install the renamed app. On first launch, Dispatch migrates providers, slots and recovery snapshots from the default location. It archives verified legacy integrations and preserves edited or ambiguous entries for review. See the [migration guide](docs/upgrade.md) for custom folders, login items and recovery.
 
-**After restarting** · Confirm v1.0.4 under **Software updates**. Review **Providers**, **Model orchestration** and **Clients**. Upgrades preserve saved endpoints. If you used an older Volcengine Ark preset, verify that the endpoint and key match your intended billing plan.
+**After restarting** · Confirm v1.0.5 under **Software updates**. Review **Providers**, **Model orchestration** and **Clients**. Upgrades preserve saved endpoints. If you used an older Volcengine Ark preset, verify that the endpoint and key match your intended billing plan.
 
 If Antigravity was connected through Dispatch, you can run **Gateway health check** to confirm **Antigravity bridge active**, the gateway address and the snapshot count. Usage charges may apply. Leave native connections switched off in Dispatch.
 
 ## Connect your first model
 
-Select a provider and plan, check the endpoint and protocol, then enter your key. Pick a suggested model, fetch the account catalog or enter a model ID. Suggestions do not confirm access. Create a model slot and connect a client. Model tests may use paid quota. Send a short message and open **Usage & logs** to check the provider, repairs and reported usage. Turn off gateway takeover to restore the previous connection. Keep the app running while a client points to it.
+Select a provider and plan, check the endpoint and protocol, then enter your key. Pick a suggested model, fetch the account catalog or enter a model ID. Suggestions do not confirm access. [How presets work](docs/model-presets.md) Create a model slot and connect a client. Model tests may use paid quota. Send a short message and open **Usage & logs** to check the provider, repairs and reported usage. Turn off gateway takeover to restore the previous connection. Keep the app running while a client points to it.
+
+The primary provider menu lists enabled providers. Promoting a configured backup moves the previous primary behind it. Other providers appear only when their default model matches the slot’s current model. Changes apply to the next request.
 
 Single models use the configured target. Groups use explicit rules. Vision relay, search, image generation, recovery and backups can make additional calls and send data to additional providers. Usage may be incomplete.
 

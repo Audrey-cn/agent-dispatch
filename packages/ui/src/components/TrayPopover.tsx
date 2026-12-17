@@ -1,3 +1,4 @@
+import { PrimaryProvider, type ChangePrimary } from './PrimaryProvider';
 import { useEffect, useState } from 'react';
 import { gatewayLabel } from '../gateway-state';
 import { Activity, Box, Layers, ExternalLink } from 'lucide-react';
@@ -12,7 +13,7 @@ export interface TrayPopoverProps {
   client?: DispatchAdminClient | null;
   takeover: Takeover | null;
   port?: number;
-  selectPrimary: (slot: Routes['slots'][number], upstreamId: string) => Promise<void>;
+  selectPrimary: ChangePrimary;
   restore?: () => void;
   onToggleTakeover?: () => void;
   switching?: boolean;
@@ -87,28 +88,8 @@ export default function TrayPopover({
                 <strong title={s.displayName}>{s.displayName}</strong>
                 <small title={s.targets[0]?.model || s.slotId}>{s.targets[0]?.model || s.slotId}</small>
               </div>
-              <select
-                aria-label={`${s.displayName} ${t.tray.primaryUpstream}`}
-                disabled={switching || !port}
-                value={s.targets[0]?.upstreamId || ''}
-                onChange={(e) => void selectPrimary(s, e.target.value)}
-              >
-                <option value="" disabled>
-                  {t.tray.selectUpstream}
-                </option>
-                {s.targets[0] && !upstreams.some((u) => u.enabled && u.id === s.targets[0]?.upstreamId) && (
-                  <option disabled value={s.targets[0].upstreamId}>
-                    {L('供应商不可用', 'Provider unavailable')}
-                  </option>
-                )}
-                {upstreams
-                  .filter((u) => u.enabled)
-                  .map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-              </select>
+              <PrimaryProvider tray slot={s} upstreams={upstreams} zh={activeLang === 'zh'}
+                disabled={!!switching || !port} choose={selectPrimary} />
             </div>
           ))}
           {!routes.slots.length && <p className="muted">{t.tray.noSlots}</p>}

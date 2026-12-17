@@ -5,6 +5,7 @@
 | 首次配置与模板 | [来源与验收](docs/model-presets.md) · [供应商和套餐](packages/core/src/router/provider-presets.ts) · [模型参数](packages/core/src/router/model-defaults.ts) · [入库](packages/ui/src/provider-catalog.ts) |
 | 导入与模型目录 | [CC Switch](packages/core/src/router/cc-switch-import.ts) · [粘贴导入](packages/core/src/router/smart-import.ts) · [目录查询](packages/core/src/router/models-discovery.ts) · [导入回归](packages/core/test/cc-switch-import.test.ts) |
 | 供应商与编排图标 | [品牌匹配](packages/ui/src/components/ProviderIcon.tsx) · [供应商](packages/ui/src/components/UpstreamsVault.tsx) · [模型编排](packages/ui/src/components/RouteWorkbench.tsx) |
+| 主供应商切换 | [共享控件](packages/ui/src/components/PrimaryProvider.tsx) · [模型编排](packages/ui/src/components/RouteWorkbench.tsx) · [托盘](packages/ui/src/components/TrayPopover.tsx) · [切换接口](packages/core/src/routes/admin.ts) |
 | 网关体检与网络建议 | [体检记录](packages/ui/src/diagnostic-history.ts) · [网络判定](packages/core/src/adapters/transport.ts) · [体检回归](packages/core/test/diagnostic-probes.test.ts) |
 | 本地网关与路由 | [server](packages/core/src/server.ts) · [routes](packages/core/src/routes) · [router](packages/core/src/router) |
 | 协议与修复 | [adapters](packages/core/src/adapters) · [sanitizer](packages/core/src/sanitizer) |

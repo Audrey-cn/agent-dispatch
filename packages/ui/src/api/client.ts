@@ -135,7 +135,7 @@ export class DispatchAdminClient {
  verifyClientKey(key:string){return this.request<ClientVerification>('/admin/client-keys/verify','POST',{key})}
  revokeClientKey(id:string){return this.request<{revoked:true}>('/admin/client-keys','DELETE',{id})}
  clientKey(){return this.request<{key:string}>('/admin/client-key')}
- switchPrimary(slotId:string,upstreamId:string,previous:Target[]){return this.request<Routes>('/admin/routes/primary','POST',{slotId,upstreamId,previous})}
+ switchPrimary(slotId:string,upstreamId:string,previous:Target[],expectedModel:string){return this.request<Routes>('/admin/routes/primary','POST',{slotId,upstreamId,previous,expectedModel})}
  routes(){return this.request<Routes>('/admin/routes?versioned=1')} saveRoutes(v:Routes){return this.request<Routes>('/admin/routes','PUT',v)}
  upstreams(){return this.request<{version:1;upstreams:Upstream[]}>('/admin/upstreams')} saveUpstreams(upstreams:Upstream[]){return this.request<{version:1;upstreams:Upstream[]}>('/admin/upstreams','PUT',{version:1,upstreams:upstreams.map(({removeRevision:_removeRevision,apiKeyMasked:_apiKeyMasked,hasApiKey,apiKeyCount:_apiKeyCount,apiKey,apiKeys,...rest})=>({...rest,...(apiKeys?.length?{apiKeys,apiKey:apiKeys[0]}:apiKey!==undefined?{apiKey}:hasApiKey?{}:{apiKey:''})}))})}
  removeUpstream(u:Upstream){return this.request<{version:1;upstreams:Upstream[]}>('/admin/upstreams/remove','POST',{id:u.id,revision:u.removeRevision})}

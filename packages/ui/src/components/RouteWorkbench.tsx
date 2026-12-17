@@ -1,3 +1,4 @@
+import { PrimaryProvider, type ChangePrimary } from './PrimaryProvider';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
@@ -94,7 +95,7 @@ export function RouteWorkbench({
   run?: (s: Slot) => void;
   multimodal?: boolean;
   setDefault: (s: Slot) => void;
-  choose: (slot: Slot, id: string) => Promise<void>;
+  choose: ChangePrimary;
   testing: boolean;
   inspect: (r: RecordEntry) => void;
   selectedSlot: string;
@@ -168,9 +169,6 @@ export function RouteWorkbench({
     const source = provider(item.upstreamId);
     return <><i>{source?.name || item.upstreamId || t.routing.noUpstream}</i> · {modelName(item, source, s.slotId)}</>;
   };
-  const valid = upstreams.filter(
-    (u) => u.enabled && (s.targets.some((x) => x.upstreamId === u.id) || (target?.model && u.defaultModel === target.model)),
-  );
   const last = bySlot.get(s.slotId)?.find((r) =>
     Number.isFinite(Date.parse(r.timestamp)) && (
       (r.upstreamId === target?.upstreamId && r.targetModel === model) ||
@@ -412,35 +410,16 @@ export function RouteWorkbench({
           </div>
         </div>
 
-        <label className="pick-primary">
-          <span className="work-label">
-            <strong>{zh ? '主供应商' : 'Primary provider'}</strong>
-            <small>{zh ? '下次请求生效' : 'Applies on next request'}</small>
-          </span>
-          <select
-            aria-label={zh ? '切换主供应商' : 'Change primary provider'}
-            title={targetLabel(target)}
-            disabled={saving || !target}
-            value={primary?.id ?? ''}
-            onChange={async (e) => {
-              setSaving(true);
-              try {
-                await choose(s, e.currentTarget.value);
-              } finally {
-                setSaving(false);
-              }
-            }}
-          >
-            {!valid.some((u) => u.id === primary?.id) && (
-              <option value={primary?.id ?? ''} disabled>{targetLabel(target)}</option>
-            )}
-            {valid.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name || u.id} · {modelName(s.targets.find(x => x.upstreamId === u.id), u, s.slotId)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <PrimaryProvider slot={s} upstreams={upstreams} zh={zh} disabled={saving || testing}
+          choose={async (slot, id, nextModel) => {
+            setSaving(true);
+            try {
+              await choose(slot, id, nextModel);
+            } finally {
+              setSaving(false);
+            }
+          }}
+        />
 
         <div className="path-rows">
           {isGroup(s) && !roles.length && (

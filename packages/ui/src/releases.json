@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.0.5",
+    "zh": [
+      "「模型编排」和托盘统一了主供应商选项。没有其他可选供应商时，直接显示当前供应商和型号。",
+      "切换前可查看每个候选项对应的型号。要改用同一供应商的其他型号，请在「模型编排」中点击「编辑」。"
+    ],
+    "en": [
+      "Model orchestration and the tray now offer the same primary providers. If there is no alternative, both show the current provider and model as plain text.",
+      "Each option shows the model it will use. To choose a different model from the same provider, select Edit in Model orchestration."
+    ]
+  },
+  {
     "version": "1.0.4",
     "zh": [
       "检查更新时减少 GitHub API 请求。遇到限流（403 或 429）时，可通过稳定版链接确认版本并用对应的 SHA-256 清单核验安装包。",
