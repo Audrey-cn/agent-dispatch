@@ -4,7 +4,31 @@
 
 在常用客户端里选择模型，用同一个本机入口接入不同供应商。Dispatch 转换请求、修复不兼容的参数与工具回执，并在「请求与用量」中记录实际发生的转发、辅助调用及备援。
 
-从 Mirage 0.6.x 升级时，先等请求结束并退出旧版，再手动安装 Dispatch。首次启动会迁移网关配置并归档能确认归属的旧接入。详见[迁移与恢复](docs/upgrade.md)。
+## 最新稳定版 · [Dispatch v1.0.3](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.3)
+
+2026 年 12 月 17 日发布。这是从 Mirage 0.6.4 升级到 Dispatch 的首个公开桌面版。
+
+- **客户端接入**　每个受支持的客户端用一个开关接管或恢复。单模型和编排组在「模型编排」中统一管理。
+- **模型与额度**　搜索默认跟随主模型。单模型可共用识图代读和故障备援，主模型等待期间关闭全局备援也会生效。请求详情可核对实际调用并跳转配置。
+- **扩展能力**　浏览器、代码调研和轻量任务分别开关。各分区独立保存，收起后仍提示未保存。新装默认关闭生图分流，已有选择保留。
+- **旧功能退役**　移除独立派工、任务队列、调度授权和 Python 执行器。旧任务保留在本地归档，升级不会重新执行。
+
+| 平台 | 安装包 | 其他格式 |
+| --- | --- | --- |
+| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-mac.zip) |
+| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch.Setup.1.0.3.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch.1.0.3.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-linux-x86_64.AppImage) |
+
+[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
+
+## 从旧版升级
+
+**已安装 Dispatch（含 1.0.2）**　打开「设置 → 通用 → 软件更新」，点击「检查更新」。若未自动下载，点击「立即下载」。校验完成后点击「立即安装并重启」。若有请求正在处理，可选「请求结束后安装并重启」。若按钮为「显示安装包」，请打开已校验的文件手动安装。应用重启期间网关会短暂离线。
+
+**仍在使用 Mirage 0.6.x**　先备份配置，等请求结束并退出 Mirage，再手动安装上表中的 Dispatch。旧版更新器无法跨品牌安装。首次启动会迁移默认目录中的供应商、模型槽位和接管恢复快照，归档能核实归属的旧接入。编辑过的说明和归属不明的配置保留待核对。自定义目录、旧应用和登录项请按[升级与恢复指南](docs/upgrade.md)处理。
+
+**升级后核对**　回到「软件更新」确认版本为 v1.0.3，检查供应商、模型槽位和「客户端接入」开关。此前已接管 Antigravity（反重力）的用户可打开「网关体检」，确认显示「Antigravity 接管状态正常」，并核对网关地址与快照数量。若客户端原来使用原生连接，保持开关关闭即可。
 
 ## 先连接一个模型
 
@@ -15,15 +39,19 @@
 
 开启接管时请保持网关运行。使用原生订阅的客户端可以保持关闭。桌面版和 CLI 若共用一份客户端配置，改动会同时生效。
 
-## 配置单模型兜底
+## 管理模型
+
+点击思考行配置客户端档位。显示名称默认跟随所选模型，手动命名后固定，清空可恢复。点击测试按钮复测，更多菜单里有测试详情。
+
+在供应商列表中点击删除可查看引用。先解除引用再确认删除。旧备份和用量记录会保留。
+
+### 配置单模型兜底
 
 在「扩展能力 → 模型兜底」指定已验证的识图代读模型或故障备援模型。两项默认关闭。保存设置不会测试模型或发出推理请求。
 
 - 原生识图优先。已知无法处理图片时直接代读。主模型首次明确拒收图片时，已配置的代读模型接收本轮图片和最多 600 字的问题片段，主模型再用代读结果回答。首次拒收可能涉及三次请求。图片损坏、链接失效和普通参数错误不会自动转交。手动禁图及图片占位设置仍有效。
 - 主模型明确返回限流或部分服务错误时，全局备援可以接手一次。超时、断流、鉴权失败或已开始输出时不使用全局备援。备援可能收到完整对话，并受额度和备援池限制。
 - 单模型在「模型编排 → 编辑 → 高级设置」中分别选择跟随全局、单独指定或关闭。全局未配置时不生效，独立代读失败时不会再转到全局代读。编排组按自己的角色和备援设置执行。
-- 点击思考行配置客户端档位。显示名称默认跟随所选模型，手动命名后固定，清空可恢复。点击测试按钮复测，更多菜单里有测试详情。
-- 在供应商列表中点击删除可查看引用。先解除引用再确认删除。旧备份和用量记录会保留。
 
 ## 联网搜索
 
@@ -59,8 +87,4 @@ npm ci
 npm run dev:sandbox
 ```
 
-沙盒使用隔离目录和模拟服务。可用 `npm run start:desktop` 启动开发版，或在目标平台运行 `npm run dist:mac`、`npm run dist:win`、`npm run dist:linux` 构建安装包。正式客户端接管以安装版验证为准。macOS 本地包未经 Apple 公证。
-
-## 版本边界
-
-1.0 停止派工、任务队列、调度授权和独立 Python 发行。原有项目记录保留在本地归档。升级不会重放历史工单。旧用户先阅读[迁移说明](docs/upgrade.md)，再启动新版。
+沙盒使用隔离目录和模拟服务。可用 `npm run start:desktop` 启动开发版，或在目标平台运行 `npm run dist:mac`、`npm run dist:win`、`npm run dist:linux` 构建安装包。正式客户端接管以安装版验证为准。
