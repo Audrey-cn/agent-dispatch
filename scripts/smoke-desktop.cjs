@@ -70,6 +70,12 @@ async function checkTrayGeometry(deck) {
   const contents = panel.webContents;
   contents.setBackgroundThrottling(false);
   assert.deepEqual(panel.getContentSize(), [368, 460]);
+  // Let the tray install its storage listeners before the first setting changes.
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await contents.executeJavaScript("!!document.querySelector('.tray-body')")) break;
+    await delay(50);
+  }
+  assert.ok(await contents.executeJavaScript("!!document.querySelector('.tray-body')"), 'tray not mounted');
   for (const count of [4, 14]) {
     await put('routes', { version: 1, defaultSlotId: 'fixture-0',
       slots: Array.from({length: count}, (_, i) => ({
@@ -80,12 +86,29 @@ async function checkTrayGeometry(deck) {
       })) });
     contents.send('dispatch:refresh-state');
     for (const lang of ['zh', 'en']) for (const theme of ['light', 'dark']) {
-      await contents.executeJavaScript(`(() => {
-        for (const [key, value] of [['dispatch-lang', ${JSON.stringify(lang)}], ['dispatch-theme', ${JSON.stringify(theme)}]]) {
-          localStorage.setItem(key, value);
-          dispatchEvent(new StorageEvent('storage', {key, newValue: value}));
+      // The deck owns the settings. Back-to-back synthetic storage writes in
+      // the tray can race with the previous theme being saved by the deck.
+      await deck.webContents.executeJavaScript(`(() => {
+        const controls = document.querySelectorAll('.setting-appearance select');
+        if (controls.length !== 2) throw Error('Missing appearance controls');
+        for (const [index, value] of ${JSON.stringify([lang, theme])}.entries()) {
+          const field = controls[index];
+          if (field.value === value) continue;
+          field.value = value;
+          field.dispatchEvent(new Event('change', {bubbles:true}));
         }
       })()`);
+      const expected = JSON.stringify([lang === 'zh' ? 'zh-CN' : 'en', theme]);
+      const appearance = "JSON.stringify([document.documentElement.lang, document.documentElement.dataset.theme])";
+      for (const [name, renderer] of [['deck', deck.webContents], ['tray', contents]]) {
+        let actual;
+        for (let attempt = 0; attempt < 100; attempt++) {
+          actual = await renderer.executeJavaScript(appearance);
+          if (actual === expected) break;
+          await delay(50);
+        }
+        assert.equal(actual, expected, name + ' did not apply language and theme');
+      }
       let result;
       for (let attempt = 0; attempt < 100; attempt++) {
         result = await contents.executeJavaScript(`(() => {
@@ -1103,6 +1126,9 @@ async function smoke() {
     fixture.closeAllConnections();
     fixture.close();
   }
+  await click('.rail [data-page=settings]');
+  await click('[data-section=home]');
+  await wait('.setting-appearance select');
   if (process.platform === 'darwin') await checkDock(window);
   await checkTrayGeometry(window);
   evidence('Tray geometry passed: refreshed all fixture SKUs and supplier options; 368×460; 4/14 slots; zh-CN/en; light/dark');
