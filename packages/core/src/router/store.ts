@@ -1,7 +1,9 @@
 import { importRevision } from "./revision.js";
 import { providerReferences, ProviderInUse, type ProviderBindings } from "./provider-references.js";
 import { isDeepStrictEqual } from "node:util";
-import { automaticContext } from "./group-context.js";
+import { differentPlans } from "./provider-presets.js";
+import { enrolledHints } from "./model-defaults.js";
+import { automaticContext, automaticOutput } from "./group-context.js";
 import { parseModelEffort } from "../sanitizer/effort.js";
 import { rmSync, mkdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
@@ -81,6 +83,9 @@ export function validateRoutes(value: unknown, legacyIds = new Set<string>()): R
         efforts.add(effort);
       }
     }
+    if (slot.defaultEffort !== undefined &&
+        (!Array.isArray(slot.effortVariants) || !slot.effortVariants.some(v => v.effort === slot.defaultEffort)))
+      throw new Error("Default effort must reference a configured variant");
     for (const target of slot.targets) validateRouteTarget(target);
     if (slot.visionFallback !== undefined) {
       validateRouteTarget(slot.visionFallback);
@@ -189,7 +194,10 @@ export function validateUpstreams(value: unknown, previous?: UpstreamsConfig, im
     const allowUnauthenticated = profile.allowUnauthenticated === true && isLoopbackService(parsedNewUrl);
     let sameOrigin = false;
     if (old) {
-      try { sameOrigin = new URL(old.baseUrl).origin === parsedNewUrl.origin; } catch { sameOrigin = false; }
+      try {
+        sameOrigin = new URL(old.baseUrl).origin === parsedNewUrl.origin &&
+          !differentPlans(old, {baseUrl:String(baseUrl),protocol:profile.protocol});
+      } catch { sameOrigin = false; }
     }
     const maskedKey = typeof profile.apiKey === "string" && isPlaceholder(profile.apiKey);
     const suppliedKey = maskedKey ? undefined : profile.apiKey;
@@ -252,6 +260,8 @@ export function validateUpstreams(value: unknown, previous?: UpstreamsConfig, im
       const cleaned = [...new Set(profile.enabledModels.map(m => m.trim()).filter(Boolean))];
       enabledModels = cleaned.length ? cleaned : undefined;
     }
+    const models = [...(enabledModels ?? []), ...(profile.defaultModel ? [profile.defaultModel] : [])];
+    const modelHints = enrolledHints(models, profile.modelHints);
     const sanitizer = { ...DEFAULT_SANITIZER_FLAGS, ...(profile.sanitizer === undefined ? {} : object(profile.sanitizer)) };
     for (const [key, defaultValue] of Object.entries(DEFAULT_SANITIZER_FLAGS)) {
       if (typeof defaultValue === "boolean" && typeof sanitizer[key as keyof typeof sanitizer] !== "boolean") {
@@ -280,6 +290,7 @@ export function validateUpstreams(value: unknown, previous?: UpstreamsConfig, im
       ...(allowUnauthenticated ? { allowUnauthenticated: true } : {}),
       ...(sources ? { importSources: [...new Set(sources)] } : {}),
       ...(enabledModels ? { enabledModels } : {}),
+      ...(modelHints ? { modelHints } : {}),
       customHeaders,
       anthropicVersion: profile.anthropicVersion, ttfbTimeoutMs: profile.ttfbTimeoutMs,
       ...(profile.streamIdleTimeoutMs !== undefined ? { streamIdleTimeoutMs: profile.streamIdleTimeoutMs } : {}),
@@ -315,9 +326,10 @@ function deriveContexts(routing: RoutesConfig, next: UpstreamsConfig) {
   for (const slot of routing.slots) {
     if (!slot.autoContext || !(slot.kind === "orchestrator" || slot.synergy?.enabled)) continue;
     const context = automaticContext(slot, next.upstreams);
-    if (context < slot.maxOutputTokens * 2) throw new Error("Automatic window too small for output limit");
-    if (slot.maxTokens !== context) {
+    const output = automaticOutput(slot, next.upstreams, context);
+    if (slot.maxTokens !== context || slot.maxOutputTokens !== output) {
       slot.maxTokens = context;
+      slot.maxOutputTokens = output;
       changed = true;
     }
   }

@@ -365,7 +365,8 @@ export class ConfigTakeoverManager {
     const defaultSlot = config.slots.find(s => s.slotId === config.defaultSlotId) ?? config.slots[0];
     let defaultModelId = config.defaultSlotId;
     if (defaultSlot?.effortVariants?.length) {
-      const preferred = defaultSlot.effortVariants.find(v => v.effort === "medium") ?? defaultSlot.effortVariants[0]!;
+      const preferred = defaultSlot.effortVariants.find(v => v.effort === defaultSlot.defaultEffort)
+        ?? defaultSlot.effortVariants.find(v => v.effort === "medium") ?? defaultSlot.effortVariants[0]!;
       defaultModelId = `${defaultSlot.slotId}@effort-${preferred.effort}`;
     }
     return {

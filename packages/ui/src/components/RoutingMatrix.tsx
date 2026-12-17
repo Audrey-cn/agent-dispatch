@@ -15,14 +15,14 @@ import type {Target, SynergyProbeResult} from '../api/client';
 import {RouteWorkbench} from './RouteWorkbench';
 import {useEffect,useRef,useState} from 'react';
 import {ChevronLeft, Layers, X} from 'lucide-react';
-import {inferDefaultModelForUpstream} from './ModelSelect';
+import {getKnownModelsForUpstream,inferDefaultModelForUpstream} from './ModelSelect';
 import type {RecordEntry, ModelCapabilityRecord, ProbeResult, Routes, Slot, Takeover, Upstream} from '../api/client';
 import {useI18n} from '../i18n.js';
-import {lookupModelDefaults, resolveAutoThinkingTiers} from '../model-defaults';
+import {primarySettings} from '../model-defaults';
 import {VisionFallbackEditor} from './VisionFallbackEditor';
 import {nativeVisionRecord, visionTargetIssue} from '../vision';
 import {SlotBackups} from './SlotBackups';
-import {PROVIDER_PRESETS} from '../presets';
+import {modelHint} from '../../../core/src/router/model-defaults';
 
 const MANUAL='__manual__';
 // Not in the shared dict yet, so kept local until i18n.ts grows these keys.
@@ -132,12 +132,13 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
    const previous=slot.targets[0];
    const priorModel=previous?.model||upstreams.find(u=>u.id===previous?.upstreamId)?.defaultModel||slot.slotId;
    const {model,upstreamId}=target;
-   const defaults=lookupModelDefaults(model);
-   const tiers=resolveAutoThinkingTiers(model,findCap(upstreamId,model));
+   const provider=upstreams.find(u=>u.id===upstreamId);
+   const saved=initialSingle?.targets[0];
+   const original=saved?.upstreamId===upstreamId && (saved.model||provider?.defaultModel)===model ? initialSingle : undefined;
    return {...slot,...slotNameForModel(slot,priorModel,model),
-     maxTokens:defaults.maxTokens,maxOutputTokens:defaults.maxOutputTokens,
-     supportsImages:nativeDefault(target,upstreams,capabilities),supportsThinking:tiers.supportsThinking,
-     effortVariants:tiers.efforts.map(effort=>({effort})),targets:[target,...backups]};
+     ...primarySettings(model,provider,findCap(upstreamId,model),original),
+     supportsImages:original?.supportsImages??nativeDefault(target,upstreams,capabilities),
+     targets:[target,...backups]};
  };
  const setPrimary=(slot:Slot,upstreamId:string)=>{
    if(!upstreamId)return slot;
@@ -156,10 +157,12 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
  const selectable=(u:Upstream)=>!guided || providerReady(u);
  const upstreamOptions=(current:string)=><>{!upstreams.some(u=>u.id===current)&&<option value={current}>{current||t.routing.chooseUpstream}</option>}{upstreams.map(u=><option key={u.id} value={u.id} disabled={!selectable(u)}>{u.name}{u.enabled?'':t.routing.disabled}</option>)}</>;
  // Enrolled models under this provider come first, followed by defaultModel, routed models, and preset suggestions.
- const knownModels=(upstreamId:string)=>{const u=upstreams.find(x=>x.id===upstreamId);const preset=PROVIDER_PRESETS.find(p=>p.baseUrl&&u?.baseUrl.startsWith(p.baseUrl));return [...new Set([...(u?.enabledModels||[]),u?.defaultModel,...routes.slots.flatMap(s=>s.targets.filter(x=>x.upstreamId===upstreamId).map(x=>x.model)),...(preset?.suggestedModels||[])].filter((m):m is string=>!!m))]};
+ const knownModels=(upstreamId:string)=>getKnownModelsForUpstream(upstreamId,upstreams,routes);
  // Keep the full catalog for edits and saves. Only the workbench list is filtered.
 
  const model=effectiveModel(draft);
+ const provider=upstreams.find(u=>u.id===draft?.targets[0]?.upstreamId);
+ const hint=modelHint(provider,model);
  const known=knownModels(draft?.targets[0]?.upstreamId||'');
  const isManual=!!draft?.targets[0]?.upstreamId&&(manual||!known.includes(model));
  const inherited=draft?inheritedFallbacks(draft,routes,upstreams,capabilities):{};
@@ -257,7 +260,7 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
         'Test the primary with one synthetic image after saving. Charges may apply. A pass enables native vision.'}</small>
      </label>}
     </div>
-    <SlotThinking slot={draft} model={model} initialFocus={anchor==='thinking'}
+    <SlotThinking slot={draft} model={model} provider={provider} initialFocus={anchor==='thinking'}
       profile={findCap(draft.targets[0]?.upstreamId||'',model)} manual={thinkingTouched}
       onChange={(next,manual)=>{if(manual!==undefined)setThinkingTouched(manual);setDraft(next)}}/>
     <details className="disclosure" data-slot-advanced open={anchor==='image'||anchor==='backup'}>
@@ -296,6 +299,14 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
         onChange={e=>setDraft({...draft,maxTokens:Math.max(+e.target.value,2*draft.maxOutputTokens)})}/></label>
        <label>{t.routing.maxOutput}<input type="number" value={draft.maxOutputTokens}
         onChange={e=>setDraft({...draft,maxOutputTokens:+e.target.value,maxTokens:Math.max(draft.maxTokens,2*+e.target.value)})}/></label>
+       {model&&<div className="full">
+        <button type="button" data-model-limits className="text-button" onClick={()=>{
+         const {maxTokens,maxOutputTokens}=primarySettings(model,provider);
+         setDraft({...draft,maxTokens,maxOutputTokens});
+        }}>{hint?.maxTokens||hint?.maxOutputTokens
+          ? (zh?'恢复模型配置中的上限':'Restore model limits')
+          : (zh?'恢复推荐上限':'Restore suggested limits')}</button>
+       </div>}
       </div>
      {initialSingle&&<div className="full">
        <button type="button" className="text-button" data-upgrade-slot

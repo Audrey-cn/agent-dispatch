@@ -52,3 +52,27 @@ it("round trips opaque signatures through chat and Responses tool items includin
   const stream=createOpenAISseTranslator("slot");
   expect(stream.transform("data: "+JSON.stringify(frame)+"\n\n").join("")).toContain("opaque-original");
 });
+
+it.each([
+  ["gemini-4-neon", "xhigh", "xhigh"],
+  ["gemini-4-hydrogen", "max", "xhigh"],
+  ["gemini-4-carbon", "xhigh", "high"],
+  ["gemini-4-argon", "low", "low"],
+  ["unknown", "high", undefined],
+] as const)("forwards the client tier to %s without conflicting budget fields", async (model, effort, expected)=>{
+  const sent:GenAIRequestBody[]=[];
+  vi.stubGlobal("fetch", vi.fn(async (_url:URL,init:RequestInit)=>{
+    sent.push(JSON.parse(String(init.body)));
+    return Response.json({});
+  }));
+  const body = {contents:[user],generationConfig:{thinkingConfig:{includeThoughts:true,thinkingBudget:2000}}};
+  const before = structuredClone(body);
+  await executeGoogleNative({model,body,audits:[],upstream:{
+    id:"fixture",name:"Fixture",protocol:"google-native",baseUrl:"https://example.invalid",
+    enabled:true,apiKey:"",sanitizer:{...DEFAULT_SANITIZER_FLAGS},
+  },options:{effort},isStream:false,signal:new AbortController().signal,onFirstChunk(){},async writeSse(){} });
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.generationConfig?.thinkingConfig).toEqual(expected
+    ? {includeThoughts:true,thinkingLevel:expected} : before.generationConfig.thinkingConfig);
+  expect(body).toEqual(before);
+});

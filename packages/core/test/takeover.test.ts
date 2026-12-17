@@ -279,3 +279,13 @@ it("rejects ambiguous and unrepresentable configurations without modifying them"
     expect(readFileSync(configPath,"utf8")).toBe(raw);
   }
 });
+
+it("uses an imported default effort only when the model publishes that variant", () => {
+  const {manager, configPath} = fixture();
+  const config = structuredClone(routes);
+  config.slots[0]!.defaultEffort = "max";
+  manager.takeover(config,"fixture-token");
+  expect(JSON.parse(readFileSync(configPath,"utf8")).models.defaultModelId).toBe("fixture-model@effort-max");
+  config.slots[0]!.defaultEffort = "high";
+  expect(()=>manager.previewTakeoverDiff(config,"fixture-token")).toThrow(/Default effort/);
+});

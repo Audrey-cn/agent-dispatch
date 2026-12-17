@@ -3,12 +3,12 @@ import { createAgentInstallProbe } from "./agent-install.js";
 import { canLaunchAgent, createAgentLauncher } from "./agent-launch.js";
 import { syncBlocked, watchAgentCatalogs } from "./agent-sync.js";
 import {launchSwap, markReady, stageUpdate, updateArg, writableBundle} from './mac-update.js';
-import { clearUpdateRetry, scheduleUpdateRetry } from './update-retry.js';
+import { CheckSchedule, clearUpdateRetry, isUpdateLaunch, scheduleUpdateRetry } from './update-retry.js';
 import { createDockVisibility } from './dock-visibility.js';
 import { isLocalUiUrl } from './local-ui.js';
 import { attachNavigationGuard, requireAppSender, requireDeckSender } from './ipc-security.js';
 import { createHash } from "node:crypto";
-import { type CheckTrace, type VerifiedDownload } from './updates.js';
+import { ReleaseSession, type CheckTrace, type VerifiedDownload } from './updates.js';
 import { UpdateController, updatePreferences } from './update-controller.js';
 import { installedWindowsApp, launchWindowsUpdate } from './windows-update.js';
 import type { DesktopPrefs, UpdateState } from './update-types.js';
@@ -27,6 +27,9 @@ import {
 } from "@dispatch/core";
 
 let updates: UpdateController;
+const updateSchedule = new CheckSchedule();
+let deckLoaded: Promise<void> | undefined;
+let notifyDeckReady: (() => void) | undefined;
 // Do not query login items or read the prefs file on every download progress event.
 let updatePrefs: DesktopPrefs;
 
@@ -305,16 +308,16 @@ function createTrayIcon(): Electron.NativeImage {
   return icon;
 }
 
-function loadUi(win: BrowserWindow, mode: "deck" | "tray"): void {
+function loadUi(win: BrowserWindow, mode: "deck" | "tray"): Promise<void> {
   if (UI_DEV_URL) {
     const url = new URL(UI_DEV_URL);
     url.searchParams.set("mode", mode);
-    void win.loadURL(url.toString());
-    return;
+    return win.loadURL(url.toString());
   }
   const uiIndex = getUiDistIndex();
   if (!existsSync(uiIndex)) {
-    void win.loadURL(
+    if (updateArg) throw Error("Installed interface is missing");
+    return win.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(
         `<body style="font-family:-apple-system,sans-serif;padding:24px;background:#0d1017;color:#e5e7eb">
           <h3>Dispatch UI not built</h3>
@@ -322,9 +325,8 @@ function loadUi(win: BrowserWindow, mode: "deck" | "tray"): void {
         </body>`,
       )}`,
     );
-    return;
   }
-  void win.loadFile(uiIndex, { query: { mode } });
+  return win.loadFile(uiIndex, { query: { mode } });
 }
 
 function hideDeckWindow(): void {
@@ -368,7 +370,7 @@ function createDeckWindow(): BrowserWindow {
     const win = deckWindow;
     win.webContents.once("did-finish-load", () => win.webContents.send("dispatch:navigate", "bridge-auto"));
   }
-  loadUi(deckWindow, "deck");
+  deckLoaded = loadUi(deckWindow, "deck");
   deckWindow.once("ready-to-show", () => deckWindow?.show());
   deckWindow.on("close", event => {
     if (!isQuitting) {
@@ -409,7 +411,7 @@ function toggleTrayPopover(): void {
       },
     });
     attachExternalLinkHandler(trayWindow);
-    loadUi(trayWindow, "tray");
+    void loadUi(trayWindow, "tray");
     trayWindow.on("blur", () => trayWindow?.hide());
   }
   const bounds = tray.getBounds();
@@ -547,8 +549,7 @@ function setupTray(): void {
 
     const hasNewUpdate = Boolean(
       cachedUpdate?.available &&
-      (cachedUpdate.queued || cachedUpdate.remind) &&
-      cachedUpdate.latest !== prefs.skippedUpdateVersion
+      (cachedUpdate.queued || (cachedUpdate.remind && cachedUpdate.latest !== prefs.skippedUpdateVersion))
     );
     const menu = Menu.buildFromTemplate([
       { label: statusHeader, enabled: false },
@@ -616,7 +617,7 @@ function recordUpdateIssue(trace: CheckTrace): void {
 }
 
 function recordUpdateSuccess(): void {
-  clearUpdateRetry();
+  updateSchedule.checked();
   try {
     writeFileSync(
       join(DATA_DIR, "last-update-success.json"),
@@ -654,7 +655,8 @@ async function applyVerifiedUpdate(data: VerifiedDownload): Promise<"installing"
   let stage: string | undefined;
   let locked = false;
   try {
-    const target = await installTarget();
+    // Showing a file does not authorize replacement, even if permissions have since changed.
+    const target = cachedUpdate?.manual ? undefined : await installTarget();
     if (!target) {
       shell.showItemInFolder(data.file);
       return "saved";
@@ -670,9 +672,12 @@ async function applyVerifiedUpdate(data: VerifiedDownload): Promise<"installing"
     return "installing";
   } finally {
     if (!isQuitting) {
-      if (locked) dispatch.cancelRestart();
-      if (stage) rmSync(stage, { recursive: true, force: true });
       installing = false;
+      if (locked) dispatch.cancelRestart();
+      if (stage) {
+        try { rmSync(stage, { recursive: true, force: true }); }
+        catch { console.warn("Could not clean up staged update"); }
+      }
     }
   }
 }
@@ -683,15 +688,19 @@ function publishUpdate(state: UpdateState) {
   if (deckWindow && !deckWindow.isDestroyed()) deckWindow.webContents.send("dispatch:update-available", state);
   if (!state.available || !state.remind || state.queued || state.installing ||
       (state.transfer && state.transfer !== 'failed')) return;
-  const key = state.latest + (state.ready ? "-ready" : "-available");
+  const failure = state.installFailed ? 'install' : state.transfer === 'failed' ? 'download' : undefined;
+  const key = state.latest + '-' + (failure ?? (state.ready ? "ready" : "available"));
   if (notifiedUpdateVersion === key) return;
   notifiedUpdateVersion = key;
   if (deckWindow?.isFocused()) return;
   sendSystemNotification(
     "app-update-" + key,
+    failure ? L(`Dispatch v${state.latest} 更新未完成`, `Dispatch v${state.latest} update incomplete`) :
     state.ready
       ? L(`Dispatch v${state.latest} 已准备就绪`, `Dispatch v${state.latest} is ready`)
       : L(`发现 Dispatch 新版本 v${state.latest}`, `Dispatch v${state.latest} is available`),
+    failure === 'install' ? L("安装未完成，点击查看重试选项。", "Installation incomplete. Click to review retry options.") :
+    failure === 'download' ? L("下载或校验未完成，点击查看更新。", "Download or verification incomplete. Click to review.") :
     state.ready
       ? L("安装包已校验，点击查看更新。", "Download verified. Click to review the update.")
       : L("点击查看版本说明和下载选项。", "Click to see release notes and download options."),
@@ -734,7 +743,7 @@ function setupIpc(): void {
     cachedUpdate: () => cachedUpdate,
     language: () => language,
     setLanguage: lang => { language = lang; },
-    recordUpdateSuccess,
+    deckReady: () => notifyDeckReady?.(),
     readDesktopPrefs,
     updateDesktopPrefs,
     openDeckAt,
@@ -794,6 +803,9 @@ if (!hasSingleInstanceLock) {
       configPath: resolvedConfigPath,
       dataDir: DATA_DIR,
     });
+    // During the macOS trial launch a renderer failure can still roll the bundle back.
+    // Serve local reads, but do not send a new inference request until the swap commits.
+    if (updateArg && !dispatch.beginRestart()) throw Error('Update startup is busy');
     await dispatch.start();
     const gateway = dispatch;
     agents = new AgentManager({
@@ -826,7 +838,7 @@ if (!hasSingleInstanceLock) {
     }
     const prefs = readDesktopPrefs();
     // Optional Auto-Takeover on Launch: engages when slots exist and config is Official Direct or Missing
-    if (prefs.autoTakeoverOnLaunch && !updateArg && !rolledBack) {
+    if (prefs.autoTakeoverOnLaunch && !isUpdateLaunch(process.argv)) {
       try {
         const routes = dispatch.store.getRoutes();
         const status = dispatch.takeover.status();
@@ -842,6 +854,7 @@ if (!hasSingleInstanceLock) {
 
     updatePrefs=prefs;
     updates=new UpdateController({
+      session:new ReleaseSession(join(DATA_DIR,'update-backoff.json')),onChecked:recordUpdateSuccess,
       current:app.getVersion(),root:join(DATA_DIR,'updates'),prefs:()=>updatePrefs,
       online:()=>net.isOnline(),now:()=>performance.now(),publish:publishUpdate,
       install:applyVerifiedUpdate,canReplace:async()=>!!await installTarget(),report:recordUpdateIssue,
@@ -863,31 +876,30 @@ if (!hasSingleInstanceLock) {
     }
 
     let bgChecking = false;
-    let lastBgCheckAt = 0;
-    const runBackgroundUpdateCheck = async (force = false, retry = false): Promise<void> => {
-      if (bgChecking || !app.isPackaged || isQuitting) return;
-      const now = Date.now();
-      if (!force && lastBgCheckAt && now - lastBgCheckAt < 30 * 60 * 1000) return;
-      const p = readDesktopPrefs();
-      if (!p.autoCheckUpdates) return;
-      if (!retry) clearUpdateRetry();
+    const runBackgroundUpdateCheck = async (retry = false): Promise<void> => {
+      if (bgChecking || !app.isPackaged || isQuitting || !updatePrefs.autoCheckUpdates ||
+          installing || cachedUpdate?.installing || cachedUpdate?.transfer === 'downloading' ||
+          !updateSchedule.begin(retry)) return;
       bgChecking = true;
-      lastBgCheckAt = now;
       try {
         await restored;
-        await updates.check();
-        recordUpdateSuccess();
+        if (!isQuitting && updatePrefs.autoCheckUpdates) await updates.check();
       } catch (error) {
-        if (!retry) scheduleUpdateRetry(error, () => runBackgroundUpdateCheck(true, true));
+        if (!retry) scheduleUpdateRetry(error, () => runBackgroundUpdateCheck(true));
       } finally {
         bgChecking = false;
       }
     };
-    const initialUpdateTimer = setTimeout(() => { void runBackgroundUpdateCheck(true); }, 15_000);
+    const initialUpdateTimer = setTimeout(() => { void runBackgroundUpdateCheck(); }, 15_000);
     initialUpdateTimer.unref();
-    const periodicUpdateTimer = setInterval(() => { void runBackgroundUpdateCheck(true); }, 2 * 60 * 60 * 1000);
+    const periodicUpdateTimer = setInterval(() => { void runBackgroundUpdateCheck(); }, 2 * 60 * 60 * 1000);
     periodicUpdateTimer.unref();
-    app.on("browser-window-focus", () => { void runBackgroundUpdateCheck(false); });
+    app.once('will-quit', () => {
+      clearTimeout(initialUpdateTimer);
+      clearInterval(periodicUpdateTimer);
+      clearUpdateRetry();
+    });
+    app.on("browser-window-focus", () => { void runBackgroundUpdateCheck(); });
 
     let launchedHidden = process.argv.includes("--hidden");
     try {
@@ -896,15 +908,35 @@ if (!hasSingleInstanceLock) {
     } catch {
       // ignore
     }
-    if (openOnReady || !launchedHidden) {
+    if (openOnReady || !launchedHidden || updateArg) {
+      // Only commit the replacement after both the UI document and the app's
+      // first authenticated renderer call have completed. Missing JS must roll back too.
+      const mounted = updateArg && new Promise<void>(resolve => { notifyDeckReady = resolve; });
       createDeckWindow();
+      if (mounted) {
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.all([deckLoaded, mounted]),
+            new Promise<never>((_, reject) => {
+              timeout = setTimeout(() => reject(Error('Updated interface did not start')), 45_000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeout);
+          notifyDeckReady = undefined;
+        }
+      }
     } else if (!deckWindow) {
       deckDock?.hide();
     }
 
     app.once("will-quit", () => deckDock?.dispose());
     app.on("activate", () => createDeckWindow());
-    if (updateArg) await markReady();
+    if (updateArg) {
+      await markReady();
+      dispatch.cancelRestart();
+    }
     if (rolledBack) void dialog.showMessageBox({
       type: "warning",
       message: L("新版未能启动，已恢复原版本。","Startup failed. Your previous version was restored."),

@@ -14,26 +14,38 @@ export function useDesktopSync({
   useEffect(() => {
     const desktop = window.dispatchDesktop;
     if (!desktop) return;
+    // A queued restart or a failed installation can arrive before the initial IPC snapshot.
+    let initial = true;
+    const stop = desktop.onUpdateAvailable?.((info) => {
+      initial = false;
+      setAvailableUpdate(info);
+    });
     void desktop
       .getUpdateState?.()
       .then((info) => {
-        if (info) setAvailableUpdate(info);
+        if (initial && info) setAvailableUpdate(info);
       })
       .catch(() => {});
     void desktop
       .getPrefs?.()
       .then((p) => {
-        if (p?.skippedUpdateVersion) setSkippedUpdate(p.skippedUpdateVersion);
+        if (initial && p?.skippedUpdateVersion) setSkippedUpdate(p.skippedUpdateVersion);
       })
       .catch(() => {});
-    return desktop.onUpdateAvailable?.((info) => setAvailableUpdate(info));
+    return () => {
+      initial = false;
+      stop?.();
+    };
   }, []);
   const hasPendingUpdate = Boolean(
     availableUpdate?.available &&
     availableUpdate.latest &&
-    availableUpdate.latest !== skippedUpdate &&
-    !availableUpdate.skipped && (availableUpdate.queued || (availableUpdate.remind !== false &&
-      (!availableUpdate.transfer || availableUpdate.transfer === 'failed'))),
+    (availableUpdate.queued || (
+      availableUpdate.latest !== skippedUpdate &&
+      !availableUpdate.skipped &&
+      availableUpdate.remind !== false &&
+      (!availableUpdate.transfer || availableUpdate.transfer === 'failed')
+    )),
   );
   async function skipUpdate() {
     if (!availableUpdate?.latest || !window.dispatchDesktop?.setPrefs) return;

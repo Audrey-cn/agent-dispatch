@@ -114,7 +114,7 @@ export async function handleMcpRequest(raw: unknown, ctx: McpHandleContext): Pro
       return rpcOk(id, {
         protocolVersion: clientVersion,
         capabilities: { tools: {} },
-        serverInfo: { name: "dispatch-image", version: "1.0.3" },
+        serverInfo: { name: "dispatch-image", version: "1.0.4" },
         instructions: ctx.config.image.mode === "off"
           ? "Dispatch image generation is disabled. Do not call dispatch_generate_image."
           : MCP_SERVER_INSTRUCTIONS,

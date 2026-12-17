@@ -12,12 +12,36 @@ const added: AgentInfo = { ...base, id: 'zcode', name: 'ZCode', detected: false,
 const render = (node: ReactNode, lang: Lang) => renderToStaticMarkup(h(I18nContext.Provider, { value: lang }, node));
 const directory = (clients: AgentInfo[], lang: Lang, filter = '', sandbox = false) => render(h(list.AgentList, {
   clients, filter, sandbox, loading: false, failed: false, restart: false, clear: vi.fn(), manual: vi.fn(),
-  row: (a, pin) => h('div', { key: a.id }, a.name, pin),
+  row: (a, pin) => h('div', { key: a.id, 'data-client-id': a.id }, a.name, pin),
 }), lang);
+const clientIds = (html: string) => Array.from(html.matchAll(/data-client-id="([^"]+)"/g), m => m[1]);
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('groups each family within its setup section without changing batch order or pinning siblings', () => {
+  const detected = (id: AgentInfo['id']): AgentInfo => ({ ...base, id, name: id });
+  const manual = (id: AgentInfo['id']): AgentInfo => ({ ...detected(id), defaultCapable: false, actions: ['add'] });
+  const clients: AgentInfo[] = [
+    detected('antigravity'), base, detected('codex'), detected('gemini'), detected('pi'),
+    detected('claude-desktop'), detected('copilot'), detected('omp'), manual('workbuddy'),
+    manual('qoder'), manual('qoder-cn'), manual('copilot-vscode'), manual('qoder-desktop'),
+    manual('workbuddy-global'), manual('qoder-desktop-cn'),
+  ];
+  const original = clients.slice();
+  const [visible, optional] = directory(clients, 'zh').split('<details');
+  expect(clientIds(visible!)).toEqual(['antigravity', 'gemini', 'claude', 'claude-desktop', 'codex', 'pi', 'omp', 'copilot']);
+  expect(clientIds(optional!)).toEqual(['workbuddy', 'workbuddy-global', 'qoder', 'qoder-cn', 'qoder-desktop', 'qoder-desktop-cn', 'copilot-vscode']);
+  expect(clients).toEqual(original);
+  expect(batchTargets(clients, 'takeover')).toEqual(original.slice(1, 8));
+  expect(clientIds(directory(clients, 'en', 'copilot'))).toEqual(['copilot', 'copilot-vscode']);
+  const absent = clients.map(a => ({ ...a, detected: false }));
+  vi.stubGlobal('window', { localStorage: { getItem: () => '["claude-desktop"]' } });
+  const [pinned, , undetected] = directory(absent, 'zh').split('<details');
+  expect(clientIds(pinned!)).toEqual(['claude-desktop']);
+  expect(clientIds(undetected!)).toEqual(['antigravity', 'gemini', 'claude', 'codex', 'pi', 'omp', 'copilot']);
 });
 
 it.each(['zh', 'en'] as const)('keeps active, detected and review rows visible, with an explicit discovery scope (%s)', lang => {

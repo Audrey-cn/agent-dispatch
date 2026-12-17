@@ -1,6 +1,7 @@
 import { mapImages } from "../media.js";
 import { guarded } from "./guarded.js";
 import { isPublicHttpUrl } from "../capabilities/url-context.js";
+import { lookupModelDefaults } from "../router/model-defaults.js";
 import { parseModelEffort } from "../sanitizer/index.js";
 import type { GenAIFunctionResponse, GenAIPart, GenAIStreamFrame } from "../types.js";
 import { imageUrlMime, normalizeImageMime, UNKNOWN_IMAGE_MIME } from "./image-mime.js";
@@ -144,7 +145,17 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   if (!ctx.countTokens && limit !== generation?.maxOutputTokens) {
     body.generationConfig = { ...generation, maxOutputTokens: limit };
   }
-  if (thinking?.thinkingLevel && thinking.thinkingBudget !== undefined) {
+  // An effort suffix may be the only indication of the selected tier. Keep
+  // the client request untouched for other targets and never send both knobs.
+  const effort = ctx.options.effort;
+  if (!ctx.countTokens && !ctx.options.disableThinking && effort &&
+      /^gemini-4-(?:neon|hydrogen|carbon|argon)(?:-|$)/i.test(model)) {
+    const levels = lookupModelDefaults(model).recommendedEfforts;
+    const level = levels.includes(effort) ? effort : levels.at(-1)!;
+    const { thinkingBudget: _budget, ...rest } = thinking ?? {};
+    body.generationConfig = { ...body.generationConfig, thinkingConfig: { ...rest, thinkingLevel: level } };
+    ctx.audits.push({ rule: "thinking_effort_mapped", detail: "Mapped Gemini effort to " + level });
+  } else if (thinking?.thinkingLevel && thinking.thinkingBudget !== undefined) {
     const { thinkingBudget: _budget, ...thinkingConfig } = thinking;
     body.generationConfig = { ...body.generationConfig, thinkingConfig };
   }

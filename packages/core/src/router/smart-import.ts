@@ -2,9 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type UpstreamProfile, type UpstreamProtocol } from "../types.js";
-import { readRowsReadOnly, DEFAULT_CC_SWITCH_DB_PATH } from "./cc-switch-import.js";
+import { parseCodexAccount, readRowsReadOnly, DEFAULT_CC_SWITCH_DB_PATH } from "./cc-switch-import.js";
 import { applyAccounts, previewAccounts, type Account, type AccountChoice, type AccountMatch } from "./account-import.js";
 import { type BridgeStore, isUpstreamProtocol, validateUpstreamUrl } from "./store.js";
+import { PROVIDER_PRESETS, findProviderPreset } from "./provider-presets.js";
 
 export type LocalImportSource = "cc-switch" | "claude-code" | "codex" | "gemini-cli" | "opencode" | "smart-paste";
 
@@ -18,6 +19,7 @@ export interface LocalImportCandidate extends AccountMatch {
   baseUrl: string;
   defaultModel?: string;
   enabledModels?: string[];
+  modelHints?: UpstreamProfile["modelHints"];
   hasApiKey: boolean;
   apiKeyMasked: string;
   alreadyExists: boolean;
@@ -69,67 +71,29 @@ function readJsonSafe(filePath: string): Record<string, unknown> | undefined {
   }
 }
 
-function extractTomlString(toml: string, key: string): string {
-  const re = new RegExp(`^\\s*${key}\\s*=\\s*["']([^"']+)["']`, "m");
-  return re.exec(toml)?.[1]?.trim() ?? "";
-}
-
-interface KnownHostProfile {
-  match: RegExp;
-  name: string;
-  protocol?: UpstreamProtocol;
-  planHint?: string;
-}
-
-const KNOWN_HOSTS: KnownHostProfile[] = [
-  { match: /token-plan-cn\.xiaomimimo\.com/i, name: "小米 MiMo · Token Plan", protocol: "openai", planHint: "Token Plan" },
-  { match: /api\.xiaomimimo\.com/i, name: "小米 MiMo · 按量 API", protocol: "openai", planHint: "按量 API" },
-  { match: /ark\.cn-beijing\.volces\.com\/api\/compatible/i, name: "火山方舟 · Coding Plan", protocol: "anthropic", planHint: "Coding Plan" },
-  { match: /ark\.cn-beijing\.volces\.com\/api\/plan/i, name: "火山方舟 · Agent Plan", protocol: "openai", planHint: "Agent Plan" },
-  { match: /ark\.cn-beijing\.volces\.com\/api\/coding/i, name: "火山方舟 · Coding Plan", protocol: "openai", planHint: "Coding Plan" },
-  { match: /ark\.cn-beijing\.volces\.com/i, name: "火山方舟 · 标准 API", protocol: "openai", planHint: "按量 API" },
-  { match: /api\.minimaxi\.com|api\.minimax\.cn/i, name: "MiniMax · 国内 Token Plan", protocol: "anthropic", planHint: "Token Plan" },
-  { match: /api\.minimax\.io/i, name: "MiniMax · 国际版", protocol: "anthropic", planHint: "Token Plan" },
-  { match: /api\.kimi\.com\/coding/i, name: "Kimi For Coding · 国内", protocol: "openai", planHint: "Coding Plan" },
-  { match: /api\.kimi\.ai\/coding/i, name: "Kimi For Coding · 国际", protocol: "openai", planHint: "Coding Plan" },
-  { match: /api\.moonshot\.cn/i, name: "Kimi / Moonshot", protocol: "openai", planHint: "按量 API" },
-  { match: /open\.bigmodel\.cn\/api\/coding/i, name: "智谱 GLM · Coding Plan", protocol: "openai", planHint: "Coding Plan" },
-  { match: /open\.bigmodel\.cn/i, name: "智谱 GLM", protocol: "openai", planHint: "按量 API" },
-  { match: /api\.z\.ai/i, name: "Z.AI (智谱国际)", protocol: "openai", planHint: "按量 API" },
-  { match: /api\.deepseek\.com\/anthropic/i, name: "DeepSeek 官方 · Anthropic", protocol: "anthropic", planHint: "按量 API" },
-  { match: /api\.deepseek\.com/i, name: "DeepSeek 官方", protocol: "openai", planHint: "按量 API" },
-  { match: /dashscope\.aliyuncs\.com/i, name: "阿里百炼 DashScope", protocol: "openai", planHint: "按量 API" },
-  { match: /api\.siliconflow\.(cn|com)/i, name: "硅基流动 SiliconFlow", protocol: "openai", planHint: "聚合中转" },
-  { match: /openrouter\.ai/i, name: "OpenRouter", protocol: "openai", planHint: "聚合中转" },
-  { match: /generativelanguage\.googleapis\.com/i, name: "Google AI Studio", protocol: "google-native", planHint: "按量 API" },
-  { match: /api\.anthropic\.com/i, name: "Anthropic 官方", protocol: "anthropic", planHint: "按量 API" },
-  { match: /api\.openai\.com/i, name: "OpenAI 官方", protocol: "openai", planHint: "按量 API" },
-  { match: /opencode\.ai\/(?:zen|inference)\/go/i, name: "OpenCode Go", protocol: "anthropic", planHint: "订阅 Plan" },
-  { match: /(?:127\.0\.0\.1|localhost):11434/i, name: "Ollama 本地模型", protocol: "openai", planHint: "本地服务" },
-];
-
-export function inferProtocolAndHint(baseUrl: string, contextHint = ""): {
+// Paths distinguish a subscription from a metered API even on the same host.
+// Never infer billing from a host substring, URL query, or model name.
+export function inferProtocolAndHint(rawUrl: string, contextHint = "", explicitProtocol?: UpstreamProtocol): {
   protocol: UpstreamProtocol;
   suggestedName?: string;
   planHint?: string;
 } {
-  const known = KNOWN_HOSTS.find(k => k.match.test(baseUrl));
-  const lowerUrl = baseUrl.toLowerCase();
-  const lowerCtx = contextHint.toLowerCase();
-
-  let protocol: UpstreamProtocol = known?.protocol ?? "openai";
-  if (!known?.protocol) {
-    if (lowerUrl.includes("generativelanguage.googleapis.com") || lowerUrl.includes("/v1beta/models") || /\bgemini[-_\s]?native\b/.test(lowerCtx)) {
-      protocol = "google-native";
-    } else if (lowerUrl.includes("/anthropic") || lowerUrl.includes("/messages") || lowerUrl.includes("/api/compatible") || /\banthropic\b|\bclaude\b/.test(lowerCtx)) {
-      protocol = "anthropic";
-    } else if (lowerUrl.includes("/responses") || /\bresponses\b|\bcodex\b/.test(lowerCtx)) {
-      protocol = "openai-responses";
-    } else {
-      protocol = "openai";
-    }
-  }
-  return { protocol, suggestedName: known?.name, planHint: known?.planHint };
+  const baseUrl = cleanEndpointUrl(rawUrl);
+  const matches = PROVIDER_PRESETS.filter(p => p.baseUrl && p.baseUrl === baseUrl);
+  const path = rawUrl.split(/[?#]/, 1)[0]!.replace(/\/+$/, "").toLowerCase();
+  const text = contextHint.replace(URL_RE, "").toLowerCase();
+  const method = path.endsWith("/responses") ? "openai-responses"
+    : path.endsWith("/chat/completions") ? "openai"
+    : path.endsWith("/messages") ? "anthropic"
+    : path.endsWith("/v1beta/models") ? "google-native" : undefined;
+  const fallback = /\bgemini[-_\s]?native\b/.test(text) ? "google-native"
+    : /\/(anthropic|api\/compatible)$/.test(path) || /\banthropic\b|\bclaude\b/.test(text) ? "anthropic"
+    : /\bresponses\b|\bcodex\b/.test(text) ? "openai-responses" : "openai";
+  const preferred = explicitProtocol ?? method ?? (isUpstreamProtocol(contextHint) ? contextHint : undefined);
+  const protocol = preferred ?? (matches.length === 1 ? matches[0]!.protocol :
+    matches.length && !matches.some(p => p.protocol === fallback) ? "openai" : fallback);
+  const preset = findProviderPreset({ baseUrl, protocol });
+  return { protocol, suggestedName: preset?.nameZh, planHint: preset?.tagZh };
 }
 
 function scanLocalDirectTools(): InternalLocalCandidate[] {
@@ -171,31 +135,24 @@ function scanLocalDirectTools(): InternalLocalCandidate[] {
   const codexTomlPath = join(home, ".codex", "config.toml");
   const codexAuth = readJsonSafe(join(home, ".codex", "auth.json"));
   if (existsSync(codexTomlPath) || codexAuth) {
-    const toml = existsSync(codexTomlPath) ? readFileSync(codexTomlPath, "utf8") : "";
-    const baseUrl = extractTomlString(toml, "base_url") || "https://api.openai.com/v1";
-    const wireApi = extractTomlString(toml, "wire_api");
-    const defaultModel = extractTomlString(toml, "model");
-    const apiKey = str(codexAuth?.OPENAI_API_KEY);
     try {
-      const parsed = validateUpstreamUrl(baseUrl);
-      if (apiKey && !isLoopbackHost(parsed)) {
-        const inferred = inferProtocolAndHint(baseUrl, wireApi || "codex");
+      const toml = existsSync(codexTomlPath) ? readFileSync(codexTomlPath, "utf8") : "";
+      const account = parseCodexAccount(toml, str(codexAuth?.OPENAI_API_KEY), "codex");
+      if (account?.apiKey && !isLoopbackHost(validateUpstreamUrl(account.baseUrl))) {
+        const inferred = inferProtocolAndHint(account.baseUrl, account.protocol);
         out.push({
           sourceId: "local-codex",
           source: "codex",
           sourceLabel: "Codex CLI",
           appType: "codex",
           name: inferred.suggestedName ? `${inferred.suggestedName} (Codex)` : "Codex 当前配置",
-          protocol: wireApi === "chat" ? "openai" : "openai-responses",
-          baseUrl: baseUrl.replace(/\/+$/, ""),
-          ...(defaultModel ? { defaultModel, enabledModels: [defaultModel] } : {}),
-          apiKey,
+          ...account, baseUrl: normalizeUrl(account.baseUrl),
           hasApiKey: true,
-          apiKeyMasked: maskSecret(apiKey),
+          apiKeyMasked: maskSecret(account.apiKey),
           planHint: inferred.planHint,
         });
       }
-    } catch { /* ignore invalid */ }
+    } catch { /* Ignore invalid or unreadable local settings. */ }
   }
 
   // 3. Gemini CLI (~/.gemini/settings.json)
@@ -329,6 +286,8 @@ function extractKeyFromChunk(chunk: string): string {
 }
 
 function extractModelsFromChunk(chunk: string): string[] {
+  // A provider name in an endpoint (e.g. minimax.cn/v1) is not a model ID.
+  chunk = chunk.replace(URL_RE, "");
   const found = new Set<string>();
   const explicitRe = /(?:model|模型|default_model|defaultModel)\s*[:=]\s*["']?([A-Za-z0-9._:/-]{3,64})["']?/gi;
   for (const m of chunk.matchAll(explicitRe)) {
@@ -345,11 +304,15 @@ function extractModelsFromChunk(chunk: string): string[] {
 }
 
 function cleanEndpointUrl(raw: string): string {
-  return raw
-    .trim()
-    .replace(/[.,;]+$/, "")
-    .replace(/\/(chat\/completions|responses|messages|models)\/?$/i, "")
-    .replace(/\/+$/, "");
+  const url = raw.trim().replace(/[.,;]+$/, "");
+  if (/[?#]/.test(url)) return url;
+  const base = url.replace(/\/+$/, "").replace(/\/(chat\/completions|responses|messages|models)$/i, "");
+  // Our Anthropic adapter adds /v1/messages to unversioned preset URLs.
+  if (/\/v1\/messages\/*$/i.test(url)) {
+    const preset = findProviderPreset({ baseUrl: base.slice(0, -3), protocol: "anthropic" });
+    if (preset) return preset.baseUrl;
+  }
+  return base;
 }
 
 function tryParseJsonBlocks(text: string): Array<{ name?: string; baseUrl: string; apiKey: string; protocol?: UpstreamProtocol; models?: string[] }> {
@@ -368,13 +331,23 @@ function tryParseJsonBlocks(text: string): Array<{ name?: string; baseUrl: strin
       const obj = item as Record<string, unknown>;
       const env = (obj.env && typeof obj.env === "object") ? obj.env as Record<string, unknown> : {};
       const baseUrl = str(obj.baseUrl) || str(obj.base_url) || str(obj.baseURL) || str(obj.url) || str(env.ANTHROPIC_BASE_URL) || str(env.OPENAI_BASE_URL) || str(env.GOOGLE_GEMINI_BASE_URL);
-      const apiKey = str(obj.apiKey) || str(obj.api_key) || str(obj.token) || str(env.ANTHROPIC_AUTH_TOKEN) || str(env.ANTHROPIC_API_KEY) || str(env.OPENAI_API_KEY) || str(env.GEMINI_API_KEY);
       if (!baseUrl) continue;
+      const protocol = isUpstreamProtocol(obj.protocol) ? obj.protocol :
+        baseUrl === str(env.ANTHROPIC_BASE_URL) ? "anthropic" :
+        baseUrl === str(env.GOOGLE_GEMINI_BASE_URL) ? "google-native" :
+        baseUrl === str(env.OPENAI_BASE_URL) && !/\/responses\/?$/i.test(baseUrl) ? "openai" : undefined;
+      const family = protocol ?? inferProtocolAndHint(baseUrl).protocol;
+      const [envBase, envKey, envModel] = family === "anthropic"
+        ? [str(env.ANTHROPIC_BASE_URL), str(env.ANTHROPIC_AUTH_TOKEN) || str(env.ANTHROPIC_API_KEY), str(env.ANTHROPIC_MODEL)]
+        : family === "google-native"
+          ? [str(env.GOOGLE_GEMINI_BASE_URL), str(env.GEMINI_API_KEY), str(env.GEMINI_MODEL)]
+          : [str(env.OPENAI_BASE_URL), str(env.OPENAI_API_KEY), str(env.OPENAI_MODEL)];
+      const sameEndpoint = !envBase || normalizeUrl(envBase) === normalizeUrl(baseUrl);
+      const apiKey = str(obj.apiKey) || str(obj.api_key) || str(obj.token) || (sameEndpoint && envKey) || "";
       const rawModels = Array.isArray(obj.enabledModels) ? obj.enabledModels : Array.isArray(obj.models) ? obj.models : [];
       const models = rawModels.map(m => typeof m === "string" ? m : str((m as Record<string, unknown>)?.id)).filter(Boolean);
-      const defModel = str(obj.defaultModel) || str(obj.model) || str(env.ANTHROPIC_MODEL);
+      const defModel = str(obj.defaultModel) || str(obj.model) || (sameEndpoint && envModel);
       if (defModel) models.unshift(defModel);
-      const protocol = isUpstreamProtocol(obj.protocol) ? obj.protocol : undefined;
       results.push({ name: str(obj.name) || undefined, baseUrl, apiKey, models: [...new Set(models)], protocol });
     }
     return results;
@@ -413,8 +386,8 @@ export function parseSmartImportText(
     }
     if (isLoopbackHost(parsedUrl) && !isOllamaLocal(parsedUrl)) return;
 
-    const inferred = inferProtocolAndHint(baseUrl, contextText);
-    const protocol = explicitProtocol ?? inferred.protocol;
+    const inferred = inferProtocolAndHint(rawUrl, contextText, explicitProtocol);
+    const protocol = inferred.protocol;
     const dedupe = JSON.stringify([protocol, normalizeUrl(baseUrl), apiKey, models[0]]);
     if (seen.has(dedupe)) return;
     seen.add(dedupe);
@@ -467,16 +440,20 @@ export function parseSmartImportText(
 
     // Adjacent notes can describe several accounts on exactly one service.
     // Never associate keys across different URLs in an ambiguous paragraph.
-    if (new Set(urls.map(cleanEndpointUrl)).size === 1) {
+    const sameBase = new Set(urls.map(cleanEndpointUrl)).size === 1;
+    const sameProtocol = sameBase && new Set(urls.map(url => inferProtocolAndHint(url).protocol)).size === 1;
+    if (sameBase) {
       const keys = [...new Set(chunk.split("\n").map(extractKeyFromChunk).filter(Boolean))];
       if (keys.length > 1) {
         const entries = chunk.split(/(?=https?:\/\/)/i).filter(part => /https?:\/\//i.test(part));
         const byAccount = entries.length === keys.length && entries.every((part, i) => extractKeyFromChunk(part) === keys[i]);
-        keys.forEach((credential, i) => {
-          const part = byAccount ? entries[i]! : chunk;
-          pushCandidate(nameHint, urls[0]!, credential, extractModelsFromChunk(part), part);
-        });
-        continue;
+        if (byAccount || sameProtocol) {
+          keys.forEach((credential, i) => {
+            const part = byAccount ? entries[i]! : chunk;
+            pushCandidate(nameHint, byAccount ? urls[i]! : urls[0]!, credential, extractModelsFromChunk(part), part);
+          });
+          continue;
+        }
       }
     }
 
@@ -484,21 +461,14 @@ export function parseSmartImportText(
       pushCandidate(nameHint, urls[0]!, key, models, chunk);
     } else if (urls.length > 1) {
       // Never broadcast a single secret across multiple URLs in the same paragraph.
-      const uniqueUrls = [...new Set(urls.map(cleanEndpointUrl))].filter(Boolean);
-      for (const u of uniqueUrls) {
-        pushCandidate(nameHint, u, uniqueUrls.length === 1 ? key : "", models, chunk);
+      for (const u of new Set(urls)) {
+        pushCandidate(nameHint, u, sameProtocol ? key : "", models, chunk);
       }
     } else if (key) {
-      // Bare key without URL — infer official endpoint from key prefix!
-      if (key.startsWith("sk-ant-")) {
-        pushCandidate(nameHint || "Anthropic 官方", "https://api.anthropic.com", key, models, chunk);
-      } else if (key.startsWith("AIza")) {
-        pushCandidate(nameHint || "Google AI Studio", "https://generativelanguage.googleapis.com", key, models, chunk);
-      } else if (key.startsWith("tp-")) {
-        pushCandidate(nameHint || "小米 MiMo · Token Plan", "https://token-plan-cn.xiaomimimo.com/v1", key, models, chunk);
-      } else if (key.startsWith("sk-or-v1-")) {
-        pushCandidate(nameHint || "OpenRouter", "https://openrouter.ai/api/v1", key, models, chunk);
-      }
+      const presetId = key.startsWith("sk-ant-") ? "anthropic" : key.startsWith("AIza") ? "google"
+        : key.startsWith("tp-") ? "mimo-plan" : key.startsWith("sk-or-v1-") ? "openrouter" : undefined;
+      const preset = PROVIDER_PRESETS.find(p => p.id === presetId);
+      if (preset) pushCandidate(nameHint, preset.baseUrl, key, models, chunk, preset.protocol);
     }
   }
 

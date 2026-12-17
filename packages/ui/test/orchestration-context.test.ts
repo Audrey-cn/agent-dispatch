@@ -25,7 +25,7 @@ it('uses the shared model window for both new and legacy groups without raising 
     const input = origin ? routes : { ...routes, slots: [], defaultSlotId: '' };
     const saved = saveGroupDraft(input, origin, group).slots[0]!;
     expect(expandSlotToAntigravityModels(saved)[0]).toMatchObject({
-      maxTokens: 1048576,
+      maxTokens: 1000000,
       maxOutputTokens: 8192,
     });
     expect(saved.targets).toEqual(group.targets);

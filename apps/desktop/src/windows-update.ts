@@ -2,11 +2,13 @@ import { spawn } from 'node:child_process';
 import { win32, dirname, join, basename } from 'node:path';
 import { lstat } from 'node:fs/promises';
 import { installer, newer, type VerifiedDownload } from './updates.js';
+import { waitForInstaller } from './update-handoff.js';
 
 export function windowsInstallPath(exe: string, local: string | undefined, portable: boolean) {
-  if (!local || portable) return false;
-  const parts = win32.relative(win32.join(local, 'Programs'), exe).split(win32.sep);
-  return parts.length === 2 && parts[0] !== '..' && parts[1]?.toLowerCase() === 'dispatch.exe';
+  if (!local || portable || !win32.isAbsolute(local) || !win32.isAbsolute(exe)) return false;
+  // The one-click NSIS build uses the sanitized @dispatch/desktop package name.
+  const relative = win32.relative(win32.join(local, 'Programs'), exe).toLowerCase();
+  return ['dispatch', '@dispatchdesktop'].some(dir => relative === win32.join(dir, 'dispatch.exe'));
 }
 
 export async function installedWindowsApp() {
@@ -29,20 +31,21 @@ $ErrorActionPreference = 'Stop'
 $parent = Get-Process -Id ([int]$env:DISPATCH_PARENT)
 $setup = $env:DISPATCH_INSTALLER
 $exe = $env:DISPATCH_ORIGINAL
-if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { exit 2 }
+if (!(Test-Path -LiteralPath $setup -PathType Leaf) -or !(Test-Path -LiteralPath $exe -PathType Leaf)) { exit 2 }
 [Console]::WriteLine('READY')
 if (!$parent.WaitForExit(60000)) { exit 3 }
 try {
   # Use the framework directly. The caller may have a module path from PowerShell 7.
-  $sha = [System.Security.Cryptography.SHA256]::Create()
+  # Hold the read-only handle until the checked executable has been launched.
+  $stream = [System.IO.File]::OpenRead($setup)
   try {
-    $stream = [System.IO.File]::OpenRead($setup)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
       $digest = [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
-    } finally { $stream.Dispose() }
-  } finally { $sha.Dispose() }
-  if ($digest -ne $env:DISPATCH_DIGEST) { throw 'Installer changed' }
-  $proc = Start-Process -FilePath $setup -ArgumentList '/S','--updated','--force-run' -PassThru
+    } finally { $sha.Dispose() }
+    if ($digest -ne $env:DISPATCH_DIGEST) { throw 'Installer changed' }
+    $proc = Start-Process -FilePath $setup -ArgumentList '/S','--updated','--force-run' -PassThru
+  } finally { $stream.Dispose() }
   $proc.WaitForExit()
   if ($proc.ExitCode -ne 0) { throw 'Install failed' }
 } catch {
@@ -75,27 +78,5 @@ export async function launchWindowsUpdate(download: VerifiedDownload, current: s
       },
     },
   );
-  try {
-    await new Promise<void>((ok, fail) => {
-      const timer = setTimeout(() => fail(Error('Installer startup timed out')), 15000);
-      const done = (e?: Error) => {
-        clearTimeout(timer);
-        if (e) fail(e);
-        else ok();
-      };
-      child.once('error', done);
-      child.once('exit', () => done(Error('Installer stopped')));
-      let data = '';
-      child.stdout.on('data', (chunk) => {
-        data += chunk;
-        if (data.includes('READY')) done();
-      });
-    });
-  } catch (e) {
-    child.kill();
-    throw e;
-  } finally {
-    child.stdout.destroy();
-    child.unref();
-  }
+  await waitForInstaller(child);
 }

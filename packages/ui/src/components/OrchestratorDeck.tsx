@@ -1,4 +1,5 @@
 import { editedSlotName, slotNameForModel } from '../../../core/src/router/slot-name';
+import { thinkingDefaults } from '../model-defaults';
 import { SlotThinking } from './SlotThinking';
 import { sameDestination } from './SlotFallbackMode';
 import { SlotBackups } from './SlotBackups';
@@ -23,7 +24,7 @@ import { useI18n } from '../i18n';
 import { describeVisionProbe, nativeVisionRecord, visionEvidenceLabel, visionProviderAvailable, visionTargetIssue } from '../vision';
 import { VisionFallbackEditor } from './VisionFallbackEditor';
 import { nativeDefault, shouldCheckAfterSave } from '../vision-policy';
-import { contextMembers, UNKNOWN_CONTEXT, LEGACY_CONTEXT, LEGACY_OUTPUT } from '../../../core/src/router/group-context';
+import { automaticOutput, contextMembers, UNKNOWN_CONTEXT, LEGACY_CONTEXT, LEGACY_OUTPUT } from '../../../core/src/router/group-context';
 import { parseModelEffort } from '../../../core/src/sanitizer/effort';
 import { auxiliaryRoles, groupContext, saveGroupDraft, usesAutoContext } from '../orchestration';
 import ModelSelect, { inferDefaultModelForUpstream } from './ModelSelect';
@@ -142,7 +143,14 @@ export default function OrchestratorDeck({
     const model = target.model.trim() || upstreams.find(u => u.id === target.upstreamId)?.defaultModel || '';
     const supportsImages = initial && original?.upstreamId === target.upstreamId && original.model === target.model
       ? initial.supportsImages : nativeDefault({ ...target, model }, upstreams, capabilities);
-    setDraft({ ...draft, ...slotNameForModel(draft, primaryModel, model), targets: [target, ...backups], supportsImages });
+    const provider = upstreams.find(u=>u.id===target.upstreamId);
+    const profile = capabilities.find(c=>!c.imageOnly && c.upstreamId===target.upstreamId && c.model===model);
+    const same = initial && original?.upstreamId===target.upstreamId && original.model===target.model;
+    const thinking = same ? {
+      supportsThinking: initial.supportsThinking, effortVariants: initial.effortVariants, defaultEffort: initial.defaultEffort,
+      thinkingLevel: initial.thinkingLevel, thinkingBudget: initial.thinkingBudget,
+    } : thinkingDefaults(model, profile, provider);
+    setDraft({ ...draft, ...slotNameForModel(draft, primaryModel, model), ...thinking, targets: [target, ...backups], supportsImages });
   }
   const id = upgrade?.source.slotId ?? draft.slotId.trim();
   const reserved = id !== initial?.slotId && !!parseModelEffort(id).effort;
@@ -156,7 +164,8 @@ export default function OrchestratorDeck({
   };
   const limits = autoContext ? contextMembers(draft, upstreams).filter(m => m.maxTokens === context) : [];
   const fallback = UNKNOWN_CONTEXT.toLocaleString(zh ? 'zh-CN' : 'en-US');
-  const invalidContext = !Number.isSafeInteger(context) || context < 2 * draft.maxOutputTokens;
+  const outputLimit = autoContext ? automaticOutput(draft, upstreams, context) : draft.maxOutputTokens;
+  const invalidContext = !Number.isSafeInteger(context) || context < 2 * outputLimit;
   const prepared = roles.map(r => roleForSave(r, keywords));
   // An untouched imported rule with no keywords remains dormant. Require a
   // usable trigger when the user creates or edits a custom rule.
@@ -510,7 +519,7 @@ export default function OrchestratorDeck({
           {prepared.some(r => r.kind === 'custom' || r.kind === 'frontend') &&
             <RoleMatchPreview roles={prepared} upstreams={upstreams} primary={primary} slotId={id} zh={zh} />}
         </section>
-        <SlotThinking slot={draft} model={primaryModel} initialFocus={initialSection === 'thinking'}
+        <SlotThinking slot={draft} model={primaryModel} provider={primaryProvider} initialFocus={initialSection === 'thinking'}
           profile={capabilities.find(c => !c.imageOnly && c.upstreamId === primary?.upstreamId && c.model === primaryModel)}
           onChange={setDraft} />
         {initial && autoContext && initial.maxTokens !== context && (
@@ -518,6 +527,9 @@ export default function OrchestratorDeck({
             {L('保存后上下文窗口将调整', 'Window after save')} · {initial.maxTokens.toLocaleString()} → {context.toLocaleString()}
           </small>
         )}
+        {outputLimit < draft.maxOutputTokens && <small role="status">
+          {L('按当前模型限制，最大输出将调整为 ', 'Maximum output will be limited to ')}{outputLimit.toLocaleString()}
+        </small>}
         <details className="disclosure group-context tabular-nums">
           <summary>
             {t.routing.contextTokens} · {context.toLocaleString(zh ? 'zh-CN' : 'en-US')}
@@ -558,8 +570,8 @@ export default function OrchestratorDeck({
             )}
             <small className="muted">
               {L(
-                `取主模型、辅助模型和备援模型中最小的预设上下文。未识别的模型按 ${fallback} 计算。`,
-                `Uses the smallest preset across primary, helpers and backups. Unknown models use ${fallback}.`,
+                `取主模型、辅助模型和备援模型中最小的上下文窗口。未识别的模型按 ${fallback} 计算。`,
+                `Uses the smallest window across primary, helpers and backups. Unknown models use ${fallback}.`,
               )}
             </small>
           </div>

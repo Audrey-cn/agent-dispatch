@@ -1,7 +1,7 @@
 import { Brain } from 'lucide-react';
-import type { Effort, ModelCapabilityRecord, Slot } from '../api/client';
+import type { Effort, ModelCapabilityRecord, Slot, Upstream } from '../api/client';
 import { useI18n } from '../i18n';
-import { resolveAutoThinkingTiers } from '../model-defaults';
+import { resolveAutoThinkingTiers, thinkingDefaults } from '../model-defaults';
 import './slot-thinking.css';
 
 const levels: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -32,22 +32,24 @@ export function toggleEffort(slot: Slot, effort: Effort): Slot {
   const variants = current.some(v => v.effort === effort)
     ? current.filter(v => v.effort !== effort)
     : [...current, { effort }].sort((a,b) => levels.indexOf(a.effort) - levels.indexOf(b.effort));
-  return { ...slot, supportsThinking: variants.length > 0 || slot.supportsThinking, effortVariants: variants };
+  return { ...slot, supportsThinking: variants.length > 0 || slot.supportsThinking, effortVariants: variants,
+    defaultEffort: variants.some(v=>v.effort===slot.defaultEffort) ? slot.defaultEffort : undefined };
 }
 
 interface Props {
   slot: Slot;
   model: string;
+  provider?: Upstream;
   profile?: ModelCapabilityRecord;
   initialFocus?: boolean;
   manual?: boolean;
   onChange: (slot: Slot, manual?: boolean) => void;
 }
 
-export function SlotThinking({ slot, model, profile, initialFocus, onChange, manual }: Props) {
+export function SlotThinking({ slot, model, profile, provider, initialFocus, onChange, manual }: Props) {
   const { t, lang } = useI18n();
   const zh = lang === 'zh';
-  const auto = resolveAutoThinkingTiers(model, profile);
+  const auto = thinkingDefaults(model, profile, provider);
   // Explicit variants publish thinking model IDs even in legacy slots with the flag off.
   const enabled = !!(slot.effortVariants?.length || slot.supportsThinking);
   return <details className="disclosure slot-thinking" data-slot-thinking open={!!initialFocus}>
@@ -68,7 +70,7 @@ export function SlotThinking({ slot, model, profile, initialFocus, onChange, man
         </span>
         <button type="button" role="switch" aria-checked={enabled} aria-label={t.routing.supportsThinking}
           className={'pill-switch ' + (enabled ? 'on' : '')}
-          onClick={() => onChange({ ...slot, supportsThinking: !enabled, effortVariants: [] }, true)} />
+          onClick={() => onChange({ ...slot, supportsThinking: !enabled, effortVariants: [], defaultEffort: undefined, thinkingLevel: undefined, thinkingBudget: undefined }, true)} />
       </div>
       <div className="efforts">
         {levels.map(effort => {
@@ -80,12 +82,12 @@ export function SlotThinking({ slot, model, profile, initialFocus, onChange, man
           </button>;
         })}
         <button type="button" className="text-button auto-effort"
-          onClick={() => onChange({ ...slot, supportsThinking: auto.supportsThinking,
-            effortVariants: auto.efforts.map(effort => ({ effort })) }, false)}>
+          onClick={() => onChange({ ...slot, ...auto }, false)}>
           {zh ? '自动适配' : 'Auto'}
         </button>
       </div>
-      <small className="muted">{t.routing.effortHint}</small>
+      <small className="muted">{slot.defaultEffort && (zh?'默认档位 · ':'Default · ')}
+        {slot.defaultEffort && t.routing.effort[slot.defaultEffort]+' · '}{t.routing.effortHint}</small>
     </div>
   </details>;
 }

@@ -2,19 +2,21 @@ import { app, ipcMain } from "electron";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { updateArg } from "../mac-update.js";
-import { shouldShowHighlights, UpdateCheckError } from "../updates.js";
+import { shouldShowHighlights } from "../updates.js";
+import { updateErrorKind } from "../update-retry.js";
 import type { IpcContext } from "./context.js";
 
 export function registerUpdatesIpc(ctx: IpcContext): void {
-  ipcMain.handle("dispatch:get-update-state", (event) => { ctx.requireApp(event); return ctx.cachedUpdate() ?? null; });
+  ipcMain.handle("dispatch:get-update-state", (event) => {
+    if (ctx.requireApp(event) === ctx.deckWindow()) ctx.deckReady();
+    return ctx.cachedUpdate() ?? null;
+  });
   ipcMain.handle("dispatch:check-update", async (event) => {
     ctx.requireDeck(event);
     try {
-      const state = await ctx.updates().check();
-      ctx.recordUpdateSuccess();
-      return state;
+      return await ctx.updates().check();
     } catch (e) {
-      return { error: e instanceof UpdateCheckError ? e.kind : "check" };
+      return { error: updateErrorKind(e) };
     }
   });
   ipcMain.handle("dispatch:download-update", async (event, version: string) => {

@@ -48,7 +48,7 @@ it.each([false,true])('uses inactivity instead of total download time (stalled=%
     vi.stubGlobal('fetch',async (url:string,{signal}:{signal:AbortSignal})=>{
       if(url.endsWith('/latest')) return Response.json({tag_name:'v1.0.1',assets:[{name,size:6},{name:'SHA256SUMS.txt'}]});
       if(url.endsWith('.txt')) return new Response(hash+'  '+name);
-      return {ok:true,body:(async function*(){
+      return {ok:true,status:200,body:(async function*(){
         for(const letter of 'abcdef') {
           vi.advanceTimersByTime(stalled && letter==='c'?91_000:60_000);
           signal.throwIfAborted();
@@ -83,7 +83,7 @@ it('recovers the first check after a connection reset and temporary 502', async(
     await vi.advanceTimersByTimeAsync(2000);
     expect(await check).toMatchObject({latest:'0.3.6',available:false});
     expect(fetch).toHaveBeenCalledTimes(3);
-    expect(report).toHaveBeenCalledWith({codes:['ECONNRESET','HTTP_502'],recovered:true});
+    expect(report).toHaveBeenCalledWith({codes:['ECONNRESET','HTTP_502'],source:'api',attempts:expect.any(Array),recovered:true});
   } finally {vi.useRealTimers();}
 });
 
@@ -97,7 +97,7 @@ it('caps timeouts at three attempts and reports failure without claiming the app
     await vi.advanceTimersByTimeAsync(2000);
     await result;
     expect(fetch).toHaveBeenCalledTimes(3);
-    expect(report).toHaveBeenCalledWith({codes:['TIMEOUT','TIMEOUT','TIMEOUT'],recovered:false});
+    expect(report).toHaveBeenCalledWith({codes:['TIMEOUT','TIMEOUT','TIMEOUT'],source:'api',attempts:expect.any(Array),recovered:false});
   } finally {vi.useRealTimers();}
 });
 
@@ -108,10 +108,10 @@ it.each([
   const fetch=vi.fn().mockResolvedValue(new Response('',{status,headers}));
   vi.stubGlobal('fetch',fetch);
   await expect(inspectRelease('0.3.5','darwin','x64')).rejects.toMatchObject({kind});
-  expect(fetch).toHaveBeenCalledTimes(kind==='limit'?2:1);
+  expect(fetch.mock.calls.map(([url])=>new URL(url).hostname)).toEqual(['github.com','api.github.com']);
 });
 
-it('falls back to github.com/releases/latest 302 redirect when api.github.com is rate-limited',async()=>{
+it('uses the web tag and published checksums when the optional API is rate-limited',async()=>{
   const name=installer('0.3.9','darwin','x64',false);
   const hash='b'.repeat(64);
   const report=vi.fn();
@@ -124,17 +124,19 @@ it('falls back to github.com/releases/latest 302 redirect when api.github.com is
   vi.stubGlobal('fetch',fetch);
   const result=await inspectRelease('0.3.8','darwin','x64',false,report);
   expect(result).toMatchObject({latest:'0.3.9',available:true,asset:{name}});
-  expect(report).toHaveBeenCalledWith({codes:['HTTP_403'],recovered:true});
+  expect(report).toHaveBeenCalledWith({codes:['HTTP_403'],source:'api',limit:'quota',retryAt:expect.any(Number),recovered:true});
 });
 
 it('does not bypass certificate errors or retry incomplete release metadata',async()=>{
   const fetch=vi.fn()
     .mockRejectedValueOnce(new TypeError('fetch failed',{cause:{code:'CERT_HAS_EXPIRED'}}))
+    .mockResolvedValueOnce(Response.redirect('https://github.com/Audrey-cn/agent-dispatch/releases/tag/v0.3.6'))
     .mockResolvedValueOnce(Response.json({tag_name:'v0.3.6',assets:[]}))
+    .mockResolvedValueOnce(Response.redirect('https://github.com/Audrey-cn/agent-dispatch/releases/tag/v0.3.6'))
     .mockResolvedValueOnce(Response.json({tag_name:'v0.3.6',assets:null}));
   vi.stubGlobal('fetch',fetch);
   await expect(inspectRelease('0.3.5','darwin','x64')).rejects.toMatchObject({kind:'tls'});
   await expect(inspectRelease('0.3.5','darwin','x64')).rejects.toMatchObject({code:'INCOMPLETE_RELEASE'});
   await expect(inspectRelease('0.3.5','darwin','x64')).rejects.toMatchObject({code:'INVALID_RELEASE'});
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch).toHaveBeenCalledTimes(5);
 });

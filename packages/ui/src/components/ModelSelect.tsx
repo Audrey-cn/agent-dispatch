@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ModelCapabilityRecord, Routes, Upstream } from '../api/client';
 import { lookupModelDefaults } from '../model-defaults';
 import { canProbeVisionModel, nativeVisionRecord } from '../vision';
-import { PROVIDER_PRESETS } from '../presets';
+import { findProviderPreset } from '../presets';
 
 export type ModelHintKind = 'general' | 'vision' | 'image' | 'research' | 'fast';
 
@@ -17,10 +17,7 @@ export function getKnownModelsForUpstream(
   if (!upstreamId) return [];
   const u = upstreams.find(x => x.id === upstreamId);
   if (!u) return [];
-  const cleanBase = u.baseUrl.replace(/\/+$/, '');
-  const preset = PROVIDER_PRESETS.find(
-    p => p.baseUrl && (cleanBase === p.baseUrl.replace(/\/+$/, '') || cleanBase.startsWith(p.baseUrl.replace(/\/+$/, ''))),
-  );
+  const preset = findProviderPreset(u);
   const routed = routes
     ? routes.slots.flatMap(s => s.targets.filter(t => t.upstreamId === upstreamId).map(t => t.model))
     : [];
@@ -45,13 +42,13 @@ export function inferDefaultModelForUpstream(
     const imgHit = known.find(m => IMAGE_MODEL_RE.test(m));
     if (imgHit) return imgHit;
   }
+  const u = upstreams.find(x => x.id === upstreamId);
   if (kind === 'vision') {
     const eligible = known.filter(m => canProbeVisionModel(m) &&
       nativeVisionRecord({ upstreamId, model: m }, capabilities)?.supportsImages !== false);
     const confirmed = eligible.find(m => nativeVisionRecord({ upstreamId, model: m }, capabilities)?.supportsImages);
-    return confirmed ?? eligible.find(m => lookupModelDefaults(m).supportsImages) ?? eligible[0] ?? '';
+    return confirmed ?? eligible.find(m => lookupModelDefaults(m, u).supportsImages) ?? eligible[0] ?? '';
   }
-  const u = upstreams.find(x => x.id === upstreamId);
   if (u?.defaultModel && known.includes(u.defaultModel)) return u.defaultModel;
   return known[0] ?? '';
 }

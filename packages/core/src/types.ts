@@ -50,6 +50,17 @@ export const DEFAULT_SANITIZER_FLAGS: SanitizerFlags = {
   preserveReasoningContent: "auto",
 };
 
+/** Per-model settings supplied by an explicit import or the provider's catalog.
+ * Hints initialize new slots only. They never count as verified capabilities. */
+export interface ModelHint {
+  maxTokens?: number;
+  maxOutputTokens?: number;
+  supportsThinking?: boolean;
+  supportsImages?: boolean;
+  efforts?: ThinkingEffort[];
+  defaultEffort?: ThinkingEffort;
+}
+
 export interface UpstreamProfile {
   /** Missing credential fields. An empty list means ready to verify, still disabled. */
   repair?: string[];
@@ -69,6 +80,7 @@ export interface UpstreamProfile {
   defaultModel?: string;
   /** Models enrolled/enabled by the user under this provider (feeds slot & orchestrator dropdowns) */
   enabledModels?: string[];
+  modelHints?: Record<string, ModelHint>;
   /** Optional custom headers to inject on outbound requests */
   customHeaders?: Record<string, string>;
   /** Anthropic version header override (default: 2023-06-01) */
@@ -160,6 +172,8 @@ export interface ModelSlot {
   thinkingLevel?: string;
   /** Optional virtual variants expanded into models.list[] (e.g. slot@effort-low). */
   effortVariants?: EffortVariantSpec[];
+  /** Default client entry when explicitly provided in an imported template. */
+  defaultEffort?: ThinkingEffort;
   /** Primary target + ordered failover chain (tried sequentially on 429/5xx/TTFB timeout before first chunk) */
   targets: RouteTarget[];
   synergy?: SlotSynergyConfig;

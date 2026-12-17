@@ -1,3 +1,4 @@
+import { ProviderIcon } from './ProviderIcon';
 import { ProviderRemoval } from './ProviderRemoval';
 import { providerReferences, type ProviderBindings } from '../../../core/src/router/provider-references';
 import { AgnesTrial } from './AgnesTrial';
@@ -8,7 +9,8 @@ import {usePendingRequest} from '../usePendingRequest';
 import {Fragment, useEffect, useRef, useState} from 'react';
 import {Copy, CircleAlert, ChevronDown, ChevronRight, ClipboardPaste, Download, Pencil, Plus, Search, Sparkles, Trash2, X, Activity, RefreshCw, Radio} from 'lucide-react';
 import type {DiscoveredModel, FetchModelsResult, LocalAppsPreview, NetworkAdvice, NetworkMode, SaveNetwork, OpenCircuit, ParsedPasteCandidate, Protocol, Routes, Sanitizer, StickyKeyAlert, Upstream} from '../api/client';
-import {PROVIDER_PRESETS} from '../presets';
+import {differentPlans, findProviderPreset, presetFamilyName, PROVIDER_PRESETS} from '../presets';
+import {enrollModels, presetFamilies, presetLabel, providerCatalog} from '../provider-catalog';
 import {fill, protocolLabel, useI18n} from '../i18n.js';
 const defaults:Sanitizer={sanitizeSchema:true,extractInlineThinkTags:true,normalizeRoleSequence:true,adaptiveStreamOptions:true,downgradeImagesToText:false,salvageMalformedToolJson:true,autoPromptCaching:true,preserveReasoningContent:'auto'};
 const protocols:Protocol[]=['openai','openai-responses','anthropic','google-native'];
@@ -47,6 +49,7 @@ export default function UpstreamsVault({
  const [manual,setManual]=useState<string[]>([]);
  const [picked,setPicked]=useState<Record<string,string>>({});
  const [query,setQuery]=useState('');const [showAll,setShowAll]=useState(false);const [manualId,setManualId]=useState('');
+ const discovery=useRef(0);
  const [busy,setBusy]=useState(false);const [latency,setLatency]=useState<number|null>(null);const [error,setError]=useState('');const [unsupported,setUnsupported]=useState(false);const [advice,setAdvice]=useState<NetworkAdvice|null>(null);const [multiKey,setMultiKey]=useState(false);const [poolText,setPoolText]=useState('');
  const [health,setHealth]=useState<Record<string,{ok:boolean;revision?:string;amber?:boolean;text:string;tip:string}>>({});const [testing,setTesting]=useState('');
  const [filter,setFilter]=useState('');
@@ -67,6 +70,7 @@ export default function UpstreamsVault({
  };
  const closeProvider=()=>{
   if(committing)return;
+  discovery.current++;setBusy(false);
   setDraft(null);
   guidedClose?.(false);
  };
@@ -173,12 +177,13 @@ export default function UpstreamsVault({
  };
  const open=(u?:Upstream,trial=false)=>{
   const next = u ? {...u} : newProviderDraft(upstreams, defaults, trial);
-  const initial:Record<string,string>={};
+  discovery.current++;setBusy(false);
+  const initial:Record<string,string>=Object.create(null);
   for(const mid of enrolledModels(next))initial[mid]='';
   setInitialDraft(u ? null : next);
   setTrialKeyEntered(false);
   setDraft(next);
-  setPicked(initial);setModels([]);setManual(Object.keys(initial));setPreset('');setQuery('');setShowAll(false);setManualId('');setLatency(null);setError('');setUnsupported(false);setAdvice(null);setMultiKey((u?.apiKeyCount??0)>1);setPoolText('');setTab('config');
+  setPicked(initial);setModels([]);setManual(Object.keys(initial));setPreset(u?findProviderPreset(u)?.id??'':'');setQuery('');setShowAll(false);setManualId('');setLatency(null);setError('');setUnsupported(false);setAdvice(null);setMultiKey((u?.apiKeyCount??0)>1);setPoolText('');setTab('config');
  };
  const trial = trialMode(draft, initialDraft, picked,
   !!(busy || committing || preset || manual.length || manualId || models.length || multiKey || error || unsupported));
@@ -187,14 +192,31 @@ export default function UpstreamsVault({
  };
  const trialDraft = !!initialDraft?.enabledModels?.includes(AGNES_MODEL);
  const trialEndpoint = trialDraft && draft && isTrialEndpoint(draft);
- const locked = trialDraft && trialKeyEntered;
- const changeEndpoint = (next: Upstream) => {
-  if (locked) return;
-  if (trialEndpoint && !isTrialEndpoint(next)) {
-   // Don't carry the suggested model to another provider. Leave manual choices alone.
-   removeManual(AGNES_MODEL);
-   setDraft({...next, enabledModels:undefined});
-  } else setDraft(next);
+ const showTrial = trial==='ready'||trial==='filled';
+ const locked = !!trialEndpoint && trialKeyEntered;
+ const selectedPreset=PROVIDER_PRESETS.find(p=>p.id===preset);
+ const changeEndpoint = (next: Upstream, chosen?:string) => {
+  if (locked || !draft) return;
+  setPreset(chosen??findProviderPreset(next)?.id??'');
+  if(next.protocol===draft.protocol && next.baseUrl.replace(/\/+$/,'')===draft.baseUrl.replace(/\/+$/,'')){
+   setDraft(next);return;
+  }
+  // Keep aliases and credentials scoped to the original destination. Discard
+  // slow catalog responses if the user changes endpoints while loading.
+  discovery.current++;setBusy(false);setModels([]);setLatency(null);setAdvice(null);
+  setError('');setUnsupported(false);setQuery('');setManualId('');setShowAll(false);
+  const differentOrigin=URL.canParse(draft.baseUrl) && (!URL.canParse(next.baseUrl) ||
+   new URL(draft.baseUrl).origin!==new URL(next.baseUrl).origin);
+  if(differentOrigin||differentPlans(draft,next)){
+   setPoolText('');setMultiKey(false);setTrialKeyEntered(false);
+   next={...next,apiKey:undefined,apiKeys:undefined,apiKeyCount:undefined,apiKeyMasked:'',hasApiKey:false,
+    customHeaders:undefined,allowUnauthenticated:undefined};
+  }
+  setManual([]);setPicked({});
+  const template=chosen && PROVIDER_PRESETS.find(p=>p.id===chosen);
+  if(initialDraft&&template&&(template.planType==='plan'||template.planType==='api')&&template.suggestedModels[0])
+   setPicked({[template.suggestedModels[0]]:''});
+  setDraft({...next,defaultModel:undefined,enabledModels:undefined,modelHints:undefined});
  };
  useEffect(()=>{
   if (initialDraft?.enabledModels?.includes(AGNES_MODEL)) {
@@ -207,23 +229,30 @@ export default function UpstreamsVault({
   const p=PROVIDER_PRESETS.find(x=>x.id===id);
   setPreset(id);
   if(p&&draft){
-   changeEndpoint({...draft,name:lang==='zh'?p.nameZh:p.nameEn,protocol:p.protocol,baseUrl:p.baseUrl});
-   if(p.suggestedModels.length)setManual(prev=>[...new Set([...prev,...p.suggestedModels])]);
+   const named=draft.name.trim()&&draft.name!==selectedPreset?.nameZh&&draft.name!==selectedPreset?.nameEn&&!trialEndpoint;
+   changeEndpoint({...draft,name:named?draft.name:lang==='zh'?p.nameZh:p.nameEn,protocol:p.protocol,baseUrl:p.baseUrl},id);
   }
  };
- const run=async(overrideMode?:NetworkMode)=>{if(!draft)return;setBusy(true);setError('');setUnsupported(false);try{
+ const run=async(overrideMode?:NetworkMode)=>{if(!draft||busy)return;
+  const ticket=++discovery.current;
+  setBusy(true);setError('');setUnsupported(false);setLatency(null);try{
   const mode=overrideMode??draft.networkMode;
   const isStored=upstreams.some(u=>u.id===draft.id);
   const r=await fetchModels(isStored
    ?{upstreamId:draft.id,customHeaders:draft.customHeaders,protocol:draft.protocol,baseUrl:draft.baseUrl,...(draft.apiKey?{apiKey:draft.apiKey}:{}),...(mode?{networkMode:mode}:{})}
    :{customHeaders:draft.customHeaders,protocol:draft.protocol,baseUrl:draft.baseUrl,apiKey:draft.apiKey||'',networkMode:mode});
+  if(ticket!==discovery.current)return;
   setAdvice(r.networkAdvice??null);
-  if(r.ok){setModels(r.models);setLatency(r.latencyMs);if(r.models.length)setTab('models')}else if(r.unsupportedListing)setUnsupported(true);else setError(fill(t.upstreams.fetchFailed,{e:r.error||''}));
- }catch(e){setError(fill(t.upstreams.fetchFailed,{e:e instanceof Error?e.message:String(e)}))}finally{setBusy(false)}};
+  if(r.unsupportedListing)setUnsupported(true);
+  else if(r.ok){setModels(r.models);setLatency(r.latencyMs);if(r.models.length)setTab('models')}
+  else setError(fill(t.upstreams.fetchFailed,{e:r.error||''}));
+ }catch(e){
+  if(ticket===discovery.current)setError(fill(t.upstreams.fetchFailed,{e:e instanceof Error?e.message:String(e)}));
+ }finally{if(ticket===discovery.current)setBusy(false)}};
  // Save enrolled models purely on this provider (so Model Slots & Orchestrator dropdowns pick from them cleanly).
  const commit=async()=>{if(!draft||committing)return;setCommitting(true);try{
   const enrolled=Object.keys(picked);
-  const nextDraft:Upstream={...draft,enabledModels:enrolled.length?enrolled:undefined,defaultModel:enrolled[0]??draft.defaultModel};
+  const nextDraft=enrollModels(draft,enrolled,models);
   if(await save(upstreams.some(u=>u.id===nextDraft.id)?upstreams.map(u=>u.id===nextDraft.id?nextDraft:u):[...upstreams,nextDraft])){setDraft(null);guidedClose?.(true)}
   }finally{setCommitting(false)}
  };
@@ -243,10 +272,10 @@ export default function UpstreamsVault({
   } catch { setDeleteFailed(true); }
   finally { removing.current = false; setCommitting(false); }
  };
- const toggle=(id:string)=>setPicked(p=>{const next={...p};if(id in next)delete next[id];else next[id]='';return next});
+ const toggle=(id:string)=>setPicked(p=>{const next={...p};if(Object.hasOwn(next,id)){delete next[id];return next}return {...next,[id]:''}});
  const addManual=()=>{const id=manualId.trim();if(!id)return;if(!manual.includes(id))setManual([...manual,id]);setPicked({...picked,[id]:''});setManualId('')};
  const removeManual=(id:string)=>{setManual(prev=>prev.filter(x=>x!==id));setPicked(prev=>{const next={...prev};delete next[id];return next})};
- const all=[...models,...manual.filter(id=>!models.some(m=>m.id===id)).map(id=>({id,displayName:id,category:'manual',isNoise:false}))];
+ const all=providerCatalog(draft,models,manual);
  const noise=all.filter(m=>m.isNoise).length;
  const visible=all.filter(m=>(showAll||!m.isNoise)&&(!query.trim()||m.id.toLowerCase().includes(query.trim().toLowerCase())));
 
@@ -263,7 +292,7 @@ export default function UpstreamsVault({
   onAddingStarted();
  });
  return <div className="providers-page">
-  <div className="view-heading"><span className="muted">{L(`已配置 ${upstreams.length} 个供应商`,`${upstreams.length} configured providers`)}</span><div className="actions">{(previewLocalApps||parseImportText)&&<button className="secondary-button" data-tooltip={L('支持剪贴板/文本智能识别，或从 CC Switch、Claude Code、Codex 等应用导入','Smart-paste text/clipboard, or import from CC Switch, Claude Code, Codex, etc.')} onClick={()=>void openImport()}><Download size={14}/> {L('导入','Import')}</button>}<button className="primary-button" onClick={()=>open()}><Plus size={14}/> {t.upstreams.addProvider}</button></div></div>
+  <div className="view-heading"><span className="muted">{L(`已配置 ${upstreams.length} 个供应商`,`${upstreams.length} configured providers`)}</span><div className="actions">{(previewLocalApps||parseImportText)&&<button className="secondary-button" data-tooltip={L('支持剪贴板/文本智能识别，或从 CC Switch、Claude Code、Codex 等应用导入','Smart-paste text/clipboard, or import from CC Switch, Claude Code, Codex, etc.')} onClick={()=>void openImport()}><Download size={14}/> {L('导入','Import')}</button>}<button className="primary-button" data-add-provider onClick={()=>open()}><Plus size={14}/> {t.upstreams.addProvider}</button></div></div>
   {upstreams.length>0&&<label className="provider-search">
    <Search size={15}/><input type="search" aria-label={L('筛选供应商','Filter providers')} placeholder={L('搜索供应商、协议或模型','Search providers, protocols or models')} value={filter} onChange={e=>setFilter(e.target.value)}/>
    <small>{providers.length} / {upstreams.length}</small>
@@ -277,11 +306,10 @@ export default function UpstreamsVault({
   {upstreams.length>0&&!providers.length&&<div className="empty panel" role="status">{L('没有匹配的供应商','No matching providers')} <button className="text-button" onClick={()=>setFilter('')}>{L('清除筛选','Clear filter')}</button></div>}
   <div className="slot-list">{providers.map(u=><Fragment key={u.id}>
    <div className="row-card provider-row" data-provider-row={u.id} tabIndex={0} aria-expanded={!!expanded[u.id]} onClick={()=>setExpanded(e=>({...e,[u.id]:!e[u.id]}))} onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();setExpanded(x=>({...x,[u.id]:!x[u.id]}))}}}>
-    <span className="provider-initial" aria-hidden="true">{Array.from(u.name.trim())[0]?.toUpperCase()}</span>
+    <ProviderIcon provider={u}/>
     <div className="provider-main-col">
      <div className="provider-title-line">
-      <strong>{u.name}</strong>{u.repair?<span className="mini-tag amber" title={repairLabel(u.repair,lang==='zh')}>{u.repair.length?L('待补齐','Incomplete'):L('待验证','Unverified')}</span>:!u.enabled&&<span className="mini-tag">{L('已停用','Disabled')}</span>}
-      <span className={'protocol '+u.protocol}>{protocolLabel(t,u.protocol)}</span>
+      <strong title={u.name}>{u.name}</strong>{u.repair?<span className="mini-tag amber" title={repairLabel(u.repair,lang==='zh')}>{u.repair.length?L('待补齐','Incomplete'):L('待验证','Unverified')}</span>:!u.enabled&&<span className="mini-tag">{L('已停用','Disabled')}</span>}
       {(u.apiKeyCount??0)>1&&<span className="mini-tag tabular-nums">{u.apiKeyCount} Keys</span>}
       {(()=>{
        const alerts=keyAlerts?.filter(a=>a.upstreamId===u.id)??[];
@@ -304,12 +332,22 @@ export default function UpstreamsVault({
        </button>;
       })()}
      </div>
-     <div className="provider-meta-line">
-      <small>{u.baseUrl||'—'}</small>
-      <span onClick={e=>e.stopPropagation()}>
-       {(()=>{const mode=u.networkMode??'auto';const cls=mode==='direct'?'direct':mode==='system-proxy'?'proxy':'';const lbl=mode==='direct'?L('直连','Direct'):mode==='system-proxy'?L('系统代理','Proxy'):L('网络: 自动','Net: Auto');return <button type="button" className={'net-pill-btn '+cls} data-tooltip={L('出站网络模式（点击切换：自动 → 直连 → 本机系统代理，无需开 TUN）','Outbound network mode (click to cycle: Auto → Direct → System Proxy)')} aria-label={u.name+' · '+lbl} disabled={!!switching || !u.removeRevision || committing || !!testing || batch?.busy} onClick={()=>void cycleNetworkMode(u)}>{switching===u.id?L('保存中…','Saving…'):lbl}</button>})()}
-      </span>
-     </div>
+     <div className="provider-meta-line"><small title={u.baseUrl}>{u.baseUrl||'—'}</small></div>
+    </div>
+    <div className="provider-connection">
+     <span className={'protocol '+u.protocol}>{protocolLabel(t,u.protocol)}</span>
+     {(()=>{
+      const mode=u.networkMode??'auto';
+      const cls=mode==='direct'?'direct':mode==='system-proxy'?'proxy':'';
+      const label=mode==='direct'?L('直连','Direct'):mode==='system-proxy'?L('系统代理','Proxy'):L('自动','Auto');
+      return <button type="button" className={'net-pill-btn '+cls}
+       data-tooltip={L('点击切换出站网络 · 自动 → 直连 → 系统代理','Cycle outbound network · Auto → Direct → System proxy')}
+       aria-label={u.name+L(' · 切换网络 · ',' · Switch network · ')+label}
+       disabled={!!switching || !u.removeRevision || committing || !!testing || batch?.busy}
+       onClick={e=>{e.stopPropagation();void cycleNetworkMode(u)}}>
+       {switching===u.id?L('保存中…','Saving…'):label}
+      </button>;
+     })()}
     </div>
     <div className="provider-bound-col">
      <span className="count tabular-nums">{L(`已入库 ${enrolledModels(u).length} 个模型`,`${enrolledModels(u).length} models`)}</span>
@@ -351,15 +389,17 @@ export default function UpstreamsVault({
     </button>
     <button role="tab" aria-selected={tab==='compat'} className={tab==='compat'?'on':''} onClick={()=>setTab('compat')}>{t.upstreams.tabs.compat}</button>
    </div>
-   <div className={'modal-body'+(trial&&tab==='config'?' agnes-editor':'')}>{tab==='config'?<>
-    {trial&&<AgnesTrial mode={trial} fill={fillTrial}/>}
+   <div className={'modal-body'+(showTrial&&tab==='config'?' agnes-editor':'')}>{tab==='config'?<>
+    {showTrial&&<AgnesTrial mode={trial} fill={fillTrial}/>}
     <div className="form-grid">
-     <label className="full">{t.upstreams.presetLabel}<select disabled={locked} value={preset} onChange={e=>applyPreset(e.target.value)}><option value="">{trial==='filled'?L('Agnes AI · 试用配置','Agnes AI · Trial'):t.upstreams.presetDesc}</option>
-      <optgroup label={L('订阅 · Token Plan / Coding Plan','Subscription · Token / Coding Plan')}>{PROVIDER_PRESETS.filter(p=>p.planType==='plan').map(p=><option key={p.id} value={p.id}>{lang==='zh'?p.nameZh:p.nameEn} · {lang==='zh'?p.tagZh:p.tagEn}</option>)}</optgroup>
-      <optgroup label={L('官方按量 API','Official Pay-as-you-go API')}>{PROVIDER_PRESETS.filter(p=>p.planType==='api').map(p=><option key={p.id} value={p.id}>{lang==='zh'?p.nameZh:p.nameEn} · {lang==='zh'?p.tagZh:p.tagEn}</option>)}</optgroup>
-      <optgroup label={L('聚合中转 / 自建网关','Aggregators & Gateways')}>{PROVIDER_PRESETS.filter(p=>p.planType==='aggregator').map(p=><option key={p.id} value={p.id}>{lang==='zh'?p.nameZh:p.nameEn} · {lang==='zh'?p.tagZh:p.tagEn}</option>)}</optgroup>
-      <optgroup label={L('本地服务与自定义','Local & Custom')}>{PROVIDER_PRESETS.filter(p=>p.planType==='local'||p.planType==='custom').map(p=><option key={p.id} value={p.id}>{lang==='zh'?p.nameZh:p.nameEn} · {lang==='zh'?p.tagZh:p.tagEn}</option>)}</optgroup>
-     </select></label>
+     <label className="full">{t.upstreams.presetLabel}<select disabled={locked} data-provider-preset value={preset} onChange={e=>applyPreset(e.target.value)}><option disabled value="">{trial==='filled'?L('Agnes AI · 试用配置','Agnes AI · Trial'):t.upstreams.presetDesc}</option>
+      {[...presetFamilies].map(([family,variants])=>{
+       const options=variants.map(p=><option key={p.id} value={p.id}>{presetLabel(p,lang==='zh')}</option>);
+       return variants.length===1?options:<optgroup key={family} label={presetFamilyName(variants[0]!,lang)}>{options}</optgroup>;
+      })}
+     </select>
+      {selectedPreset?.hintZh&&<small>{lang==='zh'?selectedPreset.hintZh:selectedPreset.hintEn}</small>}
+     </label>
      <label>{t.upstreams.name}<input value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
      <label>{t.upstreams.protocol}<select disabled={locked} value={draft.protocol} onChange={e=>changeEndpoint({...draft,protocol:e.target.value as Protocol})}>{protocols.map(p=><option key={p} value={p}>{trialEndpoint&&p==='openai'?'OpenAI Chat Completions':protocolLabel(t,p)}</option>)}</select></label>
      <label className="full">{t.upstreams.baseUrl}<input disabled={locked} value={draft.baseUrl} onChange={e=>changeEndpoint({...draft,baseUrl:e.target.value})}/></label>
@@ -372,15 +412,15 @@ export default function UpstreamsVault({
        const val=e.target.value;
        setPoolText(val);
        const list=val.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-       if(trialDraft)setTrialKeyEntered(!!list.length);
+       if(trialEndpoint)setTrialKeyEntered(!!list.length);
        setDraft({...draft,apiKeys:list.length?list:undefined,apiKey:list[0]});
       }} style={{color:'var(--text)',background:'var(--input)',border:'1px solid transparent',borderRadius:7,padding:'8px 10px',fontFamily:'ui-monospace,monospace',fontSize:11,resize:'vertical'}}/>:
       <input ref={keyInput} type="password" autoComplete="new-password" value={draft.apiKey||''} placeholder={draft.hasApiKey?draft.apiKeyMasked:t.upstreams.apiKeyPlaceholder} onChange={e=>{
        const key=e.target.value;
-       if(trialDraft)setTrialKeyEntered(!!key);
+       if(trialEndpoint)setTrialKeyEntered(!!key);
        setDraft({...draft,apiKey:key||undefined,apiKeys:undefined});
       }}/>}
-      <small>{locked?L('清空密钥后可更换供应商、协议、地址或密钥模式。','Clear the key field to change providers, protocols, URLs or key mode.'):trial==='filled'?L('请使用 Agnes AI 控制台中适用的密钥。','Use an eligible key from the Agnes AI console.'):t.upstreams.apiKeyHint}</small>
+      <small>{locked?L('清空密钥后可更换供应商、协议、地址或密钥模式。','Clear the key field to change providers, protocols, URLs or key mode.'):trial==='filled'?L('请使用 Agnes AI 控制台中适用的密钥。','Use an eligible key from the Agnes AI console.'):draft.hasApiKey?t.upstreams.apiKeyHint:!loopbackUrl(draft.baseUrl)&&L('请填写当前供应商和套餐对应的密钥。','Use a key for this provider and plan.')}</small>
      </label>
     </div>
     <div className="provider-repair">
@@ -399,7 +439,11 @@ export default function UpstreamsVault({
     <div className="picker-toolbar" style={{flexWrap:'wrap'}}>
      <button className="secondary-button" disabled={busy||!!draft.repair?.length} onClick={()=>void run()}><Activity size={15}/> {busy?t.upstreams.fetching:t.upstreams.testAndFetch}</button>
      {latency!==null&&<span className="mini-tag green tabular-nums">{Math.round(latency)} {t.inspector.ms}</span>}
-     {all.length>0&&<button type="button" className="text-button" style={{marginLeft:'auto'}} onClick={()=>setTab('models')}>{L(`查看模型列表（已选 ${Object.keys(picked).length}/${all.length}）→`,`View models (${Object.keys(picked).length}/${all.length}) →`)}</button>}
+     {all.length>0&&<button type="button" className="text-button provider-catalog-link" onClick={()=>setTab('models')}>
+      {Object.keys(picked).length===1
+        ? L('已选 · ','Selected · ')+Object.keys(picked)[0]+' →'
+        : L(`查看模型列表（已选 ${Object.keys(picked).length}/${all.length}）→`,`View models (${Object.keys(picked).length}/${all.length}) →`)}
+     </button>}
      {error&&<span className="error">{error}</span>}
     </div>
     {unsupported&&<div className="provider-notice" role="status"><CircleAlert size={15}/>{t.upstreams.unsupportedListing}</div>}
@@ -415,7 +459,10 @@ export default function UpstreamsVault({
     {advice?.recommended&&advice.recommended!==(draft.networkMode||'auto')&&<div className="drift-alert" style={{margin:'0'}}><span>{advice.reason==='direct_faster'?L(`检测到直连更快（直连 ${advice.directMs}ms vs 代理 ${advice.proxyMs}ms），建议切换为直连模式`,`Direct is faster (${advice.directMs}ms vs proxy ${advice.proxyMs}ms). Switch to Direct?`):advice.reason==='proxy_unreachable'?L(`检测到系统代理不可达但直连通畅（${advice.directMs}ms），建议切换直连`,`System proxy failed while Direct succeeded (${advice.directMs}ms). Switch to Direct?`):advice.reason==='direct_unreachable'?L(`检测到直连不可达，本机系统代理可用（${advice.proxyMs}ms），建议走系统代理`,`Direct unreachable; local system proxy works (${advice.proxyMs}ms). Use System Proxy?`):L(`检测到本机系统代理更快（${advice.proxyMs}ms vs 直连 ${advice.directMs}ms）`,`System proxy is faster (${advice.proxyMs}ms vs direct ${advice.directMs}ms).`)}</span><button type="button" className="secondary-button" style={{padding:'5px 10px'}} onClick={()=>{const rec=advice.recommended!;setDraft({...draft,networkMode:rec});setAdvice(null);void run(rec)}}>{advice.recommended==='direct'?L('一键切换直连','Use Direct'):L('一键走系统代理','Use System Proxy')}</button></div>}
     {all.length>0?<>
      <div className="picker-toolbar"><Search size={14}/><input placeholder={t.upstreams.modelSearch} value={query} onChange={e=>setQuery(e.target.value)}/>{noise>0&&<button type="button" className="text-button" onClick={()=>setShowAll(!showAll)}>{fill(t.upstreams.noiseHidden,{n:noise})} · {showAll?t.upstreams.hideNoise:t.upstreams.showAll}</button>}</div>
-     <div className="model-picker-list">{visible.map(m=><label key={m.id}><input type="checkbox" checked={m.id in picked} onChange={()=>toggle(m.id)}/><span title={m.id}>{m.id}</span>{m.category==='manual'&&<span className="mini-tag" style={{flex:'none',fontSize:10,padding:'1px 5px'}}>{L('手动','Manual')}</span>}{m.id in picked&&<input type="text" placeholder={t.upstreams.modelDisplayName} value={picked[m.id]||''} onChange={e=>setPicked({...picked,[m.id]:e.target.value})}/>}{m.category==='manual'&&<button type="button" className="icon-button danger" style={{width:24,height:24,flex:'none'}} title={L('移除此手动模型','Remove manual model')} aria-label={L('移除此手动模型','Remove manual model')} onClick={e=>{e.preventDefault();e.stopPropagation();removeManual(m.id)}}><X size={13}/></button>}</label>)}{!visible.length&&<div className="empty compact">{t.upstreams.noModels}</div>}</div>
+     <div className="model-picker-list">{visible.map(m=><label key={m.id} data-catalog-id={m.id}><input type="checkbox" checked={Object.hasOwn(picked,m.id)} onChange={()=>toggle(m.id)}/><span title={m.id}>{m.id}</span>
+      {m.category==='preset'&&<span className="mini-tag">{L('预设','Preset')}</span>}
+      {m.hint?.maxTokens&&<small className="muted tabular-nums">{m.hint.maxTokens.toLocaleString()}</small>}
+      {m.category==='manual'&&<span className="mini-tag" style={{flex:'none',fontSize:10,padding:'1px 5px'}}>{L('手动','Manual')}</span>}{Object.hasOwn(picked,m.id)&&<input type="text" placeholder={t.upstreams.modelDisplayName} value={picked[m.id]||''} onChange={e=>setPicked({...picked,[m.id]:e.target.value})}/>}{m.category==='manual'&&<button type="button" className="icon-button danger" style={{width:24,height:24,flex:'none'}} title={L('移除此手动模型','Remove manual model')} aria-label={L('移除此手动模型','Remove manual model')} onClick={e=>{e.preventDefault();e.stopPropagation();removeManual(m.id)}}><X size={13}/></button>}</label>)}{!visible.length&&<div className="empty compact">{t.upstreams.noModels}</div>}</div>
     </>:<div className="empty compact">{L('点击上方「测试并拉取模型」自动获取，或在下方手动添加模型 ID。','Click "Test & fetch models" above or add a model ID manually below.')}</div>}
     <div className="picker-toolbar"><input placeholder={t.upstreams.customModel} value={manualId} onChange={e=>setManualId(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();addManual()}}}/><button className="secondary-button" disabled={!manualId.trim()} onClick={addManual}>{t.modal.add}</button></div>
     <small className="muted">{t.upstreams.manualModelHint}</small>
@@ -427,7 +474,7 @@ export default function UpstreamsVault({
      <label>{L('保留近期图片数（本轮全保留，0 不限）','Recent images (always keep this turn, 0 = all)')}<input type="number" min="0" placeholder="4" value={draft.sanitizer.maxHistoryImages??4} onChange={e=>setDraft({...draft,sanitizer:{...draft.sanitizer,maxHistoryImages:e.target.value===''?undefined:Math.max(0,+e.target.value)}})}/></label>
      <label>{L('出站网络模式','Outbound network mode')}<select value={draft.networkMode||'auto'} onChange={e=>setDraft({...draft,networkMode:e.target.value as NetworkMode})}><option value="auto">{L('自动（默认）','Auto (default)')}</option><option value="direct">{L('直连（绕过代理）','Direct (bypass proxy)')}</option><option value="system-proxy">{L('本机系统代理','OS system proxy')}</option></select></label></div>
    </>}</div>
-   <div className="modal-footer"><button className="secondary-button" onClick={closeProvider} disabled={committing}>{t.modal.cancel}</button><button className="primary-button" disabled={committing} onClick={commit}>{guidedClose?L('保存并继续','Save and continue'):t.modal.save}</button></div>
+   <div className="modal-footer"><button className="secondary-button" onClick={closeProvider} disabled={committing}>{t.modal.cancel}</button><button className="primary-button" disabled={busy||committing} onClick={commit}>{guidedClose?L('保存并继续','Save and continue'):t.modal.save}</button></div>
   </div></ModalBackdrop>}
   {livePlan&&<Prompt close={()=>setLivePlan(undefined)} title={L('确认推理测试','Confirm inference test')}>
     <p>{L('每把密钥各发送一次真实请求，最多 '+plannedCalls+' 次。供应商可能收费，此测试不计入槽位预算。','One live request per key, up to '+plannedCalls+' calls. Provider charges may apply outside slot budgets.')}</p>

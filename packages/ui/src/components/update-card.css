@@ -10,6 +10,7 @@
 .update-panel .update-title { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .update-panel .update-title > span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .update-panel .update-status { margin-top: 3px; font-weight: 400; }
+.update-panel .update-status a { margin-inline-start: 6px; color: var(--accent); display: inline-block; }
 .update-panel .update-candidate { display: grid; margin-top: 5px; gap: 8px; font-size: 12px; }
 .update-candidate summary { cursor: pointer; color: var(--accent); }
 .update-candidate .release-notes { margin: 8px 0 0; font-weight: 400; }

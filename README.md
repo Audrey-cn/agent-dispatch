@@ -4,35 +4,37 @@
 
 在常用客户端里选择模型，用同一个本机入口接入不同供应商。Dispatch 转换请求、修复不兼容的参数与工具回执，并在「请求与用量」中记录实际发生的转发、辅助调用及备援。
 
-## 最新稳定版 · [Dispatch v1.0.3](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.3)
+## [Dispatch v1.0.4](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.4) · 更新与下载
 
-2026 年 12 月 17 日发布。这是从 Mirage 0.6.4 升级到 Dispatch 的首个公开桌面版。
-
-- **客户端接入**　每个受支持的客户端用一个开关接管或恢复。单模型和编排组在「模型编排」中统一管理。
-- **模型与额度**　搜索默认跟随主模型。单模型可共用识图代读和故障备援，主模型等待期间关闭全局备援也会生效。请求详情可核对实际调用并跳转配置。
-- **扩展能力**　浏览器、代码调研和轻量任务分别开关。各分区独立保存，收起后仍提示未保存。新装默认关闭生图分流，已有选择保留。
-- **旧功能退役**　移除独立派工、任务队列、调度授权和 Python 执行器。旧任务保留在本地归档，升级不会重新执行。
+- **首次配置**　35 个预设按品牌和套餐分组。选择套餐即可填写对应地址、协议和候选模型。新建模型时自动建议上下文、输出上限与思考档位，也能从 CC Switch 导入已有参数。[查看预设规则](docs/model-presets.md)
+- **网关体检**　首次确认后，每轮会向主模型发送可能计费的简短请求。同一供应商的相同主模型只测一次。重开弹窗可查看结果，重启应用后保留摘要。点击「重新体检」才会再测。
+- **网络与接入**　连续两次检测结果一致才建议切换线路。供应商与单模型显示品牌图标，协议与网络模式分别对齐。Claude Code、Claude Desktop 等同品牌客户端相邻显示。
+- **软件更新**　优先通过 GitHub 稳定版链接检查版本。若已确认新版本，但 API 遇到限流（403 或 429），可继续用对应版本的 SHA-256 清单校验安装包。
 
 | 平台 | 安装包 | 其他格式 |
 | --- | --- | --- |
-| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-arm64-mac.zip) |
-| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-mac.zip) |
-| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch.Setup.1.0.3.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch.1.0.3.exe) |
-| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/Dispatch-1.0.3-linux-x86_64.AppImage) |
+| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-mac.zip) |
+| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch.Setup.1.0.4.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch.1.0.4.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/Dispatch-1.0.4-linux-x86_64.AppImage) |
 
-[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.3/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
+[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.4/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
 
 ## 从旧版升级
 
-**已安装 Dispatch（含 1.0.2）**　打开「设置 → 通用 → 软件更新」，点击「检查更新」。若未自动下载，点击「立即下载」。校验完成后点击「立即安装并重启」。若有请求正在处理，可选「请求结束后安装并重启」。若按钮为「显示安装包」，请打开已校验的文件手动安装。应用重启期间网关会短暂离线。
+**已安装 Dispatch**　打开「设置 → 通用 → 软件更新」，点击「检查更新」。若未自动下载，点击「立即下载」。校验完成后点击「立即安装并重启」。若有请求正在处理，可选「请求结束后安装并重启」。若按钮为「显示安装包」，请打开已校验的文件手动安装。应用重启期间网关会短暂离线。
+
+**1.0.3 检查更新遇到 GitHub 403**　旧版获取本次更新时仍使用原有检查流程。可稍后重试，或从上表下载对应安装包并核对 SHA-256，待请求结束、退出旧版后手动安装。无需修改模型供应商密钥。
 
 **仍在使用 Mirage 0.6.x**　先备份配置，等请求结束并退出 Mirage，再手动安装上表中的 Dispatch。旧版更新器无法跨品牌安装。首次启动会迁移默认目录中的供应商、模型槽位和接管恢复快照，归档能核实归属的旧接入。编辑过的说明和归属不明的配置保留待核对。自定义目录、旧应用和登录项请按[升级与恢复指南](docs/upgrade.md)处理。
 
-**升级后核对**　回到「软件更新」确认版本为 v1.0.3，检查供应商、模型槽位和「客户端接入」开关。此前已接管 Antigravity（反重力）的用户可打开「网关体检」，确认显示「Antigravity 接管状态正常」，并核对网关地址与快照数量。若客户端原来使用原生连接，保持开关关闭即可。
+**升级后核对**　回到「软件更新」确认版本为 v1.0.4，检查供应商、模型槽位和「客户端接入」开关。升级会保留已保存的供应商地址。曾使用火山方舟旧预设的用户，请核对地址和密钥是否属于预期的计费套餐。
+
+此前已接管 Antigravity（反重力）的用户可按需运行「网关体检」，确认显示「Antigravity 接管状态正常」，并核对网关地址与快照数量。运行体检可能计费。若客户端原来使用原生连接，保持开关关闭即可。
 
 ## 先连接一个模型
 
-1. 在「供应商」添加服务地址、模型和凭据，选用与上游一致的协议。支持 OpenAI Chat Completions、Responses、Anthropic Messages 与 Google Gemini 原生接口。
+1. 在「供应商 → 添加供应商」选择套餐，核对地址和协议后填写密钥。从候选项中选择模型，也可以拉取账户目录或手填模型 ID。候选项不代表账户已有权限。支持 OpenAI Chat Completions、Responses、Anthropic Messages 与 Google Gemini 原生接口。
 2. 在「模型编排」添加单模型并查看测试结果。连通性与识图检测可能消耗真实额度。纯文本模型可使用「扩展能力」中的识图代读。
 3. 在「客户端接入」选择目标客户端并打开网关接管。按提示重启或新建会话。支持手动接入的客户端可使用页面中的地址与专用密钥。
 4. 发送一条短消息，在「请求与用量」核对客户端、上游、修复、耗时与已知用量。关闭接管开关可按记录还原连接。若提示外部改动，先核对差异。
@@ -59,7 +61,11 @@
 
 需要独立搜索时，在「扩展能力 → 联网搜索」选择并保存服务。专用搜索请求可能把对话交给指定的 Gemini 模型，或将查询交给明确选择的外部服务。服务可能收费。失败后不会自动换到其他搜索服务。工具限制无法保留时，明确的搜索请求会提示检查配置。
 
-打开「请求与用量」中的请求详情可检查实际路径并跳转到相关配置。网关体检中可直接修改单个供应商的网络模式。保存结果在原行展示，下一次请求使用新设置。
+打开「请求与用量」中的请求详情可检查实际路径并跳转到相关配置。
+
+## 直连与代理
+
+两条线路都可用时，自动模式需要连续两次测速方向一致，较慢线路耗时达到较快线路的 1.6 倍且至少相差 200 毫秒，才会建议切换。手动指定的线路不会因速度波动收到切换建议。在体检中确认切换后，下一次请求使用新设置。
 
 ## 扩展能力的开关
 

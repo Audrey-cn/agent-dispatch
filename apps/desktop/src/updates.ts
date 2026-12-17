@@ -1,162 +1,29 @@
-import {createHash} from 'node:crypto';
-import {mkdtemp, open, rename, rm, readFile, writeFile, mkdir, readdir, lstat} from 'node:fs/promises';
-import {join} from 'node:path';
-import {createReadStream} from 'node:fs';
-import {setTimeout as wait} from 'node:timers/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, open, rename, rm, readFile, writeFile, mkdir, readdir, lstat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
 
-const repo = 'Audrey-cn/agent-dispatch';
-const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-type Asset = {name:string; size?:number; digest?:string | null};
-type Release = {body?:string; tag_name:string; draft:boolean; prerelease:boolean; assets:Asset[]};
+import {
+  checkFailure,
+  fetchAsset,
+  ReleaseSession,
+  UpdateCheckError,
+  type CheckTrace,
+} from './update-source.js';
+import {
+  stable,
+  newer,
+  localName,
+  releaseHighlights,
+  publishedChecksum,
+  inspectRelease,
+} from './update-discovery.js';
 
-export function newer(latest:string,current:string) {
-  if (!stable.test(latest) || !stable.test(current)) throw Error('Version format');
-  const old = current.split('.').map(BigInt);
-  for (const [i,n] of latest.split('.').map(BigInt).entries()) {
-    if (n !== old[i]) return n > old[i]!;
-  }
-  return false;
-}
+export { ReleaseSession, UpdateCheckError, type CheckTrace } from './update-source.js';
+export { newer, installer, checksum, inspectRelease, releaseHighlights } from './update-discovery.js';
 
-export function installer(version:string,platform:string,arch:string,deb=false) {
-  if (platform==='darwin' && ['x64','arm64'].includes(arch))
-    return 'Dispatch-'+version+(arch==='arm64'?'-arm64':'')+'.dmg';
-  if (arch==='x64' && platform==='win32') return 'Dispatch.Setup.'+version+'.exe';
-  if (arch==='x64' && platform==='linux') return 'Dispatch-'+version+'-linux-'+(deb?'amd64.deb':'x86_64.AppImage');
-  throw Error('Platform unavailable');
-}
-
-export class UpdateCheckError extends Error {
-  constructor(readonly kind:'network'|'timeout'|'service'|'limit'|'http'|'metadata'|'tls',
-              readonly code:string, readonly retry=false) {
-    super('Update check: '+code);
-  }
-}
-
-const transient = new Set(['ECONNRESET','ECONNREFUSED','EPIPE','EAI_AGAIN','ENOTFOUND','ENETUNREACH',
-  'EHOSTUNREACH','ETIMEDOUT','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT']);
-
-function checkFailure(error:unknown) {
-  if(error instanceof UpdateCheckError) return error;
-  if(error instanceof SyntaxError) return new UpdateCheckError('metadata','INVALID_JSON');
-  if(error instanceof Error && error.name==='TimeoutError') return new UpdateCheckError('timeout','TIMEOUT',true);
-  const cause=(error as {cause?:{code?:unknown}})?.cause?.code;
-  if(typeof cause==='string' && transient.has(cause))
-    return new UpdateCheckError(cause.includes('TIME')?'timeout':'network',cause,true);
-  if(typeof cause==='string' && /CERT|TLS|SSL|SELF_SIGNED|UNABLE_TO_VERIFY/.test(cause))
-    return new UpdateCheckError('tls','TLS_VERIFY');
-  return new UpdateCheckError('network','FETCH_FAILED');
-}
-
-async function fetchRelease(current:string) {
-  const r=await fetch('https://api.github.com/repos/'+repo+'/releases/latest',{
-    headers:{Accept:'application/vnd.github+json','User-Agent':'Dispatch-Desktop/'+current,'Cache-Control':'no-cache'},
-    signal:AbortSignal.timeout(6500),redirect:'error'
-  });
-  if(!r.ok) {
-    const code='HTTP_'+r.status;
-    const limited=r.status===429 || (r.status===403 && (r.headers.get('x-ratelimit-remaining')==='0' || r.headers.has('retry-after')));
-    const temporary=[408,500,502,503,504].includes(r.status);
-    void r.body?.cancel().catch(()=>{});
-    if(limited) throw new UpdateCheckError('limit',code);
-    throw new UpdateCheckError(temporary?'service':'http',code,temporary && !r.headers.has('retry-after'));
-  }
-  const release=await r.json() as Release;
-  if(!release || release.draft || release.prerelease || typeof release.tag_name!=='string' ||
-      !release.tag_name.startsWith('v') || !stable.test(release.tag_name.slice(1)) ||
-      !Array.isArray(release.assets) || !release.assets.every(a=>typeof a?.name==='string'))
-    throw new UpdateCheckError('metadata','INVALID_RELEASE');
-  return release;
-}
-
-async function fetchReleaseViaWebRedirect(current:string, platform:string, arch:string, deb:boolean): Promise<Release> {
-  const redirectRes = await fetch('https://github.com/'+repo+'/releases/latest', {
-    headers: {'User-Agent':'Dispatch-Desktop/'+current, 'Cache-Control':'no-cache'},
-    signal: AbortSignal.timeout(6500),
-    redirect: 'manual',
-  });
-  void redirectRes.body?.cancel().catch(()=>{});
-  const loc = redirectRes.headers.get('location') ?? '';
-  const match = /\/releases\/tag\/(v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:[/?#]|$)/.exec(loc);
-  if (!match) {
-    throw new UpdateCheckError('limit', 'HTTP_403_WEB_FALLBACK_FAILED');
-  }
-  const tagName = match[1]!;
-  const latest = tagName.slice(1);
-  if (!newer(latest, current)) {
-    return { tag_name: tagName, draft: false, prerelease: false, assets: [] };
-  }
-  const sumsRes = await fetch('https://github.com/'+repo+'/releases/download/'+tagName+'/SHA256SUMS.txt', {
-    headers: {'User-Agent':'Dispatch-Desktop/'+current, 'Cache-Control':'no-cache'},
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!sumsRes.ok) {
-    void sumsRes.body?.cancel().catch(()=>{});
-    throw new UpdateCheckError('metadata', 'INCOMPLETE_RELEASE');
-  }
-  const sumsText = await sumsRes.text();
-  const expectedName = installer(latest, platform, arch, deb);
-  const assets: Asset[] = [{ name: 'SHA256SUMS.txt' }];
-  try {
-    const hash=checksum(sumsText, { name: expectedName });
-    assets.push({ name: expectedName, digest:'sha256:'+hash });
-  } catch {
-    // Expected installer missing from SHA256SUMS.txt -> caller will report INCOMPLETE_RELEASE
-  }
-  return { tag_name: tagName, draft: false, prerelease: false, assets };
-}
-
-export type CheckTrace = {codes:string[]; recovered:boolean};
-export async function inspectRelease(current:string, platform:string, arch:string, deb=false,
-                                     report?:(trace:CheckTrace)=>void) {
-  const codes:string[]=[];
-  const delays=[450,1200];
-  for(let attempt=0;;attempt++) {
-    let release:Release;
-    try { release=await fetchRelease(current); }
-    catch (error) {
-      const failure=checkFailure(error);
-      codes.push(failure.code);
-      if (failure.kind === 'limit') {
-        try {
-          release = await fetchReleaseViaWebRedirect(current, platform, arch, deb);
-        } catch {
-          report?.({codes,recovered:false});
-          throw failure;
-        }
-      } else {
-        const delay=delays[attempt];
-        if(!failure.retry || delay===undefined) {
-          report?.({codes,recovered:false});
-          throw failure;
-        }
-        await new Promise(resolve=>setTimeout(resolve,delay));
-        continue;
-      }
-    }
-    const latest=release.tag_name.slice(1);
-    const available=newer(latest,current);
-    const name=installer(latest,platform,arch,deb);
-    const asset=release.assets.find(a=>a.name===name);
-    if(available && (!asset || !release.assets.some(a=>a.name==='SHA256SUMS.txt'))) {
-      report?.({codes:[...codes,'INCOMPLETE_RELEASE'],recovered:false});
-      throw new UpdateCheckError('metadata','INCOMPLETE_RELEASE');
-    }
-    if(codes.length) report?.({codes,recovered:true});
-    return {latest,available,asset,notes:releaseHighlights(release.body)};
-  }
-}
-
-export function checksum(sums:string,asset:Asset) {
-  const lines=sums.split(/\r?\n/).map(l=>l.match(/^([a-fA-F0-9]{64}) [ *](.+)$/))
-    .filter(m=>m && m[2]!.replaceAll(' ','.')===asset.name);
-  if(lines.length!==1) throw Error('Missing or ambiguous checksum');
-  const hash=lines[0]![1]!.toLowerCase();
-  if(asset.digest && asset.digest!=='sha256:'+hash) throw Error('GitHub digest mismatch');
-  return hash;
-}
-
-export type VerifiedDownload={file:string;version:string;digest:string};
+export type VerifiedDownload = { file: string; version: string; digest: string };
 
 export function shouldPrefetch(s: {
   latest: string;
@@ -185,39 +52,44 @@ export function shouldShowHighlights(current: string, previous?: string) {
   return !!previous && stable.test(current) && stable.test(previous) && newer(current, previous);
 }
 
-export function releaseHighlights(body?: string) {
-  const notes = { zh: [] as string[], en: [] as string[] };
-  if (typeof body !== 'string') return notes;
-  let lang: 'zh' | 'en' = 'zh';
-  for (const line of body.slice(0, 12000).split(/\r?\n/)) {
-    if (/^## English\s*$/.test(line)) lang = 'en';
-    if (/^[-*] /.test(line) && notes[lang].length < 5) notes[lang].push(line.slice(2, 202).trim());
-  }
-  return notes;
+function recordAssetFailure(error: unknown, report?: (trace: CheckTrace) => void) {
+  const failure = checkFailure(error);
+  report?.({
+    source: 'assets',
+    codes: [failure.code],
+    recovered: false,
+    ...(failure.limit && { limit: failure.limit }),
+    ...(failure.retryAfterMs && { retryAt: Date.now() + failure.retryAfterMs }),
+  });
 }
 
-// A digest saved beside an installer is a local integrity check, not its source of trust.
-export async function publishedDigest(version: string) {
-  if (!stable.test(version)) throw Error('Invalid update version');
-  const response = await fetch(
-    'https://github.com/' + repo + '/releases/download/v' + version + '/SHA256SUMS.txt',
-    {
-      signal: AbortSignal.timeout(20000),
-      headers: { 'Cache-Control': 'no-cache' },
-    },
-  );
-  if (!response.ok) throw Error('No checksums');
-  return checksum(await response.text(), { name: localName(version) });
+// A local digest confirms integrity only. Authenticate restored downloads against the release.
+export async function publishedDigest(
+  version: string,
+  session = new ReleaseSession(),
+  report?: (trace: CheckTrace) => void,
+) {
+  try {
+    return await publishedChecksum(version, { name: localName(version) }, session);
+  } catch (error) {
+    recordAssetFailure(error, report);
+    throw error;
+  }
 }
 
 const maxBytes = 600 * 1024 * 1024;
 const folderName = (v: string) => 'release-' + v;
 const versionOf = (name: string) =>
   name.startsWith('release-') && stable.test(name.slice(8)) ? name.slice(8) : '';
-const localName = (v: string) => installer(v, process.platform, process.arch, !process.env.APPIMAGE);
+
+async function cachedEntries(root: string) {
+  // Never traverse a substituted cache root when pruning or restoring an installer.
+  if (!(await lstat(root).catch(() => undefined))?.isDirectory()) return [];
+  return readdir(root, { withFileTypes: true }).catch(() => []);
+}
 
 export async function pruneUpdates(root: string, keep?: string) {
-  for (const item of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+  for (const item of await cachedEntries(root)) {
     const v = versionOf(item.name);
     if (item.isDirectory() && v && v !== keep)
       await rm(join(root, item.name), { recursive: true, force: true });
@@ -234,7 +106,7 @@ export async function verifyDownload(file: string, digest: string) {
 }
 
 export async function restoreUpdate(root: string, current: string) {
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  const entries = await cachedEntries(root);
   const versions = entries
     .filter((e) => e.isDirectory())
     .map((e) => versionOf(e.name))
@@ -245,7 +117,10 @@ export async function restoreUpdate(root: string, current: string) {
   const folder = join(root, folderName(version)),
     file = join(folder, localName(version));
   try {
-    const { digest, body } = JSON.parse(await readFile(join(folder, 'ready.json'), 'utf8'));
+    const manifest = join(folder, 'ready.json');
+    const info = await lstat(manifest);
+    if (!info.isFile() || info.size > 64 * 1024 || info.nlink !== 1) return;
+    const { digest, body } = JSON.parse(await readFile(manifest, 'utf8'));
     if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) return;
     const size = await verifyDownload(file, digest);
     return { file, version, digest, size, notes: releaseHighlights(body) };
@@ -255,6 +130,7 @@ export async function restoreUpdate(root: string, current: string) {
 }
 
 interface DownloadOptions {
+  session?: ReleaseSession;
   cache?: boolean;
   signal?: AbortSignal;
   onProgress?: (bytes: number, total?: number) => void;
@@ -267,30 +143,36 @@ export async function downloadRelease(
   report?: (trace: CheckTrace) => void,
   options: DownloadOptions = {},
 ) {
-  const { latest, available, asset, notes } = await inspectRelease(
+  const { signal, cache, bytesPerSecond, session = new ReleaseSession() } = options;
+  signal?.throwIfAborted();
+  const { latest, available, asset, notes, verifiedChecksum } = await inspectRelease(
     current,
     process.platform,
     process.arch,
     !process.env.APPIMAGE,
     report,
+    session,
+    { requested, signal },
   );
-  const { signal, cache, bytesPerSecond } = options;
   signal?.throwIfAborted();
+  if (!available || requested !== latest) throw new UpdateCheckError('metadata', 'UPDATE_SUPERSEDED');
   if (
-    !available ||
-    requested !== latest ||
     !asset ||
     (asset.size !== undefined &&
       (!Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > maxBytes))
   )
     throw Error('Invalid update');
-  const base = 'https://github.com/' + repo + '/releases/download/v' + latest + '/';
-  const sums = await fetch(base + 'SHA256SUMS.txt', { signal: AbortSignal.timeout(20000) });
-  if (!sums.ok) throw Error('No checksums');
-  const expected = checksum(await sums.text(), asset);
+  const expected =
+    verifiedChecksum ??
+    (await publishedChecksum(latest, asset, session, signal).catch((error) => {
+      if (!signal?.aborted) recordAssetFailure(error, report);
+      throw error;
+    }));
   signal?.throwIfAborted();
   const folder = cache ? join(downloads, folderName(latest)) : await mkdtemp(join(downloads, 'Dispatch-'));
   if (cache) {
+    await mkdir(downloads, { recursive: true, mode: 0o700 });
+    if (!(await lstat(downloads)).isDirectory()) throw Error('Invalid cache root');
     await mkdir(folder, { recursive: true, mode: 0o700 });
     if (!(await lstat(folder)).isDirectory()) throw Error('Invalid cache directory');
   }
@@ -306,11 +188,9 @@ export async function downloadRelease(
     let start = partial?.size ?? 0;
     if (start >= (asset.size ?? maxBytes)) start = 0;
     const request = (offset: number) =>
-      fetch(base + asset.name, {
-        signal: transferSignal,
-        headers: offset
-          ? { Range: 'bytes=' + offset + '-', 'Accept-Encoding': 'identity' }
-          : { 'Accept-Encoding': 'identity' },
+      fetchAsset(latest, asset.name, session, transferSignal, offset).catch((error) => {
+        if (!signal?.aborted) recordAssetFailure(error, report);
+        throw error;
       });
     let r = await request(start);
     if (start && r.status === 416) {
@@ -318,7 +198,10 @@ export async function downloadRelease(
       start = 0;
       r = await request(0);
     }
-    if (!r.ok || !r.body) throw Error('No download');
+    if (!r.body || (r.status !== 200 && r.status !== 206)) {
+      await r.body?.cancel();
+      throw new UpdateCheckError('metadata', 'INVALID_DOWNLOAD');
+    }
     let total = asset.size;
     if (r.status === 206) {
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(r.headers.get('content-range') ?? '');
@@ -338,7 +221,11 @@ export async function downloadRelease(
     } else {
       start = 0;
       const length = Number(r.headers?.get('content-length'));
-      if (!total && length > 0 && length <= maxBytes) total = length;
+      if (length > maxBytes || (length > 0 && total && length !== total)) {
+        corrupt = true;
+        throw new UpdateCheckError('metadata', 'SIZE_MISMATCH');
+      }
+      if (!total && length > 0) total = length;
     }
     if (!start) await rm(tmp, { force: true });
     const f = await open(tmp, start ? 'a' : 'wx', 0o600);
@@ -366,7 +253,10 @@ export async function downloadRelease(
     clearTimeout(idle);
     if (total !== undefined && bytes !== total) throw Error('Truncated download');
     corrupt = true;
-    await verifyDownload(tmp, expected);
+    await verifyDownload(tmp, expected).catch((error) => {
+      recordAssetFailure(new UpdateCheckError('metadata', 'INTEGRITY_FAILED'), report);
+      throw error;
+    });
     transferSignal.throwIfAborted();
     await rename(tmp, dest);
     if (cache) {

@@ -88,16 +88,6 @@
 .quick-jump footer svg:last-of-type {margin-left: 12px}
 
 /* One visual language for live routes, provider lists and setup. */
-.provider-initial {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  background: var(--hero);
-  color: var(--accent);
-  border-radius: 12px;
-}
 .gateway-info h2.gateway-title {font-size: 13px; font-weight: 600; line-height: 1.45}
 .workspace .gateway-panel .bridge-action {font-size: 12.5px; min-height: 32px}
 .workspace .primary-button:not(:disabled) {box-shadow: inset 0 1px 0 #ffffff26, 0 1px 3px #1453aa21}
@@ -141,7 +131,7 @@
 }
 .provider-search small {font-variant-numeric: tabular-nums}
 .providers-page .slot-list:not(:empty) {display: grid; gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow)}
-.providers-page .slot-list {grid-template-columns: max-content minmax(0,1fr) repeat(3,max-content)}
+.providers-page .slot-list {grid-template-columns: max-content minmax(0,1fr) repeat(5,max-content)}
 .providers-page .provider-row,.providers-page .provider-expanded-list {grid-column: 1/-1}
 .providers-page .provider-row {
   display: grid;
@@ -156,7 +146,22 @@
 }
 .providers-page .provider-row:not(:first-child) {border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0}
 .providers-page .provider-row:hover, .providers-page .provider-row[aria-expanded=true] {background: var(--soft)}
-.provider-initial {font-size: 17px; font-weight: 600; width: 36px; height: 36px; border-radius: 10px}
+.provider-connection {display: contents}
+.provider-connection .protocol, .provider-connection .net-pill-btn {
+  justify-self: center;
+  white-space: nowrap;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 10.5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  line-height: 15px;
+}
+.provider-connection .net-pill-btn {min-width: 60px}
+@media (max-width: 1040px) {
+  .providers-page .slot-list {grid-template-columns: max-content minmax(0,1fr) repeat(4,max-content)}
+  .provider-connection {display: grid; justify-items: center; gap: 4px}
+}
 .providers-page .provider-expanded-list {margin: 0 14px 12px; border: 0; background: transparent}
 .providers-page .provider-health-col {min-width: 52px}
 .providers-page .provider-main-col {grid-template-columns: minmax(0,1fr)}
@@ -189,8 +194,12 @@
   .route-detail .role-source {display:none}
 }
 @media (max-width: 850px) {
-  .providers-page .slot-list {grid-template-columns: max-content minmax(0,1fr) max-content}
+  .providers-page .slot-list {grid-template-columns: max-content minmax(0,1fr) repeat(2,max-content)}
   .providers-page .provider-bound-col, .providers-page .provider-health-col {display:none}
+}
+@media (max-width: 620px) {
+  .providers-page .slot-list {grid-template-columns: max-content minmax(0,1fr) max-content}
+  .providers-page .provider-row .icon-actions {grid-column: 2/-1; grid-row: 3}
 }
 @media (max-height: 655px) {
   .guide:not(.compact) {margin-top: 0}
@@ -430,3 +439,7 @@
 
 
 .work-name .slot-title .group-badge {font-size:11px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+
+.diagnostic-intro {margin: 0; line-height: 1.8; font-size: 13px}
+.diagnostic-toolbar {display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap}
+.provider-catalog-link {margin-left: auto; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}

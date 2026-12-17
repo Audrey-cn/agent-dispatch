@@ -1,0 +1,48 @@
+.provider-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 28%;
+  line-height: 1;
+  font-weight: 650;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.provider-icon[data-provider-brand] {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.provider-icon[data-provider-brand]::before {
+  content: '';
+  width: 68%;
+  height: 68%;
+  background: var(--provider-art, currentColor) center / contain no-repeat;
+  mask: var(--provider-mask, none) center / contain no-repeat;
+}
+/* Preserve native colors. Monochrome SVGs use the active theme's foreground. */
+.provider-icon[data-provider-brand="minimax"] { --provider-art: url('./agent-icons/mcode.svg'); }
+.provider-icon[data-provider-brand="deepseek"] { --provider-art: url('./agent-icons/dsh.svg'); }
+.provider-icon[data-provider-brand="claude"] { --provider-art: url('./agent-icons/claude-color.svg'); }
+.provider-icon[data-provider-brand="gemini"] { --provider-art: url('./agent-icons/gemini-color.svg'); }
+.provider-icon[data-provider-brand="volcengine"] { --provider-art: url('./provider-icons/volcengine-color.svg'); }
+.provider-icon[data-provider-brand="zhipu"] { --provider-art: url('./provider-icons/zhipu-color.svg'); }
+.provider-icon[data-provider-brand="qwen"] { --provider-art: url('./provider-icons/qwen-color.svg'); }
+.provider-icon[data-provider-brand="siliconflow"] { --provider-art: url('./provider-icons/siliconcloud-color.svg'); }
+.provider-icon[data-provider-brand="mistral"] { --provider-art: url('./provider-icons/mistral-color.svg'); }
+.provider-icon[data-provider-brand="modelscope"] { --provider-art: url('./provider-icons/modelscope-color.svg'); }
+.provider-icon[data-provider-brand="together"] { --provider-art: url('./provider-icons/together-color.svg'); }
+.provider-icon[data-provider-brand="perplexity"] { --provider-art: url('./provider-icons/perplexity-color.svg'); }
+.provider-icon[data-provider-brand="aihubmix"] { --provider-art: url('./provider-icons/aihubmix-color.svg'); }
+
+.provider-icon[data-provider-brand="kimi"] { --provider-mask: url('./agent-icons/kimi.svg'); }
+.provider-icon[data-provider-brand="opencode"] { --provider-mask: url('./agent-icons/opencode.svg'); }
+.provider-icon[data-provider-brand="mimo"] { --provider-mask: url('./provider-icons/xiaomimimo.svg'); }
+.provider-icon[data-provider-brand="mimo"]::before { width: 82%; height: 82%; }
+.provider-icon[data-provider-brand="agnes"] { --provider-mask: url('./provider-icons/agnesai.svg'); }
+.provider-icon[data-provider-brand="moonshot"] { --provider-mask: url('./provider-icons/moonshot.svg'); }
+.provider-icon[data-provider-brand="zai"] { --provider-mask: url('./provider-icons/zai.svg'); }
+.provider-icon[data-provider-brand="openai"] { --provider-mask: url('./provider-icons/openai.svg'); }
+.provider-icon[data-provider-brand="openrouter"] { --provider-mask: url('./provider-icons/openrouter.svg'); }
+.provider-icon[data-provider-brand="ollama"] { --provider-mask: url('./provider-icons/ollama.svg'); }
+.provider-icon[data-provider-brand="groq"] { --provider-mask: url('./provider-icons/groq.svg'); }
+.provider-icon[data-provider-brand="xai"] { --provider-mask: url('./provider-icons/xai.svg'); }

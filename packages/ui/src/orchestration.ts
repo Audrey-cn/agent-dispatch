@@ -1,4 +1,4 @@
-import { automaticContext, getAuxiliaryRoles, LEGACY_CONTEXT, LEGACY_OUTPUT } from '../../core/src/router/group-context';
+import { automaticContext, automaticOutput, getAuxiliaryRoles, LEGACY_CONTEXT, LEGACY_OUTPUT } from '../../core/src/router/group-context';
 import type { AuxiliaryRole, Routes, Slot, Upstream } from './api/client';
 
 export const isGroup = (s: Slot) => s.kind === 'orchestrator' || Boolean(s.synergy?.enabled);
@@ -50,11 +50,13 @@ export function saveGroupDraft(
   draft: Slot,
   upstreams: Upstream[] = [],
 ): Routes {
+  const context = groupContext(draft, upstreams);
   const slot: Slot = {
     ...draft,
     kind: 'orchestrator',
     autoContext: usesAutoContext(draft),
-    maxTokens: groupContext(draft, upstreams),
+    maxTokens: context,
+    maxOutputTokens: usesAutoContext(draft) ? automaticOutput(draft, upstreams, context) : draft.maxOutputTokens,
     synergy: { enabled: true, auxiliaryRoles: auxiliaryRoles(draft) },
   };
   return {

@@ -53,6 +53,14 @@ it.each(['zh','en'] as const)('puts key and circuit notices in the provider deta
   })));
   expect(html).toContain(value==='zh'?'Key #1 失效 (403)':'Key #1 invalid (403)');
   expect(html).toContain('60s');
+  const info=html.slice(html.indexOf('class="provider-main-col"'), html.indexOf('class="provider-connection"'));
+  const connection=html.slice(html.indexOf('class="provider-connection"'),html.indexOf('class="provider-bound-col"'));
+  expect(info).toContain('MiMo');
+  expect(info).toContain(provider.baseUrl);
+  expect(info).not.toMatch(/protocol |net-pill-btn/);
+  expect(connection).toContain('protocol openai');
+  expect(connection).toContain('net-pill-btn');
+  expect(connection).not.toMatch(/403|60s/);
   expect(html).not.toContain('secret');
   expect(html.slice(html.indexOf('class="icon-actions"'))).not.toMatch(/403|60s/);
   expect(noop).not.toHaveBeenCalled();

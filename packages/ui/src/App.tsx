@@ -903,11 +903,15 @@ export default function App() {
         openBackups={openBackups}
         setPage={setPage}
       />
-      {diagOpen && client && (
+      {client && connection && (
         <DiagnosticsModal
+          key={connection.baseUrl}
+          gateway={connection.baseUrl}
+          open={diagOpen}
+          providers={upstreams}
           records={records}
           onClose={() => setDiagOpen(false)}
-          onRun={(deep) => client.runDiagnostics(deep)}
+          onRun={() => client.runDiagnostics(true)}
           onAction={handleDiagnosticAction}
           onNetwork={applyNetwork}
         />

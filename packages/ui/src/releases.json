@@ -1,5 +1,22 @@
 [
   {
+    "version": "1.0.4",
+    "zh": [
+      "检查更新时减少 GitHub API 请求。遇到限流（403 或 429）时，可通过稳定版链接确认版本并用对应的 SHA-256 清单核验安装包。",
+      "按供应商和套餐选用预设，自动填写协议、地址和候选模型。升级保留原地址，使用旧版火山方舟预设的用户请核对套餐和密钥。",
+      "新建模型时自动建议上下文、输出上限和思考档位。支持从 CC Switch 导入更多模型参数，保留手动设置。",
+      "网关体检首次确认后，每轮会发送少量真实推理请求，可能计费。重新打开可查看上次结果。网络建议需经两轮检测确认。",
+      "供应商和单模型显示品牌图标，接口类型与网络模式分列。客户端接入按品牌相邻排列，方便找到 Claude Code 和 Claude Desktop。"
+    ],
+    "en": [
+      "Update checks use fewer GitHub API calls. On rate limits (403 or 429), Dispatch can confirm the stable release via its link and verify the package against its SHA-256 list.",
+      "Choose a provider and plan to fill in the protocol, endpoint and model suggestions. Upgrades keep existing endpoints. Check your plan and key if you used an older Volcengine Ark preset.",
+      "New models get suggested context and output limits and reasoning levels. Import more model settings from CC Switch while keeping manual overrides.",
+      "After a one-time confirmation, each health check runs short, potentially billable model requests. Reopening shows past results. Network advice requires two consistent checks.",
+      "Providers and individual models show brand icons. Protocol and network mode have separate columns. Related clients, including Claude Code and Claude Desktop, appear together."
+    ]
+  },
+  {
     "version": "1.0.3",
     "zh": [
       "Dispatch 专注于本地网关与协议修复。客户端用一个开关接管或恢复，单模型和编排组在同一页管理。",

@@ -6,6 +6,7 @@ import {constants} from 'node:fs';
 import {basename, dirname, join, resolve} from 'node:path';
 import {promisify} from 'node:util';
 import {installer, newer, type VerifiedDownload} from './updates.js';
+import {waitForInstaller} from './update-handoff.js';
 
 const run=promisify(execFile);
 const prefix='.dispatch-update-';
@@ -45,6 +46,7 @@ async function validateBundle(bundle:string,version:string,arch:string) {
   // Electron's fs hooks open ASAR archives and keep the DMG busy until exit.
   // Check the regular file outside Electron so hdiutil can unmount it.
   await run('/bin/test',['-s',join(bundle,'Contents/Resources/app.asar')]);
+  await run('/bin/test',['-s',join(bundle,'Contents/Resources/ui/index.html')]);
 }
 
 export async function stageUpdate(download:VerifiedDownload, current:string, bundle:string) {
@@ -93,12 +95,27 @@ pid=$3
 launcher=$4
 name=$(basename "$stage")
 cd "$stage"
+can_swap() {
+  test -x "$launcher" && test -w . && test -w "$(dirname "$target")" || return 1
+  for dir in "$target" "$stage" next.app; do
+    test -d "$dir" && test ! -L "$dir" || return 1
+  done
+  for unused in ready previous.disabled failed.disabled; do
+    test ! -e "$unused" && test ! -L "$unused" || return 1
+  done
+}
+can_swap || exit 2
+printf 'READY\n'
+exec > /dev/null
 for i in {1..300}; do
   if ! kill -0 "$pid" 2>/dev/null; then break; fi
   sleep .2
 done
 if kill -0 "$pid" 2>/dev/null; then exit 1; fi
-if ! mv "$target" previous.app; then "$launcher" "$target"; exit 1; fi
+if ! can_swap || ! mv "$target" previous.disabled; then
+  "$launcher" "$target" --args --dispatch-install-failed
+  exit 1
+fi
 if mv next.app "$target"; then
   "$launcher" -n -W "$target" --args "--dispatch-update=$name" &
   opening=$!
@@ -107,29 +124,25 @@ if mv next.app "$target"; then
     sleep .25
   done
   if test -f ready; then
-    mv -n previous.app "$HOME/.Trash/Dispatch-$name.disabled" 2>/dev/null || exit 0
-    if test ! -e previous.app; then
+    mv -n previous.disabled "$HOME/.Trash/Dispatch-$name.disabled" 2>/dev/null || exit 0
+    if test ! -e previous.disabled; then
       unlink ready
       cd ..
       rmdir "$stage"
     fi
     exit 0
   fi
-  mv "$target" failed.app
+  mv "$target" failed.disabled
 fi
-mv previous.app "$target"
+mv previous.disabled "$target"
 "$launcher" "$target" --args --dispatch-rollback
 `;
 
 export async function launchSwap(bundle:string,stage:string) {
   const child=spawn('/bin/bash',['-c',swapScript,'dispatch-update',bundle,stage,String(process.pid),'/usr/bin/open'],{
-    detached:true,stdio:'ignore',cwd:stage,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',HOME:process.env.HOME},
+    detached:true,stdio:['ignore','pipe','ignore'],cwd:stage,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',HOME:process.env.HOME},
   });
-  await new Promise<void>((ok,fail)=>{
-    child.once('error',fail);
-    child.once('spawn',ok);
-  });
-  child.unref();
+  await waitForInstaller(child);
 }
 
 export const updateArg=process.argv.find(a=>/^--dispatch-update=\.dispatch-update-[a-zA-Z0-9]{6}$/.test(a));

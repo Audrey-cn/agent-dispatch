@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type UpstreamProfile, type UpstreamProtocol } from "../types.js";
+import { parse as parseToml } from "smol-toml";
+import type { ModelHint, UpstreamProfile, UpstreamProtocol } from "../types.js";
+import { cleanModelHint } from "./model-defaults.js";
 import { type BridgeStore, validateUpstreamUrl } from "./store.js";
 
 import { applyAccounts, previewAccounts, type AccountChoice, type AccountMatch } from "./account-import.js";
@@ -16,6 +18,7 @@ export interface CcSwitchCandidate extends AccountMatch {
   baseUrl: string;
   defaultModel?: string;
   enabledModels?: string[];
+  modelHints?: Record<string, ModelHint>;
   hasApiKey: boolean;
   apiKeyMasked: string;
   alreadyExists: boolean;
@@ -49,9 +52,87 @@ function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function extractTomlString(toml: string, key: string): string {
-  const re = new RegExp(`^\\s*${key}\\s*=\\s*["']([^"']+)["']`, "m");
-  return re.exec(toml)?.[1]?.trim() ?? "";
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function modelId(value: unknown) {
+  const id = str(value);
+  return id.length > 256 || /[\u0000-\u001f\u007f]/.test(id) || ["__proto__", "prototype", "constructor"].includes(id) ? "" : id;
+}
+
+function envLimit(value: unknown) {
+  return typeof value === "number" ? value : /^\d+$/.test(str(value)) ? Number(value) : undefined;
+}
+
+function singleModel(name: unknown, options: Record<string, unknown> = {}) {
+  const suffix = /\[(\d+)([km])\]$/i.exec(str(name));
+  const defaultModel = modelId(suffix ? str(name).slice(0, -suffix[0].length) : name);
+  if (!defaultModel) return {};
+  const context = suffix && Number(suffix[1]) * (suffix[2]!.toLowerCase() === "m" ? 1_000_000 : 1_000);
+  const hint = cleanModelHint({ ...options, maxTokens: options.maxTokens ?? context });
+  return { defaultModel, enabledModels: [defaultModel],
+    ...(hint ? { modelHints: { [defaultModel]: hint } } : {}) };
+}
+
+// A CC Switch row can store just one implicit provider. In a live Codex
+// config, even a lone provider may be dormant and unrelated to auth.json.
+export function parseCodexAccount(toml: string, rowKey: string, source: "cc-switch" | "codex") {
+  let root: Record<string, unknown>;
+  try {
+    root = parseToml(toml.replace(/^\uFEFF/, ""), { integersAsBigInt: "asNeeded", unsafeKeyBehaviour: "throw" });
+  } catch {
+    return undefined; // TOML errors may quote credentials.
+  }
+  if (root.profile !== undefined) return undefined;
+  const providers = record(root.model_providers);
+  if (root.model_providers !== undefined && !providers) return undefined;
+  const ids = Object.keys(providers ?? {});
+  const selected = str(root.model_provider);
+  if (root.model_provider !== undefined && !selected) return undefined;
+  const id = selected || (source === "cc-switch" && ids.length === 1 ? ids[0] : undefined);
+  let table = root;
+  if (ids.length || (id && id !== "openai")) {
+    if (!providers || !id || !Object.hasOwn(providers, id)) return undefined;
+    const active = record(providers[id]);
+    if (!active || !str(active.base_url)) return undefined;
+    table = active;
+  }
+  if (["aws", "auth", "gateway_oauth", "env_http_headers"].some(key => Object.hasOwn(table, key))) return undefined;
+  if (table.env_key !== undefined && table.env_key !== "OPENAI_API_KEY") return undefined;
+  if (table.wire_api !== undefined && table.wire_api !== "chat" && table.wire_api !== "responses") return undefined;
+  if (table.base_url !== undefined && !str(table.base_url)) return undefined;
+  if (table === root && root.openai_base_url !== undefined && !str(root.openai_base_url)) return undefined;
+  if (table.experimental_bearer_token !== undefined && !str(table.experimental_bearer_token)) return undefined;
+  if (Object.keys(record(table.http_headers) ?? {}).some(key => /^(authorization|x-api-key|api-key)$/i.test(key))) return undefined;
+  // A local relay can opt out of OpenAI auth. Its credential cannot then
+  // be inferred from the user's independent official account.
+  if (source === "codex" && !table.experimental_bearer_token &&
+      (table.requires_openai_auth === false || table.env_key !== undefined)) return undefined;
+  const baseUrl = str(table.base_url) || str(root.openai_base_url) || "https://api.openai.com/v1";
+  const protocol: UpstreamProtocol = table.wire_api === "chat" ? "openai" : "openai-responses";
+  const apiKey = str(table.experimental_bearer_token) || rowKey;
+  const effort = str(root.model_reasoning_effort);
+  return { protocol, baseUrl, apiKey, ...singleModel(root.model, {
+    maxTokens: root.model_context_window, defaultEffort: effort,
+    ...(effort === "none" ? { supportsThinking: false } : {}),
+  }) };
+}
+
+function agyModels(gateway: Record<string, unknown>, legacyModel: unknown) {
+  const listed = Array.isArray(gateway.models) ? gateway.models.map(modelId).filter(Boolean) : [];
+  const defaultModel = modelId(gateway.defaultModel) || listed[0] || modelId(legacyModel);
+  if (!defaultModel) return {};
+  const enabledModels = [...new Set([defaultModel, ...listed])];
+  const options = record(gateway.modelOptions);
+  const modelHints: Record<string, ModelHint> = {};
+  for (const model of enabledModels) {
+    const raw = record(options?.[model]);
+    if (!raw) continue;
+    const hint = cleanModelHint({ ...raw, efforts: raw.effortVariants });
+    if (hint) modelHints[model] = hint;
+  }
+  return { defaultModel, enabledModels, ...(Object.keys(modelHints).length ? { modelHints } : {}) };
 }
 
 function parseRow(row: Record<string, unknown>): ParsedCandidate | undefined {
@@ -70,49 +151,54 @@ function parseRow(row: Record<string, unknown>): ParsedCandidate | undefined {
     return undefined;
   }
 
-  const env = (settings.env && typeof settings.env === "object" && !Array.isArray(settings.env))
-    ? settings.env as Record<string, unknown>
-    : {};
-
-  let protocol: UpstreamProtocol | undefined;
-  let baseUrl = "";
-  let apiKey = "";
-  let defaultModel = "";
-
+  const env = record(settings.env) ?? {};
+  let protocol: UpstreamProtocol;
+  let baseUrl: string;
+  let apiKey: string;
+  let models: Pick<CcSwitchCandidate, "defaultModel" | "enabledModels" | "modelHints">;
   if (appType === "claude") {
     protocol = "anthropic";
     baseUrl = str(env.ANTHROPIC_BASE_URL) || "https://api.anthropic.com";
     apiKey = str(env.ANTHROPIC_AUTH_TOKEN) || str(env.ANTHROPIC_API_KEY);
-    defaultModel = str(env.ANTHROPIC_MODEL) || str(env.ANTHROPIC_DEFAULT_SONNET_MODEL);
+    models = singleModel(str(env.ANTHROPIC_MODEL) || str(env.ANTHROPIC_DEFAULT_SONNET_MODEL), {
+      maxTokens: envLimit(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS),
+      maxOutputTokens: envLimit(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS),
+    });
   } else if (appType === "codex") {
-    const configToml = str(settings.config);
-    const auth = (settings.auth && typeof settings.auth === "object" && !Array.isArray(settings.auth))
-      ? settings.auth as Record<string, unknown>
-      : {};
-    const wireApi = extractTomlString(configToml, "wire_api");
-    protocol = wireApi === "chat" ? "openai" : "openai-responses";
-    baseUrl = extractTomlString(configToml, "base_url") || "https://api.openai.com/v1";
-    apiKey = str(auth.OPENAI_API_KEY) || str(env.OPENAI_API_KEY);
-    defaultModel = extractTomlString(configToml, "model");
+    if (settings.config !== undefined && typeof settings.config !== "string") return undefined;
+    const key = str(record(settings.auth)?.OPENAI_API_KEY) || str(env.OPENAI_API_KEY);
+    const account = parseCodexAccount(str(settings.config), key, "cc-switch");
+    if (!account) return undefined;
+    ({ protocol, baseUrl, apiKey, ...models } = account);
   } else if (appType === "gemini") {
     protocol = "google-native";
     baseUrl = str(env.GOOGLE_GEMINI_BASE_URL) || "https://generativelanguage.googleapis.com";
     apiKey = str(env.GEMINI_API_KEY) || str(env.GOOGLE_API_KEY);
-    defaultModel = str(env.GEMINI_MODEL);
+    models = singleModel(env.GEMINI_MODEL);
   } else if (appType === "agy") {
-    const gw = (settings.gateway && typeof settings.gateway === "object" && !Array.isArray(settings.gateway))
-      ? settings.gateway as Record<string, unknown>
-      : {};
+    const gw = record(settings.gateway) ?? {};
     const wire = str(gw.wireProtocol);
+    if (wire && wire !== "genai" && wire !== "openai") return undefined;
     protocol = wire === "openai" ? "openai" : "google-native";
-    baseUrl = str(gw.baseUrl) || str(settings.baseUrl) || str(env.ANTHROPIC_BASE_URL);
-    apiKey = str(gw.apiKey) || str(settings.apiKey) || str(env.ANTHROPIC_AUTH_TOKEN) || str(env.ANTHROPIC_API_KEY);
-    defaultModel = str(gw.defaultModel) || str(settings.model);
+    // CC Switch stores the endpoint and credential in Gemini env, with
+    // gateway holding only the protocol and model table. Keep legacy pairs.
+    if (str(env.GOOGLE_GEMINI_BASE_URL)) {
+      baseUrl = str(env.GOOGLE_GEMINI_BASE_URL);
+      apiKey = str(env.GEMINI_API_KEY) || str(env.GOOGLE_API_KEY);
+    } else if (str(gw.baseUrl) || str(gw.url)) {
+      baseUrl = str(gw.baseUrl) || str(gw.url);
+      apiKey = str(gw.apiKey);
+    } else if (str(settings.baseUrl)) {
+      baseUrl = str(settings.baseUrl);
+      apiKey = str(settings.apiKey);
+    } else {
+      baseUrl = str(env.ANTHROPIC_BASE_URL);
+      apiKey = str(env.ANTHROPIC_AUTH_TOKEN) || str(env.ANTHROPIC_API_KEY);
+    }
+    models = agyModels(gw, settings.model);
   } else {
     return undefined;
   }
-
-  if (defaultModel) defaultModel = defaultModel.replace(/\[\d+[kKmM]\]$/, "").trim();
 
   if (!baseUrl) return undefined;
   let parsedUrl: URL;
@@ -129,7 +215,7 @@ function parseRow(row: Record<string, unknown>): ParsedCandidate | undefined {
     name,
     protocol,
     baseUrl: baseUrl.replace(/\/+$/, ""),
-    ...(defaultModel ? { defaultModel, enabledModels: [defaultModel] } : {}),
+    ...models,
     apiKey,
     hasApiKey: apiKey.length > 0,
     apiKeyMasked: maskSecret(apiKey),

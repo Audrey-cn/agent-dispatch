@@ -1970,7 +1970,7 @@ it("lets updates proceed with an open inspector but waits for model requests", a
     await waiting;
     emit(res, [openAIAnswer("done")]);
   });
-  const {gateway, admin, generate} = await setup([profile("chat", "openai", upstream)]);
+  const {gateway, admin, generate, url} = await setup([profile("chat", "openai", upstream)]);
   const stream = await admin("inspector/stream");
   expect(stream.status).toBe(200);
   expect(gateway.activeRequests).toBe(0);
@@ -1982,8 +1982,13 @@ it("lets updates proceed with an open inspector but waits for model requests", a
   await (await request).text();
   expect(gateway.activeRequests).toBe(0);
   expect(gateway.beginRestart()).toBe(true);
+  const updating = await fetch(url + "/health");
+  expect(updating.status).toBe(503);
+  expect(updating.headers.get("retry-after")).toBe("5");
+  expect(await updating.json()).toEqual({status: "restarting"});
   expect((await generate({contents:[]})).status).toBe(503);
   gateway.cancelRestart();
+  expect(await (await fetch(url + "/health")).json()).toEqual({status: "ok"});
   expect((await generate({contents:[{role:"user",parts:[{text:"hi"}]}]})).status).toBe(200);
   await stream.body?.cancel();
 });
@@ -2005,13 +2010,13 @@ it("keeps automatic windows in sync through tray switches, edits and upstream de
     const response = await fetch(url + "/v1beta/models", { headers: { "x-agy-bridge-token": gateway.bridgeToken } });
     expect((await response.json()).models[0].inputTokenLimit).toBe(window);
   }
-  await check(1_048_576);
+  await check(1_000_000);
   expect((await admin("routes/primary", "POST", {
     slotId: slot.slotId, previous: slot.targets, upstreamId: short.id,
   })).status).toBe(200);
   await check(131_072);
   expect((await admin("routes", "PUT", config)).status).toBe(200);
-  await check(1_048_576);
+  await check(1_000_000);
   long.defaultModel = "deepseek-chat";
   expect((await admin("upstreams", "PUT", { version: 1, upstreams: [long, short] })).status).toBe(200);
   await check(131_072);

@@ -24,7 +24,7 @@ export interface IpcContext {
   cachedUpdate(): UpdateState | undefined;
   language(): string;
   setLanguage(lang: string): void;
-  recordUpdateSuccess(): void;
+  deckReady(): void;
   readDesktopPrefs(): DesktopPrefs;
   updateDesktopPrefs(patch: Partial<DesktopPrefs>): DesktopPrefs;
   openDeckAt(page?: string, openDiag?: boolean): void;

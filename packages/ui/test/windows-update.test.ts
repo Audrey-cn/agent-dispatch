@@ -5,10 +5,38 @@ import { createHash } from 'node:crypto';
 import { appendFile, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { windowsSwapScript } from '../../../apps/desktop/src/windows-update';
+import { windowsInstallPath, windowsSwapScript } from '../../../apps/desktop/src/windows-update';
+import { waitForInstaller } from '../../../apps/desktop/src/update-handoff';
+
+it('only auto-updates Dispatch installations under the local Programs folder', () => {
+  const local = 'C:/Users/Fixture/AppData/Local';
+  for (const folder of ['Dispatch', '@dispatchdesktop'])
+    expect(windowsInstallPath(local + '/Programs/' + folder + '/Dispatch.exe', local, false)).toBe(true);
+  for (const exe of ['D:/Dispatch.exe', local + '/Programs/OtherApp/Dispatch.exe', 'Dispatch.exe'])
+    expect(windowsInstallPath(exe, local, false)).toBe(false);
+});
+
+it.each(['READY\n', 'READY\r\n', 'NOT READY\r\n', 'silent', 'exit'])(
+  'requires an explicit installer acknowledgement before quitting (%j)',
+  async response => {
+    const program = response === 'exit' ? 'process.exit(2)' :
+      'setInterval(() => {}, 1000);' +
+      (response === 'silent' ? '' : 'process.stdout.write(' + JSON.stringify(response) + ');');
+    const helper = spawn(process.execPath, ['-e', program], {
+      windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    try {
+      const handoff = waitForInstaller(helper, response === 'silent' ? 100 : 5000);
+      if (response.startsWith('READY')) await expect(handoff).resolves.toBeUndefined();
+      else await expect(handoff).rejects.toThrow();
+    } finally {
+      if (!helper.killed && helper.exitCode === null) helper.kill();
+    }
+  },
+);
 
 // Test the real waiting and restart helper without changing an installed application.
-it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed'])(
+it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed', 'no-recovery'])(
   'runs a Windows handoff fixture: %s',
   async (outcome) => {
     const root = await mkdtemp(join(tmpdir(), 'Dispatch test '));
@@ -35,7 +63,7 @@ it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed'])(
         }`,
       );
       execFileSync(compiler, ['/nologo', '/target:exe', '/out:' + installer, source], { windowsHide: true });
-      await copyFile(installer, old);
+      if (outcome !== 'no-recovery') await copyFile(installer, old);
       const body = await readFile(installer);
       const child = spawn(
         'powershell.exe',
@@ -68,11 +96,13 @@ it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed'])(
       let diagnostic = '';
       child.stderr.on('data', (chunk) => (diagnostic += String(chunk)));
       const closed = once(child, 'exit');
-      const ready = await Promise.race([
-        once(child.stdout, 'data').then(([data]) => String(data)),
-        closed.then(() => 'exited'),
-      ]);
-      expect(ready).toContain('READY');
+      if (outcome === 'no-recovery') {
+        await expect(waitForInstaller(child)).rejects.toThrow();
+        await expect(readFile(log)).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(parent.exitCode).toBeNull();
+        return;
+      }
+      await waitForInstaller(child);
       await expect(readFile(log)).rejects.toMatchObject({ code: 'ENOENT' });
       if (outcome === 'modified') await appendFile(installer, 'changed');
       parent.kill();

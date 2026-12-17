@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { UpstreamError } from "../adapters/shared.js";
 import { object } from "../config/atomic.js";
-import { DEFAULT_SANITIZER_FLAGS, type UpstreamProfile, type UpstreamProtocol } from "../types.js";
+import { DEFAULT_SANITIZER_FLAGS, type ModelHint, type UpstreamProfile, type UpstreamProtocol } from "../types.js";
 import { importRevision } from "./import-plan.js";
 import { type BridgeStore, isLoopbackService, isPlaceholder, maskedUrl, validateUpstreams } from "./store.js";
 
@@ -13,6 +13,7 @@ export type Account = {
   apiKey: string;
   defaultModel?: string;
   enabledModels?: string[];
+  modelHints?: Record<string, ModelHint>;
 };
 export type AccountChoice = {
   sourceId: string;
@@ -78,7 +79,7 @@ function poolCompatible(account: Account, candidate: Account | UpstreamProfile) 
 
 function fingerprint(item: Account, current: UpstreamProfile[]) {
   return importRevision([item.sourceId, item.name, item.protocol, item.baseUrl, item.apiKey,
-    item.defaultModel, item.enabledModels, current]);
+    item.defaultModel, item.enabledModels, item.modelHints, current]);
 }
 
 export function previewAccounts<T extends Account>(accounts: T[], existing: UpstreamProfile[]) {
@@ -140,6 +141,8 @@ export function applyAccounts(store: BridgeStore, accounts: Account[], choices: 
       pool.apiKeys = [...new Set([...keys(pool), item.apiKey])];
       pool.enabledModels = [...new Set([pool.defaultModel, ...(pool.enabledModels ?? []), item.defaultModel,
         ...(item.enabledModels ?? [])].filter((model): model is string => !!model))];
+      // Pooling adds credentials. It must not replace settings on an existing model.
+      if (item.modelHints) pool.modelHints = { ...item.modelHints, ...pool.modelHints };
       if (source) pool.importSources = [...(pool.importSources ?? []), source];
       outcomes.push({ sourceId, action: "pooled", providerId: pool.id });
       continue;
@@ -149,7 +152,7 @@ export function applyAccounts(store: BridgeStore, accounts: Account[], choices: 
       id: nextId(item, next),
       name: item.sourceId.startsWith("cc::") ? item.name + " (CC Switch)" : item.name,
       protocol: item.protocol, baseUrl: item.baseUrl, apiKey: item.apiKey,
-      defaultModel: item.defaultModel, enabledModels: item.enabledModels,
+      defaultModel: item.defaultModel, enabledModels: item.enabledModels, modelHints: item.modelHints,
       ...(source ? { importSources: [source] } : {}),
       ...(isLoopbackService(url) && url.port === "11434" ? { allowUnauthenticated: true } : {}),
       enabled: true, sanitizer: { ...DEFAULT_SANITIZER_FLAGS },

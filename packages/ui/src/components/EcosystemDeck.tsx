@@ -14,6 +14,8 @@ import { Prompt } from './Workspace';
 import { isGroup } from '../orchestration';
 import type { AgentAPI, DispatchAdminClient, Routes } from '../api/client';
 import { AgentAccess, type AgentBridge } from './AgentAccess';
+import { groupClientFamilies } from './AgentList';
+import { AgentLogo } from './AgentPoster';
 import { ClientAccess, type ClientSetup } from './ClientAccess';
 import { CC_SWITCH_TARGETS, type DeepLinkTarget } from '../../../core/src/config/cc-switch-link';
 import { useI18n } from '../i18n.js';
@@ -40,7 +42,8 @@ export interface EcosystemDeckProps {
 
 export { CC_SWITCH_TARGETS, ccSwitchLink } from '../../../core/src/config/cc-switch-link';
 
-import { AgentLogo } from './AgentPoster';
+const targetAgent = (target: DeepLinkTarget) => target.app === 'agy' ? 'antigravity' : target.app;
+const importTargets = groupClientFamilies(CC_SWITCH_TARGETS, targetAgent);
 
 function ClientModels({
   routes,
@@ -415,8 +418,7 @@ export default function EcosystemDeck({
         </p>
 
         <div className="eco-deeplink-grid">
-          {CC_SWITCH_TARGETS.map((target) => {
-            const agentId = target.app === 'agy' ? 'antigravity' : target.app;
+          {importTargets.map((target) => {
             return (
               <button
                 key={target.app}
@@ -425,7 +427,7 @@ export default function EcosystemDeck({
                 onClick={() => launchDeepLink(target)}
               >
                 <span aria-hidden="true" className="client-initial">
-                  <AgentLogo id={agentId}/>
+                  <AgentLogo id={targetAgent(target)}/>
                 </span>
                 <span>{lang === 'zh' ? target.labelZh : target.labelEn}</span>
                 <ExternalLink size={12} style={{ marginLeft: 'auto', opacity: 0.55 }} />

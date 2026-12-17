@@ -31,8 +31,8 @@ export function resolveModelQuirkProfile(model: string, baseUrl = ""): ModelQuir
   const m = model.toLowerCase().trim();
   const host = baseUrl.toLowerCase();
 
-  // OpenAI o-series (o1, o3, o4-mini) & GPT-5 reasoning family
-  if (/(^|\/)(o1|o3|o4)([-_.]|$)|(^|\/)gpt-5(\b|[-_.])/.test(m)) {
+  // OpenAI o-series (o1, o3, o4-mini) & GPT-5/6 reasoning families
+  if (/(^|\/)(o1|o3|o4)([-_.]|$)|(^|\/)gpt-[56](\b|[-_.])/.test(m)) {
     return {
       family: "openai-reasoning",
       useMaxCompletionTokens: true,

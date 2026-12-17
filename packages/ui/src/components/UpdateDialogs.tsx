@@ -155,12 +155,12 @@ export function UpdateDialogs({
         <p>
           {update.manual
             ? zh
-              ? '请打开已校验的安装包，手动完成更新。'
-              : 'Open the verified download to finish installing.'
+              ? '请打开已校验的安装包手动更新。如有请求正在处理，请先等它结束。'
+              : 'Let any active requests finish before opening the verified installer.'
             : update.active
               ? zh
-                ? '正在处理请求。确认后将在请求结束时安装并重启，可在设置中取消等待。'
-                : 'Requests are running. You can cancel the queued restart in Settings.'
+                ? '请求结束后将安装并重启，网关会短暂离线。可在设置中取消等待。'
+                : 'Dispatch will restart after current requests finish. The gateway will briefly go offline. You can cancel the wait in Settings.'
               : zh
                 ? '安装时 Dispatch 将重启，网关会短暂离线。请先保存工作。'
                 : 'Dispatch will restart and the gateway will briefly go offline. Save your work first.'}

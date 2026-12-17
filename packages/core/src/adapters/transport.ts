@@ -179,6 +179,8 @@ function directNodeFetch(url: URL, init: RequestInit): Promise<Response> {
   });
 }
 
+class ProxyConnectRejected extends Error {}
+
 function proxyNodeFetch(target: URL, init: RequestInit, proxyUrlStr: string): Promise<Response> {
   const proxy = new URL(proxyUrlStr);
   const proxyPort = Number(proxy.port) || (proxy.protocol === "https:" ? 443 : 80);
@@ -237,7 +239,7 @@ function proxyNodeFetch(target: URL, init: RequestInit, proxyUrlStr: string): Pr
       socket.off("data", onData);
       const statusLine = headBuf.slice(0, headBuf.indexOf("\r\n"));
       if (!/^HTTP\/1\.[01]\s+200\b/i.test(statusLine)) {
-        return fail(new Error(`Proxy CONNECT failed: ${statusLine}`));
+        return fail(new ProxyConnectRejected(`Proxy CONNECT failed: ${statusLine}`));
       }
       const tlsSocket = tlsConnect({ socket, servername: target.hostname });
       tlsSocket.on("error", fail);
@@ -286,29 +288,59 @@ export async function dispatchFetch(
   return fetch(url, init);
 }
 
+interface NetworkPing {
+  ok: boolean;
+  ms: number;
+  status?: number;
+}
+
 async function pingEndpoint(
   url: URL,
   mode: "direct" | "system-proxy",
   signal: AbortSignal,
   proxyUrl?: string,
-): Promise<{ ok: boolean; ms: number }> {
+): Promise<NetworkPing> {
   const started = performance.now();
-  const timeout = AbortSignal.timeout(4_000);
-  const combined = AbortSignal.any([signal, timeout]);
+  const combined = AbortSignal.any([signal, AbortSignal.timeout(4_000)]);
   try {
     const res = await dispatchFetch(url, { method: "HEAD", signal: combined, redirect: "manual" }, mode, proxyUrl);
     await res.body?.cancel();
-    // Any HTTP response (even 401/404/405) proves network reachability and measures RTT accurately.
-    return { ok: res.status > 0 && res.status < 500, ms: Math.round(performance.now() - started) };
-  } catch {
+    // A missing root page or unsupported HEAD is normal. Auth, rate limits and
+    // server failures cannot tell us which route is faster or usable.
+    const ok = res.ok || res.status === 404 || res.status === 405;
+    return { ok, status: res.status, ms: Math.round(performance.now() - started) };
+  } catch (error) {
+    // CONNECT 407/429/5xx are HTTP policy failures, not transport timings.
+    if (error instanceof ProxyConnectRejected) throw error;
     return { ok: false, ms: Math.round(performance.now() - started) };
   }
+}
+
+function compareNetworkPings(direct: NetworkPing, proxy: NetworkPing, mode: NetworkMode): NetworkAdvice | undefined {
+  if ((!direct.ok && direct.status) || (!proxy.ok && proxy.status)) return undefined;
+  const stats = {
+    directOk: direct.ok, ...(direct.ok ? { directMs: direct.ms } : {}),
+    proxyOk: proxy.ok, ...(proxy.ok ? { proxyMs: proxy.ms } : {}),
+  };
+  if (!direct.ok && !proxy.ok) return { ...stats, reason: "both_unreachable" };
+  if (!direct.ok) return { ...stats, recommended: "system-proxy", reason: "direct_unreachable" };
+  if (!proxy.ok) return { ...stats, recommended: "direct", reason: "proxy_unreachable" };
+
+  // A pinned mode is a user preference. Never try to reverse it for latency.
+  // Only compare equivalent origin responses, not e.g. a fast proxy error page.
+  if (mode === "auto" && direct.status === proxy.status) {
+    const faster = (a: number, b: number) => b - a >= 200 && b >= a * 1.6;
+    if (faster(direct.ms, proxy.ms)) return { ...stats, recommended: "direct", reason: "direct_faster" };
+    if (faster(proxy.ms, direct.ms)) return { ...stats, recommended: "system-proxy", reason: "proxy_faster" };
+  }
+  return { ...stats, reason: "comparable" };
 }
 
 export async function probeNetworkAdvice(
   baseUrl: string,
   signal: AbortSignal,
   systemProxyOverride?: string,
+  mode: NetworkMode = "auto",
 ): Promise<NetworkAdvice | undefined> {
   let url: URL;
   try {
@@ -318,65 +350,24 @@ export async function probeNetworkAdvice(
   } catch {
     return undefined;
   }
-  if (isLoopback(url)) return undefined;
+  if (isLoopback(url) || signal.aborted) return undefined;
   const proxyUrl = systemProxyOverride ?? detectSystemProxy();
   if (!proxyUrl) return undefined;
 
-  const [direct, proxy] = await Promise.all([
-    pingEndpoint(url, "direct", signal),
-    pingEndpoint(url, "system-proxy", signal, proxyUrl),
-  ]);
+  async function sample() {
+    const pair = await Promise.all([
+      pingEndpoint(url, "direct", signal),
+      pingEndpoint(url, "system-proxy", signal, proxyUrl),
+    ]).catch(() => undefined);
+    return pair && compareNetworkPings(pair[0], pair[1], mode);
+  }
 
-  if (!direct.ok && proxy.ok) {
-    return {
-      recommended: "system-proxy",
-      directOk: false,
-      proxyOk: true,
-      proxyMs: proxy.ms,
-      reason: "direct_unreachable",
-    };
-  }
-  if (direct.ok && !proxy.ok) {
-    return {
-      recommended: "direct",
-      directOk: true,
-      directMs: direct.ms,
-      proxyOk: false,
-      reason: "proxy_unreachable",
-    };
-  }
-  if (direct.ok && proxy.ok) {
-    if (direct.ms * 1.35 < proxy.ms && proxy.ms - direct.ms >= 80) {
-      return {
-        recommended: "direct",
-        directOk: true,
-        directMs: direct.ms,
-        proxyOk: true,
-        proxyMs: proxy.ms,
-        reason: "direct_faster",
-      };
-    }
-    if (proxy.ms * 1.35 < direct.ms && direct.ms - proxy.ms >= 80) {
-      return {
-        recommended: "system-proxy",
-        directOk: true,
-        directMs: direct.ms,
-        proxyOk: true,
-        proxyMs: proxy.ms,
-        reason: "proxy_faster",
-      };
-    }
-    return {
-      directOk: true,
-      directMs: direct.ms,
-      proxyOk: true,
-      proxyMs: proxy.ms,
-      reason: "comparable",
-    };
-  }
-  return {
-    directOk: false,
-    proxyOk: false,
-    reason: "both_unreachable",
-  };
+  // Confirm only a candidate change. Normal checks cost one pair of unauthenticated
+  // HEADs. A single cold handshake or timeout must never cause a recommendation.
+  const first = await sample();
+  if (signal.aborted) return undefined;
+  if (!first?.recommended) return first;
+  if (first.recommended === mode) return undefined;
+  const second = await sample();
+  return !signal.aborted && second?.reason === first.reason ? second : undefined;
 }

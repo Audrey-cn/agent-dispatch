@@ -75,6 +75,15 @@ export function AppNotices({
   const L = (a: string, b: string) => (zh ? a : b);
   const destination = requestFailure && configurationLinks(requestFailure)[0];
   const hint = requestFailure && destination && diagnoseRecord(requestFailure,lang)?.title;
+  const { installIssue, noticeKey } = software;
+  function updateMessage(info: UpdateState) {
+    if (software.failure === 'cancel') return L('未能确认取消，请检查更新状态', 'Cancellation unconfirmed. Check update status.');
+    if (info.queued) return L('已预约在请求结束后更新', 'Update queued until idle');
+    if (software.failure === 'install') return L('无法确认安装状态', 'Installation status unknown');
+    if (installIssue) return L('安装未完成', 'Installation failed');
+    if (info.transfer === 'failed') return L('更新下载或校验未完成', 'Update download or verification failed');
+    return L(`发现 Dispatch 新版本 v${info.latest}`, `Dispatch v${info.latest} is available`);
+  }
   return (
     <NoticeBar>
       {failure && toastEl}
@@ -229,41 +238,37 @@ export function AppNotices({
           </button>
         </div>
       )}
-      {hasPendingUpdate &&
+      {(hasPendingUpdate || installIssue) &&
         availableUpdate &&
-        (availableUpdate.queued || (!availableUpdate.ready && availableUpdate.latest !== seenUpdate)) &&
+        (availableUpdate.queued || ((installIssue || !availableUpdate.ready) && noticeKey !== seenUpdate)) &&
         page !== 'settings' &&
         !software.busyUpdate && (
-          <div key="app-update" data-kind="update" className="notice-content" role="status">
-            <span>
-              {availableUpdate.queued ? L('已预约在请求结束后更新', 'Update queued until idle') : lang === 'zh'
-                ? `发现 Dispatch 新版本 v${availableUpdate.latest}`
-                : `Dispatch v${availableUpdate.latest} is available`}
-            </span>
+          <div key="app-update" data-kind="update" className="notice-content" role={installIssue ? 'alert' : 'status'}>
+            <span>{updateMessage(availableUpdate)}</span>
             <button
               type="button"
               className="primary-button"
               style={{ padding: '4px 10px', fontSize: 12 }}
               onClick={() => {
-                setSeenUpdate(availableUpdate.latest);
+                setSeenUpdate(noticeKey);
                 requestSettings('about');
                 setPage('settings');
               }}
             >
-              {availableUpdate.queued ? L('管理', 'Manage') : L('前往更新', 'Update')}
+              {availableUpdate.queued ? L('管理', 'Manage') : installIssue ? L('查看详情', 'Details') : L('前往更新', 'Update')}
             </button>
-            <button
+            {!installIssue && <button
               type="button"
               className="secondary-button"
               style={{ padding: '4px 10px', fontSize: 12 }}
               onClick={() => availableUpdate.queued ? void software.cancelUpdate() : void skipUpdate()}
             >
               {availableUpdate.queued ? L('取消等待','Cancel') : L('忽略此版本','Skip')}
-            </button>
+            </button>}
             {!availableUpdate.queued && <button
               className="icon-button"
               aria-label={L('本次关闭', 'Dismiss for this session')}
-              onClick={() => setSeenUpdate(availableUpdate.latest)}
+              onClick={() => setSeenUpdate(noticeKey)}
             >
               <X size={14} />
             </button>}

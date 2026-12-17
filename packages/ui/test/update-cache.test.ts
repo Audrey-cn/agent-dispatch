@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, writeFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, readdir, mkdir, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -71,4 +71,25 @@ it('cleans obsolete versions without touching unrelated files', async () => {
   await updater.pruneUpdates(root, '1.3.0');
   expect(await readdir(root)).toEqual(['keep.txt']);
   await expect(readFile(result.file)).rejects.toThrow();
+});
+
+it('never traverses a linked cache root during restore, pruning or download',async()=>{
+  const foreign = join(root,'user-data');
+  const linked = join(root,'updates');
+  const folder = join(foreign,'release-1.1.0');
+  await mkdir(folder,{recursive:true});
+  await writeFile(join(folder,'keep'),'untouched');
+  await symlink(foreign,linked,process.platform==='win32'?'junction':'dir');
+  expect(await updater.restoreUpdate(linked,'1.2.2')).toBeUndefined();
+  await updater.pruneUpdates(linked);
+  await expect(updater.downloadRelease('1.0.0','1.2.3',linked,undefined,{cache:true})).rejects.toThrow('Invalid cache root');
+  expect(await readFile(join(folder,'keep'),'utf8')).toBe('untouched');
+  expect(await readdir(foreign)).toEqual(['release-1.1.0']);
+});
+it('bounds the cached manifest before parsing even if its digest would pass',async()=>{
+  transfer=()=>new Response('abcdef');
+  await load();
+  const meta=join(root,'release-1.2.3','ready.json');
+  await writeFile(meta,JSON.stringify({digest,body:'x'.repeat(65537)}));
+  expect(await updater.restoreUpdate(root,'1.0.0')).toBeUndefined();
 });

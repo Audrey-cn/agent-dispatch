@@ -73,6 +73,14 @@ it.each(['zh', 'en'] as const)(
     }
   },
 );
+it('places related clients together in the CC Switch picker', () => {
+  const labels = Array.from(view([single], 'en').matchAll(/eco-deeplink-btn".*?<span>([^<]+)<\/span>/g), m => m[1]);
+  for (const [first, next] of [['Claude Code', 'Claude Desktop'], ['Gemini CLI', 'Antigravity'], ['Pi / Pi Desktop', 'Oh My Pi']] as const) {
+    expect(labels).toContain(first);
+    expect(labels[labels.indexOf(first) + 1]).toBe(next);
+  }
+});
+
 it('keeps CC Switch endpoint formats and validates all v1 import targets', () => {
   const base = 'http://127.0.0.1:23765';
   expect(CC_SWITCH_TARGETS.map((t) => t.app)).toEqual([

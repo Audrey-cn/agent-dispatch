@@ -8,6 +8,7 @@ import { UpstreamError, UpstreamImageRejection } from "../adapters/index.js";
 import { withVisionDefault } from "../router/effective-slot.js";
 import { slotNameForModel } from "../router/slot-name.js";
 import { keysOfUpstream } from "../router/key-pool.js";
+import { differentPlans } from "../router/provider-presets.js";
 import { lookupModelDefaults } from "../router/model-defaults.js";
 import { getDispatchMcpStatus, resolveAntigravityMcpConfigPath } from "../capabilities/mcp-server.js";
 import { runExternalSearchCascade } from "../capabilities/web-search.js";
@@ -178,7 +179,7 @@ export async function handleAdmin(
   function reasoningModel(target?: { upstreamId: string; model: string }) {
     if (!target) return false;
     const model = target.model || getUpstream(target.upstreamId)?.defaultModel || "";
-    return lookupModelDefaults(model).supportsThinking || capabilities.get(target.upstreamId, model)?.supportsThinking === true;
+    return lookupModelDefaults(model, getUpstream(target.upstreamId)).supportsThinking || capabilities.get(target.upstreamId, model)?.supportsThinking === true;
   }
   function probeContext(
     slotId: string, body: GenAIRequestBody,
@@ -464,7 +465,8 @@ export async function handleAdmin(
             nextBaseUrl = trimmed;
           }
         }
-        const sameOrigin = new URL(nextBaseUrl).origin === new URL(upstream.baseUrl).origin;
+        const sameOrigin = new URL(nextBaseUrl).origin === new URL(upstream.baseUrl).origin &&
+          !differentPlans(upstream, {baseUrl:nextBaseUrl, protocol:protocol ?? upstream.protocol});
         const nextApiKey = typeof apiKey === "string" && apiKey.trim() ? apiKey : sameOrigin ? upstream.apiKey : "";
         if (isPlaceholder(nextApiKey)) throw new Error("Incomplete upstream API key");
         const existingHeaders = sameOrigin ? upstream.customHeaders : undefined;
@@ -572,7 +574,7 @@ export async function handleAdmin(
       const body = object(await readBody(req));
       const deepProbe = body.deepProbe === true;
       return json(res, 200, await runGlobalDiagnostics({
-        store, takeover, circuitBreaker, keyPool, capabilities, errorLogs, sidecars, signal, deepProbe,
+        store, takeover, circuitBreaker, keyPool, capabilities, errorLogs, sidecars, usageBudget, signal, deepProbe,
       }));
     }
     case "GET /admin/usage-budget":

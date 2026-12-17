@@ -181,9 +181,11 @@ export default function SettingsDeck({
   };
   const sections = { home: Settings2, backups: Archive, connection: Network, privacy: ShieldCheck };
   const hints = {
-    home: hasUpdate
-      ? software.phase === 'ready' ? L('待安装', 'Ready to install') : L('有新版本', 'Update available')
-      : L('外观、启动、通知与更新', 'Appearance, startup, notifications and updates'),
+    home: software.update?.queued
+      ? L('等待安装', 'Installation queued')
+      : hasUpdate
+        ? software.phase === 'ready' ? L('待安装', 'Ready to install') : L('有新版本', 'Update available')
+        : L('外观、启动、通知与更新', 'Appearance, startup, notifications and updates'),
     backups: L('快照、恢复与迁移', 'Snapshots, restore and migration'),
     connection: status ? status.host + ':' + status.port : t.shell.gatewayOffline,
     privacy: L('数据存储与请求隐私', 'Data storage and request privacy'),
@@ -201,7 +203,8 @@ export default function SettingsDeck({
         role="switch"
         aria-description={compact ? sub : undefined}
         data-pref={key}
-        checked={key === 'systemNotifications' ? desktopPrefs[key] !== false : !!desktopPrefs[key]}
+        checked={key === 'systemNotifications' ? desktopPrefs[key] !== false :
+          !!desktopPrefs[key] && (key !== 'autoDownload' || desktopPrefs.autoCheckUpdates)}
         disabled={
           !hasDesktopBridge ||
           updating ||

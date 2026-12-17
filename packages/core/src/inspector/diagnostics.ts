@@ -1,14 +1,16 @@
+import { UpstreamError } from "../adapters/shared.js";
 import type { CapabilitySidecarStore } from "../capabilities/sidecars-store.js";
 import type { ConfigTakeoverManager } from "../config/takeover.js";
 import type { CapabilityStore } from "../inspector/capabilities.js";
 import type { ErrorLogStore } from "../inspector/error-log.js";
 import type { UpstreamCircuitBreaker } from "../router/circuit-breaker.js";
-import type { UpstreamKeyPool } from "../router/key-pool.js";
+import { keysOfUpstream, type UpstreamKeyPool } from "../router/key-pool.js";
 import { fetchUpstreamModels } from "../router/models-discovery.js";
 import { importRevision } from "../router/revision.js";
 import type { BridgeStore } from "../router/store.js";
-import { executeWithFailover, getAuxiliaryRoles } from "../router/topology.js";
-import type { GenAIRequestBody, InspectorRecord, TopologyContext, UpstreamProfile } from "../types.js";
+import { executeWithFailover, getAuxiliaryRoles, resolveRouteTarget } from "../router/topology.js";
+import type { GenAIRequestBody, GenAIStreamFrame, ModelSlot, TopologyContext, UpstreamProfile } from "../types.js";
+import { BudgetDeclined, type UsageBudgetStore } from "./usage-budget.js";
 
 export type DiagnosticSeverity = "error" | "warn" | "ok";
 export type DiagnosticCategory = "environment" | "network" | "credentials" | "topology" | "deep_probe";
@@ -51,23 +53,121 @@ function isOllamaLocal(baseUrl: string): boolean {
   try {
     const u = new URL(baseUrl);
     const h = u.hostname.toLowerCase();
-    return (h === "127.0.0.1" || h === "localhost" || h === "::1") && u.port === "11434";
+    return (h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]") && u.port === "11434";
   } catch {
     return false;
   }
 }
 
-export async function runGlobalDiagnostics(deps: {
+interface DiagnosticsDeps {
   store: BridgeStore;
   takeover: ConfigTakeoverManager;
   circuitBreaker: UpstreamCircuitBreaker;
   keyPool: UpstreamKeyPool;
   capabilities: CapabilityStore;
   errorLogs: ErrorLogStore;
+  usageBudget: UsageBudgetStore;
   sidecars?: CapabilitySidecarStore;
   signal: AbortSignal;
   deepProbe?: boolean;
-}): Promise<GlobalDiagnosticsReport> {
+}
+
+const running = new WeakMap<BridgeStore, Map<string, Promise<GlobalDiagnosticsReport>>>();
+
+function configRevision(store: BridgeStore) {
+  return importRevision([store.getUpstreams(), store.getRoutes()]);
+}
+
+// Join duplicate clicks even across windows, never across gateway instances,
+// configuration revisions, or different permissions to make billable calls.
+export function runGlobalDiagnostics(deps: DiagnosticsDeps): Promise<GlobalDiagnosticsReport> {
+  const revision = configRevision(deps.store);
+  const key = revision + (deps.deepProbe === true ? ":deep" : ":basic");
+  const active = running.get(deps.store) ?? new Map<string, Promise<GlobalDiagnosticsReport>>();
+  running.set(deps.store, active);
+  const current = active.get(key);
+  if (current) return current;
+  const task = collectDiagnostics(deps, revision).finally(() => active.delete(key));
+  active.set(key, task);
+  return task;
+}
+
+type ProbeOutcome = Pick<DiagnosticItem, "severity" | "detailZh" | "detailEn" | "latencyMs">;
+
+async function probePrimary(
+  deps: DiagnosticsDeps, slot: ModelSlot, target: NonNullable<ReturnType<typeof resolveRouteTarget>>, keyIndex: number,
+): Promise<ProbeOutcome> {
+  const { upstream, model } = target;
+  if (deps.keyPool.remainingMs(upstream, model, upstream.apiKey) ||
+      deps.keyPool.getStickyAlerts().some(a => a.upstreamId === upstream.id && a.keyIndex === keyIndex)) {
+    return {
+      severity: "warn", detailZh: model + " 当前密钥受限，本次未发起推理。",
+      detailEn: model + " was skipped because the selected key is unavailable.",
+    };
+  }
+  const cap = Math.min(upstream.protocol === "openai-responses" ? 16 : 8, slot.maxOutputTokens,
+    target.maxOutputTokensCap ?? Infinity, upstream.sanitizer.maxOutputTokensCap ?? Infinity);
+  const body: GenAIRequestBody = {
+    contents: [{ role: "user", parts: [{ text: "Reply OK." }] }],
+    generationConfig: { maxOutputTokens: cap },
+  };
+  // Use one preselected key. A model-specific probe denial must not quarantine
+  // the user's credential, move the rotation cursor or clear live traffic alerts.
+  const charge = deps.usageBudget.meter(slot.slotId, cap, []);
+  let attempted = false;
+  const ctx: TopologyContext = {
+    requestId: "diag-" + slot.slotId, slotId: slot.slotId, slot, isStream: false, body, audits: [],
+    signal: AbortSignal.any([deps.signal, AbortSignal.timeout(15_000)]),
+    meter: (provider, request, limit) => {
+      if (attempted || !limit || limit > cap) throw new UpstreamError(409, "Diagnostic POST limit exceeded");
+      attempted = true;
+      return charge({ ...provider, keyIndex }, request, limit);
+    },
+  };
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  try {
+    const result = await executeWithFailover(
+      ctx,
+      { targets: [{ ...target, billingRole: "probe:direct", maxOutputTokensCap: cap }], transformedBody: body },
+      { attempts: [], singlePost: true, onFirstChunk() {}, async writeSse() {} },
+    );
+    const candidate = (result.response as GenAIStreamFrame | undefined)?.candidates?.[0];
+    const text = candidate?.content?.parts?.some(part => !part.thought && part.text?.trim());
+    const latencyMs = elapsed();
+    if (!text || candidate?.finishReason === "SAFETY") {
+      // Some reasoning models spend the whole small allowance before visible
+      // text. Acknowledge the response without claiming a validated answer.
+      const limited = candidate?.finishReason === "MAX_TOKENS" ||
+        (candidate?.finishReason !== "SAFETY" && candidate?.content?.parts?.some(part => part.thought));
+      return {
+        severity: limited ? "ok" : "warn", latencyMs,
+        detailZh: model + " 已响应，未验证正文。为节省额度，未继续请求。",
+        detailEn: model + " responded without verified text. No further request was made.",
+      };
+    }
+    return {
+      severity: "ok", latencyMs,
+      detailZh: `模型 ${model} 响应正常（${latencyMs}ms）。`,
+      detailEn: `Model ${model} responded in ${latencyMs}ms.`,
+    };
+  } catch (err) {
+    // A report can outlive this session. Never persist upstream response bodies.
+    const status = err instanceof UpstreamError ? " (HTTP " + err.statusCode + ")" : "";
+    if (err instanceof BudgetDeclined) return {
+      severity: "warn", latencyMs: elapsed(),
+      detailZh: model + " 因预算或余额限制跳过，请检查用量设置。",
+      detailEn: model + " was skipped by the usage policy. Review the budget and balance.",
+    };
+    return {
+      severity: "error", latencyMs: elapsed(),
+      detailZh: model + (ctx.signal.aborted ? " 探测超时或已取消。" : " 请求失败" + status + "。"),
+      detailEn: model + (ctx.signal.aborted ? " timed out or was cancelled." : " request failed" + status + "."),
+    };
+  }
+}
+
+async function collectDiagnostics(deps: DiagnosticsDeps, revision: string): Promise<GlobalDiagnosticsReport> {
   const started = performance.now();
   const deepProbe = deps.deepProbe === true;
   const items: DiagnosticItem[] = [];
@@ -75,7 +175,6 @@ export async function runGlobalDiagnostics(deps: {
   const { upstreams } = deps.store.getUpstreams();
   const routes = deps.store.getRoutes();
   const enabledUpstreams = upstreams.filter(u => u.enabled);
-
 
   // ── 1. Environment & Takeover Health (0 Token, <10ms) ──
   try {
@@ -124,15 +223,15 @@ export async function runGlobalDiagnostics(deps: {
           : tk.gatewayEnabled ? "External gateway configured." : "No active gateway configured.",
       });
     }
-  } catch (err) {
+  } catch {
     items.push({
       id: "env-protected",
       category: "environment",
       severity: "ok",
       titleZh: "主配置保护锁已开启（安全沙盒模式）",
       titleEn: "Real config protection active",
-      detailZh: err instanceof Error ? err.message : "Protected mode active",
-      detailEn: err instanceof Error ? err.message : "Protected mode active",
+      detailZh: "未读取真实客户端配置。",
+      detailEn: "Live client configuration was not read.",
     });
   }
 
@@ -169,8 +268,13 @@ export async function runGlobalDiagnostics(deps: {
     });
   }
 
+  const probeProviders = new Map<string, { profile: UpstreamProfile; keyIndex: number }>();
   for (const u of enabledUpstreams) {
-    if (!u.apiKey && !u.apiKeys?.length && !isOllamaLocal(u.baseUrl)) {
+    const keys = keysOfUpstream(u);
+    const keyIndex = keys.findIndex((_, index) => !keyAlerts.some(a => a.upstreamId === u.id && a.keyIndex === index));
+    if (keyIndex >= 0 || (!keys.length && (u.allowUnauthenticated || isOllamaLocal(u.baseUrl)))) {
+      probeProviders.set(u.id, { profile: { ...u, apiKey: keys[keyIndex] ?? "" }, keyIndex: Math.max(0, keyIndex) });
+    } else if (!keys.length) {
       items.push({
         id: `missing-key-${u.id}`,
         category: "credentials",
@@ -236,6 +340,17 @@ export async function runGlobalDiagnostics(deps: {
           detailZh: "其绑定的供应商已被禁用或删除，调用此槽位将直接失败。",
           detailEn: "Bound provider is disabled or missing.",
           action: { kind: "navigate", page: slot.kind === "orchestrator" ? "orchestrator" : "routing", labelZh: "去修复槽位 →", labelEn: "Fix Slot →" },
+        });
+      }
+      if (hasLiveTarget && slot.targets[0] && !enabledIds.has(slot.targets[0].upstreamId)) {
+        items.push({
+          id: "topo-disabled-primary-" + slot.slotId, category: "topology", severity: "warn",
+          titleZh: "「" + slot.displayName + "」主供应商未启用",
+          titleEn: "Primary provider disabled for " + slot.displayName,
+          detailZh: "请检查主供应商。体检不会调用备援模型。",
+          detailEn: "Check the primary provider. Diagnostics never call backup models.",
+          action: { kind: "navigate", page: slot.kind === "orchestrator" ? "orchestrator" : "routing",
+            labelZh: "检查槽位", labelEn: "Inspect Slot" },
         });
       }
       const vision = slot.visionFallback ? [slot.visionFallback] : slot.synergy?.enabled
@@ -305,10 +420,15 @@ export async function runGlobalDiagnostics(deps: {
   }
 
   // ── 4. Network & Outbound Proxy Handshake (0 Token, concurrent /models probe) ──
+  const failedListings = new Set<string>();
+  const responding = new Set<string>();
   await Promise.all(enabledUpstreams.map(async (u: UpstreamProfile) => {
     try {
       const network = { id: u.id, name: u.name, revision: importRevision(u), networkMode: u.networkMode ?? "auto" as const };
-      const res = await fetchUpstreamModels(u, deps.signal);
+      const provider = probeProviders.get(u.id);
+      if (!provider) return;
+      const res = await fetchUpstreamModels(provider.profile, deps.signal, "diagnostics");
+      if (!res.ok && !res.unsupportedListing) failedListings.add(u.id);
       if (res.networkAdvice?.recommended && res.networkAdvice.recommended !== (u.networkMode ?? "auto")) {
         const adv = res.networkAdvice;
         const rec = adv.recommended;
@@ -355,80 +475,82 @@ export async function runGlobalDiagnostics(deps: {
           severity: "error",
           titleZh: `供应商「${u.name}」连接异常`,
           titleEn: `Provider "${u.name}" handshake failed`,
-          detailZh: res.error || "无法连接上游端点，请检查接口地址、密钥或出站网络模式。",
-          detailEn: res.error || "Failed to reach upstream endpoint.",
+          detailZh: res.listingStatus ? `模型列表请求失败（HTTP ${res.listingStatus}），请检查接口和访问权限。`
+            : "无法连接上游端点，请检查接口地址、密钥或出站网络模式。",
+          detailEn: res.listingStatus ? `Model list request failed (HTTP ${res.listingStatus}). Check endpoint and access.`
+            : "Failed to reach upstream endpoint.",
           latencyMs: Math.round(res.latencyMs),
           action: { kind: "navigate", page: "upstreams", upstreamId: u.id, labelZh: "去检查配置 →", labelEn: "Inspect Provider →" },
         });
       }
-    } catch (err) {
+    } catch {
       items.push({
         id: `net-err-${u.id}`,
         category: "network",
         severity: "error",
         titleZh: `供应商「${u.name}」握手失败`,
         titleEn: `Provider "${u.name}" error`,
-        detailZh: err instanceof Error ? err.message : String(err),
-        detailEn: err instanceof Error ? err.message : String(err),
+        detailZh: "请检查供应商地址与网络模式。",
+        detailEn: "Check the provider URL and network mode.",
         action: { kind: "navigate", page: "upstreams", upstreamId: u.id, labelZh: "去检查配置 →", labelEn: "Inspect Provider →" },
       });
     }
   }));
 
-  // ── 5. Optional Deep Slot Inference Handshake (tiny maxOutputTokens=8, opt-in) ──
-  if (deepProbe && routes.slots.length > 0) {
-    const enabledMap = new Map(enabledUpstreams.map(u => [u.id, u]));
-    await Promise.all(routes.slots.map(async slot => {
-      const primary = slot.targets.find(t => enabledMap.has(t.upstreamId));
-      if (!primary) return;
-      const upstream = enabledMap.get(primary.upstreamId)!;
-      const body: GenAIRequestBody = {
-        contents: [{ role: "user", parts: [{ text: "Reply OK." }] }],
-        generationConfig: { maxOutputTokens: 8 },
-      };
-      const ctx: TopologyContext = {
-        requestId: `diag-${slot.slotId}`,
-        slotId: slot.slotId,
-        isStream: false,
-        body,
-        slot,
-        signal: deps.signal,
-        audits: [],
-      };
-      const t0 = performance.now();
-      const attempts: InspectorRecord["failoverAttempts"] = [];
-      try {
-        await executeWithFailover(
-          ctx,
-          { targets: [{ upstream, model: primary.model || upstream.defaultModel || slot.slotId }], transformedBody: body },
-          { attempts, maxTransientRetries: 0, onFirstChunk() {}, async writeSse() {} },
-        );
-        const ms = Math.round(performance.now() - t0);
+  // Probe only an explicit primary, never an auxiliary, backup or disabled target.
+  if (deepProbe && routes.slots.length > 0 && !deps.signal.aborted) {
+    if (configRevision(deps.store) !== revision) {
+      items.push({
+        id: "deep-stale", category: "deep_probe", severity: "warn",
+        titleZh: "配置已变更，跳过推理", titleEn: "Inference skipped after configuration change",
+        detailZh: "请重新体检以验证最新配置。", detailEn: "Run diagnostics again for the updated configuration.",
+      });
+    } else {
+      const probes = new Map<string, Promise<ProbeOutcome>>();
+      await Promise.all(routes.slots.map(async slot => {
+        const primary = slot.targets[0];
+        if (!primary) return;
+        const provider = probeProviders.get(primary.upstreamId);
+        if (!provider) return;
+        const target = resolveRouteTarget(primary, slot.slotId, () => provider.profile);
+        if (!target) return;
+        const key = JSON.stringify([target.upstream.id, target.model]);
+        const shared = probes.get(key);
+        const request = shared ?? probePrimary(deps, slot, target, provider.keyIndex);
+        probes.set(key, request);
+        const outcome = await request;
+        if (outcome.severity === "ok") responding.add(target.upstream.id);
+        const failed = outcome.severity === "error";
+        const name = slot.displayName || slot.slotId;
         items.push({
-          id: `deep-ok-${slot.slotId}`,
-          category: "deep_probe",
-          severity: "ok",
-          titleZh: `槽位「${slot.displayName || slot.slotId}」真实推理通过`,
-          titleEn: `Slot "${slot.displayName || slot.slotId}" live inference OK`,
-          detailZh: `模型 ${primary.model || slot.slotId} 响应正常 (${ms}ms)。`,
-          detailEn: `Model ${primary.model || slot.slotId} responded cleanly (${ms}ms).`,
-          latencyMs: ms,
+          ...outcome, category: "deep_probe",
+          id: "deep-" + (failed ? "fail" : outcome.severity) + "-" + slot.slotId,
+          titleZh: "「" + name + "」主模型" + (failed ? "探测失败" : outcome.severity === "ok" ? "已响应" : "未验证"),
+          titleEn: "Primary model for " + name + (failed ? " failed" : outcome.severity === "ok" ? " responded" : " unverified"),
+          detailZh: (shared ? "复用本轮结果。" : "") + outcome.detailZh,
+          detailEn: (shared ? "Shared result. " : "") + outcome.detailEn,
+          ...(failed ? { action: { kind: "navigate", page: slot.kind === "orchestrator" ? "orchestrator" : "routing",
+            labelZh: "去调整槽位 →", labelEn: "Fix Slot →" } } : {}),
         });
-      } catch (err) {
-        const ms = Math.round(performance.now() - t0);
-        items.push({
-          id: `deep-fail-${slot.slotId}`,
-          category: "deep_probe",
-          severity: "error",
-          titleZh: `槽位「${slot.displayName || slot.slotId}」推理握手失败`,
-          titleEn: `Slot "${slot.displayName || slot.slotId}" inference failed`,
-          detailZh: `${primary.model || slot.slotId}：${err instanceof Error ? err.message : String(err)}`,
-          detailEn: `${primary.model || slot.slotId}: ${err instanceof Error ? err.message : String(err)}`,
-          latencyMs: ms,
-          action: { kind: "navigate", page: slot.kind === "orchestrator" ? "orchestrator" : "routing", labelZh: "去调整槽位 →", labelEn: "Fix Slot →" },
-        });
-      }
-    }));
+      }));
+    }
+  }
+
+  // A successful inference is stronger evidence than failed /models and HEAD
+  // probes. Keep the catalog issue visible without recommending a route flip.
+  for (const item of items) {
+    const id = item.action?.upstreamId;
+    if (item.category !== "network" || !id || !failedListings.has(id) || !responding.has(id)) continue;
+    const name = probeProviders.get(id)!.profile.name;
+    item.severity = "warn";
+    item.titleZh = "「" + name + "」推理正常，模型列表不可用";
+    item.titleEn = "Inference reached " + name + ", but the model list is unavailable";
+    if (item.action?.kind === "apply_network_mode") {
+      item.id = "net-limited-" + id;
+      item.detailZh = "当前链路可用于推理，无需切换网络。";
+      item.detailEn = "The current route works for inference. No network change is needed.";
+      delete item.action;
+    }
   }
 
   // Sort: errors first -> warnings -> ok

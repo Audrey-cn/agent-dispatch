@@ -26,6 +26,7 @@ import type { ModelCapabilityRecord, Routes, Slot, Upstream, RecordEntry, Target
 import { auxiliaryRoles, isGroup } from '../orchestration';
 import { nativeVisionRecord, sameVisionTarget, visionEvidenceLabel, visionProviderAvailable } from '../vision';
 import { SlotGlyph } from './SlotTypePicker';
+import { ProviderIcon } from './ProviderIcon';
 import { Prompt } from './Workspace';
 import { prefersNative } from '../fallbacks';
 import { thinkingHint, thinkingLabel } from './SlotThinking';
@@ -314,9 +315,13 @@ export function RouteWorkbench({
                   <GripVertical size={15} />
                 </span>
               )}
-              <span className={'route-tile' + (isGroup(v) ? ' tint2' : '')}>
-                <SlotGlyph group={isGroup(v)} />
-              </span>
+              {source && !isGroup(v) ? (
+                <ProviderIcon provider={source} size={37} />
+              ) : (
+                <span className={'route-tile' + (isGroup(v) ? ' tint2' : '')}>
+                  <SlotGlyph group={isGroup(v)} />
+                </span>
+              )}
               <span className="work-name">
                 <span className="slot-title">
                   <strong>{label}</strong>

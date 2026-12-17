@@ -47,7 +47,13 @@ export function createRequestHandler(ctx: ServerContext) {
         if (blocksRestart) return await adminWrite.run({ changed: false }, () => handleAdmin(req, res, parsedUrl, signal, ctx));
         return await handleAdmin(req, res, parsedUrl, signal, ctx);
       }
-      if (req.method === "GET" && path === "/health") return json(res, 200, { status: "ok" });
+      if (req.method === "GET" && path === "/health") {
+        if (ctx.state.restarting) {
+          res.setHeader("Retry-After", "5");
+          return json(res, 503, { status: "restarting" });
+        }
+        return json(res, 200, { status: "ok" });
+      }
       if (path === "/mcp" || path === "/mcp/") return await handleMcpRoute(req, res, signal, ctx);
       if (/^\/v1(?:beta)?\//.test(path) && await handleV1(req, res, parsedUrl, request, ctx)) return;
       throw new UpstreamError(404, "Unknown endpoint");

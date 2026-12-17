@@ -1,7 +1,9 @@
 import { endpoint, readJson, requireOk, UpstreamError } from "../adapters/shared.js";
 import { dispatchFetch, probeNetworkAdvice, type NetworkAdvice } from "../adapters/transport.js";
 import { object } from "../config/atomic.js";
-import type { UpstreamProfile } from "../types.js";
+import type { ModelHint, UpstreamProfile } from "../types.js";
+import { findProviderPreset } from "./provider-presets.js";
+import { cleanModelHint } from "./model-defaults.js";
 
 type NoiseCategory = "embedding" | "audio" | "image-gen" | "moderation" | "legacy";
 const noisePatterns: ReadonlyArray<[NoiseCategory, RegExp]> = [
@@ -22,50 +24,56 @@ type DiscoveryInput = Pick<UpstreamProfile, "protocol" | "baseUrl" | "apiKey" | 
 interface DiscoveryResult {
   ok: boolean;
   latencyMs: number;
-  models: Array<{ id: string; displayName: string; category: string; isNoise: boolean }>;
+  models: Array<{ id: string; displayName: string; category: string; isNoise: boolean; hint?: ModelHint }>;
   totalCount: number;
   filteredNoiseCount: number;
   unsupportedListing?: boolean;
+  listingStatus?: number;
   networkAdvice?: NetworkAdvice;
   error?: string;
 }
 
-const CURATED_HOST_MODELS: ReadonlyArray<[RegExp, Array<{ id: string; displayName: string }>]> = [
-  [/xiaomimimo\.com/i, [
-    { id: "mimo-v2.6-pro[1M]", displayName: "MiMo v2.6 Pro (1M)" },
-    { id: "mimo-v2.6-pro", displayName: "MiMo v2.6 Pro" },
-    { id: "mimo-v2-flash", displayName: "MiMo v2 Flash" },
-  ]],
-  [/minimax\.(cn|io)/i, [
-    { id: "MiniMax-M4[1m]", displayName: "MiniMax M4 (1M)" },
-    { id: "MiniMax-M4", displayName: "MiniMax M4" },
-    { id: "MiniMax-M2.5", displayName: "MiniMax M2.5" },
-  ]],
-  [/ark\.cn-beijing\.volces\.com/i, [
-    { id: "deepseek-v4-1-flash-261017", displayName: "DeepSeek v4.1 Flash (Ark)" },
-    { id: "deepseek-v4-1-flash-economy-261017", displayName: "DeepSeek v4.1 Flash Economy (Ark)" },
-    { id: "doubao-seed-1-6-250615", displayName: "Doubao Seed 1.6" },
-  ]],
-];
-
-function getCuratedModelsForHost(baseUrl: string): DiscoveryResult["models"] {
-  const match = CURATED_HOST_MODELS.find(([re]) => re.test(baseUrl));
-  if (!match) return [];
-  return match[1].map(m => ({ ...m, ...classifyModelNoise(m.id) }));
+// Only pass explicit numeric limits to the shared validator. A provider's
+// opaque capabilities and flags are not user settings or evidence of a probe.
+function catalogHint(model: Record<string, unknown>, google: boolean, anthropic: boolean): ModelHint | undefined {
+  if (google) return cleanModelHint({ maxTokens: model.inputTokenLimit, maxOutputTokens: model.outputTokenLimit });
+  const nested = model.top_provider;
+  const top = nested && typeof nested === "object" && !Array.isArray(nested) ? object(nested) : undefined;
+  // Only the Anthropic listing defines max_tokens as an output limit.
+  return cleanModelHint({
+    maxTokens: model.context_length ?? model.context_window ?? model.max_context_length ??
+      model.max_input_tokens ?? model.input_token_limit ?? top?.context_length,
+    maxOutputTokens: model.max_output_tokens ?? model.max_completion_tokens ?? model.output_token_limit ??
+      (anthropic ? model.max_tokens : undefined) ?? top?.max_completion_tokens,
+  });
 }
 
-export async function fetchUpstreamModels(input: DiscoveryInput, signal?: AbortSignal): Promise<DiscoveryResult> {
+export async function fetchUpstreamModels(
+  input: DiscoveryInput, signal?: AbortSignal, purpose: "catalog" | "diagnostics" = "catalog",
+): Promise<DiscoveryResult> {
   const started = performance.now();
   const elapsed = () => performance.now() - started;
   const timeout = AbortSignal.timeout(30_000);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const advicePromise = probeNetworkAdvice(input.baseUrl, requestSignal).catch(() => undefined);
+  const advicePromise = probeNetworkAdvice(input.baseUrl, requestSignal, undefined, input.networkMode).catch(() => undefined);
+  let transportFailed = false;
+  async function adviceFor(listed: boolean) {
+    const advice = await advicePromise;
+    if (!advice?.recommended || signal?.aborted) return undefined;
+    const outage = advice.reason === "direct_unreachable" || advice.reason === "proxy_unreachable";
+    // One policy for model discovery, provider editor and global diagnostics.
+    // A failed root HEAD cannot invalidate a working endpoint. HTTP errors on
+    // /models are not transport failures and should not trigger a route change.
+    if (outage ? !transportFailed : !listed) return undefined;
+    return advice;
+  }
 
   const fetchList = async (url: URL, headers: Headers, google: boolean, anthropic: boolean): Promise<DiscoveryResult["models"]> => {
     const models: DiscoveryResult["models"] = [];
     const cursors = new Set<string>();
     for (;;) {
-      const response = await dispatchFetch(url, { method: "GET", headers, signal: requestSignal, redirect: "manual" }, input.networkMode);
+      const response = await dispatchFetch(url, { method: "GET", headers, signal: requestSignal, redirect: "manual" }, input.networkMode)
+        .catch(error => { transportFailed = true; throw error; });
       await requireOk(response);
       const page = await readJson<Record<string, unknown>>(response);
       const entries = google ? page.models : page.data;
@@ -76,7 +84,9 @@ export async function fetchUpstreamModels(input: DiscoveryInput, signal?: AbortS
         const id = typeof rawId === "string" ? (google ? rawId.replace(/^models\//, "") : rawId) : "";
         if (!id.trim()) throw new UpstreamError(502, "Upstream returned an invalid model ID");
         const name = model.displayName ?? model.display_name;
-        models.push({ id, displayName: typeof name === "string" && name.trim() ? name : id, ...classifyModelNoise(id) });
+        const hint = catalogHint(model, google, anthropic);
+        models.push({ id, displayName: typeof name === "string" && name.trim() ? name : id,
+          ...classifyModelNoise(id), ...(hint && { hint }) });
       }
 
       const nextCursor = google ? page.nextPageToken : anthropic && page.has_more ? page.last_id : undefined;
@@ -92,10 +102,12 @@ export async function fetchUpstreamModels(input: DiscoveryInput, signal?: AbortS
 
   try {
     const google = input.protocol === "google-native";
-    const anthropic = input.protocol === "anthropic";
+    const catalogPath = findProviderPreset(input)?.catalogPath;
+    const anthropic = input.protocol === "anthropic" && !catalogPath;
     const baseUrl = new URL(input.baseUrl);
     baseUrl.pathname = baseUrl.pathname.replace(/\/(?:chat\/completions|responses|messages)\/*$/, "");
     const url = endpoint(baseUrl.href, "/models", google ? "v1beta" : "v1", true);
+    if (catalogPath) url.pathname = catalogPath;
     const headers = new Headers(input.customHeaders);
     if (google) headers.set("x-goog-api-key", input.apiKey);
     else if (anthropic) {
@@ -104,49 +116,14 @@ export async function fetchUpstreamModels(input: DiscoveryInput, signal?: AbortS
       headers.set("anthropic-version", input.anthropicVersion ?? "2023-06-01");
     } else headers.set("authorization", "Bearer " + input.apiKey);
 
-    let models: DiscoveryResult["models"];
-    let usedCuratedFallback = false;
-    try {
-      models = await fetchList(url, headers, google, anthropic);
-    } catch (primaryErr) {
-      const curated = getCuratedModelsForHost(input.baseUrl);
-      const statusCode = primaryErr instanceof UpstreamError ? primaryErr.statusCode : undefined;
-      const isListingUnsupported =
-        statusCode === 404 || statusCode === 405 || statusCode === 501 ||
-        // Coding/Token-Plan hosts (e.g. Volcengine Ark /api/compatible, MiMo, MiniMax) often return 400/401/403 on GET /v1/models even when chat/messages works
-        (curated.length > 0 && (statusCode === 400 || statusCode === 401 || statusCode === 403));
-      if (!isListingUnsupported) throw primaryErr;
-
-      // Fallback 1: For Anthropic-compat endpoints like api.deepseek.com/anthropic, try sibling OpenAI /v1/models
-      let recovered: DiscoveryResult["models"] | undefined;
-      if (anthropic && /\/(anthropic|api\/compatible)\/*$/i.test(baseUrl.pathname)) {
-        try {
-          const siblingBase = new URL(baseUrl.href);
-          siblingBase.pathname = siblingBase.pathname.replace(/\/(anthropic|api\/compatible)\/*$/i, "");
-          const siblingUrl = endpoint(siblingBase.href, "/models", "v1", true);
-          const oaiHeaders = new Headers(input.customHeaders);
-          oaiHeaders.set("authorization", "Bearer " + input.apiKey);
-          recovered = await fetchList(siblingUrl, oaiHeaders, false, false);
-        } catch {
-          // Fall through to curated catalog fallback
-        }
-      }
-
-      // Fallback 2: Curated official model list for Token-Plan / Coding-Plan hosts that omit /models
-      if ((!recovered || !recovered.length) && curated.length) {
-        recovered = curated;
-        usedCuratedFallback = true;
-      }
-
-      if (!recovered || !recovered.length) throw primaryErr;
-      models = recovered;
-    }
-
-    const networkAdvice = await advicePromise;
+    // Discovery reports only what this endpoint actually listed. Static choices
+    // live in the provider picker. Never retry against a different billing path.
+    const models = await fetchList(url, headers, google, anthropic);
+    const latencyMs = elapsed();
+    const networkAdvice = await adviceFor(true);
     return {
-      ok: true, latencyMs: elapsed(), models, totalCount: models.length,
+      ok: true, latencyMs, models, totalCount: models.length,
       filteredNoiseCount: models.filter(model => model.isNoise).length,
-      ...(usedCuratedFallback ? { unsupportedListing: true } : {}),
       ...(networkAdvice ? { networkAdvice } : {}),
     };
   } catch (error) {
@@ -157,10 +134,12 @@ export async function fetchUpstreamModels(input: DiscoveryInput, signal?: AbortS
       message = error.message;
       if (error.statusCode === 404 || error.statusCode === 405 || error.statusCode === 501) unsupportedListing = true;
     }
-    const networkAdvice = await advicePromise;
+    const latencyMs = elapsed();
+    const networkAdvice = transportFailed && !(error instanceof UpstreamError) ? await adviceFor(false) : undefined;
     return {
-      ok: false, latencyMs: elapsed(), models: [], totalCount: 0, filteredNoiseCount: 0,
+      ok: false, latencyMs, models: [], totalCount: 0, filteredNoiseCount: 0,
       ...(unsupportedListing ? { unsupportedListing: true } : {}),
+      ...(purpose === "diagnostics" && error instanceof UpstreamError ? { listingStatus: error.statusCode } : {}),
       ...(networkAdvice ? { networkAdvice } : {}),
       error: message,
     };

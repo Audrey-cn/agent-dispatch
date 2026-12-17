@@ -370,8 +370,24 @@ async function smoke() {
   await wait('[data-agent=access][aria-busy=false]');
   assert.equal(await evaluate("!!document.querySelector('[data-agent=routes]')"),false);
   assert.equal(await evaluate("!!document.querySelector('.modal-card[role=dialog]')"),false);
+  // Keep all diagnostics on this profile's local fixtures. Hold the first response
+  // so that closing and reopening during an active scan is deterministic.
+  await evaluate(`(() => {
+    const request = window.fetch;
+    window.scanBodies = [];
+    window.fetch = async (url, options) => {
+      if (String(url).endsWith('/admin/diagnostics/run')) {
+        window.scanBodies.push(JSON.parse(options.body));
+        if (window.scanBodies.length===1) await new Promise(resolve=>window.releaseScan=resolve);
+        if (window.scanBodies.length===3) return new Response('', {status:503});
+      }
+      return request(url,options);
+    };
+  })()`);
   await click('.rail .diag-trigger');
-  await wait('.modal-card[role=dialog] .modal-header');
+  await wait('[data-diagnostic-notice]');
+  assert.equal(await evaluate("!!document.querySelector('.modal-card input[type=checkbox]')"),false);
+  await capture('health-first');
   await click('.modal-card .modal-header .icon-button');
   await click('.rail [data-page=routing]');
   await checkHeader('routing');
@@ -382,7 +398,7 @@ async function smoke() {
   let hits = 0;
   const imageChecks = [];
   const fixture = require('node:http').createServer(async (req, res) => {
-    if (req.method === 'GET') {
+    if (req.method === 'GET' || req.method === 'HEAD') {
       res.setHeader('content-type','application/json');
       res.end(JSON.stringify({data:[{id:'demo-chat'},{id:'demo-draft'}]}));
       return;
@@ -778,13 +794,51 @@ async function smoke() {
       await checkHeader(page);
       await capture(page);
       if (page==='upstreams') {
+        const beforeTemplates = hits;
+        await click('[data-add-provider]');
+        await wait('[data-provider-preset]');
+        await chooseValue('[data-provider-preset]','mimo-plan');
+        await wait('.modal-card .tab-badge');
+        await setField('.modal-card input[type=password]','synthetic-typed-key','HTMLInputElement');
+        await chooseValue('[data-provider-preset]','ark-coding');
+        assert.equal(await inputValue('.modal-card input[type=password]'),'');
+        assert.equal(await inputValue('.modal-card .form-grid > label:nth-child(4) input'),'https://ark.cn-beijing.volces.com/api/coding');
+        assert.equal(await inputValue('.modal-card .form-grid > label:nth-child(3) select'),'anthropic');
+        assert.equal(await evaluate("!!document.querySelector('.modal-card .agnes-trial')"),false);
+        assert.match(await visibleText('.provider-catalog-link'),/deepseek/);
+        await setField('.modal-card input[type=password]','synthetic-plan-key','HTMLInputElement');
+        await chooseValue('[data-provider-preset]','ark-agent-anthropic');
+        assert.equal(await inputValue('.modal-card input[type=password]'),'');
+        await chooseValue('[data-provider-preset]','ark-coding');
+        await capture('provider-template');
+        await click('.modal-card [role=tab]:nth-child(2)');
+        await wait('[data-catalog-id] input:checked');
+        assert.equal(await evaluate("document.querySelectorAll('[data-catalog-id] input:checked').length"),1);
+        assert.equal(await evaluate("!!document.querySelector('[data-catalog-id^=mimo]')"),false);
+        await click('.modal-card .modal-footer .secondary-button');
+        assert.equal(hits,beforeTemplates);
         await click('[data-provider-delete=fixture]');
         await wait('[data-provider-confirm=fixture]:disabled');
         assert.match(await visibleText('.provider-removal'),/模型编排/);
         await capture('protected-provider');
         await click('.provider-removal .secondary-button');
         await click('.rail .diag-trigger');
+        await wait('[data-diagnostic-start]');
+        assert.deepEqual(await evaluate('window.scanBodies'),[]);
+        const beforeScan = hits;
+        await click('[data-diagnostic-start]');
+        await wait('[data-diagnostic-rescan]:disabled');
+        await click('.modal-card .modal-header .icon-button');
+        await click('.rail .diag-trigger');
+        await wait('[data-diagnostic-rescan]:disabled');
+        assert.deepEqual(await evaluate('window.scanBodies'),[{deepProbe:true}]);
+        await evaluate('window.releaseScan()');
         await wait('[data-diagnostic-network=fixture]');
+        const checkedAt = () => evaluate("document.querySelector('[data-checked-at]').dateTime");
+        const firstCheck = await checkedAt();
+        assert.ok(hits>beforeScan, 'the live check should reach the local synthetic model');
+        assert.equal(await evaluate("!!document.querySelector('.modal-card input[type=checkbox]')"),false);
+        await capture('health-result');
         await chooseValue('[data-diagnostic-network=fixture]','auto');
         await wait('[data-network-saved=fixture]');
         await wait('[data-diagnostic-network=fixture]:enabled');
@@ -796,7 +850,28 @@ async function smoke() {
         await capture('network-saved');
         await click('.modal-card .modal-header .icon-button');
         await wait('[data-provider-row=fixture] .net-pill-btn.direct');
-        evidence('Health check saved network mode in place and provider row reflects it.');
+        const afterScan = hits;
+        await click('.rail .diag-trigger');
+        await wait('[data-network-saved=fixture]');
+        assert.equal(await checkedAt(),firstCheck);
+        assert.equal(hits,afterScan);
+        assert.deepEqual(await evaluate('window.scanBodies'),[{deepProbe:true}]);
+        await click('[data-diagnostic-rescan]');
+        await wait('[data-diagnostic-rescan]:enabled');
+        await wait('[data-diagnostic-network=fixture]:enabled');
+        const newCheck = await checkedAt();
+        assert.notEqual(newCheck,firstCheck);
+        assert.deepEqual(await evaluate('window.scanBodies'),[{deepProbe:true},{deepProbe:true}]);
+        assert.equal(hits-afterScan,afterScan-beforeScan);
+        await click('[data-diagnostic-rescan]');
+        await wait('.modal-card [role=alert]');
+        assert.equal(await checkedAt(),newCheck,'failed refresh retains last good report');
+        await click('.modal-card .modal-header .icon-button');
+        await click('.rail .diag-trigger');
+        await wait('.modal-card [role=alert]');
+        assert.equal(await evaluate('window.scanBodies.length'),3);
+        await click('.modal-card .modal-header .icon-button');
+        evidence('First consent, one in-flight scan, saved network mode, explicit re-scan and failure recovery passed.');
       }
       if(page==='capabilities') {
         // Saving a sibling section must never activate a pending routing change.
@@ -965,6 +1040,65 @@ async function smoke() {
       await wait(language);
       await chooseLanguage(originalLanguage);
     }
+    // Reload the renderer to check the durable summary. Example providers below
+    // exist only in the displayed inventory, never in the gateway or on the wire.
+    const beforeReload = hits;
+    const loaded = once(wc,'did-finish-load');
+    wc.reload();
+    await loaded;
+    await wait('.rail .diag-trigger');
+    await click('.rail .diag-trigger');
+    await wait('[data-diagnostic-summary]');
+    assert.equal(hits,beforeReload);
+    await click('.modal-card .modal-header .icon-button');
+    await evaluate(`(() => {
+      const request = window.fetch;
+      window.fetch = async (url, options) => {
+        const res = await request(url,options);
+        if (!String(url).endsWith('/admin/upstreams') || options.method!=='GET') return res;
+        const data = await res.json();
+        data.upstreams = [
+          ['MiMo Token Plan','token-plan-cn.xiaomimimo.com/v1','openai','direct'],
+          ['Agnes AI','apihub.agnes-ai.com/v1','openai','auto'],
+          ['兼容服务 · Responses','example.invalid/v1','openai-responses','direct'],
+          ['MiniMax Token Plan','api.minimaxi.com/anthropic','anthropic','system-proxy'],
+          ['火山引擎 Ark','ark.cn-beijing.volces.com/api/v3','openai','auto'],
+          ['Google Gemini API','generativelanguage.googleapis.com','google-native','system-proxy'],
+          ['DeepSeek 官方 · OpenAI','api.deepseek.com','openai','direct'],
+        ].map(([name,host,protocol,networkMode],index)=>({
+          ...data.upstreams[0],id:'preview-'+index,name,baseUrl:'https://'+host,protocol,networkMode,
+        }));
+        return Response.json(data);
+      };
+    })()`);
+    wc.send('dispatch:refresh-state');
+    await click('.rail [data-page=upstreams]');
+    await wait('[data-provider-row=preview-6] .provider-icon[data-provider-brand=deepseek]');
+    const original = window.getSize();
+    for (const [width,height] of [[1190,755],[880,580]]) {
+      window.setSize(width,height);
+      await delay(240);
+      const alignment = await evaluate(`(() => {
+        const rows = [...document.querySelectorAll('[data-provider-row]')];
+        const centers = selector => rows.map(row=>{
+          const {x,width} = row.querySelector(selector).getBoundingClientRect();
+          return Math.round(x+width/2);
+        });
+        return {
+          count: rows.length,
+          icons: document.querySelectorAll('[data-provider-row] [data-provider-brand]').length,
+          overflow: rows.some(row=>row.scrollWidth>row.clientWidth+1),
+          aligned: ['.protocol','.net-pill-btn','.provider-health-col','.icon-actions'].every(selector=>{
+            const points=centers(selector);
+            return Math.max(...points)-Math.min(...points)<=1;
+          }),
+        };
+      })()`);
+      assert.deepEqual(alignment,{count:7,icons:6,overflow:false,aligned:true});
+      await capture('providers-'+width);
+    }
+    window.setSize(...original);
+    evidence('Reload showed the previous summary without inference. Seven fixture providers aligned at 1190 and 880 px.');
   } finally {
     fixture.closeAllConnections();
     fixture.close();
