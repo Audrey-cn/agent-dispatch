@@ -1,7 +1,9 @@
 /**
  * Tolerant SSE parser: mixed CRLF/LF, missing space after "data:",
- * glued "data:{...}data:{...}" frames, and HTTP-200 JSON error bodies.
+ * glued "data:{...}data:{...}" frames, multiline data fields, and HTTP-200 JSON error bodies.
  */
+const MAX_PENDING_DATA_CHARS = 8 * 1024 * 1024;
+
 export type SseEvent =
   | { type: "data"; payload: string }
   | { type: "done" }
@@ -9,6 +11,7 @@ export type SseEvent =
 
 export class ResilientSseParser {
   private buffer = "";
+  private pendingData: string | null = null;
 
   push(chunk: string): SseEvent[] {
     this.buffer += chunk;
@@ -35,6 +38,7 @@ export class ResilientSseParser {
       const rest = this.buffer.replace(/\r$/, "");
       this.buffer = "";
       if (rest.trim()) this.processLine(rest, events);
+      this.flushPending(events);
     }
 
     return events;
@@ -42,26 +46,74 @@ export class ResilientSseParser {
 
   private processLine(line: string, events: SseEvent[]): void {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith(":")) return;
+    if (!trimmed) {
+      this.flushPending(events);
+      return;
+    }
+    if (trimmed.startsWith(":")) return;
 
     if (trimmed.startsWith("data:")) {
-      // shortcut: each data: line is treated as a full frame (GenAI SSE); upgrade if multi-line data fields are needed.
-      const payload = trimmed.slice("data:".length);
-      for (const part of splitGluedData(payload)) {
-        if (part === "[DONE]") {
-          events.push({ type: "done" });
-          continue;
-        }
-        const error = parseJsonError(part);
-        if (error.hit) events.push({ type: "error_json", error: error.error });
-        else events.push({ type: "data", payload: part });
-      }
+      const payload = trimmed.slice("data:".length).trim();
+      if (!payload && this.pendingData === null) return;
+      this.acceptData(payload, events);
       return;
     }
 
     // Non-SSE body (e.g. HTTP 200 with {"error": ...} instead of an event stream).
     const error = parseJsonError(trimmed);
     if (error.hit) events.push({ type: "error_json", error: error.error });
+  }
+
+  private acceptData(payload: string, events: SseEvent[]): void {
+    const combined = this.pendingData === null ? payload : `${this.pendingData}\n${payload}`;
+    this.pendingData = null;
+    const parts = splitGluedData(combined);
+    for (const [index, part] of parts.entries()) {
+      const last = index === parts.length - 1;
+      if (last && part !== "[DONE]" && isIncompleteJson(part)) {
+        // Hold only an incomplete JSON value. Complete single-line frames and
+        // plain text still emit immediately without waiting for a blank line.
+        // Oversized incomplete frames are emitted for JSON validation instead
+        // of buffering an unbounded event from a stalled or malicious stream.
+        if (part.length <= MAX_PENDING_DATA_CHARS) this.pendingData = part;
+        else this.emit(part, events);
+      } else {
+        this.emit(part, events);
+      }
+    }
+  }
+
+  private flushPending(events: SseEvent[]): void {
+    if (this.pendingData === null) return;
+    const pending = this.pendingData;
+    this.pendingData = null;
+    for (const part of splitGluedData(pending)) {
+      // Emit even if still incomplete: the adapter's JSON.parse rejects it
+      // rather than treating a truncated event as a successful frame.
+      this.emit(part, events);
+    }
+  }
+
+  private emit(part: string, events: SseEvent[]): void {
+    if (part === "[DONE]") {
+      events.push({ type: "done" });
+      return;
+    }
+    const error = parseJsonError(part);
+    if (error.hit) events.push({ type: "error_json", error: error.error });
+    else events.push({ type: "data", payload: part });
+  }
+}
+
+function isIncompleteJson(text: string): boolean {
+  const first = text.search(/\S/);
+  if (first < 0) return false;
+  if (text[first] !== "{" && text[first] !== "[") return false;
+  try {
+    JSON.parse(text);
+    return false;
+  } catch {
+    return true;
   }
 }
 
