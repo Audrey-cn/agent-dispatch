@@ -18,6 +18,7 @@
 | 单模型例外与日志跳转 | [高级设置](packages/ui/src/components/SlotFallbackMode.tsx) · [异常识别](packages/ui/src/components/inspector/analyze.ts) · [请求详情](packages/ui/src/components/inspector/RequestDetails.tsx) |
 | 联网搜索 | [工具选择与参数](packages/core/src/adapters/search-tools.ts) · [授权和路由](packages/core/src/capabilities/search-policy.ts) · [搜索设置](packages/ui/src/components/capabilities/SearchSection.tsx) |
 | 供应商网络 | [体检](packages/ui/src/components/DiagnosticsModal.tsx) · [管理接口](packages/core/src/routes/admin.ts) · [网络设置测试](packages/core/test/network-mode.test.ts) |
+| Windows 安装与回滚 | [路径修复](scripts/nsis-path-fix.mjs) · [更新助手](apps/desktop/src/windows-update.ts) · [真实安装验证](scripts/smoke-windows-installer.mjs) · [回滚测试](packages/ui/test/windows-update.test.ts) |
 | 桌面更新 | [发布源与限流](apps/desktop/src/update-source.ts) · [版本发现](apps/desktop/src/update-discovery.ts) · [下载与校验](apps/desktop/src/updates.ts) · [检查节流](apps/desktop/src/update-retry.ts) · [更新控制器](apps/desktop/src/update-controller.ts) |
 | 安装与验收 | [安装助手](apps/desktop/src/update-handoff.ts) · [macOS](apps/desktop/src/mac-update.ts) · [Windows](apps/desktop/src/windows-update.ts) · [更新检查测试](packages/ui/test/update-network.test.ts) · [实包核验](scripts/smoke-installed.mjs) |
 | 升级与旧接入清理 | [入口](apps/desktop/src/gateway-migration.ts) · [受管集成](apps/desktop/src/legacy-integrations.ts) · [早期模板](apps/desktop/src/legacy-guide.ts) · [迁移测试](packages/cli/test/upgrade.test.ts) |

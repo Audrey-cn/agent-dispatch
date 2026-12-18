@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.0.7",
+    "zh": [
+      "修复 Windows 安装器在读取用户安装目录时可能崩溃的问题。",
+      "Windows 自动更新保留旧安装目录，并等待新版界面与网关就绪；失败时恢复旧版。"
+    ],
+    "en": [
+      "Fixed a Windows installer crash when reading the per-user installation folder.",
+      "Windows updates retain the previous installation until the new gateway and interface are ready, and restore it on failure."
+    ]
+  },
+  {
     "version": "1.0.6",
     "zh": [
       "工具参数分段到达也算进展。标准模型在高思考档使用工具时，默认等待首包 60 秒，流空闲上限 120 秒。手动设置优先。",

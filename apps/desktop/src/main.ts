@@ -10,7 +10,7 @@ import { attachNavigationGuard, requireAppSender, requireDeckSender } from './ip
 import { createHash } from "node:crypto";
 import { ReleaseSession, type CheckTrace, type VerifiedDownload } from './updates.js';
 import { UpdateController, updatePreferences } from './update-controller.js';
-import { installedWindowsApp, launchWindowsUpdate } from './windows-update.js';
+import { installedWindowsApp, launchWindowsUpdate, markWindowsReady } from './windows-update.js';
 import type { DesktopPrefs, UpdateState } from './update-types.js';
 import type { IpcContext, DispatchServer } from './ipc/context.js';
 import { registerAppIpc } from './ipc/app.js';
@@ -934,7 +934,8 @@ if (!hasSingleInstanceLock) {
     app.once("will-quit", () => deckDock?.dispose());
     app.on("activate", () => createDeckWindow());
     if (updateArg) {
-      await markReady();
+      if (process.platform === "win32") await markWindowsReady(updateArg);
+      else await markReady();
       dispatch.cancelRestart();
     }
     if (rolledBack) void dialog.showMessageBox({

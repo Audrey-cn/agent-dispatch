@@ -43,14 +43,16 @@ try {
   const missingUi = process.argv.includes('--update-missing-ui');
   let entry = executable, receipt;
   if (missingUi || process.argv.includes('--update-trial')) {
-    // Run the macOS post-swap handshake only in a disposable copy of the built app.
-    assert.equal(process.platform, 'darwin');
-    const original = resolve(executable, '../../..');
-    assert.equal(basename(original), 'Dispatch.app');
-    const trial = join(root,'Dispatch.app');
+    // Run the post-swap handshake only in a disposable copy of the built app.
+    assert.ok(['darwin', 'win32'].includes(process.platform));
+    const mac = process.platform === 'darwin';
+    const original = resolve(executable, mac ? '../../..' : '..');
+    if (mac) assert.equal(basename(original), 'Dispatch.app');
+    else assert.equal(basename(executable), 'Dispatch.exe');
+    const trial = join(root, mac ? 'Dispatch.app' : 'Dispatch');
     await cp(original,trial,{recursive:true,verbatimSymlinks:true});
-    entry = join(trial,'Contents/MacOS/Dispatch');
-    if (missingUi) await rm(join(trial,'Contents/Resources/ui/index.html'));
+    entry = join(trial, mac ? 'Contents/MacOS/Dispatch' : 'Dispatch.exe');
+    if (missingUi) await rm(join(trial, mac ? 'Contents/Resources/ui/index.html' : 'resources/ui/index.html'));
     const stage = await mkdtemp(join(root,'.dispatch-update-'));
     receipt = join(stage,'ready');
     args.push('--dispatch-update='+basename(stage));

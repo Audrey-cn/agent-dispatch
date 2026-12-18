@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { appendFile, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { windowsInstallPath, windowsSwapScript } from '../../../apps/desktop/src/windows-update';
@@ -36,13 +36,17 @@ it.each(['READY\n', 'READY\r\n', 'NOT READY\r\n', 'silent', 'exit'])(
 );
 
 // Test the real waiting and restart helper without changing an installed application.
-it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed', 'no-recovery'])(
+it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed', 'startup-failed', 'no-recovery'])(
   'runs a Windows handoff fixture: %s',
   async (outcome) => {
     const root = await mkdtemp(join(tmpdir(), 'Dispatch test '));
     const source = join(root, 'fixture.cs');
     const installer = join(root, 'Setup fixture.exe');
-    const old = join(root, 'Previous.exe');
+    const folder = join(root, 'app');
+    const stage = join(root, '.dispatch-update-fixtur');
+    await mkdir(folder);
+    await mkdir(stage);
+    const old = join(folder, 'Previous.exe');
     const log = join(root, 'calls.txt');
     const compiler = join(process.env.SystemRoot!, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
     const parent = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true });
@@ -58,7 +62,16 @@ it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed', 'no-rec
           static int Main(string[] args) {
             File.AppendAllText(Environment.GetEnvironmentVariable("DISPATCH_LOG"),
               String.Join(" ", args) + Environment.NewLine);
-            return Environment.GetEnvironmentVariable("DISPATCH_OUTCOME") == "failed" ? 1 : 0;
+            if (args.Length > 0 && args[0].StartsWith("--dispatch-update=")) {
+              if (Environment.GetEnvironmentVariable("DISPATCH_OUTCOME") == "startup-failed") return 1;
+              File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("DISPATCH_STAGE"), "ready"), "ok");
+              return 0;
+            }
+            if (args.Length > 0 && args[0] == "/S" && Environment.GetEnvironmentVariable("DISPATCH_OUTCOME") == "failed") {
+              File.Delete(Environment.GetEnvironmentVariable("DISPATCH_ORIGINAL"));
+              return 1;
+            }
+            return 0;
           }
         }`,
       );
@@ -88,6 +101,7 @@ it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed', 'no-rec
             DISPATCH_INSTALLER: installer,
             DISPATCH_DIGEST: createHash('sha256').update(body).digest('hex'),
             DISPATCH_ORIGINAL: old,
+            DISPATCH_STAGE: stage,
             DISPATCH_LOG: log,
             DISPATCH_OUTCOME: outcome,
           },
@@ -107,13 +121,16 @@ it.runIf(process.platform === 'win32').each(['ok', 'modified', 'failed', 'no-rec
       if (outcome === 'modified') await appendFile(installer, 'changed');
       parent.kill();
       expect((await closed)[0], diagnostic).toBe(outcome === 'ok' ? 0 : 4);
-      const args = '/S --updated --force-run';
+      const args = '/S --updated /D=' + folder;
       const expected =
         outcome === 'ok'
-          ? [args]
+          ? [args, '--dispatch-update=.dispatch-update-fixtur']
           : outcome === 'failed'
             ? [args, '--dispatch-install-failed']
-            : ['--dispatch-install-failed'];
+            : outcome === 'startup-failed'
+              ? [args, '--dispatch-update=.dispatch-update-fixtur', '--dispatch-install-failed']
+              : ['--dispatch-install-failed'];
+      expect(await readFile(old)).toEqual(body);
       await vi.waitFor(async () =>
         expect((await readFile(log, 'utf8')).trim().split(/\r?\n/)).toEqual(expected),
       );

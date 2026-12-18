@@ -1,7 +1,8 @@
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { safeNsisUserPath } from "./nsis-path-fix.mjs";
 import { createRequire } from "node:module";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -50,7 +51,10 @@ mkdirSync(stagedCore, { recursive: true });
 cpSync(join(coreSrc, "package.json"), join(stagedCore, "package.json"));
 cpSync(join(coreSrc, "dist"), join(stagedCore, "dist"), { recursive: true });
 
+const nsisTemplate = join(dirname(require.resolve("app-builder-lib/package.json")), "templates", "nsis", "multiUser.nsh");
+const originalNsis = isWin ? readFileSync(nsisTemplate, "utf8") : undefined;
 try {
+  if (originalNsis !== undefined) writeFileSync(nsisTemplate, safeNsisUserPath(originalNsis));
   console.log(`[dispatch-pack] Running electron-builder (${builderFlags.join(" ")})...`);
   execFileSync(
     process.execPath,
@@ -58,5 +62,6 @@ try {
     { cwd: root, stdio: "inherit", shell: false },
   );
 } finally {
+  if (originalNsis !== undefined) writeFileSync(nsisTemplate, originalNsis);
   rmSync(stagedCore, { recursive: true, force: true });
 }

@@ -89,6 +89,9 @@ jobs:
       - name: 原生打包并运行桌面冒烟测试
         if: inputs.package_desktop
         run: node scripts/package-desktop.mjs --${{ matrix.platform }} --${{ matrix.arch }}
+      - name: 验证 Windows 实际安装与覆盖
+        if: inputs.package_desktop && runner.os == 'Windows'
+        run: node scripts/smoke-windows-installer.mjs "release/Dispatch.Setup.$(node -p "require('./package.json').version").exe"
       - name: 上传桌面安装包
         if: inputs.package_desktop
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
