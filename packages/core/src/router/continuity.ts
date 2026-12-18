@@ -100,6 +100,7 @@ export class DesktopTasks {
     if (newReceipts) entry.stalls = 0;
     trace.receipts = Math.max(trace.receipts, receipts);
     const zh = /[\u3400-\u9fff]/.test(user);
+    const inResponse = new Set<string>();
     let sent = false, answer = false, blocked = false, missingReceipt = false;
     let state: TaskContinuity["state"] = "incomplete";
     return {
@@ -117,7 +118,7 @@ export class DesktopTasks {
             return true;
           }
           const id = effect(call);
-          if (id && trace.interruptions && entry.issued.has(id)) {
+          if (id && (inResponse.has(id) || (trace.interruptions && entry.issued.has(id)))) {
             missingReceipt ||= !acknowledged.has(id);
             trace.blocked++;
             blocked = changed = true;
@@ -125,6 +126,7 @@ export class DesktopTasks {
           }
           if (id) {
             if (entry.issued.size >= 128) entry.issued.delete(entry.issued.keys().next().value!);
+            inResponse.add(id);
             entry.issued.set(id, call.name);
           }
           sent = true;
@@ -157,6 +159,8 @@ export class DesktopTasks {
         return changed ? "data: " + JSON.stringify(frame) + "\n\n" : chunk;
       },
       finish: (record: InspectorRecord): TaskContinuity => {
+        // A broken stream may follow a tool that the client has already seen.
+        if (record.statusCode >= 400 && entry.issued.size && state !== "handoff") trace.interruptions++;
         if (record.statusCode >= 400 || (state === "answer" &&
             record.sanitizations.some(a => a.rule === "tool_arguments_missing"))) state = "incomplete";
         trace.state = state;

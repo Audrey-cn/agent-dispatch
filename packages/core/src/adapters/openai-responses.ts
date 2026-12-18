@@ -239,6 +239,7 @@ interface ResponsesResult {
 interface ResponsesEvent {
   type: string;
   delta?: string;
+  arguments?: string;
   output_index?: number;
   item_id?: string;
   item?: OutputItem;
@@ -289,10 +290,16 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
 
   if (!ctx.isStream) {
     const result = await readJson<ResponsesResult>(response);
+    const usage = usageOf(result.usage);
+    if (usage) ctx.onUsage?.(usage);
+    if (Array.isArray(result.output) && result.output.some(item => item.type === "function_call" &&
+        (result.incomplete_details || (result.status && result.status !== "completed") || (item.status && item.status !== "completed")))) {
+      ctx.audits.push({ rule: "tool_arguments_missing", detail: "Blocked a tool in an unfinished Responses result" });
+      throw new UpstreamError(502, "Upstream sent a truncated Responses tool call");
+    }
     if (!Array.isArray(result.output) || (result.status === "failed" && !ctx.options.requireCompleteText)) {
       throw new UpstreamError(502, "Upstream returned an invalid Responses result");
     }
-    const usage = usageOf(result.usage);
     let finish = result.status === "incomplete" ? finishReason(result.incomplete_details?.reason ?? "") : "STOP";
     if (ctx.options.requireCompleteText) {
       if (result.output.some(item => item.type === "message" && item.content?.some(block => block.type === "refusal" || block.refusal))) {
@@ -306,9 +313,27 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   }
 
   const write = createSseWriter(ctx);
-  const calls = new Map<number | string, OutputItem>();
+  // output_item.done confirms one item, not the entire response. In particular,
+  // an incomplete or failed response must never release its earlier tools.
+  const calls = new Map<number | string, { item: OutputItem; done: boolean }>();
+  const ids = new Map<string, number | string>();
+  function callKey(index?: number, id?: string, callId?: string) {
+    return (id ? ids.get(id) : undefined) ?? (callId ? ids.get(callId) : undefined) ?? index ?? id ?? callId;
+  }
+  function trackCall(key: number | string | undefined, item: OutputItem, done: boolean) {
+    if (key === undefined) throw new UpstreamError(502, "Upstream sent an unidentified tool call");
+    const prior = calls.get(key)?.item;
+    if (prior?.call_id && item.call_id && prior.call_id !== item.call_id) {
+      throw new UpstreamError(502, "Upstream changed a tool call identifier");
+    }
+    if (item.id) ids.set(item.id, key);
+    if (item.call_id) ids.set(item.call_id, key);
+    calls.set(key, { done, item: { ...prior, ...item, status: item.status, arguments: item.arguments || prior?.arguments } });
+  }
   for await (const event of events<ResponsesEvent>(response)) {
-    const key = event.output_index ?? event.item_id ?? event.item?.id;
+    const key = callKey(event.output_index, event.item_id ?? event.item?.id, event.item?.call_id);
+    const usage = usageOf(event.response?.usage);
+    if (usage) ctx.onUsage?.(usage);
     switch (event.type) {
       case "response.output_text.delta":
         if (event.delta) await write(frame([{ text: event.delta }]));
@@ -318,35 +343,55 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
         if (event.delta) await write(frame([{ text: event.delta, thought: true }]));
         break;
       case "response.output_item.added":
-        if (key !== undefined && event.item?.type === "function_call") calls.set(key, event.item);
+        if (event.item?.type === "function_call") trackCall(key, event.item, false);
         break;
       case "response.function_call_arguments.delta": {
         const call = key === undefined ? undefined : calls.get(key);
-        if (call) call.arguments = (call.arguments ?? "") + (event.delta ?? "");
+        if (call && !call.done && typeof event.delta === "string" && event.delta) {
+          call.item.arguments = (call.item.arguments ?? "") + event.delta;
+          ctx.onStreamProgress?.();
+        }
+        break;
+      }
+      case "response.function_call_arguments.done": {
+        const call = key === undefined ? undefined : calls.get(key);
+        if (call && !call.done && event.arguments) call.item.arguments = event.arguments;
         break;
       }
       case "response.output_item.done": {
         const pending = key === undefined ? undefined : calls.get(key);
-        const item = event.item ?? pending;
-        if (key !== undefined) calls.delete(key);
+        const item = event.item ?? pending?.item;
         if (item?.type === "image_generation_call") {
           const parts = outputParts(item, ctx);
           if (parts.length) await write(frame(parts));
           break;
         }
-        if (item?.type !== "function_call") break;
-        const part = toolPart({
-          ...pending, ...item,
-          arguments: item.arguments || pending?.arguments,
-        }, ctx);
-        if (part) await write(frame([part]));
+        if (item?.type === "function_call") trackCall(key, item, true);
         break;
       }
       case "response.completed":
       case "response.incomplete": {
-        const usage = usageOf(event.response?.usage);
         const finish = event.type === "response.completed" ? "STOP" : finishReason(event.response?.incomplete_details?.reason ?? "");
-        await write(frame([], finish, usage));
+        const parts: GenAIPart[] = [];
+        // Some providers send only a final snapshot. Reconcile by ID as well
+        // as index so an already completed call cannot be dispatched twice.
+        event.response?.output?.forEach((item, index) => {
+          if (item.type === "function_call") trackCall(callKey(index, item.id, item.call_id), item, true);
+        });
+        if (event.type === "response.completed" && (event.response?.incomplete_details ||
+            (event.response?.status && event.response.status !== "completed"))) {
+          throw new UpstreamError(502, "Upstream Responses stream ended before completion");
+        }
+        for (const { item, done } of calls.values()) {
+          if (!done || event.type !== "response.completed" || (item.status && item.status !== "completed")) {
+            ctx.audits.push({ rule: "tool_arguments_missing", detail: "Blocked an unfinished Responses tool call" });
+            throw new UpstreamError(502, "Upstream sent an unfinished tool call");
+          }
+          const part = toolPart(item, ctx);
+          if (!part) throw new UpstreamError(502, "Upstream sent an incomplete tool call");
+          parts.push(part);
+        }
+        await write(frame(parts, finish, usage));
         return { usage };
       }
       case "response.failed":

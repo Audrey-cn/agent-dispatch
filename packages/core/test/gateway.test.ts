@@ -171,7 +171,7 @@ describe("Dispatch gateway", () => {
           { choices: [{ delta: { content: "<thi" } }] },
           { choices: [{ delta: { content: "nk>internal</think>Checking " } }] },
           { choices: [{ delta: { reasoning_content: "more reasoning", tool_calls: [{ index: 0, id: "provider-tool-call-001", function: { name: "update_steps", arguments: '{"steps":' } }] } }] },
-          { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '["done"]' } }] }, finish_reason: "tool_calls" }] },
+          { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '["done"],}' } }] }, finish_reason: "tool_calls" }] },
           { choices: [], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } },
         ]);
       } else emit(res, [openAIAnswer("Done.")]);
@@ -446,14 +446,14 @@ describe("Dispatch gateway", () => {
       stalledProfile, profile("secondary", "openai", secondary), profile("broken", "openai", broken),
     ], routes("stalled", "secondary"));
     await authorizeBackup(gateway, "secondary");
-    expect(parts(await frames(await generate(multimodal)))).toMatchObject([{ text: "fallback" }]);
-    expect(gateway.inspector.list()[0]?.failoverAttempts[0]?.statusCode).toBe(504);
+    expect((await generate(multimodal)).status).toBe(504);
+    expect(gateway.inspector.list()[0]?.failoverAttempts).toHaveLength(0);
     await vi.waitFor(() => expect(stalledClosed).toBe(true));
     gateway.store.setRoutes(routes("broken", "secondary"));
     const result = await frames(await generate(multimodal));
     expect(parts(result)).toMatchObject([{ text: "partial" }]);
     expect(result.at(-1)?.error?.code).toBe(502);
-    expect(secondaryRequests).toBe(1);
+    expect(secondaryRequests).toBe(0);
   });
 
   it("aborts an upstream stream when a client disconnects", async () => {

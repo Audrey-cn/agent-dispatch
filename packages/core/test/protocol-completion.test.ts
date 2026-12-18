@@ -792,7 +792,7 @@ describe("P0-3: Tool-Call & Thinking-Chain Protocol Hardening", () => {
           res.end();
           return;
         }
-        // Premature EOF without finish_reason -> must emit terminal OTHER frame
+        // Premature EOF without finish_reason -> report an interrupted response
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Cut mid-sentence" } }] })}\n\n`);
         res.end();
@@ -842,14 +842,14 @@ describe("P0-3: Tool-Call & Thinking-Chain Protocol Hardening", () => {
       assert.ok(sse2.includes("MAX_TOKENS"));
       assert.ok(!sse2.includes('"functionCall"'));
 
-      // 3. Premature EOF emits terminal OTHER finishReason
+      // 3. Premature EOF preserves text and reports an interrupted response
       const sse3 = await fetch(`${base}/v1beta/models/oai:streamGenerateContent?alt=sse`, {
         method: "POST",
         headers: { "x-agy-bridge-token": dispatch.bridgeToken, "Content-Type": "application/json" },
         body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Stream cut" }] }] }),
       }).then(r => r.text());
       assert.ok(sse3.includes("Cut mid-sentence"));
-      assert.ok(sse3.includes('"finishReason":"OTHER"'));
+      assert.ok(sse3.includes('"code":502'));
     } finally {
       await dispatch.stop();
       mock.closeAllConnections();

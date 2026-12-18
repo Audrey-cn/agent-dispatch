@@ -1,4 +1,3 @@
-import { resolveBuiltInGuardProfile } from '../../../core/src/sanitizer/thought-guard';
 import { useEffect, useState } from 'react';
 import type {
   CapabilitySidecarsState,
@@ -23,7 +22,7 @@ import { RoutingSection } from './capabilities/RoutingSection';
 import { SearchReportModal } from './capabilities/SearchReportModal';
 import { imagePatch, readyProvider, routingPatch, useSectionDraft } from './capabilities/sidecarDraft';
 import { SearchSection } from './capabilities/SearchSection';
-import type { GuardDraft, GuardOverride, NetResult, SearchModalState, SectionKey } from './capabilities/shared';
+import { guardDraft, withGuardDraft, type GuardDraft, type NetResult, type SearchModalState, type SectionKey } from './capabilities/shared';
 
 interface Props {
   onError:(message:string)=>void;onRetry:()=>void;
@@ -159,13 +158,7 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
 
   useEffect(() => {
     const next: Record<string, GuardDraft> = {};
-    for (const u of upstreams) {
-      const profile = resolveBuiltInGuardProfile(u.defaultModel ?? '', u.baseUrl);
-      next[u.id] = {
-        maxThoughtChars: u.maxThoughtChars ?? profile.maxThoughtChars,
-        streamIdleTimeoutSec: Math.round((u.streamIdleTimeoutMs ?? profile.streamIdleTimeoutMs) / 1000),
-      };
-    }
+    for (const u of upstreams) next[u.id] = guardDraft(u);
     setGuardDrafts(next);
   }, [upstreams]);
 
@@ -227,21 +220,10 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
     }
   };
 
-  const handleSaveGuards = async (upstreamId: string, override?: GuardOverride, responsive = false) => {
+  const handleSaveGuards = async (upstreamId: string, override?: GuardDraft, responsive = false) => {
     const d = override ?? guardDrafts[upstreamId];
     if (!d) return;
-    const next = upstreams.map(u => {
-      if (u.id !== upstreamId) return u;
-      if (d.maxThoughtChars === undefined && d.streamIdleTimeoutSec === undefined) {
-        const { maxThoughtChars: _m, streamIdleTimeoutMs: _s, thoughtPolicy: _p, ...rest } = u;
-        return responsive ? { ...rest, thoughtPolicy: 'responsive' as const } : rest;
-      }
-      return {
-        ...u, thoughtPolicy: undefined,
-        ...(d.maxThoughtChars !== undefined ? { maxThoughtChars: Math.max(0, Math.round(d.maxThoughtChars)) } : {}),
-        ...(d.streamIdleTimeoutSec !== undefined ? { streamIdleTimeoutMs: Math.max(0, Math.round(d.streamIdleTimeoutSec * 1000)) } : {}),
-      };
-    });
+    const next = upstreams.map(u => u.id === upstreamId ? withGuardDraft(u, d, responsive) : u);
     await onSaveUpstreams(next);
   };
 

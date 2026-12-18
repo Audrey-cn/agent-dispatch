@@ -126,7 +126,7 @@ export function UsageOverview({
       <div className="request-analysis">
         {outcomes && (
           <details className="disclosure">
-            <summary>{L('请求结果与工具纠正', 'Outcomes and tool corrections')}</summary>
+            <summary>{L('请求结果与工具参数修复', 'Outcomes and tool argument repairs')}</summary>
             <div className="disclosure-body tabular-nums">
               <div>
                 {L('首次输出样本 ', 'First output samples ')}
@@ -146,9 +146,10 @@ export function UsageOverview({
                 {outcomes.failed ?? 0} · {L('未跟踪', 'Untracked')} {outcomes.unknown ?? 0}
               </div>
               <div>
-                {L('缺参拦截', 'Missing arguments')} {outcomes.toolRejected ?? 0} ·{' '}
-                {L('请求纠正', 'Correction requested')} {outcomes.toolRetried ?? 0} ·{' '}
-                {L('纠正后发出调用', 'Tool issued after correction')} {outcomes.correctedTool ?? 0}
+                {L('本地修复工具参数', 'Local argument repairs')} {outcomes.toolRepaired ?? 0} ·{' '}
+                {L('缺参拦截', 'Missing arguments blocked')} {outcomes.toolRejected ?? 0}
+                {!!outcomes.toolRetried && <> · {L('历史纠正请求', 'Legacy correction requests')} {outcomes.toolRetried}</>}
+                {!!outcomes.correctedTool && <> · {L('历史纠正后发出调用', 'Legacy calls issued after correction')} {outcomes.correctedTool}</>}
               </div>
               {outcomes.rateLimited || outcomes.cooldownSkipped ? (
                 <div>

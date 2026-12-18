@@ -4,6 +4,10 @@ import { expect, it } from 'vitest';
 import type { RecordEntry } from '../src/api/client';
 import LiveInspector, { RecordManager } from '../src/components/LiveInspector';
 import { BillingDetails, SpendingTable } from '../src/components/UsageBudgetPanel';
+import { RequestDetails } from '../src/components/inspector/RequestDetails';
+import { configurationLinks, diagnoseRecord, observedStats, requestResult } from '../src/components/inspector/analyze';
+import { UsageOverview } from '../src/components/inspector/UsageOverview';
+import { nextFailure, requestNotice } from '../src/feedback';
 import GuardStats from '../src/components/GuardStats';
 import { I18nContext, type Lang } from '../src/i18n';
 
@@ -45,6 +49,120 @@ function render(records: RecordEntry[], lang: Lang) {
     ),
   );
 }
+
+function details(record: RecordEntry, lang: Lang) {
+  return renderToStaticMarkup(h(I18nContext.Provider, { value: lang }, h(RequestDetails, { record, close: () => {} })));
+}
+
+it.each(['zh', 'en'] as const)('separates local repairs and historical model corrections in %s', lang => {
+  const summary = (toolRetried: number, correctedTool: number) => renderToStaticMarkup(
+    h(I18nContext.Provider, { value: lang }, h(UsageOverview, {
+      period:'day', setPeriod:() => {}, records:[], model:'', limited:false,
+      stats:{ ...observedStats([], 'day'), outcomes:{ toolRepaired:3, toolRejected:1, toolRetried, correctedTool } },
+    })),
+  );
+  expect(summary(0,0)).toContain(lang === 'zh' ? '本地修复工具参数 3' : 'Local argument repairs 3');
+  const legacy = lang === 'zh' ? '历史纠正请求' : 'Legacy correction requests';
+  const issued = lang === 'zh' ? '历史纠正后发出调用' : 'Legacy calls issued after correction';
+  expect(summary(0,0)).not.toContain(legacy);
+  expect(summary(2,0)).toContain(legacy + ' 2');
+  expect(summary(2,0)).not.toContain(issued);
+  expect(summary(2,1)).toContain(issued + ' 1');
+});
+
+it.each([
+  ['Upstream first-chunk timeout', '网关等待首包超时', 'Gateway first-chunk timeout'],
+  ['Upstream stream stalled (idle watchdog)', '网关断流超时', 'Gateway stream idle timeout'],
+  ['Upstream returned HTTP 504: Upstream first-chunk timeout', '上游返回超时', 'Upstream returned a timeout'],
+  ['timeout', '请求超时', 'Request timed out'],
+])('distinguishes the source of a 504 for %s', (errorMessage, zh, en) => {
+  const record = entry('model', {
+    statusCode: 504, errorMessage, totalMs: 60002,
+    sanitizations: [{ rule: 'replay_blocked', detail: 'Delivery uncertain. No automatic replay.' }],
+  });
+  expect(requestResult(record, 'zh')).toEqual({ tone: 'error', label: zh });
+  expect(render([record], 'en')).toContain(en);
+  const html = details(record, 'zh');
+  expect(html).toContain('停止自动重发');
+  expect(html).toContain('核对工具回执和用量');
+  expect(html).toContain('无法确认上游是否已处理请求');
+  expect(html).not.toContain('请稍后重试');
+  expect(diagnoseRecord({ ...record, sanitizations: [] }, 'en')?.advice).toContain('Check results and usage');
+});
+
+it.each([408, 500, 502, 504])('does not promise an unbilled or unexecuted request after HTTP %i', statusCode => {
+  const record = entry('model', { statusCode, errorMessage:'Upstream returned HTTP ' + statusCode,
+    sanitizations: [{ rule:'replay_blocked', detail:'Delivery uncertain. No automatic replay.' }] });
+  const html = details(record, 'en');
+  expect(html).toContain('Upstream processing is uncertain');
+  expect(html).toContain('Check tool results and usage.');
+  expect(html).not.toMatch(/unbilled|not charged|not executed|retry later/i);
+});
+
+it('records additional waiting without claiming another model call or a backup', () => {
+  const record = entry('slow', { responseState: 'tool', sanitizations: [
+    { rule: 'wait_extended', detail: 'first 30000 -> 60000 ms' },
+    { rule: 'wait_extended', detail: 'idle 60000 -> 120000 ms' },
+  ] });
+  expect(requestNotice(record)).toBe('none');
+  expect(requestResult(record, 'zh')).toEqual({ tone: 'ok', label: '延长等待后返回' });
+  const html = details(record, 'zh');
+  expect(html).toContain('首包等待 30 → 60 秒');
+  expect(html).toContain('断流等待 60 → 120 秒');
+  expect(details(record, 'en')).toContain('Kept waiting on the same request.');
+  expect(requestResult({ ...record, responseState: 'incomplete' }, 'en').tone).toBe('warning');
+});
+
+it.each(['answer', 'tool', 'incomplete'] as const)('warns once when a malformed tool is blocked alongside %s', responseState => {
+  const record = entry('model', { responseState, sanitizations: [
+    { rule: 'tool_arg_coerced', detail: 'Normalized unambiguous required tool argument names locally' },
+    { rule: 'tool_arguments_missing', detail: 'Blocked an incomplete tool call before execution' },
+  ] });
+  expect(nextFailure(null, record)).toBe(record);
+  expect(requestNotice(record)).toBe('tool');
+  expect(requestResult(record, 'zh').tone).toBe('warning');
+  const diagnosis = diagnoseRecord(record, 'zh')!;
+  expect(diagnosis.title).toContain('必填参数');
+  expect(diagnosis.advice).toContain('核对工具回执');
+  expect(diagnosis.advice.includes('其他工具调用')).toBe(responseState === 'tool');
+  expect(details(record, 'en')).toContain('without an extra model request for this repair');
+});
+
+it('keeps repaired arguments quiet and distinguishes a repeated tool ID from markup filtering', () => {
+  const fixed = entry('tool', { responseState: 'tool', sanitizations: [
+    { rule: 'tool_arg_coerced', detail: 'Normalized unambiguous required tool argument names locally' },
+    { rule: 'response_control_filtered', detail: 'Removed agent control markup from reply' },
+  ] });
+  expect(requestNotice(fixed)).toBe('none');
+  expect(requestResult(fixed, 'en')).toEqual({ tone:'ok', label:'Arguments repaired' });
+  const duplicate = entry('tool', { responseState: 'tool', sanitizations: [
+    { rule: 'response_control_filtered', detail: 'Blocked a repeated tool call ID before execution' },
+  ] });
+  expect(requestNotice(duplicate)).toBe('tool');
+  expect(requestResult(duplicate, 'zh').tone).toBe('warning');
+  expect(details(duplicate, 'en')).toContain('Check the result of the first call.');
+  expect(nextFailure(duplicate, fixed)).toBeNull();
+});
+
+it('separates a successful backup from an alias fallback, a skipped call and a primary retry', () => {
+  const record = entry('m', { responseState:'answer',
+    failoverAttempts:[{ upstreamId:'provider', model:'m', statusCode:503, error:'service unavailable' }],
+    sanitizations:[{ rule:'failover_triggered', detail:'Unknown model alias fell back to default slot' }],
+  });
+  expect(configurationLinks(record)).toEqual([]);
+  expect(requestResult(record, 'en').label).toBe('Answer');
+  record.sanitizations.push({ rule:'transient_retry', detail:'Retried' });
+  expect(requestResult(record, 'en').label).toBe('After retry');
+  record.sanitizations.push({ rule:'global_failover', detail:'Primary failed' });
+  const backup = { slotId:'group', upstreamId:'provider', upstreamName:'Provider', model:'m',
+    keyAlias:'key', role:'backup', elapsedMs:13, backup:true };
+  record.billing = [{ ...backup, skipped:'pool' }];
+  expect(requestResult(record, 'en').label).not.toContain('Backup');
+  record.billing.push({ ...backup, statusCode:200 });
+  expect(requestResult(record, 'en').label).toBe('Backup used');
+  expect(details(record, 'zh')).toContain('全局备援已接手请求');
+  expect(requestResult({ ...record, responseState:'incomplete' }, 'en').tone).toBe('warning');
+});
 
 it.each(['en', 'zh'] as const)('shows request outcomes and direct detail controls in %s', (lang) => {
   const html = render(
@@ -187,6 +305,7 @@ it.each(['zh', 'en'] as const)('separates skipped, unknown and free calls in %s'
     ),
   );
   expect(html).toContain('HTTP 429');
+  expect(html).toContain(lang === 'zh' ? '尝试 2 次 · 跳过 1 次' : '2 attempted · 1 skipped');
   expect(html).toContain(lang === 'zh' ? '用量未知' : 'Unknown usage');
   expect(html).toContain(lang === 'zh' ? '该备援池未获允许' : 'Backup pool excluded');
   expect(html).toContain(lang === 'zh' ? '最终线路' : 'Final route');

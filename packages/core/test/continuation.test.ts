@@ -127,11 +127,13 @@ describe("continuation execution",()=>{
     await t.execute();
     expect(t.trace()).toMatchObject({trigger:"thought_limit",usageComplete:false,action:"quick"});
   });
-  it("does not follow an argument correction with a continuation",async()=>{
-    const t=run([response([tool({})],"tool_use"),response([thought],"max_tokens")],{continuationMode:"adaptive"});
-    await t.execute();
-    expect(t.fetch).toHaveBeenCalledTimes(2);
-    expect(t.trace()?.action).toBe("stop");
+  it("never follows blocked tool arguments with a correction POST or a continuation",async()=>{
+    const t=run([response([tool({})],"tool_use")],{continuationMode:"adaptive"});
+    const result = await t.execute();
+    expect(t.fetch).toHaveBeenCalledTimes(1);
+    expect(t.trace()).toBeUndefined();
+    expect(JSON.stringify(result.response)).not.toContain("functionCall");
+    expect(t.ctx.audits.some(a=>a.rule==="tool_arguments_missing")).toBe(true);
   });
   it("does not follow a continuation with argument correction or forward malformed calls",async()=>{
     const t=run([response([thought],"max_tokens"),response([tool({})],"tool_use")],{continuationMode:"adaptive"});
@@ -205,10 +207,10 @@ describe("protocol parity", () => {
     expect(JSON.stringify(res.response)).not.toContain("functionCall");
     expect(t.trace()).toMatchObject({outcome:"incomplete",tools:0});
   });
-  it("keeps an already issued tool call and never regenerates it",async()=>{
+  it("rejects a truncated tool call without regenerating it",async()=>{
     const t=run([response([thought,tool({key:"sent"})],"max_tokens")],{continuationMode:"adaptive"});
-    const res=await t.execute();
-    expect(JSON.stringify(res.response)).toContain("sent");
+    await expect(t.execute()).rejects.toMatchObject({statusCode:502});
+    expect(t.ctx.audits.some(a=>a.rule==="tool_arguments_missing")).toBe(true);
     expect(t.fetch).toHaveBeenCalledTimes(1);
     expect(t.trace()).toBeUndefined();
   });

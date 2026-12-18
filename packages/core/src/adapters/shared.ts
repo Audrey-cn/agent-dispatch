@@ -1,7 +1,8 @@
+import { completeToolArguments } from "../sanitizer/tool-json.js";
 import { requestImages, wireImageCount } from "../media.js";
 import { dispatchFetch } from "./transport.js";
 import type { MeterTarget, UsageMeter, SettleUsage } from "../inspector/usage-budget-types.js";
-import { ResilientSseParser, salvageToolArguments, ToolCallIdTracker } from "../sanitizer/index.js";
+import { ResilientSseParser, ToolCallIdTracker } from "../sanitizer/index.js";
 import type {
   GenAIPart, GenAIRequestBody, GenAIStreamFrame, GenAIUsageMetadata,
   SanitizerAuditEvent, ThinkingEffort, TopologyContext, UpstreamProfile,
@@ -25,6 +26,11 @@ export interface AdapterContext extends MeterTarget {
   observeImagePost?: TopologyContext["observeImagePost"];
   requireImages?: boolean;
   trackImages?: boolean;
+  /** An adapter is assembling a tool call. No executable frame has been sent yet. */
+  onStreamProgress?(): void;
+  onUsage?(usage: GenAIUsageMetadata): void;
+  /** An unsafe tool was filtered from this response. Do not generate a continuation. */
+  onUnsafeTool?(): void;
   /** Keep a wire failure distinct from an explicit rejection before replaying. */
   onPostState?(state: "unknown" | "accepted" | "rejected"): void;
   meter?: UsageMeter;
@@ -120,6 +126,7 @@ export async function post(ctx: AdapterContext, url: URL, headers: Headers, body
     ctx.audits.push({ rule: "image_blocked", detail, count: Math.max(expected, sent) });
     throw new UpstreamError(400, detail);
   }
+  ctx.signal.throwIfAborted();
   const settle = ctx.beforePost?.(body);
   const observation = sent && !ctx.countTokens ? ctx.observeImagePost?.(ctx.upstream, ctx.model) : undefined;
   if (expected || sent || ctx.trackImages) {
@@ -134,8 +141,8 @@ export async function post(ctx: AdapterContext, url: URL, headers: Headers, body
     const response = await dispatchFetch(url, {
       method: "POST", headers, body: JSON.stringify(body), signal: ctx.signal, redirect: "manual",
     }, ctx.upstream.networkMode);
-    // An intermediary's timeout tells us nothing about upstream completion.
-    if (response.status !== 408 && response.status !== 504) {
+    // Timeouts, internal errors and broken upstream links do not establish non-execution.
+    if (![408, 500, 502, 504].includes(response.status)) {
       ctx.onPostState?.(response.ok ? "accepted" : "rejected");
     }
     // Protocol compatibility retries may issue more than one POST per adapter invocation.
@@ -272,13 +279,14 @@ export async function* chunks(response: Response): AsyncGenerator<Uint8Array> {
   }
 }
 
-export async function* events<T>(response: Response): AsyncGenerator<T> {
+export async function* events<T>(response: Response, onDone?: () => void): AsyncGenerator<T> {
   const parser = new ResilientSseParser();
   const decoder = new TextDecoder();
 
   function* decode(batch: ReturnType<ResilientSseParser["push"]>): Generator<T | null> {
     for (const event of batch) {
       if (event.type === "done") {
+        onDone?.();
         yield null;
         return;
       }
@@ -397,8 +405,8 @@ export function coerceToolArgsBySchema(
     if (expectedType === "object" && typeof val === "string") {
       const trimmed = val.trim();
       if (trimmed.startsWith("{")) {
-        const parsed = salvageToolArguments(trimmed, ctx.audits);
-        if (!("_raw" in parsed)) {
+        const parsed = completeToolArguments(trimmed, true, ctx.audits);
+        if (parsed) {
           out[key] = parsed;
           changed = true;
         }
@@ -438,18 +446,12 @@ export function coerceToolArgsBySchema(
 }
 
 export function parseArguments(raw: string, ctx: AdapterContext, toolName?: string): Record<string, unknown> {
-  let parsed: Record<string, unknown> | undefined;
-  if (ctx.upstream.sanitizer.salvageMalformedToolJson) {
-    parsed = salvageToolArguments(raw, ctx.audits);
-  } else {
-    try {
-      const value: unknown = JSON.parse(raw || "{}");
-      if (value && typeof value === "object" && !Array.isArray(value)) parsed = value as Record<string, unknown>;
-    } catch {
-      // Preserve the original payload for the caller.
-    }
+  const parsed = completeToolArguments(raw, !!ctx.upstream.sanitizer.salvageMalformedToolJson, ctx.audits);
+  if (!parsed) {
+    ctx.audits.push({ rule: "tool_arguments_missing", detail: "Blocked invalid or incomplete tool JSON before execution" });
+    throw new UpstreamError(502, "Upstream returned incomplete tool arguments");
   }
-  return coerceToolArgsBySchema(toolName, parsed ?? { _raw: raw }, ctx);
+  return coerceToolArgsBySchema(toolName, parsed, ctx);
 }
 
 const SAFE_TOOL_ID_RE = /^[a-zA-Z0-9_-]{1,40}$/;

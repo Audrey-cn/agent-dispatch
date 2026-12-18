@@ -34,6 +34,7 @@ import { thinkingHint, thinkingLabel } from './SlotThinking';
 import { previousProbe, probeLabel, shortProbeLabel, type ProbeSummary } from '../probe-summary';
 import type { SlotProbeReport } from '../slot-probe';
 import { slotProbeNotice, SlotProbeResults } from './SlotProbeResults';
+import { backupReturned, requestResult } from './inspector/analyze';
 
 function modelName(target: Target | undefined, upstream: Upstream | undefined, slotId: string) {
   return parseModelEffort(target?.model || upstream?.defaultModel || slotId).slotId;
@@ -175,6 +176,7 @@ export function RouteWorkbench({
       r.failoverAttempts?.some(a => a.upstreamId === target?.upstreamId && a.model === model)
     ),
   );
+  const outcome = last && requestResult(last, lang);
   const shift = (step: number) => reorder(s.slotId, slots[index + step]!.slotId);
   const now = Date.now();
   const medians = slots.map((v) => recentMedian(bySlot.get(v.slotId) ?? [], v, now, provider(v.targets[0]?.upstreamId)));
@@ -467,12 +469,12 @@ export function RouteWorkbench({
 
         <div className="latest-flow">
           {!primary?.enabled && <small>{zh ? '供应商不可用' : 'Provider unavailable'}</small>}
-          {last ? (
-            <button className="inspect-request" onClick={() => inspect(last)}>
-              <span>{last.sanitizations?.some(a => a.rule === 'global_failover')
-                ? (zh ? '全局备援' : 'Global backup') : (zh ? '最近请求' : 'Latest request')}</span>
+          {last && outcome ? (
+            <button className="inspect-request" onClick={() => inspect(last)} title={outcome.label}>
+              <span>{outcome.tone === 'warning' || last.statusCode === 504 || backupReturned(last)
+                ? outcome.label : (zh ? '最近请求' : 'Latest request')}</span>
               <time dateTime={last.timestamp}>{new Date(last.timestamp).toLocaleTimeString(zh ? 'zh-CN' : 'en-US')}</time>
-              <em className={last.statusCode >= 200 && last.statusCode < 300 ? 'success' : ''}>HTTP {last.statusCode}</em>
+              <em className={outcome.tone === 'ok' ? 'success' : outcome.tone}>HTTP {last.statusCode}</em>
               <ChevronRight size={15} />
             </button>
           ) : primary?.enabled && (

@@ -3,6 +3,16 @@
  */
 import type { SanitizerAuditEvent } from "../types.js";
 
+/** Executable arguments require a complete object. Never guess missing command bytes or choose one of two objects. */
+export function completeToolArguments(raw: string, repair: boolean, audits: SanitizerAuditEvent[]) {
+  const direct = tryParseObject(raw || "{}");
+  if (direct || !repair) return direct;
+  const fenced = /^`{3}(?:json)?\s*([\s\S]*?)`{3}$/i.exec(raw.trim())?.[1] ?? raw;
+  const parsed = tryParseObject(stripTrailingCommas(escapeControlCharsInStrings(fenced)));
+  if (parsed) audits.push({ rule: "tool_json_salvaged", detail: "Repaired complete tool arguments JSON" });
+  return parsed;
+}
+
 export function salvageToolArguments(raw: string, audits: SanitizerAuditEvent[]): Record<string, unknown> {
   const direct = tryParseObject(raw || "{}");
   if (direct) return direct;

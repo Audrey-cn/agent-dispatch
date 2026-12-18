@@ -69,9 +69,17 @@ function roleName({ role, backup }: UsageCall | ChargeRow, lang: Lang) {
 export function BillingDetails({ calls }: { calls: UsageCall[] }) {
   const { lang } = useI18n();
   const zh = lang === 'zh';
+  const attempts = calls.filter(call => !call.skipped);
+  const unmeasured = attempts.filter(call => !call.usage).length;
   return (
     <section className="billing-trace">
       <h4>{zh ? '调用明细与本地估算（USD）' : 'Upstream calls and local estimates (USD)'}</h4>
+      {calls.length > 1 && <p className="muted">
+        {zh ? `尝试 ${attempts.length} 次 · 跳过 ${calls.length - attempts.length} 次`
+          : `${attempts.length} attempted · ${calls.length - attempts.length} skipped`}
+        {unmeasured > 0 && (zh ? ` · ${unmeasured} 次用量未知，可能计费`
+          : ` · Usage unknown for ${unmeasured}. Charges may apply.`)}
+      </p>}
       {calls.map((call, index) => (
         <div key={index}>
           <strong>
@@ -84,7 +92,7 @@ export function BillingDetails({ calls }: { calls: UsageCall[] }) {
               ? zh
                 ? '已跳过'
                 : 'Skipped'
-              : 'HTTP ' + call.statusCode + ' · ' + call.elapsedMs + ' ms'}
+              : (call.statusCode === undefined ? (zh ? '状态未知' : 'Status unknown') : 'HTTP ' + call.statusCode) + ' · ' + call.elapsedMs + ' ms'}
           </small>
           {call.skipped ? (
             <span className="request-warning">{causes[call.skipped]?.[zh ? 0 : 1] ?? call.skipped}</span>
@@ -111,7 +119,7 @@ export function SpendingTable({ rows }: { rows: ChargeRow[] }) {
   const subtotal = rows.some(r => r.priced > 0)
     ? rows.reduce((sum, row) => sum + (row.estimatedUsd ?? 0), 0)
     : undefined;
-  const unknown = rows.reduce((count, row) => count + row.unpricedSuccesses, 0);
+  const unknown = rows.reduce((count, row) => count + row.unpricedSuccesses + (row.unpricedFailures ?? 0), 0);
   return (
     <div className="budget-table" tabIndex={0} role="region" aria-label={L('分账明细', 'Cost breakdown')}>
       <table>
@@ -170,9 +178,9 @@ export function SpendingTable({ rows }: { rows: ChargeRow[] }) {
               </td>
               <td>
                 {r.calls ? money(r.estimatedUsd, lang) : '—'}
-                {r.unpricedSuccesses > 0 && (
+                {r.unpricedSuccesses + (r.unpricedFailures ?? 0) > 0 && (
                   <small>
-                    {r.unpricedSuccesses}
+                    {r.unpricedSuccesses + (r.unpricedFailures ?? 0)}
                     {L(' 次费用未知', ' unknown')}
                   </small>
                 )}

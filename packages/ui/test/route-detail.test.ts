@@ -59,3 +59,15 @@ it('keeps an incomplete slot editable without offering a live route test', () =>
   expect(html).toContain('test-route" disabled');
   expect(html).not.toMatch(/undefined|Invalid Date/);
 });
+
+it('keeps the latest request warning visible on the model card even with HTTP 200', () => {
+  const provider = { id:'a', name:'Alpha', defaultModel:'model-a', enabled:true } as Upstream;
+  const record = {
+    timestamp:new Date().toISOString(), slotId:'main', upstreamId:'a',
+    targetModel:'model-a', statusCode:200, responseState:'tool',
+    sanitizations:[{ rule:'tool_arguments_missing', detail:'Incomplete tool call' }],
+  } as RecordEntry;
+  const html = view(slot, [provider], [record]);
+  expect(html).toContain('Invalid tool arguments');
+  expect(html).toContain('class="warning">HTTP 200');
+});

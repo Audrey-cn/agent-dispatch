@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { executeAdapter, type AdapterContext } from "../src/adapters/index.js";
-import { cleanModelHistory, ControlText } from "../src/sanitizer/response-guard.js";
+import { cleanModelHistory, ControlText, ResponseGuard } from "../src/sanitizer/response-guard.js";
 import { DEFAULT_SANITIZER_FLAGS, type GenAIRequestBody, type GenAIStreamFrame, type UpstreamProtocol } from "../src/types.js";
 
 const warning = "<system_warning>CONTEXT LOW (9% remaining)</system_warning>";
@@ -85,16 +85,102 @@ describe("response boundary", () => {
       }
     } finally { fetch.mockRestore(); }
   });
-  it.each([true, false])("limits schema correction to one request, retry valid = %s", async valid => {
-    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(anthropicCall(false)).mockResolvedValueOnce(anthropicCall(valid));
+  it.each([true, false])("never generates a second answer for missing required arguments, streaming = %s", async stream => {
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(stream ? anthropicCall(false) : Response.json({ content: [call(false)] }))
+      .mockResolvedValueOnce(anthropicCall(true));
     try {
-      const { ctx, frames } = context("anthropic", true);
+      const { ctx, frames } = context("anthropic", stream);
+      ctx.onUnsafeTool = vi.fn();
+      const settle = vi.fn();
+      ctx.meter = vi.fn(() => settle);
+      const result = await executeAdapter(ctx);
+      const output = stream ? frames : [result.response as GenAIStreamFrame];
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(ctx.onUnsafeTool).toHaveBeenCalledTimes(1);
+      expect(ctx.meter).toHaveBeenCalledTimes(1);
+      expect(settle).toHaveBeenCalledTimes(1);
+      expect(settle.mock.calls[0]?.[0]).toBe(200);
+      expect(parts(output).filter(p => p.functionCall)).toHaveLength(0);
+      expect(output.flatMap(f => f.candidates ?? []).filter(c => c.finishReason)).toHaveLength(1);
+      expect(ctx.audits.some(a => a.rule === "tool_arguments_missing")).toBe(true);
+      expect(ctx.audits.some(a => a.rule === "tool_arguments_retry")).toBe(false);
+      expect(JSON.stringify(output)).toContain("已拦截");
+    } finally { fetch.mockRestore(); }
+  });
+  it("normalizes unique argument names in the returned call, preserving the original values and ID", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+      choices: [{ message: { tool_calls: [{
+        id: "call_one", type: "function", function: { name: "invoke_subagent", arguments: JSON.stringify({ role: "Review", type_name: "research" }) },
+      }] }, finish_reason: "tool_calls" }],
+    }));
+    try {
+      const { ctx } = context("openai", false);
+      const out = parts([(await executeAdapter(ctx)).response as GenAIStreamFrame]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(out.map(p => p.functionCall)).toEqual([{ id: "call_one", name: "invoke_subagent", args: { Role: "Review", TypeName: "research" } }]);
+      expect(ctx.audits).toContainEqual({ rule: "tool_arg_coerced", detail: "Normalized unambiguous required tool argument names locally", count: 1 });
+      expect(JSON.stringify(ctx.audits)).not.toContain("research");
+    } finally { fetch.mockRestore(); }
+  });
+  it("does not settle a rejected POST twice when propagating the upstream status", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("rejected", { status: 403 }));
+    try {
+      const { ctx } = context("anthropic", false);
+      const settle = vi.fn();
+      ctx.meter = () => settle;
+      await expect(executeAdapter(ctx)).rejects.toMatchObject({ statusCode: 403 });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(settle).toHaveBeenCalledTimes(1);
+      expect(settle.mock.calls[0]?.[0]).toBe(403);
+    } finally { fetch.mockRestore(); }
+  });
+  it("rejects ambiguous names, invalid values, undeclared extras and permissions without filling missing fields", () => {
+    const decl = body.tools![0]!.functionDeclarations![0]!;
+    const alias = { Role: "Review", type_name: "research" };
+    const variants = [
+      { args: { Role: "Review" } }, { args: { ...alias, TypeName: "other" } }, { args: { ...alias, TYPE_NAME: "other" } },
+      { args: { ...alias, type_name: "" } }, { args: { ...alias, type_name: 1 } }, { args: { ...alias, unknown: true } },
+      { args: alias, declarations: [decl, decl] },
+      { args: alias, declarations: [{ ...decl, parameters: { properties: { TypeName: { type: "STRING" }, typeName: {} }, required: ["TypeName"] } }] },
+      { args: { permission: "all" }, declarations: [{ ...decl, parameters: { properties: { Permission: { type: "STRING" } }, required: ["Permission"] } }] },
+      { args: { flag: true }, declarations: [{ ...decl, parameters: { properties: { Flag: { type: "boolean" } }, required: ["Flag"] } }] },
+      { args: { mode: "unknown" }, declarations: [{ ...decl, parameters: { properties: { Mode: { type: "string", enum: ["safe"] } }, required: ["Mode"] } }] },
+    ];
+    for (const { args, declarations = [decl] } of variants) {
+      const { ctx } = context("google-native", false);
+      const guard = new ResponseGuard({ ...body, tools: [{ functionDeclarations: declarations }] }, ctx.audits);
+      const out = guard.apply({ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: decl.name, args } }] } }] }, true);
+      expect(parts([out]).some(p => p.functionCall)).toBe(false);
+      expect(ctx.audits.map(a => a.rule)).toEqual(["tool_arguments_missing"]);
+    }
+  });
+  it("blocks replayed call IDs across stream frames while preserving distinct parallel calls", () => {
+    const { ctx } = context("google-native", true);
+    const onUnsafeTool = vi.fn();
+    const guard = new ResponseGuard(body, ctx.audits, { onUnsafeTool });
+    const part = (id: string, Role = "Review") => ({ functionCall: { id, name: "invoke_subagent", args: { Role, TypeName: "research" } } });
+    const chunk = (...calls: ReturnType<typeof part>[]) => guard.apply({ candidates: [{ content: { role: "model", parts: calls } }] });
+    expect(parts([chunk(part("one")), chunk(part("one"), part("one", "Different"), part("two"))])).toEqual([part("one"), part("two")]);
+    expect(onUnsafeTool).toHaveBeenCalledTimes(1);
+    expect(ctx.audits).toContainEqual({ rule: "response_control_filtered", detail: "Blocked a repeated tool call ID before execution", count: 2 });
+  });
+  it("reports only blocked tools in the current response, independently of historical audit entries", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ content: [{ type: "text", text: warning }] }))
+      .mockResolvedValueOnce(Response.json({ content: [{ type: "text", text: markup }] }))
+      .mockResolvedValueOnce(Response.json({ content: [call(true)] }));
+    try {
+      const { ctx } = context("anthropic", false);
+      ctx.body = { ...body, contents: [{ role: "model", parts: [{ text: markup }] }, ...body.contents!] };
+      ctx.onUnsafeTool = vi.fn();
       await executeAdapter(ctx);
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(parts(frames).filter(p => p.functionCall)).toHaveLength(valid ? 1 : 0);
-      expect(frames.flatMap(f => f.candidates ?? []).filter(c => c.finishReason)).toHaveLength(1);
-      expect(ctx.audits.filter(a => a.rule === "tool_arguments_retry")).toHaveLength(1);
-      if (!valid) expect(JSON.stringify(frames)).toContain("已拦截");
+      expect(ctx.onUnsafeTool).not.toHaveBeenCalled();
+      await executeAdapter(ctx);
+      expect(ctx.onUnsafeTool).toHaveBeenCalledTimes(1);
+      ctx.body.toolConfig = { functionCallingConfig: { mode: "NONE" } };
+      await executeAdapter(ctx);
+      expect(ctx.onUnsafeTool).toHaveBeenCalledTimes(2);
     } finally { fetch.mockRestore(); }
   });
   it("never retries a mixed batch or converts a printed call to an action", async () => {

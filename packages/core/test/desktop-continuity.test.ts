@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ResponseGuard, RetryIncompleteTool } from "../src/sanitizer/response-guard.js";
+import { ResponseGuard } from "../src/sanitizer/response-guard.js";
 import type { GenAIRequestBody, GenAIPart, SanitizerAuditEvent } from "../src/types.js";
 
 const args = { CommandLine: "python3 check.py", WaitMsBeforeAsync: 4000 };
@@ -19,27 +19,37 @@ describe("Desktop command metadata", () => {
   it("only renames unambiguous display metadata without touching execution arguments", () => {
     const audits: SanitizerAuditEvent[] = [];
     const original = call({ ...args, ToolSummary: "Check" });
-    const result = new ResponseGuard(body, audits, true).apply(frame([original], "STOP"));
+    const result = new ResponseGuard(body, audits).apply(frame([original], "STOP"));
     expect(result.candidates?.[0]?.content?.parts).toEqual([call({ ...args, toolSummary: "Check" })]);
     expect(original.functionCall.args.ToolSummary).toBe("Check");
     expect(JSON.stringify(audits)).not.toContain(args.CommandLine);
     for (const bad of [{...args, ToolSummary: ""}, {...args, ToolSummary: "Check", toolSummary: "Other"},
       {CommandLine: "cmd", ToolSummary: "Check"}, {...args, ToolSummary: 42}, {...args, ToolSummary:"A", TOOLSUMMARY:"B"}]) {
-      const r = new ResponseGuard(body, [], false).apply(frame([call(bad)], "STOP"));
+      const r = new ResponseGuard(body, []).apply(frame([call(bad)], "STOP"));
       expect(r.candidates?.[0]?.content?.parts.some(p => p.functionCall)).toBeFalsy();
     }
   });
-  it("allows one narrow correction after progress but never after a dispatched tool or substantive output", () => {
-    for (const text of ["现在运行测试。", "Now running the actual test:"]) {
-      const guard = new ResponseGuard(body, [], true);
-      for (const char of text) guard.apply(frame([{text:char}]));
-      expect(() => guard.apply(frame([call(args)], "STOP"))).toThrow(RetryIncompleteTool);
+  it("blocks missing metadata locally after progress, substantive text and previously issued tools", () => {
+    for (const prior of [[{text:"现在运行测试。"}], [{text:"Now running the actual test:"}], [{text:"测试通过。"}],
+      [call({...args, toolSummary:"Check"})], [{fileData:{fileUri:"file:x",mimeType:"text/plain"}}]]) {
+      const audits: SanitizerAuditEvent[] = [];
+      const guard = new ResponseGuard(body, audits);
+      expect(guard.apply(frame(prior)).candidates?.[0]?.content?.parts).toEqual(prior);
+      const tail = guard.apply(frame([call(args)], "STOP"));
+      expect(tail.candidates?.[0]?.content?.parts.some(p => p.functionCall)).toBe(false);
+      expect(audits.map(a => a.rule)).toEqual(["tool_arguments_missing"]);
     }
-    for (const prior of [[{text:"测试通过。"}], [call({...args, toolSummary:"Check"})], [{fileData:{fileUri:"file:x",mimeType:"text/plain"}}]]) {
-      const guard = new ResponseGuard(body, [], true);
-      guard.apply(frame(prior));
-      expect(() => guard.apply(frame([call(args)], "STOP"))).not.toThrow();
+  });
+  it("only repairs display spelling, never execution flags, commands or missing values", () => {
+    const fixed = new ResponseGuard(body, []).apply(frame([call({ ...args, tool_summary: "Check" })], "STOP"));
+    expect(fixed.candidates?.[0]?.content?.parts).toEqual([call({ ...args, toolSummary: "Check" })]);
+    for (const candidate of [{command_line: "other", WaitMsBeforeAsync: 100}, {...args, BypassSandbox: true}, {...args, Cwd: "elsewhere"}]) {
+      const guard = new ResponseGuard(body, []);
+      const out = guard.apply(frame([call({...candidate, ToolSummary:"Check"})], "STOP"));
+      expect(out.candidates?.[0]?.content?.parts.some(p => p.functionCall)).toBe(false);
     }
+    const off = new ResponseGuard(body, [], { repair: false });
+    expect(off.apply(frame([call({...args,ToolSummary:"Check"})],"STOP")).candidates?.[0]?.content?.parts.some(p=>p.functionCall)).toBe(false);
   });
 });
 
@@ -103,20 +113,6 @@ describe("Desktop handoff across independent gateway requests", () => {
   });
 });
 
-it("only permits the original command with corrected metadata and no added execution flags", () => {
-  for (const candidate of [{...args, CommandLine:"other"},{...args, BypassSandbox:true},{...args, Cwd:"elsewhere"}]) {
-    const guard = new ResponseGuard(body, [], false, false, args);
-    const result = guard.apply(frame([call({...candidate, toolSummary:"Check"})],"STOP"));
-    expect(result.candidates?.[0]?.finishReason).toBe("OTHER");
-    expect(result.candidates?.[0]?.content).toBeUndefined();
-  }
-  const valid = call({...args, toolSummary:"Check"});
-  const guard = new ResponseGuard(body, [], false, false, args);
-  expect(guard.apply(frame([valid,valid],"STOP")).candidates?.[0]?.content?.parts).toEqual([valid]);
-  const off = new ResponseGuard(body, [], false, false, undefined, false);
-  expect(off.apply(frame([call({...args,ToolSummary:"Check"})],"STOP")).candidates?.[0]?.content?.parts.some(p=>p.functionCall)).toBe(false);
-});
-
 it("allows one recovery from a replay with a receipt, blocks a second, and resets checks after edits", () => {
   const tasks = new DesktopTasks(vi.fn());
   const command = call({...args,toolSummary:"Check"});
@@ -133,5 +129,20 @@ it("allows one recovery from a replay with a receipt, blocks a second, and reset
   const changed = {...input, contents:[...input.contents,{role:"model",parts:[write]},
     {role:"user",parts:[{functionResponse:{name:"write_file",response:{output:"ok"}}}]}]};
   expect(send(tasks, [command], "STOP", changed).trace.state).toBe("tool");
+  tasks.clear();
+});
+
+it("blocks the same command twice in one reply and after a broken stream even if IDs and display metadata change", () => {
+  const tasks = new DesktopTasks(vi.fn());
+  const command = call({...args, toolSummary:"First"});
+  const repeated = call({...args, toolSummary:"Again", WaitMsBeforeAsync: 5000});
+  const task = tasks.open(taskBody, "slot")!;
+  const payload = task.transform("data: " + JSON.stringify(frame([command, repeated])) + "\n\n");
+  expect(String(payload).match(/"functionCall"/g)).toHaveLength(1);
+  expect(task.finish({...record, statusCode:502}).interruptions).toBe(1);
+  const replay = send(tasks, [repeated]);
+  expect(replay.trace.state).toBe("blocked");
+  expect(JSON.stringify(replay.output)).not.toContain("functionCall");
+  expect(send(tasks,[call({...args,CommandLine:"python3 other.py",toolSummary:"Different"})]).trace.state).toBe("tool");
   tasks.clear();
 });

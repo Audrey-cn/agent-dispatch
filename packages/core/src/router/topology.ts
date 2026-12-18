@@ -1,3 +1,4 @@
+import { resolveWaitPolicy, startUpstreamWait } from "./upstream-wait.js";
 import { continueOnce } from "./continuation.js";
 import { BudgetDeclined } from "../inspector/usage-budget.js";
 import { imageTurnStart, mapImages, requestImages, turnImages } from "../media.js";
@@ -295,6 +296,7 @@ export interface FailoverOptions extends Pick<AdapterContext, "incomingHeaders" 
   globalBackup?: Target;
   /** The primary may have been waiting while the user disabled or replaced a default. */
   globalBackupStillAllowed?(): boolean;
+  localBackupStillAllowed?(target: Target): boolean;
   recoverImages?(primary: Target): Promise<GenAIRequestBody>;
   /** Max transient retries on the final/only target before failing. Default: 2 */
   maxTransientRetries?: number;
@@ -383,11 +385,19 @@ export async function executeWithFailover(
   const extra = { used: false };
   if (options.countTokens && plan.localImageEstimate) return { response: { totalTokens: estimateGenAITokens(plan.transformedBody) } };
   const trackImages = !!requestImages(ctx.body).length || ctx.audits.some(a => a.rule === "vision_relayed");
-  const available = imageTargets(ctx, plan);
+  // An auxiliary, a primary and a slot backup may resolve to the very same model.
+  const unique = new Set<string>();
+  const available = imageTargets(ctx, plan).filter(target => {
+    const key = JSON.stringify([target.upstream.id, target.model]);
+    if (unique.has(key)) return false;
+    unique.add(key);
+    return true;
+  });
   const candidates = options.singlePost
     ? available.slice(0, 1) : [...selectTargetsWithCircuitBreaker(available, options.circuitBreaker, ctx.audits)];
   const rescue = !options.singlePost && !options.countTokens && candidates.length === 1 &&
-    options.globalBackup && options.circuitBreaker?.canTry(options.globalBackup.upstream.id) !== false
+    options.globalBackup && !unique.has(JSON.stringify([options.globalBackup.upstream.id, options.globalBackup.model])) &&
+    options.circuitBreaker?.canTry(options.globalBackup.upstream.id) !== false
     ? options.globalBackup : undefined;
   const maxRetries = options.singlePost ? 0 : Math.max(0, options.maxTransientRetries ?? 2);
   const retryBaseMs = Math.max(0, options.retryBaseMs ?? 600);
@@ -397,7 +407,11 @@ export async function executeWithFailover(
   let afterExhaustion = false;
   for (const [index, target] of candidates.entries()) {
     const hasNextTarget = index + 1 < candidates.length;
-    const singlePost = options.singlePost || target.globalBackup;
+    const singlePost = options.singlePost || target.globalBackup || target.backup;
+    if (target.backup && !target.globalBackup && options.localBackupStillAllowed?.(target) === false) {
+      ctx.audits.push({ rule: "backup_unavailable", detail: "Slot backup settings changed. No backup request sent." });
+      throw lastError ?? new UpstreamError(409, "Slot backup settings changed");
+    }
     // A local estimate neither consumes quota nor proves upstream recovery.
     const localCount = options.countTokens && target.upstream.protocol !== "google-native";
     const pool = localCount ? undefined : options.keyPool;
@@ -479,20 +493,14 @@ export async function executeWithFailover(
             toolConfig.allowedFunctionNames.includes(fn.name)));
         const guard = resolveTaskGuard(activeTarget.upstream, activeTarget.model, thinking.effort, hasTools,
           Number.isFinite(outputLimit) ? outputLimit : undefined);
-        let idleTimer: ReturnType<typeof setTimeout> | undefined;
-        const idleMs = guard.streamIdleTimeoutMs;
-        const resetIdleTimer = () => {
-          if (!ctx.isStream || idleMs <= 0) return;
-          if (idleTimer) clearTimeout(idleTimer);
-          idleTimer = setTimeout(() => {
-            abortReason = idleTimeoutError;
-            controller.abort(idleTimeoutError);
-          }, idleMs);
-        };
-        const timeout = setTimeout(() => {
-          abortReason = timeoutError;
-          controller.abort(timeoutError);
-        }, activeTarget.upstream.ttfbTimeoutMs ?? 30_000);
+        const policy = resolveWaitPolicy(activeTarget.upstream, activeTarget.model, thinking.effort,
+          !!hasTools && !singlePost && !options.countTokens && !target.billingRole?.startsWith("probe:"));
+        const idleMs = policy.idle.limit;
+        const watchdog = startUpstreamWait(policy, ctx.audits, phase => {
+          abortReason = phase === "first" ? timeoutError : idleTimeoutError;
+          controller.abort(abortReason);
+        });
+        let toolInProgress = false;
         const signal = AbortSignal.any([ctx.signal, controller.signal]);
         const { maxThoughtChars, maxThoughtMs } = guard;
         const thoughtGuard = (!singlePost && !options.countTokens && maxThoughtChars > 0)
@@ -532,15 +540,21 @@ export async function executeWithFailover(
             },
             incomingHeaders: options.incomingHeaders,
             audits: ctx.audits,
+            onUnsafeTool() { toolInProgress = true; },
+            onUsage: options.onPartialUsage,
+            onStreamProgress() {
+              toolInProgress = true;
+              if (ctx.isStream) watchdog.progress();
+            },
             onFirstChunk() {
-              clearTimeout(timeout);
+              signal.throwIfAborted();
               committed = true;
-              resetIdleTimer();
               options.onFirstChunk();
             },
             async writeSse(chunk) {
-              resetIdleTimer();
-              if (thoughtGuard) {
+              signal.throwIfAborted();
+              if (ctx.isStream && chunk.length) watchdog.progress();
+              if (thoughtGuard && !toolInProgress) {
                 const reason = thoughtGuard.observeSseChunk(chunk);
                 if (reason) {
                   runawayAborted = true;
@@ -552,11 +566,11 @@ export async function executeWithFailover(
               await options.writeSse(chunk);
             },
           });
-          clearTimeout(timeout);
-          if (idleTimer) clearTimeout(idleTimer);
+          watchdog.stop();
 
+          signal.throwIfAborted();
           // Non-streaming post-check: if upstream exhausted max_tokens purely on thinking with zero answer, converge!
-          if (!singlePost && !ctx.isStream && !options.countTokens && maxThoughtChars > 0) {
+          if (!singlePost && !ctx.isStream && !options.countTokens && maxThoughtChars > 0 && !toolInProgress) {
             const overflowThought = extractThoughtOnlyOverflow(result.response as GenAIStreamFrame | undefined);
             if (overflowThought) {
               result = await resume("max_tokens", overflowThought, result.usage);
@@ -569,8 +583,7 @@ export async function executeWithFailover(
           }
           return result;
         } catch (error) {
-          clearTimeout(timeout);
-          if (idleTimer) clearTimeout(idleTimer);
+          watchdog.stop();
           ctx.signal.throwIfAborted();
           if (error instanceof UpstreamImageRejection) {
             if (!options.recoverImages || singlePost || options.countTokens || target.billingRole !== "primary" ||
@@ -604,7 +617,9 @@ export async function executeWithFailover(
 
           // A successful POST may have spent tokens even if its first usable
           // frame never arrives. Never replay that response on another model.
-          if (extra.used || committed || acceptedPost) {
+          if (extra.used || committed || acceptedPost || pendingPost) {
+            ctx.audits.push({ rule: "replay_blocked",
+              detail: pendingPost ? "Delivery uncertain. No automatic replay." : "Response started. No automatic replay." });
             if (error instanceof UpstreamError && error.statusCode === 429) noteLimit(error);
             throw abortReason ?? error;
           }
@@ -719,10 +734,8 @@ export async function executeWithFailover(
             (lastError.statusCode === 400 || lastError.statusCode === 404 || lastError.statusCode === 422);
           if (!retryable && !targetFailoverable) throw lastError;
 
-          // A timeout or transport loss is not an explicit rejection. A
-          // configured backup may still take over before any response, but
-          // never silently submit the same ambiguous POST again.
-          if (retryable && !pendingPost && retry < retriesAllowed) {
+          // Only retry after a definite refusal, within the existing retry budget.
+          if (retryable && rejectedPost && retry < retriesAllowed) {
             const jitter = retryBaseMs > 0 ? Math.floor(Math.random() * Math.min(300, retryBaseMs)) : 0;
             const delayMs = lastError.retryAfterMs ?? Math.min(8_000, retryBaseMs * (2 ** retry) + jitter);
             options.attempts.push({
@@ -746,7 +759,7 @@ export async function executeWithFailover(
           keyRotatedOut = false;
           break;
         } finally {
-          clearTimeout(timeout);
+          watchdog.stop();
         }
       }
       if (!keyRotatedOut) break;

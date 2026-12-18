@@ -1,8 +1,55 @@
-import { continuationReason, continuationSummary } from '../../feedback';
-import type { RecordEntry, RedactedErrorLogEntry, StatsPeriod, UsageStats } from '../../api/client';
+import { continuationReason, continuationSummary, repeatedToolCall, toolWarning } from '../../feedback';
+import type { RecordEntry, RedactedErrorLogEntry, SanitizerAuditEvent, StatsPeriod, UsageStats } from '../../api/client';
 import { guardCount } from './constants';
 
 export type ConfigureRequest = (role:'vision'|'failure'|'search'|'image', slotId:string) => void;
+
+type Entry = RecordEntry | RedactedErrorLogEntry;
+type Language = 'zh' | 'en';
+
+export function backupReturned(r: Entry) {
+  if (r.statusCode < 200 || r.statusCode >= 300) return false;
+  if (r.billing?.length)
+    return r.billing.some(c => (c.backup || c.role === 'backup') && !c.skipped &&
+      c.upstreamId === r.upstreamId && c.model === r.targetModel &&
+      c.statusCode !== undefined && c.statusCode >= 200 && c.statusCode < 300);
+  // Older diagnostics lack the call breakdown. A default-slot alias also
+  // generates failover_triggered, so that event alone cannot confirm a backup.
+  return r.sanitizations?.some(a => a.rule === 'global_failover' || a.rule === 'context_overflow_failover' ||
+    (a.rule === 'failover_triggered' && a.detail?.startsWith('Trying the next upstream after HTTP ')));
+}
+
+function hasRetry(r: Entry) {
+  return r.sanitizations?.some(a => [
+    'transient_retry', 'tool_arguments_retry', 'context_overflow_compacted', 'key_rotated',
+    'stream_options_downgraded', 'prompt_cache_downgraded',
+  ].includes(a.rule));
+}
+
+export function recoveryDetail(a: SanitizerAuditEvent, lang: Language) {
+  const zh = lang === 'zh';
+  if (a.rule === 'wait_extended') {
+    const match = /^(first|idle) (\d+) -> (\d+) ms$/.exec(a.detail);
+    if (!match) return a.detail;
+    const stage = match[1] === 'first' ? (zh ? '首包' : 'First chunk') : (zh ? '断流' : 'Idle');
+    const seconds = Number(match[2]) / 1000 + ' → ' + Number(match[3]) / 1000;
+    return zh ? `${stage}等待 ${seconds} 秒，继续等待同一请求。` : `${stage} timeout ${seconds}s. Kept waiting on the same request.`;
+  }
+  if (a.rule === 'replay_blocked') {
+    if (a.detail.startsWith('Delivery uncertain')) return zh ? '无法确认上游是否已处理请求。' : 'Upstream processing is uncertain.';
+    if (a.detail.startsWith('Response started')) return zh ? '上游已开始响应，可能已产生费用。' : 'The response started. Charges may apply.';
+    return a.detail;
+  }
+  if (repeatedToolCall(a))
+    return zh ? '工具调用 ID 重复，已拦截重复项。请核对首次调用的结果。'
+      : 'A repeated tool call ID was blocked. Check the result of the first call.';
+  if (a.rule === 'tool_arg_coerced' && a.detail === 'Normalized unambiguous required tool argument names locally')
+    return zh ? '已在本地匹配必填参数名，本次修复未追加模型请求。'
+      : 'Required argument names were matched locally without an extra model request for this repair.';
+  if (a.rule === 'tool_arguments_missing' && a.detail === 'Blocked an incomplete tool call before execution')
+    return zh ? '已拦截必填参数缺失或有歧义的调用。' : 'A call with missing or ambiguous required arguments was blocked.';
+  return a.detail;
+}
 
 export function configurationLinks(r: RecordEntry) {
   const has = (...rules:string[]) => r.sanitizations.some(a=>rules.includes(a.rule));
@@ -11,18 +58,63 @@ export function configurationLinks(r: RecordEntry) {
   if (has('web_search_unavailable','web_search_routed','web_search_synthesized')) links.push('search');
   if (has('image_rejected','image_blocked','vision_relay_failed','vision_relayed','global_vision')) links.push('vision');
   if (has('backup_unavailable','global_failover','context_overflow_failover') ||
-      (has('failover_triggered') && r.failoverAttempts?.length)) links.push('failure');
+      r.billing?.some(c => c.backup || c.role === 'backup') || backupReturned(r)) links.push('failure');
   return links;
 }
 
 export function diagnoseRecord(
-  r: RecordEntry | RedactedErrorLogEntry,
-  lang: 'zh' | 'en',
+  r: Entry,
+  lang: Language,
+): { title: string; advice: string; tone: 'error' | 'amber' } | null {
+  const diagnosis = diagnoseOutcome(r, lang);
+  const blocked = r.sanitizations.find(a => a.rule === 'replay_blocked');
+  if (!blocked) return diagnosis;
+  const advice = lang === 'zh' ? '为避免重复计费或执行工具，网关已停止自动重发。请先核对工具回执和用量。'
+    : 'The gateway stopped automatic replay to avoid duplicate charges or tool actions. Check tool results and usage.';
+  return diagnosis ? { ...diagnosis, advice: [diagnosis.advice, advice].filter(Boolean).join(' ') }
+    : { tone: 'amber', title: lang === 'zh' ? '已停止自动重发' : 'Automatic replay stopped', advice };
+}
+
+function diagnoseOutcome(
+  r: Entry,
+  lang: Language,
 ): { title: string; advice: string; tone: 'error' | 'amber' } | null {
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
   const code = r.statusCode;
   const msg = (r.errorMessage || '').toLowerCase();
   const has = (rule:string) => r.sanitizations.some(a=>a.rule === rule);
+  if (code === 504) {
+    const caution = has('replay_blocked') ? '' : L('请先核对执行结果和用量，避免重复提交。', ' Check results and usage before resubmitting.');
+    if (msg === 'upstream first-chunk timeout')
+      return { tone: 'error', title: L('网关等待首包超时', 'Gateway first-chunk timeout'),
+        advice: L('网关在时限内未收到首个数据包。请检查供应商响应速度和网络。', 'The first chunk did not arrive in time. Check provider latency and connectivity.') + caution };
+    if (msg === 'upstream stream stalled (idle watchdog)')
+      return { tone: 'error', title: L('网关断流超时', 'Gateway stream idle timeout'),
+        advice: L('响应流已开始，随后长时间没有新数据。可在「扩展能力」检查断流超时设置。', 'The stream started, then stopped sending data. Check the idle timeout in Capabilities.') + caution };
+    if (/^upstream returned http 504\b/.test(msg))
+      return { tone: 'error', title: L('上游返回超时', 'Upstream returned a timeout'),
+        advice: L('供应商返回了 HTTP 504。请检查上游服务状态和代理。', 'The provider returned HTTP 504. Check the upstream service and proxy.') + caution };
+    return { tone: 'error', title: L('请求超时', 'Request timed out'),
+      advice: L('超时位置未知，请检查调用明细。', 'The timeout source is unknown. Check the call breakdown.') + caution };
+  }
+  const toolIssue = toolWarning(r);
+  if (code >= 200 && code < 300 && toolIssue) {
+    const state = r.responseState ?? r.continuity?.state;
+    const returned = state === 'tool' ? L('已转交其他工具调用。', 'Other tool calls were sent. ')
+      : state === 'answer' ? L('已返回文字，任务完成情况待核对。', 'Text returned. The task outcome is unverified. ') : '';
+    return {
+      tone: 'amber',
+      title: toolIssue === 'duplicate' ? L('重复工具调用已拦截', 'Duplicate tool call blocked')
+        : L('工具必填参数异常，已拦截', 'Tool call blocked for invalid required arguments'),
+      advice: returned + L('请核对工具回执，仅处理未完成的步骤，避免重复执行整批操作。', 'Check tool results and handle only unfinished steps. Avoid repeating the entire batch.'),
+    };
+  }
+  if (code === 502 && msg === 'upstream returned incomplete tool arguments')
+    return { tone: 'error', title: L('工具参数不完整', 'Incomplete tool arguments'),
+      advice: L('请核对已收到的工具调用和执行结果，避免重复整批操作。', 'Check earlier tool calls and results. Avoid repeating the entire batch.') };
+  if ((code === 408 || code >= 500) && has('replay_blocked'))
+    return { tone: 'error', title: L('上游处理结果待核对', 'Upstream outcome uncertain'),
+      advice: L('请检查供应商连接和代理。', 'Check the provider connection and proxy.') };
   if (has('image_sidecar_unconfigured'))
     return {tone:'amber', title:L('未生成图片','Image not generated'),
       advice:L('未找到可用的生图供应商。请在扩展能力中检查图片生成设置。','Review the image provider under Capabilities → Image generation.')};
@@ -103,7 +195,7 @@ export function diagnoseRecord(
         : L('上游触发限流（429）', 'Upstream rate limit (429)'),
       advice:
         delay +
-        (r.hasToolResult
+        (r.hasToolResult || has('replay_blocked')
           ? L(
               '请保留已有回执。重试前核对工具是否已执行，避免重复操作。',
               'Keep the existing tool result. Check for completed actions before retrying.',
@@ -196,15 +288,21 @@ export function diagnoseRecord(
             'Requested an answer or tool call. Adjust limits in Capabilities. Continuations may incur extra charges.',
           ),
     };
-  if (r.sanitizations.some((a) => a.rule === 'tool_arguments_missing'))
+  if (r.responseState === 'incomplete')
+    return {
+      tone: 'amber', title: continuationReason('incomplete', lang),
+      advice: L('请先核对已有输出与工具回执，避免重复执行。', 'Review received output and tool results before taking further action.'),
+    };
+  if (backupReturned(r)) {
+    const primary = r.failoverAttempts?.at(-1);
+    const route = [primary && [primary.model, primary.statusCode && 'HTTP ' + primary.statusCode].filter(Boolean).join(' · '),
+      [r.upstreamName, r.targetModel, 'HTTP ' + r.statusCode].filter(Boolean).join(' · ')].filter(Boolean).join(' → ');
     return {
       tone: 'amber',
-      title: L('已拦截缺少必填参数的工具调用', 'Incomplete tool call blocked'),
-      advice: L(
-        '请核对执行结果。其他有效调用可能已执行，无需重复整批操作。',
-        'Check the results before retrying. Other valid calls may already have run.',
-      ),
+      title: has('global_failover') ? L('全局备援已接手请求', 'Global backup took over') : L('备援已返回响应', 'Backup returned a response'),
+      advice: route + L('。请在调用明细中核对各次请求的用量。', '. Check each call in the usage breakdown.'),
     };
+  }
   if (r.sanitizations.some((a) => a.rule === 'context_overflow_compacted'))
     return {
       tone: 'amber',
@@ -217,20 +315,10 @@ export function diagnoseRecord(
         'Earlier reasoning and long tool logs were shortened. For repeated overflows, add a backup with a larger context window.',
       ),
     };
-  if (r.statusCode >= 200 && r.statusCode < 300 && r.sanitizations.some(a => a.rule === 'global_failover')) {
-    const primary = r.failoverAttempts.at(-1);
+  if (hasRetry(r))
     return {
-      tone: 'amber',
-      title: L('全局备援已接手请求', 'Global backup took over'),
-      advice: [primary && [primary.model, primary.statusCode && 'HTTP ' + primary.statusCode].filter(Boolean).join(' · '),
-        [r.upstreamName, r.targetModel, 'HTTP ' + r.statusCode].filter(Boolean).join(' · ')].filter(Boolean).join(' → '),
-    };
-  }
-  if (r.sanitizations.some((a) => a.rule === 'failover_triggered' || a.rule === 'context_overflow_failover'))
-    return {
-      tone: 'amber',
-      title: L('已切换至备援节点', 'Switched to a backup provider'),
-      advice: L('请检查主节点的连接和可用额度。', 'Check the primary connection and remaining quota.'),
+      tone: 'amber', title: L('重试后已收到响应', 'Response received after retry'),
+      advice: L('请分别核对每次调用的用量和工具回执。', 'Check usage and tool results for each call.'),
     };
   return null;
 }
@@ -308,16 +396,24 @@ export function requestResult(r: RecordEntry, lang: 'zh' | 'en') {
   if (r.statusCode === 499) return { tone: 'warning', label: L('客户端取消', 'Cancelled') };
   if (r.statusCode >= 400 || r.statusCode < 200)
     return { tone: 'error', label: diagnoseRecord(r, lang)?.title ?? L('请求失败', 'Request failed') };
+  const toolIssue = toolWarning(r);
+  if (toolIssue === 'duplicate') return { tone: 'warning', label: L('拦截重复调用', 'Duplicate blocked') };
+  if (toolIssue === 'missing') return { tone: 'warning', label: L('工具参数异常', 'Invalid tool arguments') };
   if (state === 'handoff') return { tone: 'warning', label: L('等待接续', 'Handoff') };
   if (r.sanitizations?.some(a=>a.rule === 'image_sidecar_unconfigured'))
     return {tone:'warning',label:L('未生成图片','Image not generated')};
   if (state && ['incomplete', 'blocked', 'stalled', 'unconfirmed'].includes(state))
     return { tone: 'warning', label: continuationReason(state, lang) };
   const rules = new Set(r.sanitizations?.map(a=>a.rule));
-  if (rules.has('global_failover') || (rules.has('failover_triggered') && r.failoverAttempts?.length))
+  if (rules.has('replay_blocked')) return { tone:'warning', label:L('已停止自动重发','Replay stopped') };
+  if (rules.has('web_search_unavailable')) return { tone:'warning', label:L('未联网','No search') };
+  if (backupReturned(r))
     return { tone:'ok',label:L('备援接手','Backup used') };
   if (rules.has('vision_relayed')) return { tone:'ok', label:L('已代读','Image read') };
-  if (rules.has('web_search_unavailable')) return { tone:'warning', label:L('未联网','No search') };
+  if (hasRetry(r))
+    return { tone:'ok', label:L('重试后返回','After retry') };
+  if (rules.has('tool_arg_coerced') && state === 'tool') return { tone:'ok', label:L('参数已修复','Arguments repaired') };
+  if (rules.has('wait_extended')) return { tone:'ok', label:L('延长等待后返回','After extra wait') };
   if (state === 'tool') return { tone: 'ok', label: L('工具调用', 'Tool sent') };
   if (state === 'answer') return { tone: 'ok', label: L('返回正文', 'Answer') };
   return { tone: 'ok', label: L('成功 · 结果未跟踪', 'OK · Untracked') };

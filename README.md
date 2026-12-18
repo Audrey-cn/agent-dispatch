@@ -4,19 +4,20 @@
 
 在常用客户端里选择模型，用同一个本机入口接入不同供应商。Dispatch 转换请求、修复不兼容的参数与工具回执，并在「请求与用量」中记录实际发生的转发、辅助调用及备援。
 
-## [Dispatch v1.0.5](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.5) · 更新与下载
+## [Dispatch v1.0.6](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.6) · 更新与下载
 
-- **主供应商**　「模型编排」和托盘使用同一份候选列表。没有其他可选供应商时，直接显示当前供应商和型号。有其他选择时，下拉菜单会标出切换后的型号。
-- **更换型号**　要使用同一供应商的另一个型号，请在「模型编排」中选择槽位，点击「编辑 → 目标模型」。升级保留原有槽位和备援顺序。
+- **减少误报超时**　工具参数分段到达时，网关会继续等待原模型。标准模型在高思考档使用工具时，默认首包等待延长至 60 秒，流空闲上限延长至 120 秒。
+- **减少重复调用**　能确定的工具参数拼写错误在本地修复。遇到断线、超时等无法确认执行结果的情况，网关停止自动重发。主模型明确限流或服务不可用时，已授权的备援仍可接手。
+- **核对调用与费用**　在「请求与用量」查看原模型、备援结果和已知用量。提示「已停止自动重发」时，先核对工具回执和供应商记录，再决定是否重试。
 
 | 平台 | 安装包 | 其他格式 |
 | --- | --- | --- |
-| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-arm64-mac.zip) |
-| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-mac.zip) |
-| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch.Setup.1.0.5.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch.1.0.5.exe) |
-| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/Dispatch-1.0.5-linux-x86_64.AppImage) |
+| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.6/Dispatch-1.0.6-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.6/Dispatch-1.0.6-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.6/Dispatch-1.0.6.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.6/Dispatch-1.0.6-mac.zip) |
+| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.6/Dispatch.Setup.1.0.6.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.6/Dispatch.1.0.6.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.6/Dispatch-1.0.6-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.6/Dispatch-1.0.6-linux-x86_64.AppImage) |
 
-[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.5/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
+[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.6/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
 
 ## 从旧版升级
 
@@ -26,7 +27,7 @@
 
 **仍在使用 Mirage 0.6.x**　先备份配置，等请求结束并退出 Mirage，再手动安装上表中的 Dispatch。旧版更新器无法跨品牌安装。首次启动会迁移默认目录中的供应商、模型槽位和接管恢复快照，归档能核实归属的旧接入。编辑过的说明和归属不明的配置保留待核对。自定义目录、旧应用和登录项请按[升级与恢复指南](docs/upgrade.md)处理。
 
-**升级后核对**　回到「软件更新」确认版本为 v1.0.5，检查供应商、模型槽位和「客户端接入」开关。升级会保留已保存的供应商地址。曾使用火山方舟旧预设的用户，请核对地址和密钥是否属于预期的计费套餐。
+**升级后核对**　回到「软件更新」确认版本为 v1.0.6，检查供应商、模型槽位和「客户端接入」开关。升级会保留已保存的供应商地址。曾使用火山方舟旧预设的用户，请核对地址和密钥是否属于预期的计费套餐。
 
 此前已接管 Antigravity（反重力）的用户可按需运行「网关体检」，确认显示「Antigravity 接管状态正常」，并核对网关地址与快照数量。运行体检可能计费。若客户端原来使用原生连接，保持开关关闭即可。
 
@@ -52,7 +53,7 @@
 在「扩展能力 → 模型兜底」指定已验证的识图代读模型或故障备援模型。两项默认关闭。保存设置不会测试模型或发出推理请求。
 
 - 原生识图优先。已知无法处理图片时直接代读。主模型首次明确拒收图片时，已配置的代读模型接收本轮图片和最多 600 字的问题片段，主模型再用代读结果回答。首次拒收可能涉及三次请求。图片损坏、链接失效和普通参数错误不会自动转交。手动禁图及图片占位设置仍有效。
-- 主模型明确返回限流或部分服务错误时，全局备援可以接手一次。超时、断流、鉴权失败或已开始输出时不使用全局备援。备援可能收到完整对话，并受额度和备援池限制。
+- 主模型明确返回限流或服务不可用（例如 HTTP 429、503）时，全局备援可以接手一次。备援可能收到完整对话，调用前会重新检查授权和额度。鉴权失败不会触发全局备援。
 - 单模型在「模型编排 → 编辑 → 高级设置」中分别选择跟随全局、单独指定或关闭。全局未配置时不生效，独立代读失败时不会再转到全局代读。编排组按自己的角色和备援设置执行。
 
 ## 联网搜索
@@ -72,6 +73,14 @@
 浏览器子代理、代码调研和后台轻量任务默认使用主模型。要单独指定模型，在「扩展能力 → 子代理与后台任务」打开对应开关，选择供应商和模型，再保存本组。收起后仍显示「未保存」的设置不会生效。保存搜索、生图、模型兜底或辅助分流只提交当前分区。
 
 新装默认关闭图片生成分流。已保存的自动模式或指定供应商继续生效。自动模式可能使用其他供应商的额度。关闭后网关不另选生图供应商，客户端缓存的生图工具也无法触发调用。识图代读另行配置。
+
+## 故障恢复与备援
+
+- **先等原模型。** 标准模型在 high、xhigh 或 max 档使用工具时，默认最多等 60 秒收到首包，之后允许流中连续 120 秒没有进展。手动超时、严格保护和测试探针保留原设置。延长等待不会发起新请求。
+- **能在本地修复的工具参数就地修复。** 例如工具要求 `TypeName`，模型给出了唯一对应的 `type_name` 和有效值，网关可以更正字段名。真正缺参或字段冲突时拦截该调用，不再要求模型重新生成。其他有效调用仍可交付。
+- **结果不明时停止。** 遇到 HTTP 408、500、502、504、连接中断或已开始返回内容后失败，网关不自动重发或切换备援。请在「请求与用量」核对调用和工具回执，再决定是否重试。上游可能已经计费。
+
+如果安装前已经设定每日费用上限，无法估价的中断请求可能使受限调用暂停。可在「请求与用量」核对明细。[查看等待与恢复规则](docs/10-RESPONSE-POLICY.md)
 
 ## 控制额外请求
 

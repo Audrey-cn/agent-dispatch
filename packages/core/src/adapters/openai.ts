@@ -349,7 +349,11 @@ class ChoiceState {
     for (const [offset, tool] of (delta.tool_calls ?? []).entries()) {
       const index = tool.index ?? offset;
       const entry = this.tools.get(index) ?? { name: "", args: "" };
+      if (tool.id && entry.id && entry.id !== tool.id) throw new UpstreamError(502, "Conflicting tool call IDs");
       if (tool.id) entry.id = tool.id;
+      if (this.ctx.isStream && (tool.function?.arguments || (tool.function?.name && !entry.name))) {
+        this.ctx.onStreamProgress?.();
+      }
       if (tool.function?.name) {
         const incoming = tool.function.name;
         if (!entry.name) entry.name = incoming;
@@ -361,10 +365,16 @@ class ChoiceState {
     return parts;
   }
 
+  get pendingTools() { return this.tools.size > 0; }
+
   flush(includeTools = true): GenAIPart[] {
     const parts: GenAIPart[] = this.splitter?.flush() ?? [];
     if (this.splitter?.hasExtracted) {
       this.ctx.audits.push({ rule: "think_tag_extracted", detail: "Extracted inline thinking tags" });
+    }
+    if (!includeTools && this.tools.size) {
+      this.ctx.onUnsafeTool?.();
+      this.ctx.audits.push({ rule: "tool_arguments_missing", detail: "Withheld unfinished tool calls" });
     }
     if (includeTools) {
       for (const [, tool] of [...this.tools].sort(([a], [b]) => a - b)) {
@@ -394,6 +404,7 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   if (response.status === 400 && !ctx.options.singlePost && (request.stream_options || request.response_format || request.max_tokens !== undefined || request.thinking !== undefined || request.enable_thinking !== undefined)) {
     const error = await response.text();
     checkImageRejection(response, error);
+    if (isContextOverflowText(error)) throw new UpstreamError(400, formatUpstreamHttpError(400, error), undefined, true);
     let retried = false;
     if (request.stream_options && ctx.upstream.sanitizer.adaptiveStreamOptions && /stream_options|include_usage/i.test(error)) {
       delete request.stream_options;
@@ -406,7 +417,7 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
       ctx.audits.push({ rule: "max_tokens_clamped", detail: "Auto-switched max_tokens -> max_completion_tokens on HTTP 400" });
       retried = true;
     }
-    if ((request.thinking !== undefined || request.enable_thinking !== undefined) && /thinking|enable_thinking|unknown|unrecognized|extra_forbidden/i.test(error)) {
+    if ((request.thinking !== undefined || request.enable_thinking !== undefined) && /\b(?:enable_)?thinking\b/i.test(error)) {
       delete request.thinking;
       delete request.enable_thinking;
       retried = true;
@@ -434,6 +445,7 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   if (!ctx.isStream) {
     const result = await readJson<OpenAIResponse>(response);
     const usage = usageOf(result.usage);
+    if (usage) ctx.onUsage?.(usage);
     if (!result.choices?.length) throw new UpstreamError(502, "Upstream response has no choices");
     const candidates = result.choices.flatMap((choice, index) => {
       const state = new ChoiceState(ctx);
@@ -442,8 +454,7 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
         if (choice.message?.refusal) finish = "SAFETY";
         else if (finish === "STOP" && choice.finish_reason !== "stop") finish = "OTHER";
       }
-      const truncated = finish === "MAX_TOKENS";
-      const parts = [...state.add(choice.message ?? {}), ...state.flush(!truncated)];
+      const parts = [...state.add(choice.message ?? {}), ...state.flush(finish === "STOP")];
       return frame(parts, finish, undefined, choice.index ?? index).candidates ?? [];
     });
     return { response: { candidates, usageMetadata: usage }, usage };
@@ -453,25 +464,27 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   const states = new Map<number, ChoiceState>();
   let usage: AdapterResult["usage"];
   let emitted = false;
-  let terminated = false;
-  for await (const event of events<OpenAIResponse>(response)) {
+  const finished = new Set<number>();
+  let done = false;
+  for await (const event of events<OpenAIResponse>(response, () => { done = true; })) {
+    const currentUsage = usageOf(event.usage);
+    if (currentUsage) ctx.onUsage?.(currentUsage);
     for (const [index, choice] of (event.choices ?? []).entries()) {
       const id = choice.index ?? index;
+      if (finished.has(id)) continue;
       const state = states.get(id) ?? new ChoiceState(ctx);
       states.set(id, state);
       const parts = state.add(choice.delta ?? {});
       if (choice.finish_reason) {
-        const truncated = choice.finish_reason === "length";
-        parts.push(...state.flush(!truncated));
+        parts.push(...state.flush(finishReason(choice.finish_reason) === "STOP"));
         states.delete(id);
-        terminated = true;
+        finished.add(id);
       }
       if (parts.length || choice.finish_reason) {
         await write(frame(parts, choice.finish_reason ? finishReason(choice.finish_reason) : undefined, undefined, id));
         emitted = true;
       }
     }
-    const currentUsage = usageOf(event.usage);
     if (currentUsage) {
       usage = currentUsage;
       await write(frame([], undefined, usage));
@@ -479,16 +492,15 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
     }
   }
   for (const [index, state] of states) {
-    // Premature EOF without a terminal finish_reason: flush buffered text only, never emit truncated tool calls.
+    if (state.pendingTools) {
+      ctx.audits.push({ rule: "tool_arguments_missing", detail: "Missing tool finish marker. No tool call forwarded." });
+      throw new UpstreamError(502, "Upstream returned incomplete tool arguments");
+    }
     const parts = state.flush(false);
-    if (!parts.length) continue;
-    await write(frame(parts, "OTHER", undefined, index));
-    emitted = true;
-    terminated = true;
-  }
-  if (emitted && !terminated) {
-    await write(frame([], "OTHER", usage));
+    if (parts.length || done) await write(frame(parts, done ? "OTHER" : undefined, undefined, index));
+    if (parts.length) emitted = true;
   }
   if (!emitted) throw new UpstreamError(502, "Upstream sent no SSE frames");
+  if (!done && (states.size || !finished.size)) throw new UpstreamError(502, "Upstream response was interrupted");
   return { usage };
 }

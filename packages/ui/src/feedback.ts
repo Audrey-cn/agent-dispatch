@@ -1,4 +1,17 @@
-import type { RecordEntry, ContinuationTrace } from './api/client';
+import type { RecordEntry, ContinuationTrace, SanitizerAuditEvent } from './api/client';
+
+export function repeatedToolCall(event: SanitizerAuditEvent) {
+  return event.rule === 'response_control_filtered' && event.detail === 'Blocked a repeated tool call ID before execution';
+}
+
+export function toolWarning(record: Pick<RecordEntry, 'sanitizations' | 'responseState'>) {
+  const audits = record.sanitizations ?? [];
+  if (audits.some(repeatedToolCall)) return 'duplicate';
+  if (!audits.some(e => e.rule === 'tool_arguments_missing')) return;
+  // Older gateways could request a replacement. Do not alert on a corrected tool call.
+  if (record.responseState === 'tool' && audits.some(e => e.rule === 'tool_arguments_retry')) return;
+  return 'missing';
+}
 
 export function failureHint(code: number, lang: string) {
   const zh = lang === 'zh';
@@ -9,7 +22,7 @@ export function failureHint(code: number, lang: string) {
     case 402:
       return zh ? '检查账户余额或切换供应商' : 'Check credit or switch providers';
     case 429:
-      return zh ? '请求受限，请稍后重试或切换线路' : 'Rate limited. Retry later or switch providers';
+      return zh ? '请求受限，请查看冷却时间与工具回执' : 'Rate limited. Check the cooldown and tool results';
     case 413:
       return zh ? '请缩短上下文或改用更长窗口的模型' : 'Shorten the context or use a larger model window';
     default:
@@ -20,6 +33,7 @@ export function failureHint(code: number, lang: string) {
 // Resolve only the matching failure. A successful call to another model is not evidence of recovery.
 export function nextFailure(previous: RecordEntry | null, event: RecordEntry) {
   if (event.statusCode >= 400 && event.statusCode !== 499) return event;
+  if (event.statusCode >= 200 && event.statusCode < 300 && toolWarning(event)) return event;
   if (
     event.statusCode >= 200 &&
     event.statusCode < 300 &&
@@ -65,6 +79,7 @@ export function addRestartReason(current: RestartReason[], reason: RestartReason
 
 export function requestNotice(record: RecordEntry) {
   if (record.statusCode >= 400) return record.statusCode === 499 ? 'none' : 'failure';
+  if (toolWarning(record)) return 'tool';
   if (record.sanitizations.some((e) => e.rule === 'image_sidecar_unconfigured')) return 'image';
   if (record.continuity) return ['blocked', 'stalled', 'unconfirmed', 'incomplete'].includes(record.continuity.state) ? 'thought' : 'none';
   const event = record.sanitizations.find(e => e.rule === 'thinking_runaway_rescued' || e.rule === 'continuation_stopped');

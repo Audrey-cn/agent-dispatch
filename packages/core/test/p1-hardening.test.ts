@@ -121,7 +121,7 @@ describe("P1 security & streaming hardening regressions", () => {
         audits: [],
         onFirstChunk() {},
         async writeSse(chunk) { frames.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8")); },
-      })).rejects.toThrow(/no SSE frames/i);
+      })).rejects.toThrow(/incomplete tool arguments/i);
       expect(frames.join("")).not.toContain("delete_file");
     } finally {
       globalThis.fetch = prevFetch;

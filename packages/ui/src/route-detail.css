@@ -132,9 +132,10 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.latest-flow button span { margin-right: auto; }
+.latest-flow button span { margin-right: auto; min-width: 0; flex: 1 1 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .latest-flow button em { font-style: normal; color: var(--danger); font-weight: 520; }
 .latest-flow button .success { color: var(--ok); }
+.latest-flow button .warning { color: var(--warn); }
 .latest-flow button:hover :is(span, svg) { color: var(--accent); }
 .route-detail .route-actions { flex-wrap: nowrap; gap: 8px; margin-top: 6px; }
 .route-detail .route-actions button.secondary-button {

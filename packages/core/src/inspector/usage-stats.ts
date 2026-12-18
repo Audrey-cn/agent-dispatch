@@ -6,7 +6,7 @@ import type { InspectorRecord } from "../types.js";
 export type StatsPeriod = "day" | "week" | "month" | "year";
 
 type Outcome = NonNullable<InspectorRecord["continuity"]>["state"] | "cancelled" | "failed" | "unknown"
-  | "resultRequests" | "receipts" | "toolRejected" | "toolRetried" | "correctedTool"
+  | "resultRequests" | "receipts" | "toolRejected" | "toolRepaired" | "toolRetried" | "correctedTool"
   | "rateLimited" | "cooldownSkipped" | "rescueAttempts" | "rescueAnswers" | "rescueTools"
   | "rescueSlow" | "rescueFailed" | "rescueIncomplete";
 export type UsageOutcomes = Partial<Record<Outcome, number>>;
@@ -30,6 +30,9 @@ function recordOutcome(counts: UsageOutcomes, entry: InspectorRecord): void {
   // Audit counts overlap with the response state. Count requests, not rejected calls.
   if (entry.sanitizations.some(a => a.rule === "tool_arguments_missing")) {
     counts.toolRejected = (counts.toolRejected ?? 0) + 1;
+  }
+  if (entry.sanitizations.some(a => a.rule === "tool_json_salvaged" || a.rule === "tool_arg_coerced")) {
+    counts.toolRepaired = (counts.toolRepaired ?? 0) + 1;
   }
   if (entry.sanitizations.some(a => a.rule === "tool_arguments_retry")) {
     counts.toolRetried = (counts.toolRetried ?? 0) + 1;

@@ -99,6 +99,9 @@ function addUsage(row: ChargeRow, call: UsageCall) {
     row.estimatedUsd = (row.estimatedUsd ?? 0) + call.estimatedUsd;
   } else if (call.statusCode === 200) {
     row.unpricedSuccesses++;
+  } else if (call.usage || [408, 499, 500, 502, 504].includes(call.statusCode ?? 0)) {
+    // Failed delivery or a partial response is not proof of zero cost.
+    row.unpricedFailures = (row.unpricedFailures ?? 0) + 1;
   }
 }
 
@@ -119,6 +122,7 @@ function aggregate(days: DailyCharges[]): ChargeRow[] {
       for (const field of ["calls", "failures", "skipped", "measured", "priced", "unpricedSuccesses", "input", "output", "cached"] as const) {
         entry[field] += row[field];
       }
+      if (row.unpricedFailures) entry.unpricedFailures = (entry.unpricedFailures ?? 0) + row.unpricedFailures;
       if (row.estimatedUsd !== undefined) entry.estimatedUsd = (entry.estimatedUsd ?? 0) + row.estimatedUsd;
       entry.upstreamName = row.upstreamName;
     }
@@ -202,8 +206,8 @@ export class UsageBudgetStore {
     let pending = 0;
     for (const r of this.reservations) if (r.slotId === slotId && r.date === date) pending += r.amount;
     const spent = rows.some(r => r.priced) ? rows.reduce((sum, r) => sum + (r.estimatedUsd ?? 0), 0) : undefined;
-    // Rejected attempts count as unknown in the report, but do not prevent paid failover after e.g. HTTP 429.
-    return { slotId, spent, pending, unknown: rows.some(r => r.unpricedSuccesses > 0) };
+    // Explicit refusals (e.g. 429) do not block authorized backup. Unresolved charges do.
+    return { slotId, spent, pending, unknown: rows.some(r => r.unpricedSuccesses > 0 || !!r.unpricedFailures) };
   }
 
   report(period: StatsPeriod, routes: RoutesConfig, upstreams: UpstreamProfile[]): UsageBudgetReport {

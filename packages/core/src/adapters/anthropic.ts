@@ -373,36 +373,24 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
     }
     return patched;
   };
-  if (response.status === 400 && !ctx.options.singlePost) {
-    const errorText = await response.text();
+  // Consume each explicit rejection once. A second repair is possible only
+  // when removing cache_control exposes a missing thinking block.
+  for (let retry = 0; !ctx.options.singlePost && response.status === 400 && retry < 2; retry++) {
+    const errorText = await response.text().catch(() => "");
     checkImageRejection(response, errorText);
     if (isContextOverflowText(errorText)) {
       throw new UpstreamError(400, formatUpstreamHttpError(400, errorText), undefined, true);
     }
-    let retried = false;
-    if (/thinking|reasoning_content/i.test(errorText) && patchMissingThinkingBlocks(request)) {
+    const missingThinking = /\breasoning_content\b|\bthinking[ _-]+blocks?\b|\b(?:expected|missing|required|must (?:begin|start) with)\b.{0,24}\bthinking\b/i;
+    if (missingThinking.test(errorText) && patchMissingThinkingBlocks(request)) {
       ctx.audits.push({ rule: "role_normalized", detail: "Injected empty thinking block on assistant tool_use turn after HTTP 400" });
-      response = await post(ctx, url, headers, request);
-      retried = true;
-    } else if (injectedCache) {
+    } else if (retry === 0 && injectedCache && /cache[ _-]?control|prompt[ _-]?cach(?:e|ing)/i.test(errorText)) {
       request = buildAnthropicRequest(ctx.model, ctx.body, ctx.isStream, ctx.upstream, ctx.options, [], false);
       ctx.audits.push({ rule: "prompt_cache_downgraded", detail: "Retried Anthropic request without cache_control after HTTP 400" });
-      response = await post(ctx, url, headers, request);
-      retried = true;
-    }
-    if (response.status === 400 && patchMissingThinkingBlocks(request)) {
-      const err2 = await response.text();
-      checkImageRejection(response, err2);
-      if (isContextOverflowText(err2)) {
-        throw new UpstreamError(400, formatUpstreamHttpError(400, err2), undefined, true);
-      }
-      ctx.audits.push({ rule: "role_normalized", detail: "Injected empty thinking block on assistant tool_use turn after HTTP 400" });
-      response = await post(ctx, url, headers, request);
-      retried = true;
-    }
-    if (!retried) {
+    } else {
       throw new UpstreamError(400, formatUpstreamHttpError(400, errorText), undefined, false);
     }
+    response = await post(ctx, url, headers, request);
   }
   await requireOk(response);
   if (!ctx.isStream) {
@@ -410,7 +398,12 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
     if (!Array.isArray(result.content)) throw new UpstreamError(502, "Upstream response has no content blocks");
     const u = result.usage;
     const usage = u ? anthropicUsage(u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens) : undefined;
+    if (usage) ctx.onUsage?.(usage);
     let finish = finishReason(result.stop_reason ?? (ctx.options.requireCompleteText ? "" : "end_turn"));
+    if (result.stop_reason && finish !== "STOP" && result.content.some(block => block.type === "tool_use")) {
+      ctx.audits.push({ rule: "tool_arguments_missing", detail: "Blocked a tool in an unfinished Anthropic response" });
+      throw new UpstreamError(502, "Upstream sent a truncated Anthropic tool call");
+    }
     if (ctx.options.requireCompleteText && finish === "STOP" && result.stop_reason !== "end_turn" && result.stop_reason !== "stop_sequence") {
       finish = "OTHER";
     }
@@ -421,15 +414,17 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   }
 
   const blocks = new Map<number, { block: AnthropicBlock; json: string; signature: string }>();
+  // A closed tool block may still be followed by an error or a truncated message.
+  // Keep the entire batch private until the provider confirms a normal stop.
+  const tools = new Map<string | number, { block: AnthropicBlock; json: string }>();
   const write = createSseWriter(ctx);
   let input: number | undefined;
   let output: number | undefined;
   let cacheRead: number | undefined;
   let cacheCreate: number | undefined;
   let usage: AdapterResult["usage"];
-  let emitted = false;
-  let terminated = false;
-  for await (const event of events<AnthropicEvent>(response)) {
+  let finish: string | undefined;
+  stream: for await (const event of events<AnthropicEvent>(response)) {
     const index = event.index ?? 0;
     const delta = event.delta;
     const active = blocks.get(index);
@@ -440,10 +435,13 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
         output = event.message?.usage?.output_tokens;
         cacheRead = event.message?.usage?.cache_read_input_tokens;
         cacheCreate = event.message?.usage?.cache_creation_input_tokens;
+        usage = anthropicUsage(input, output, cacheRead, cacheCreate);
+        if (usage) ctx.onUsage?.(usage);
         break;
       case "content_block_start":
         if (event.content_block) {
           const block = event.content_block;
+          if (active?.block.type === "tool_use") throw new UpstreamError(502, "Upstream replaced an unfinished tool block");
           blocks.set(index, { block, json: "", signature: block.signature ?? "" });
           if (block.type !== "tool_use") part = blockPart({ ...block, signature: undefined });
         }
@@ -452,12 +450,15 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
         if (delta?.type === "text_delta" && delta.text) part = { text: delta.text };
         if (delta?.type === "thinking_delta" && delta.thinking) part = { text: delta.thinking, thought: true };
         if (delta?.type === "signature_delta" && active) active.signature += delta.signature ?? "";
-        if (delta?.type === "input_json_delta" && active) active.json += delta.partial_json ?? "";
+        if (delta?.type === "input_json_delta" && typeof delta.partial_json === "string" && delta.partial_json) {
+          if (active?.block.type !== "tool_use") throw new UpstreamError(502, "Upstream sent tool arguments without a tool block");
+          active.json += delta.partial_json;
+          ctx.onStreamProgress?.();
+        }
         break;
       case "content_block_stop":
         if (active?.block.type === "tool_use") {
-          const args = active.json ? parseArguments(active.json, ctx, active.block.name) : active.block.input;
-          part = blockPart({ ...active.block, input: args }, ctx);
+          tools.set(active.block.id ?? index, active);
         } else if (active?.signature) {
           part = { text: "", thought: true, thoughtSignature: active.signature };
         }
@@ -469,23 +470,33 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
         cacheRead = event.usage?.cache_read_input_tokens ?? cacheRead;
         cacheCreate = event.usage?.cache_creation_input_tokens ?? cacheCreate;
         usage = anthropicUsage(input, output, cacheRead, cacheCreate) ?? usage;
-        if (delta?.stop_reason || usage) {
-          if (delta?.stop_reason) terminated = true;
-          await write(frame([], delta?.stop_reason ? finishReason(delta.stop_reason) : undefined, usage));
-          emitted = true;
-        }
+        if (usage) ctx.onUsage?.(usage);
+        if (delta?.stop_reason) finish = finishReason(delta.stop_reason);
+        else if (usage) await write(frame([], undefined, usage));
         break;
+      case "message_stop":
+        // A few compatible endpoints omit message_delta for ordinary text.
+        // Tool batches still require an explicit normal stop reason.
+        if (!tools.size) finish ??= "STOP";
+        break stream;
       case "error":
         throw new UpstreamError(502, "Upstream sent an error event");
     }
-    if (part) {
-      await write(frame([part]));
-      emitted = true;
+    if (part) await write(frame([part]));
+  }
+  if (!finish || [...blocks.values()].some(active => active.block.type === "tool_use") || (tools.size && finish !== "STOP")) {
+    if (tools.size || [...blocks.values()].some(active => active.block.type === "tool_use")) {
+      ctx.audits.push({ rule: "tool_arguments_missing", detail: "Blocked a tool in an unfinished Anthropic stream" });
     }
+    throw new UpstreamError(502, "Upstream Anthropic stream ended before completion");
   }
-  if (emitted && !terminated) {
-    await write(frame([], "OTHER", usage ?? anthropicUsage(input, output, cacheRead, cacheCreate)));
+  const parts: GenAIPart[] = [];
+  for (const { block, json } of tools.values()) {
+    const args = json ? parseArguments(json, ctx, block.name) : block.input;
+    const part = blockPart({ ...block, input: args }, ctx);
+    if (!part) throw new UpstreamError(502, "Upstream sent an incomplete tool block");
+    parts.push(part);
   }
-  if (!emitted) throw new UpstreamError(502, "Upstream sent no SSE frames");
-  return { usage: usage ?? anthropicUsage(input, output, cacheRead, cacheCreate) };
+  await write(frame(parts, finish, usage));
+  return { usage };
 }

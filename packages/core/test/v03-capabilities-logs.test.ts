@@ -149,6 +149,8 @@ it("persists timing and counts corrections per request, preferring errors over c
       sanitizations: [
         { rule: "tool_arguments_missing", count: 2, detail: "missing" },
         { rule: "tool_arguments_retry", detail: "retry" },
+        { rule: "tool_arg_coerced", detail: "alias" },
+        { rule: "tool_json_salvaged", detail: "comma" },
       ],
     };
     stats.record(record);
@@ -156,7 +158,7 @@ it("persists timing and counts corrections per request, preferring errors over c
     stats.record({ ...record, statusCode: 504, sanitizations: [] });
     stats.record(request());
     expect(new UsageStatsStore(dir).query("week").outcomes).toEqual({
-      tool: 1, toolRetried: 1, toolRejected: 1, correctedTool: 1, cancelled: 1, failed: 1, unknown: 1,
+      tool: 1, toolRepaired: 1, toolRetried: 1, toolRejected: 1, correctedTool: 1, cancelled: 1, failed: 1, unknown: 1,
     });
     new ErrorLogStore(dir).recordIfNotable(record);
     expect(new ErrorLogStore(dir).list()[0]).toMatchObject({

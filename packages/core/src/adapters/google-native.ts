@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { mapImages } from "../media.js";
 import { guarded } from "./guarded.js";
 import { isPublicHttpUrl } from "../capabilities/url-context.js";
@@ -86,6 +87,20 @@ function nativeMedia(part: GenAIPart & {
   };
 }
 
+function nativeStreamPart(part: GenAIPart & { function_call?: GenAIPart["functionCall"] }): GenAIPart {
+  const call = part.functionCall ?? part.function_call;
+  if (!call) return part;
+  if (typeof call.name !== "string" || !call.name.trim() ||
+      (call.args !== undefined && (!call.args || typeof call.args !== "object" || Array.isArray(call.args))) ||
+      ("willContinue" in call && call.willContinue) || ("will_continue" in call && call.will_continue) ||
+      "partialArgs" in call || "partial_args" in call) {
+    throw new UpstreamError(502, "Upstream sent an incomplete Google tool call");
+  }
+  if (!part.function_call) return part;
+  const { function_call: _raw, ...rest } = part;
+  return { ...rest, functionCall: call };
+}
+
 async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   const headers = new Headers(ctx.upstream.customHeaders);
   if (/^Bearer\s/i.test(ctx.incomingHeaders?.get("authorization") ?? "") ||
@@ -163,17 +178,65 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   await requireOk(response);
   if (!ctx.isStream) {
     const result = await readJson<GenAIStreamFrame>(response);
+    if (result.usageMetadata) ctx.onUsage?.(result.usageMetadata);
+    for (const candidate of result.candidates ?? []) {
+      if (!candidate.content?.parts) continue;
+      candidate.content.parts = candidate.content.parts.map(nativeStreamPart);
+      if (candidate.finishReason && candidate.finishReason !== "STOP" && candidate.content.parts.some(part => part.functionCall)) {
+        ctx.audits.push({ rule: "tool_arguments_missing", detail: "Blocked a tool in an unfinished Google response" });
+        throw new UpstreamError(502, "Upstream sent a truncated Google tool call");
+      }
+    }
     return { response: result, usage: result.usageMetadata };
   }
 
   const write = createSseWriter(ctx);
   let usage: AdapterResult["usage"];
   let emitted = false;
+  // Gemini can send the call and the stop reason in separate frames. Hold
+  // the entire signed part for its own candidate, streaming other media as-is.
+  const pending = new Map<number, GenAIPart[]>();
+  const stopped = new Set<number>();
   for await (const frame of events<GenAIStreamFrame>(response)) {
     usage = frame.usageMetadata ?? usage;
+    if (frame.usageMetadata) ctx.onUsage?.(frame.usageMetadata);
+    if (frame.error) throw new UpstreamError(502, "Upstream Google stream failed");
+    for (const [offset, candidate] of (frame.candidates ?? []).entries()) {
+      const index = candidate.index ?? offset;
+      const held = pending.get(index) ?? [];
+      const parts = (candidate.content?.parts ?? []).map(nativeStreamPart).filter(part => {
+        // A final snapshot can repeat a call without an ID. Keep its first
+        // signed instance, while leaving distinct parallel calls untouched.
+        if (!part.functionCall || part.functionCall.id) return true;
+        const earlier = held.find(p => isDeepStrictEqual(p.functionCall, part.functionCall));
+        if (!earlier) return true;
+        earlier.thoughtSignature ??= part.thoughtSignature;
+        return false;
+      });
+      const tools = parts.filter(p => p.functionCall);
+      if (tools.length) {
+        if (stopped.has(index)) throw new UpstreamError(502, "Upstream sent a tool call after completion");
+        ctx.onStreamProgress?.();
+      }
+      if (candidate.finishReason) stopped.add(index);
+      if (!held.length && !tools.length) continue;
+      if (candidate.finishReason === "STOP") {
+        candidate.content = { role: "model", ...candidate.content, parts: [...held, ...parts] };
+        pending.delete(index);
+      } else {
+        if (candidate.finishReason) {
+          ctx.audits.push({ rule: "tool_arguments_missing", detail: "Blocked a tool in an unfinished Google stream" });
+          throw new UpstreamError(502, "Upstream stopped with unfinished Google tool calls");
+        }
+        held.push(...tools);
+        pending.set(index, held);
+        if (candidate.content) candidate.content.parts = parts.filter(p => !p.functionCall);
+      }
+    }
     await write(frame);
     emitted = true;
   }
+  if (pending.size) throw new UpstreamError(502, "Upstream Google stream ended before tool completion");
   if (!emitted) throw new UpstreamError(502, "Upstream sent no SSE frames");
   return { usage };
 }

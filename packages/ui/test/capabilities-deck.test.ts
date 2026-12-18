@@ -1,5 +1,7 @@
 import { imagePatch, missingRoute, routingPatch } from '../src/components/capabilities/sidecarDraft';
 import { RoutingSection } from '../src/components/capabilities/RoutingSection';
+import { GuardSection } from '../src/components/capabilities/GuardSection';
+import { guardDraft, withGuardDraft } from '../src/components/capabilities/shared';
 import type { Upstream } from '../src/api/client';
 
 import { createElement as h, type ComponentProps } from 'react';
@@ -60,6 +62,32 @@ it('excludes fully disabled guards and reports mixed network modes', () => {
   );
   expect(markup).toContain('Guarding 1 / 2');
   expect(markup).toContain('Auto 1 · Direct 1');
+});
+
+it('keeps adaptive waits when changing only a reasoning limit and preserves explicit zero and millisecond values', () => {
+  const upstream = { id: 'main', ttfbTimeoutMs: 48000 } as Upstream;
+  const automatic = withGuardDraft(upstream, { ...guardDraft(upstream), maxThoughtChars: 14000 });
+  expect(automatic).toEqual({ ...upstream, maxThoughtChars: 14000 });
+  for (const streamIdleTimeoutMs of [0, 35000, 61625]) {
+    const manual = { ...upstream, streamIdleTimeoutMs };
+    expect(withGuardDraft(manual, guardDraft(manual))).toEqual(manual);
+    expect(withGuardDraft(manual, { streamIdleTimeoutSec: undefined })).toEqual(upstream);
+    expect(withGuardDraft(manual, {}, true)).toEqual({ ...upstream, thoughtPolicy: 'responsive' });
+  }
+});
+
+it.each([true, false])('distinguishes automatic waits and fixed limits in the guard form (zh=%s)', zh => {
+  const provider = { id:'main', name:'Provider', baseUrl:'https://example.com', defaultModel:'standard' } as Upstream;
+  const input = {
+    zh, openKey:'guard', guardedCount:2, guardDrafts:{},
+    enabledUpstreams:[provider, { ...provider, id:'fixed', streamIdleTimeoutMs: 60000 }],
+  } as ComponentProps<typeof GuardSection>;
+  const html = renderToStaticMarkup(h(GuardSection, input));
+  expect(html).toContain(zh ? '继续等待同一请求' : 'the same request');
+  expect(html).toContain(zh ? '探测不延长' : 'Probes keep their original limits');
+  expect(html).toContain('placeholder="60–120"');
+  expect(html.match(/value="60"/g)).toHaveLength(1);
+  expect(html).not.toContain('continuation or tool correction');
 });
 
 it('isolates image saves and routing saves, explicitly clearing obsolete model pins', () => {

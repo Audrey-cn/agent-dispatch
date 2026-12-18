@@ -12,12 +12,12 @@ export default function GuardStats({ records }: { records: RecordEntry[] }) {
 
   const engineCards = [
     {
-      title: L('防断流指数退避重试', 'Anti-Drop Exponential Retry'),
+      title: L('等待与故障恢复', 'Timeouts and recovery'),
       desc: L(
-        '单节点遇 429/502/503/529 首包前静默重试，防止长任务中断',
-        'Silently retries transient 429/5xx before first byte so long agent runs never break',
+        '优先等待当前请求。上游可能已处理时停止自动重发，避免重复执行',
+        'Wait for the current request first. Stop automatic replay when the provider may have processed it.',
       ),
-      hits: ruleCount(['transient_retry', 'failover_triggered']),
+      hits: ruleCount(['wait_extended', 'replay_blocked', 'transient_retry', 'failover_triggered']),
     },
     {
       title: L('上游三态熔断器', 'Upstream Circuit Breaker'),

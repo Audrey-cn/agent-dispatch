@@ -49,6 +49,7 @@ export interface ChargeRow extends ChargeIdentity {
   measured: number;
   priced: number;
   unpricedSuccesses: number;
+  unpricedFailures?: number;
   input: number;
   output: number;
   cached: number;

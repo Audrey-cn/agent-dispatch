@@ -85,7 +85,8 @@ export async function continueOnce(ctx: AdapterContext, reason: RunawayReason, t
     const res = await executeAdapter({
       ...ctx, body: request, signal: AbortSignal.any([ctx.signal, timer.signal]),
       options: { disableThinking: !plan.budget, ...(plan.budget ? { effort: "low", budgetTokens: plan.budget } : {}),
-        maxOutputTokensCap: plan.cap, continuation: true },
+        maxOutputTokensCap: plan.cap, continuation: true, singlePost: true },
+      onStreamProgress() { arm(idleMs); },
       async writeSse(chunk) {
         arm(idleMs);
         const frame = JSON.parse(String(chunk).slice(5)) as GenAIStreamFrame;

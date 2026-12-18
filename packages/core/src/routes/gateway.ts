@@ -391,6 +391,11 @@ export async function runModel(
         } : undefined,
       singlePost: search.delegated,
       globalBackup: !combinedGeneration && !search.pinModel && canUseRescue() ? rescue : undefined,
+      localBackupStillAllowed(target) {
+        const live = store.getRoutes().slots.find(item => item.slotId === slotId);
+        return !!live && JSON.stringify(live) === JSON.stringify(saved) &&
+          JSON.stringify(store.getUpstream(target.upstream.id)) === JSON.stringify(target.upstream);
+      },
       globalBackupStillAllowed() {
         const current = store.getRoutes();
         const live = current.slots.find(item => item.slotId === slotId);

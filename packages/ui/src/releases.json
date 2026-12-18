@@ -1,5 +1,20 @@
 [
   {
+    "version": "1.0.6",
+    "zh": [
+      "工具参数分段到达也算进展。标准模型在高思考档使用工具时，默认等待首包 60 秒，流空闲上限 120 秒。手动设置优先。",
+      "能唯一匹配的工具参数名在本地修正。缺参时不再请求模型重新生成。拦截未完成的工具调用和同一回复中重复的调用 ID。",
+      "原模型明确返回限流或服务不可用时，网关会复核备援授权。超时、断线或执行结果不明时停止自动重发，避免重复调用。",
+      "「请求与用量」区分首包超时、断流和备援结果。中断时保留已知用量，费用未知可能暂停受每日预算限制的调用。"
+    ],
+    "en": [
+      "Tool argument fragments count as progress. High-effort tool requests on standard models get 60 seconds for the first chunk and 120 seconds between updates. Manual timeouts take priority.",
+      "Dispatch fixes unambiguous argument names locally without asking the model to regenerate missing values. It blocks unfinished calls and repeated tool call IDs within a reply.",
+      "Dispatch rechecks backup authorization after an explicit rate limit or service refusal. It stops automatic replay on timeouts, dropped connections or uncertain outcomes.",
+      "Usage & logs distinguishes first-chunk timeouts, interrupted streams and backup results. Reported usage is retained. Unknown costs can pause calls subject to a daily budget."
+    ]
+  },
+  {
     "version": "1.0.5",
     "zh": [
       "「模型编排」和托盘统一了主供应商选项。没有其他可选供应商时，直接显示当前供应商和型号。",

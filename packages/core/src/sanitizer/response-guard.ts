@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import type { GenAIPart, GenAIRequestBody, GenAIStreamFrame, SanitizerAuditEvent } from "../types.js";
 
 // These delimiters belong to the agent protocol. Never deserialize text into a tool call.
@@ -103,63 +102,80 @@ export function cleanModelHistory(body: GenAIRequestBody, audits: Audit): GenAIR
   return changed ? { ...body, contents } : body;
 }
 
-function missingArguments(body: GenAIRequestBody, call: NonNullable<GenAIPart["functionCall"]>) {
-  const decl = body.tools?.flatMap(t => t.functionDeclarations ?? []).find(d => d.name === call.name);
-  const schema = decl?.parameters ?? (decl as { parametersJsonSchema?: Record<string, unknown> } | undefined)?.parametersJsonSchema;
-  const props = schema?.properties;
-  // Ignore dangling required entries, just as the outbound schema sanitizer does.
-  if (!props || typeof props !== "object" || !Array.isArray(schema?.required)) return [];
-  return schema.required.filter((key): key is string => typeof key === "string" &&
-    Object.hasOwn(props, key) && !Object.hasOwn(call.args ?? {}, key));
-}
-
 type Call = NonNullable<GenAIPart["functionCall"]>;
-type Args = NonNullable<Call["args"]>;
 
-function inspectSummary(body: GenAIRequestBody, call: Call, missing: string[]) {
-  if (call.name !== "run_command" || !call.args) return;
+function nameKey(key: string) {
+  return /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)*$/i.test(key) ? key.toLowerCase().replace(/[_-]/g, "") : undefined;
+}
+
+function acceptsAlias(property: Record<string, unknown> | undefined, value: unknown) {
+  if (typeof property?.type !== "string" || (Object.hasOwn(property, "const") && property.const !== value) ||
+      (Array.isArray(property.enum) && !property.enum.includes(value))) return false;
+  switch (property.type.toLowerCase()) {
+    case "string": return typeof value === "string" && !!value.trim();
+    case "integer": return Number.isSafeInteger(value);
+    case "number": return Number.isFinite(value);
+    default: return false;
+  }
+}
+
+/** Only move existing scalar values for a one-to-one spelling mismatch. */
+function checkedCall(body: GenAIRequestBody, call: Call, repair: boolean): Call | undefined {
   const decls = body.tools?.flatMap(t => t.functionDeclarations ?? []).filter(d => d.name === call.name);
-  if (decls?.length !== 1) return;
-  const decl = decls[0]!;
-  const schema = decl.parameters ?? (decl as { parametersJsonSchema?: Record<string, unknown> }).parametersJsonSchema;
-  const props = schema?.properties as Record<string, { type?: string }> | undefined;
-  if (!props || !Array.isArray(schema?.required) || !schema.required.includes("toolSummary") ||
-      String(props.toolSummary?.type).toLowerCase() !== "string" ||
-      Object.keys(props).filter(k => k.toLowerCase() === "toolsummary").length !== 1) return;
-  const keys = Object.keys(call.args).filter(k => k.toLowerCase() === "toolsummary");
-  if (keys.length > 1) return "invalid";
-  if (missing.some(k => k !== "toolSummary")) return;
-  if (!keys.length) return "missing";
-  const value = call.args[keys[0]!];
-  if (typeof value !== "string" || !value.trim()) return "invalid";
-  if (keys[0] === "ToolSummary") return "alias";
-  if (keys[0] !== "toolSummary") return "invalid";
+  const decl = decls?.[0];
+  if (!decl) return call;
+  const json = (decl as { parametersJsonSchema?: Record<string, unknown> }).parametersJsonSchema;
+  const schema = decl.parameters ?? json;
+  const props = schema?.properties as Record<string, Record<string, unknown>> | undefined;
+  if (!props || typeof props !== "object" || !Array.isArray(schema?.required)) return call;
+  const args = call.args ?? {};
+  const names = Object.keys(props);
+  const extra = Object.keys(args).filter(key => !Object.hasOwn(props, key));
+  let fixed: Record<string, unknown> | undefined;
+  for (const key of schema.required) {
+    // Ignore dangling required entries, just as the outbound schema sanitizer does.
+    if (typeof key !== "string" || !Object.hasOwn(props, key)) continue;
+    const summary = call.name === "run_command" && key === "toolSummary";
+    const normalized = nameKey(key);
+    const aliases = normalized ? extra.filter(k => nameKey(k) === normalized) : [];
+    if (Object.hasOwn(args, key)) {
+      if (aliases.length || (summary && (typeof args[key] !== "string" || !args[key].trim()))) return;
+      continue;
+    }
+    if (!repair || !normalized || decls?.length !== 1 || (decl.parameters && json) || aliases.length !== 1 ||
+        names.filter(k => nameKey(k) === normalized).length !== 1) return;
+    // Never infer command arguments, permission switches, or values the model did not provide.
+    if ((call.name === "run_command" && !summary) || /constructor|prototype|permission|bypass|autorun|approv|sandbox/.test(normalized)) return;
+    const source = aliases[0]!;
+    if (!acceptsAlias(props[key], args[source]) || (summary && typeof args[source] !== "string")) return;
+    fixed ??= { ...args };
+    fixed[key] = args[source];
+    delete fixed[source];
+  }
+  if (!fixed) return call;
+  for (const key of extra) if (Object.hasOwn(fixed, key)) return;
+  return { ...call, args: fixed };
 }
 
-export class RetryIncompleteTool extends Error {
-  constructor(readonly command?: Args) { super("Incomplete tool request"); }
+interface GuardOptions {
+  continuation?: boolean;
+  repair?: boolean;
+  onUnsafeTool?(): void;
 }
-
-// Only a short, standalone announcement of the next step, never a partial answer.
-const progress = /^(?:(?:现在|接下来|我来|正在)(?:运行|执行)(?:一下)?(?:测试|检查|验算)|now (?:running|executing) (?:the )?(?:actual )?(?:tests?|checks?))[。：:.！!]?$/i;
 
 export class ResponseGuard {
   private states = new Map<number, { filter: ControlText; missing: boolean; visible: boolean; blocked: boolean }>();
   private sentTool = false;
-  private anyOutput = false;
-  private preamble = "";
-  private unsafe = false;
-  private rejected = 0;
-  private command?: Args;
+  private unsafeTool = false;
+  private readonly issued = new Set<string>();
   private readonly zh: boolean;
-  constructor(private readonly body: GenAIRequestBody, private readonly audits: Audit, private readonly canRetry: boolean, private readonly continuation = false, private readonly correction?: Args, private readonly repairMetadata = true) {
+  constructor(private readonly body: GenAIRequestBody, private readonly audits: Audit, private readonly options: GuardOptions = {}) {
     const user = body.contents?.findLast(t => t.role === "user" && t.parts.some(p => p.text));
     this.zh = !!user?.parts.some(p => /[\u3400-\u9fff]/.test(p.text ?? ""));
   }
 
   apply(frame: GenAIStreamFrame, final = false): GenAIStreamFrame {
     if (!frame.candidates?.length) return frame;
-    this.unsafe ||= frame.candidates.length !== 1 || !!frame.error || structured(this.body);
     const candidates = frame.candidates.map((cand, offset): Candidate => {
       const index = cand.index ?? offset;
       const state = this.states.get(index) ?? { filter: new ControlText(), missing: false, visible: false, blocked: false };
@@ -167,43 +183,34 @@ export class ResponseGuard {
       const parts: GenAIPart[] = [];
       const filter = state.filter;
       const before = filter.removed;
-      this.unsafe ||= index !== 0 || !!cand.groundingMetadata || this.states.size > 1;
       for (const original of cand.content?.parts ?? []) {
         let part = original;
         if (part.functionCall) {
           const config = this.body.toolConfig?.functionCallingConfig;
           const allowed = config?.allowedFunctionNames;
-          if (config?.mode?.toUpperCase() === "NONE" || (allowed?.length && !allowed.includes(part.functionCall.name)) || (this.continuation &&
+          if (config?.mode?.toUpperCase() === "NONE" || (allowed?.length && !allowed.includes(part.functionCall.name)) || (this.options.continuation &&
               (!allowed?.includes(part.functionCall.name) || this.sentTool))) {
             record(this.audits, "response_control_filtered", "Blocked a disallowed tool request");
-            state.blocked = this.unsafe = true;
+            state.blocked = true;
             continue;
           }
           const call = part.functionCall;
-          const missing = missingArguments(this.body, call);
-          const summary = inspectSummary(this.body, call, missing);
-          if (summary === "alias" && this.repairMetadata) {
-            const { ToolSummary, ...rest } = call.args!;
-            part = { ...part, functionCall: { ...call, args: { ...rest, toolSummary: ToolSummary } } };
-            record(this.audits, "tool_arg_coerced", "Normalized run_command.ToolSummary to toolSummary");
-          } else if (missing.length || summary === "invalid") {
-            this.rejected++;
-            state.missing = true;
-            if (summary === "missing") this.command = call.args;
-            if (summary === "invalid") this.unsafe = true;
-            record(this.audits, "tool_arguments_missing", summary === "missing" ?
-              "Blocked run_command missing toolSummary" : "Blocked an incomplete tool call before execution");
+          if (call.id && this.issued.has(call.id)) {
+            record(this.audits, "response_control_filtered", "Blocked a repeated tool call ID before execution");
+            state.blocked = true;
             continue;
           }
-          if (this.correction) {
-            const { toolSummary, ...rest } = part.functionCall!.args ?? {};
-            if (this.sentTool || call.name !== "run_command" || typeof toolSummary !== "string" ||
-                !toolSummary.trim() || !isDeepStrictEqual(rest, this.correction)) {
-              record(this.audits, "response_control_filtered", "Rejected changed or repeated command during metadata repair");
-              state.blocked = true;
-              continue;
-            }
+          const fixed = checkedCall(this.body, call, this.options.repair !== false);
+          if (!fixed) {
+            state.missing = true;
+            record(this.audits, "tool_arguments_missing", "Blocked an incomplete tool call before execution");
+            continue;
           }
+          if (fixed !== call) {
+            part = { ...part, functionCall: fixed };
+            record(this.audits, "tool_arg_coerced", "Normalized unambiguous required tool argument names locally");
+          }
+          if (call.id) this.issued.add(call.id);
           this.sentTool = true;
         }
         if (!part.thought && part.text && !structured(this.body)) {
@@ -216,21 +223,15 @@ export class ResponseGuard {
         const tail = filter.push("", true);
         if (tail) parts.push({ text: tail });
       }
-      for (const p of parts) {
-        if (!p.thought && p.text && this.preamble.length <= 80) this.preamble += p.text.slice(0, 81);
-        this.unsafe ||= !!(p.fileData || p.inlineData);
+      if (!this.unsafeTool && (state.missing || state.blocked || filter.toolMarkup)) {
+        this.unsafeTool = true;
+        this.options.onUnsafeTool?.();
       }
       state.visible ||= parts.some(p => !p.thought && (!!p.text?.trim() || !!p.functionCall || !!p.inlineData || !!p.fileData));
-      this.anyOutput ||= state.visible;
       if (final || cand.finishReason) {
         this.states.delete(index);
-        const progressOnly = this.command && this.preamble.length <= 80 && progress.test(this.preamble.trim());
-        if (state.missing && this.canRetry && !this.unsafe && !this.sentTool && this.rejected === 1 &&
-            !filter.removed && (!this.anyOutput || progressOnly) && frame.candidates?.length === 1 &&
-            index === 0 && (cand.finishReason === "STOP" || !cand.finishReason)) {
-          throw new RetryIncompleteTool(this.command);
-        }
-        if (!state.visible && (state.blocked || (this.continuation && (state.missing || filter.removed)))) {
+        if (!state.visible && (state.blocked || (state.missing && structured(this.body)) ||
+            (this.options.continuation && (state.missing || filter.removed)))) {
           return { ...cand, content: undefined, finishReason: "OTHER" };
         }
         if ((state.missing || filter.toolMarkup) && !structured(this.body)) {

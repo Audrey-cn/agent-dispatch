@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import type { RecordEntry } from '../../api/client';
-import { continuationReason } from '../../feedback';
+import { continuationReason, repeatedToolCall } from '../../feedback';
 import { fill, protocolLabel, useI18n } from '../../i18n.js';
 import { BillingDetails } from '../UsageBudgetPanel';
 import { ImageDeliveryDetails } from './ImageDeliveryDetails';
-import { configurationLinks, diagnoseRecord, requestResult, type ConfigureRequest } from './analyze';
+import { configurationLinks, diagnoseRecord, recoveryDetail, requestResult, type ConfigureRequest } from './analyze';
 import { COLUMNS_EN, COLUMNS_ZH, FIX_TEXT_EN, FIX_TEXT_ZH, MAIN, guarded } from './constants';
 
 export function RequestDetails({ record: r, close, configure }: { record: RecordEntry; close: () => void; configure?: ConfigureRequest }) {
@@ -157,7 +157,9 @@ export function RequestDetails({ record: r, close, configure }: { record: Record
           {r.isStream && (
             <>
               <div>
-                <dt>{L('前置思考', 'Initial thinking')}</dt>
+                <dt title={L('从首次思考到首次有效输出或请求结束，含等待时间', 'From initial reasoning to first output or request end, including idle time')}>
+                  {L('思考与等待', 'Thinking and wait')}
+                </dt>
                 <dd>{ms(r.thinkingMs)}</dd>
               </div>
               <div>
@@ -191,7 +193,7 @@ export function RequestDetails({ record: r, close, configure }: { record: Record
             sanitized.map((a, i) => (
               <div className="detail-item" key={i}>
                 <span className="audit">
-                  {ruleName(a.rule)}
+                  {repeatedToolCall(a) ? L('拦截重复工具调用', 'Repeated tool call blocked') : ruleName(a.rule)}
                   {a.count ? ` ×${a.count}` : ''}
                 </span>
                 <p>
@@ -200,7 +202,7 @@ export function RequestDetails({ record: r, close, configure }: { record: Record
                       ' · ' +
                       a.continuation.chars +
                       L(' 字', ' chars')
-                    : a.detail}
+                    : recoveryDetail(a, lang)}
                 </p>
               </div>
             ))

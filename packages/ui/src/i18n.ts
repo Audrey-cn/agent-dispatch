@@ -112,19 +112,19 @@ const zh={
    schema_cleanup:'JSON Schema 清理',schema_int64_coerced:'整数位宽修正',thinking_effort_mapped:'思考强度映射',
    google_unsigned_tool:'工具历史缺少思考签名，已启用兼容模式',google_tool_attachment_text:'工具附件文字已移入结果',role_normalized:'角色序列规范化',tool_id_mapped:'工具调用 ID 映射',max_tokens_clamped:'输出长度截断',
    stream_options_downgraded:'流式参数降级',think_tag_extracted:'内联思考标签提取',tool_json_salvaged:'工具参数修复',
-   image_downgraded:'图像降级为文本',google_bearer_stripped:'Google 凭据剥离',synergy_routed:'双模型协同路由',global_failover:'主模型拒绝请求，尝试全局备援',global_vision:'使用全局识图代读',backup_unavailable:'没有可用备援',web_search_unavailable:'当前模型未执行联网搜索',web_search_routed:'指定模型搜索',web_search_synthesized:'搜索服务返回结果',failover_triggered:'触发故障转移',
-   rate_limited:'上游限流',rate_limit_skipped:'跳过冷却中的密钥',transient_retry:'瞬时故障静默重试',circuit_breaker_skipped:'熔断跳过异常节点',
+   image_downgraded:'图像降级为文本',google_bearer_stripped:'Google 凭据剥离',synergy_routed:'双模型协同路由',global_failover:'主模型拒绝请求，尝试全局备援',global_vision:'使用全局识图代读',backup_unavailable:'没有可用备援',web_search_unavailable:'当前模型未执行联网搜索',web_search_routed:'指定模型搜索',web_search_synthesized:'搜索服务返回结果',failover_triggered:'尝试切换线路',
+   rate_limited:'上游限流',rate_limit_skipped:'跳过冷却中的密钥',transient_retry:'瞬时故障重试',circuit_breaker_skipped:'熔断跳过异常节点',
    prompt_cache_injected:'注入 Prompt 缓存断点',prompt_cache_downgraded:'缓存断点 400 自动降级',
    vision_relayed:'已将图片转为文字交给主模型',key_rotated:'多 Key 池自动轮转',
    history_images_pruned:'历史旧图自动瘦身',context_overflow_failover:'爆窗自动切换大窗口备援'
   },
   stats:{requests:'今日请求',tokens:'Token 消耗',ttft:'平均首字延迟',fixes:'协议自动修复'},
-  successRate:'成功率 {n}%',failovers:'{n} 次故障转移',inOut:'入 {i} · 出 {o}',none:'—',
+  successRate:'成功率 {n}%',failovers:'{n} 条尝试记录',inOut:'入 {i} · 出 {o}',none:'—',
   marks:{image:'含图像',tool:'含工具',synergy:'双模型协同',fixes:'{n} 项修复'},
   waiting:'等待请求',waitingDesc:'请求经过网关后将在这里实时显示。',
   detail:'请求详情',sanitizerReport:'修复详情',noSanitizations:'本次没有清洗事件。',
   inbound:'入站摘要',images:'{n} 张图像',tools:'{n} 个工具',
-  failover:'故障转移尝试',noFailover:'无故障转移',error:'错误信息'
+  failover:'尝试记录',noFailover:'无其他尝试记录',error:'错误信息'
  },
  takeover:{
   title:'接管与自检',desc:'在切换配置前，先了解即将发生的变化。',
@@ -273,19 +273,19 @@ const en:Dict={
    schema_cleanup:'JSON Schema cleanup',schema_int64_coerced:'Integer width coerced',thinking_effort_mapped:'Thinking effort mapped',
    google_unsigned_tool:'Unsigned tool history compatibility',google_tool_attachment_text:'Moved tool text into result',role_normalized:'Role sequence normalized',tool_id_mapped:'Tool call ID mapped',max_tokens_clamped:'Output tokens clamped',
    stream_options_downgraded:'Stream options downgraded',think_tag_extracted:'Inline think tags extracted',tool_json_salvaged:'Tool JSON salvaged',
-   image_downgraded:'Images downgraded to text',google_bearer_stripped:'Google credential stripped',synergy_routed:'Synergy routed',global_failover:'Primary rejected the request, trying the global backup',global_vision:'Using the global image reader',backup_unavailable:'No eligible backup',web_search_unavailable:'Web search unavailable',web_search_routed:'Configured search model',web_search_synthesized:'Search results added',failover_triggered:'Failover triggered',
+   image_downgraded:'Images downgraded to text',google_bearer_stripped:'Google credential stripped',synergy_routed:'Synergy routed',global_failover:'Primary rejected the request, trying the global backup',global_vision:'Using the global image reader',backup_unavailable:'No eligible backup',web_search_unavailable:'Web search unavailable',web_search_routed:'Configured search model',web_search_synthesized:'Search results added',failover_triggered:'Route change attempted',
    rate_limited:'Upstream rate limit',rate_limit_skipped:'Skipped cooling key',transient_retry:'Transient error retried',circuit_breaker_skipped:'Circuit breaker skipped',
    prompt_cache_injected:'Prompt cache breakpoints injected',prompt_cache_downgraded:'Prompt cache downgraded on 400',
    vision_relayed:'Vision sidecar relayed images to primary',key_rotated:'Rotated API key in pool',
    history_images_pruned:'Pruned earlier history images',context_overflow_failover:'Escalated on context overflow'
   },
   stats:{requests:'Requests today',tokens:'Token usage',ttft:'Avg first-token latency',fixes:'Protocol auto-fixes'},
-  successRate:'{n}% success',failovers:'{n} failover attempts',inOut:'in {i} · out {o}',none:'—',
+  successRate:'{n}% success',failovers:'{n} attempts logged',inOut:'in {i} · out {o}',none:'—',
   marks:{image:'Has images',tool:'Has tools',synergy:'Synergy routed',fixes:'{n} fixes'},
   waiting:'Waiting for requests',waitingDesc:'Requests appear here in real time as they pass the gateway.',
   detail:'Request detail',sanitizerReport:'Fix details',noSanitizations:'No sanitization events.',
   inbound:'Inbound summary',images:'{n} images',tools:'{n} tools',
-  failover:'Failover attempts',noFailover:'No failover',error:'Error'
+  failover:'Attempt history',noFailover:'No other attempts recorded',error:'Error'
  },
  takeover:{
   title:'Takeover & Doctor',desc:'See exactly what changes before you switch configuration.',

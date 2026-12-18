@@ -9,6 +9,8 @@
 | 网关体检与网络建议 | [体检记录](packages/ui/src/diagnostic-history.ts) · [网络判定](packages/core/src/adapters/transport.ts) · [体检回归](packages/core/test/diagnostic-probes.test.ts) |
 | 本地网关与路由 | [server](packages/core/src/server.ts) · [routes](packages/core/src/routes) · [router](packages/core/src/router) |
 | 协议与修复 | [adapters](packages/core/src/adapters) · [sanitizer](packages/core/src/sanitizer) |
+| 等待、恢复与备援 | [策略说明](docs/10-RESPONSE-POLICY.md) · [上游计时](packages/core/src/router/upstream-wait.ts) · [请求状态](packages/core/src/adapters/shared.ts) · [恢复与备援](packages/core/src/router/topology.ts) · [授权复核](packages/core/src/routes/gateway.ts) · [桌面操作保护](packages/core/src/router/continuity.ts) · [预算回归](packages/core/test/usage-budget.test.ts) · [等待回归](packages/core/test/upstream-wait.test.ts) · [中断回归](packages/core/test/ambiguous-post.test.ts) |
+| 工具参数与流式交付 | [调用与计量](packages/core/src/adapters/guarded.ts) · [字段与调用 ID 检查](packages/core/src/sanitizer/response-guard.ts) · [工具回归](packages/core/test/response-guard.test.ts) · [流式回归](packages/core/test/streamed-tool-commit.test.ts) |
 | 扩展、媒体与代读 | [capabilities](packages/core/src/capabilities) · [media](packages/core/src/media.ts) · [vision relay](packages/core/src/router/vision-relay.ts) |
 | 全局兜底 | [继承规则](packages/core/src/router/fallbacks.ts) · [网关解析](packages/core/src/router/effective-slot.ts) · [设置](packages/ui/src/components/capabilities/FallbackSection.tsx) |
 | 扩展分区与开关 | [草稿和保存](packages/ui/src/components/CapabilitiesDeck.tsx) · [分流开关](packages/ui/src/components/capabilities/RoutingSection.tsx) · [测试](packages/ui/test/capabilities-deck.test.ts) |

@@ -1,7 +1,7 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { X } from 'lucide-react';
 import type { RecordEntry, Takeover, UpdateState } from '../api/client';
-import { continuationReason, failureHint } from '../feedback';
+import { continuationReason, failureHint, toolWarning } from '../feedback';
 import { useI18n } from '../i18n';
 import type { useSoftwareUpdate } from '../useSoftwareUpdate';
 import type { BridgeChoice } from '../useBridgeActions';
@@ -73,8 +73,11 @@ export function AppNotices({
   const { lang, t } = useI18n();
   const zh = lang === 'zh';
   const L = (a: string, b: string) => (zh ? a : b);
-  const destination = requestFailure && configurationLinks(requestFailure)[0];
-  const hint = requestFailure && destination && diagnoseRecord(requestFailure,lang)?.title;
+  const toolAlert = requestFailure && requestFailure.statusCode < 300 && toolWarning(requestFailure);
+  const destination = requestFailure && !toolAlert && configurationLinks(requestFailure)[0];
+  const stopped = requestFailure?.sanitizations.some(a => a.rule === 'replay_blocked');
+  const hint = requestFailure && (toolAlert || destination || stopped || requestFailure.statusCode === 504)
+    && diagnoseRecord(requestFailure,lang)?.title;
   const { installIssue, noticeKey } = software;
   function updateMessage(info: UpdateState) {
     if (software.failure === 'cancel') return L('未能确认取消，请检查更新状态', 'Cancellation unconfirmed. Check update status.');
@@ -132,13 +135,14 @@ export function AppNotices({
         <button className="icon-button" aria-label={t.modal.close} onClick={() => muteBalance(lowBalance)}><X size={14}/></button>
       </div>}
       {requestFailure && (
-        <div key="request" className="notice-content request-problem" role="alert">
+        <div key="request" className={toolAlert ? 'notice-content' : 'notice-content request-problem'} role={toolAlert ? 'status' : 'alert'}>
           <span>
             <strong>
               {requestFailure.upstreamName || requestFailure.slotId} · HTTP{' '}
               {requestFailure.statusCode}
             </strong>{' '}
             · {hint || failureHint(requestFailure.statusCode, lang)}
+            {toolAlert ? L('，请核对回执', '. Check tool results') : stopped && L('，已停止自动重发', '. Automatic replay stopped')}
           </span>
           <button
             className="secondary-button inspect-failure"
@@ -156,7 +160,7 @@ export function AppNotices({
             {destination === 'search' ? L('配置搜索','Search settings') :
               destination === 'vision' ? L('配置代读','Reader settings') :
               destination === 'image' ? L('配置生图','Image settings') : L('配置备援','Backup settings')}
-          </button> : <button className="secondary-button" onClick={() => setPage('upstreams')}>
+          </button> : !toolAlert && <button className="secondary-button" onClick={() => setPage('upstreams')}>
             {L('供应商', 'Providers')}
           </button>}
           <button

@@ -347,3 +347,39 @@ it("validates configured global routes before committing a new file or importing
   }
   expect(dispatch.store.getRoutes()).toEqual(old);
 });
+
+it.each(["remove", "credential", "retarget"])("rechecks the slot backup before a delayed rejection (%s)", async change => {
+  const { dispatch, hits, gates, invoke, responses, calls } = await fixture();
+  const gate = Promise.withResolvers<void>();
+  gates.set("standard", gate.promise);
+  responses.set("standard", 503);
+  const pending = invoke();
+  try {
+    await expect.poll(() => hits.length).toBe(1);
+    if (change === "credential") {
+      const providers = dispatch.store.getUpstreams();
+      providers.upstreams.find(p => p.id === "expensive")!.apiKey = "mock-replaced";
+      dispatch.store.setUpstreams(providers);
+    } else {
+      const routes = dispatch.store.getRoutes();
+      routes.slots[0]!.targets = change === "remove" ? [target("standard")] : [target("standard"), target("other")];
+      dispatch.store.setRoutes(routes);
+    }
+  } finally { gate.resolve(); }
+  expect((await pending).status).toBe(503);
+  expect(hits).toEqual(["standard"]);
+  expect(calls()).toMatchObject([{ role: "primary", statusCode: 503 }]);
+  expect(dispatch.inspector.list().at(-1)?.sanitizations).toContainEqual(expect.objectContaining({ rule: "backup_unavailable" }));
+});
+
+it("reports an ambiguous unmeasured failure as unknown without starting a new charge against an enforced limit", async () => {
+  const { hits, responses, report, invoke, update } = await fixture();
+  await update({ prices:[price("standard"), price("expensive")], slots:[{...standard,dailyLimit:1}] });
+  responses.set("standard", 504);
+  expect((await invoke()).status).toBe(504);
+  const summary = await report();
+  expect(summary.rows).toMatchObject([{calls:1, failures:1, measured:0, unpricedFailures:1}]);
+  expect(summary.today[0]?.unknown).toBe(true);
+  expect((await invoke()).status).toBe(402);
+  expect(hits).toEqual(["standard"]);
+});

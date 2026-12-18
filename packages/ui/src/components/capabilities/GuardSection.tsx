@@ -4,7 +4,7 @@ import { resolveBuiltInGuardProfile } from '../../../../core/src/sanitizer/thoug
 import type { Upstream } from '../../api/client';
 import { IconThoughtGuard } from '../DispatchIcons';
 import { CapabilityHeader } from './CapabilityHeader';
-import type { GuardDraft, GuardOverride, SectionKey } from './shared';
+import { guardDraft, type GuardDraft, type SectionKey } from './shared';
 
 const GUARD_PRESETS = [
   { id: 'short', chars: 16000, sec: 60 },
@@ -39,7 +39,7 @@ export function GuardSection({
   guardedCount: number;
   guardDrafts: Record<string, GuardDraft>;
   setGuardDrafts: Dispatch<SetStateAction<Record<string, GuardDraft>>>;
-  handleSaveGuards: (upstreamId: string, override?: GuardOverride, responsive?: boolean) => Promise<void>;
+  handleSaveGuards: (upstreamId: string, override?: GuardDraft, responsive?: boolean) => Promise<void>;
   saving: boolean;
   setSaving: (value: boolean) => void;
   onSaveUpstreams: (upstreams: Upstream[]) => Promise<boolean>;
@@ -61,8 +61,8 @@ export function GuardSection({
       {openKey === 'guard' && (
         <div className="cap-accordion-body" id="cap-guard">
           <p className="muted">
-            {zh ? '选择策略立即生效。手动修改上限后，请在该行保存。接续和工具纠错最多追加一次请求，可能产生费用。'
-              : 'Presets apply immediately. Save manual limits per row. Continuation or tool correction may incur one extra request.'}
+            {zh ? '选择策略立即生效。手动修改后请保存，留空恢复自动，填 0 关闭该项。'
+              : 'Presets apply immediately. Save manual edits per row. Leave a field blank for automatic limits, or enter 0 to disable it.'}
           </p>
           <details className="cap-help">
             <summary>{zh ? '高级说明 · 自动档、动态响应与接续上限' : 'Advanced · presets and continuation limits'}</summary>
@@ -73,8 +73,8 @@ export function GuardSection({
                   <strong>{zh ? '高风险长思考模型（自动严格档）' : 'Unbounded-Thinking Models (Auto Strict)'}</strong>
                   <small className="muted">
                     {zh
-                      ? 'MiniMax、豆包、DeepSeek R1 等默认 12,000 字，断流超时 35 秒。重复推理会提前触发接续。'
-                      : 'MiniMax, Doubao and R1 default to 12K characters and 35 s idle. Repetition can trigger earlier continuation.'}
+                      ? 'MiniMax、豆包、DeepSeek R1 等默认 12,000 字，首包等待 30 秒，断流超时 35 秒。重复推理会提前触发接续。'
+                      : 'MiniMax, Doubao and R1 default to 12K characters, 30s for the first chunk and 35s idle. Repetition can trigger earlier continuation.'}
                   </small>
                 </div>
               </div>
@@ -84,16 +84,16 @@ export function GuardSection({
                   <strong>{zh ? '通用模型（自动标准档）' : 'General Models (Auto Standard)'}</strong>
                   <small className="muted">
                     {zh
-                      ? '默认 28,000 字，断流超时 60 秒。高强度工具任务在输出额度允许时可用 56,000 字。手动上限优先，接续可能额外计费。'
-                      : '28K characters and 60 s idle. High-effort tool tasks allow 56K if the output budget permits. Manual limits take priority. Continuations may cost extra.'}
+                      ? '默认 28,000 字，首包等待 30 秒，断流超时 60 秒。有可用工具且思考档位为 high、xhigh 或 max 时，分别延长至 60 秒和 120 秒，继续等待同一请求。手动时限优先，探测不延长。'
+                      : '28K characters, 30s for the first chunk and 60s idle. With available tools at high, xhigh or max effort, the same request gets 60s and 120s respectively. Manual timeouts take priority. Probes keep their original limits.'}
                   </small>
                 </div>
               </div>
             </div>
 
             <p className="muted">
-              {zh ? '接续与工具纠错合计最多追加一次，可能额外计费。接续最长 60 秒，普通任务最多 2,048 个输出 token，高强度任务最多 4,096 个，原有较低上限优先。'
-                : 'One extra generation at most for continuation or tool correction. Charges may apply. Continuations allow 60 s and up to 2,048 output tokens, or 4,096 for high effort. Lower limits take priority.'}
+              {zh ? '工具缺参仅在本地修复，无法确定时拦截。自动接续最多追加一次模型请求，可能额外计费。接续最长 60 秒，普通任务最多 2,048 个输出 token，高强度任务最多 4,096 个，原有较低上限优先。'
+                : 'Missing tool arguments are repaired locally or blocked if ambiguous. Continuation may incur one extra model request. Continuations allow 60 s and up to 2,048 output tokens, or 4,096 for high effort. Lower limits take priority.'}
             </p>
             <p className="muted">{zh
               ? '动态响应按任务选择上限。低强度、常规工具或短输出任务为 16K 字 / 60 秒，常规推理为 28K / 120 秒，高强度工具任务在输出额度至少为 16,384 token 时为 56K / 180 秒。严格档最多 12K / 60 秒。时间从首个思考片段起算，收到后续片段时检查。断流单独计时。'
@@ -117,22 +117,19 @@ export function GuardSection({
                 const isCustom = u.maxThoughtChars !== undefined || u.streamIdleTimeoutMs !== undefined;
                 const profile = resolveBuiltInGuardProfile(u.defaultModel ?? '', u.baseUrl);
                 const autoStrict = profile.tier === 'strict';
-                const defChars = profile.maxThoughtChars;
-                const defSec = profile.streamIdleTimeoutMs / 1000;
                 const responsive = u.thoughtPolicy === 'responsive' && u.maxThoughtChars === undefined;
-                const savedChars = u.maxThoughtChars ?? defChars;
-                const savedSec = Math.round((u.streamIdleTimeoutMs ?? defSec * 1000) / 1000);
-                const d = guardDrafts[u.id] ?? { maxThoughtChars: savedChars, streamIdleTimeoutSec: savedSec };
-                const dirty = d.maxThoughtChars !== savedChars || d.streamIdleTimeoutSec !== savedSec;
+                const saved = guardDraft(u);
+                const d = guardDrafts[u.id] ?? saved;
+                const dirty = d.maxThoughtChars !== saved.maxThoughtChars || d.streamIdleTimeoutSec !== saved.streamIdleTimeoutSec;
 
-                const matchedPreset = responsive ? 'responsive' : !isCustom
+                const matchedPreset = responsive ? 'responsive' : !isCustom && !dirty
                   ? 'auto'
                   : GUARD_PRESETS.find(p => p.chars === d.maxThoughtChars && p.sec === d.streamIdleTimeoutSec)?.id ?? 'custom';
 
                 const onPresetChange = (val: string) => {
                   if (val === 'auto' || val === 'responsive') {
-                    setGuardDrafts(prev => ({ ...prev, [u.id]: { maxThoughtChars: defChars, streamIdleTimeoutSec: defSec } }));
-                    void handleSaveGuards(u.id, { maxThoughtChars: undefined, streamIdleTimeoutSec: undefined }, val === 'responsive');
+                    setGuardDrafts(prev => ({ ...prev, [u.id]: {} }));
+                    void handleSaveGuards(u.id, {}, val === 'responsive');
                     return;
                   }
                   const p = GUARD_PRESETS.find(x => x.id === val);
@@ -163,7 +160,7 @@ export function GuardSection({
                       onChange={e => onPresetChange(e.target.value)}
                       style={{ padding: '5px 26px 5px 8px', fontSize: 11.5 }}
                     >
-                      <option value="auto">{zh ? `自动推荐 (${autoStrict ? '12K/35s' : '28–56K/60s'})` : 'Auto (Recommended)'}</option>
+                      <option value="auto">{zh ? '自动推荐' : 'Auto (Recommended)'}</option>
                       <option value="responsive">{zh ? '动态响应（按任务）' : 'Responsive by task'}</option>
                       <option value="short">{zh ? '快速收敛 (16K / 60s)' : 'Short thinking (16K / 60s)'}</option>
                       <option value="standard">{zh ? '标准守护 (28K / 60s)' : 'Standard (28K / 60s)'}</option>
@@ -179,8 +176,9 @@ export function GuardSection({
                         min={0}
                         step={2000}
                         aria-label={zh ? `${u.name} 思考上限字符` : `${u.name} max thought chars`}
-                        value={d.maxThoughtChars}
-                        onChange={e => setGuardDrafts(prev => ({ ...prev, [u.id]: { ...d, maxThoughtChars: Number(e.target.value) } }))}
+                        value={d.maxThoughtChars ?? ''}
+                        placeholder={autoStrict ? '12K' : '28–56K'}
+                        onChange={e => setGuardDrafts(prev => ({ ...prev, [u.id]: { ...d, maxThoughtChars: e.target.value === '' ? undefined : Number(e.target.value) } }))}
                       />
                       <span>{zh ? '字' : 'ch'}</span>
                     </div>}
@@ -192,8 +190,9 @@ export function GuardSection({
                         step={5}
                         disabled={responsive}
                         aria-label={zh ? `${u.name} 断流超时秒` : `${u.name} idle timeout seconds`}
-                        value={d.streamIdleTimeoutSec}
-                        onChange={e => setGuardDrafts(prev => ({ ...prev, [u.id]: { ...d, streamIdleTimeoutSec: Number(e.target.value) } }))}
+                        value={d.streamIdleTimeoutSec ?? ''}
+                        placeholder={autoStrict ? '35' : '60–120'}
+                        onChange={e => setGuardDrafts(prev => ({ ...prev, [u.id]: { ...d, streamIdleTimeoutSec: e.target.value === '' ? undefined : Number(e.target.value) } }))}
                       />
                       <span>{zh ? '秒' : 's'}</span>
                     </div>
@@ -238,7 +237,7 @@ export function GuardSection({
                       <small className="muted">
                         {dirty ? (zh ? '请先保存上限。' : 'Save limits first.')
                           : u.continuationMode === 'off'
-                            ? (zh ? '不自动接续或纠正工具参数。' : 'No continuation or argument correction.')
+                            ? (zh ? '不自动接续或修复工具参数名。' : 'No continuation or automatic argument renaming.')
                             : !u.continuationMode || u.continuationMode === 'conservative'
                               ? (zh ? '输出额度耗尽时停止。重复推理、达到字符上限或思考时限时最多收尾一次。' : 'Stop on output exhaustion. Retry once for repetition or a thinking limit.')
                               : u.continuationMode === 'adaptive'

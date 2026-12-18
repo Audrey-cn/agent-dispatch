@@ -85,9 +85,9 @@ export interface UpstreamProfile {
   customHeaders?: Record<string, string>;
   /** Anthropic version header override (default: 2023-06-01) */
   anthropicVersion?: string;
-  /** First-byte timeout in ms before triggering failover (default: 30000) */
+  /** First progress timeout in ms. Default 30000, or 60000 for high-effort tool requests. */
   ttfbTimeoutMs?: number;
-  /** Stream idle watchdog timeout in ms (0 to disable). Default: 60000. */
+  /** Stream idle timeout in ms (0 to disable). Default 35000, 60000 or 120000 by profile. */
   streamIdleTimeoutMs?: number;
   /** Max pure-thinking chars before triggering Thought-to-Answer Continuation rescue (0 to disable). Default: 28000. */
   maxThoughtChars?: number;
@@ -382,6 +382,8 @@ export interface SanitizerAuditEvent {
     | "context_overflow_compacted"
     | "response_control_filtered"
     | "tool_arguments_missing"
+    | "wait_extended"
+    | "replay_blocked"
     | "tool_arguments_retry"
     | "desktop_handoff"
     | "continuation_stopped"

@@ -72,7 +72,7 @@ export function FallbackSection({zh,openKey,toggle,routes,upstreams,capabilities
           <small className="muted">{missing ? L('请检查供应商和能力记录。','Check the provider and capability record.') :
             vision && !choices.vision.size ? L('先在模型编排中测试一个支持识图的模型。','Test a vision model in Models first.') :
             vision ? L('优先原生识图。已知不支持或首次明确拒收图片时，代读本轮图片，主模型继续回答。','Native vision first. For text models or an explicit image rejection, the reader describes current images and the primary answers.') :
-              L('主模型明确限流或服务出错时尝试一次。超时、断流不重发。','Try once after an explicit rate limit or service rejection. No replay on timeouts or broken streams.')}
+              L('主模型明确限流或服务暂不可用时尝试一次。超时、断流或处理结果不明时停止重发。','Try once after explicit rate limiting or service unavailability. Stop replay on timeout, interruption or uncertain delivery.')}
             {selected && !missing && L(' 适用 '+count+' 个槽位。',' Applies to '+count+' slots.')}
           </small>
         </label>;
