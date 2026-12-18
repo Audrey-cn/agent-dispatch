@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { events as sseEvents } from "../src/adapters/shared.js";
 import type { ModelSlot, SanitizerAuditEvent } from "../src/types.js";
 import {
   InlineThinkSplitter,
@@ -405,6 +406,49 @@ describe("ResilientSseParser", () => {
     ]);
   });
 
+  it("does not split a data: marker inside a JSON string", () => {
+    const cases = [
+      { text: "Example ] data: hello" },
+      { text: "}data:demo" },
+      { text: 'quote " ] data: héllo \\ end' },
+    ];
+    for (const value of cases) {
+      const parser = new ResilientSseParser();
+      const payload = JSON.stringify(value);
+      expect(parser.push("data: " + payload + "\n\n")).toEqual([{ type: "data", payload }]);
+      expect(JSON.parse(payload)).toEqual(value);
+    }
+  });
+
+  it("still splits a glued frame after a string containing data:", () => {
+    const parser = new ResilientSseParser();
+    expect(parser.push('data: {"text":"}data: inside"}data: {"b":2}\n')).toEqual([
+      { type: "data", payload: '{"text":"}data: inside"}' },
+      { type: "data", payload: '{"b":2}' },
+    ]);
+  });
+
+  it("keeps a plain text payload intact", () => {
+    const parser = new ResilientSseParser();
+    expect(parser.push("data: hello ] data: world\n")).toEqual([
+      { type: "data", payload: "hello ] data: world" },
+    ]);
+  });
+
+  it("handles a marker split across input chunks", () => {
+    const parser = new ResilientSseParser();
+    expect(parser.push('data: {"text":"Example ] da')).toEqual([]);
+    expect(parser.push('ta: hello"}\n\n')).toEqual([
+      { type: "data", payload: '{"text":"Example ] data: hello"}' },
+    ]);
+    const glued = new ResilientSseParser();
+    expect(glued.push('data: {"a":1}da')).toEqual([]);
+    expect(glued.push('ta: {"b":2}\n')).toEqual([
+      { type: "data", payload: '{"a":1}' },
+      { type: "data", payload: '{"b":2}' },
+    ]);
+  });
+
   it("joins a JSON frame split across chunks", () => {
     const parser = new ResilientSseParser();
     expect(parser.push('data: {"cand')).toEqual([]);
@@ -429,5 +473,24 @@ describe("ResilientSseParser", () => {
     expect(parser.push(": keep-alive\nevent: message\nid: 7\n")).toEqual([]);
     expect(parser.push('data: {"tail":true}')).toEqual([]);
     expect(parser.flush()).toEqual([{ type: "data", payload: '{"tail":true}' }]);
+  });
+});
+
+describe("SSE adapter events", () => {
+  async function collect<T>(response: Response): Promise<T[]> {
+    const seen: T[] = [];
+    for await (const event of sseEvents<T>(response)) seen.push(event as T);
+    return seen;
+  }
+
+  it("delivers valid content containing a data: marker once", async () => {
+    const value = { text: "Example ] data: hello" };
+    const response = new Response("data: " + JSON.stringify(value) + "\n\n");
+    await expect(collect<typeof value>(response)).resolves.toEqual([value]);
+  });
+
+  it("still fails on malformed JSON", async () => {
+    const response = new Response("data: {not json}\n\n");
+    await expect(collect<unknown>(response)).rejects.toThrow("malformed SSE JSON");
   });
 });
