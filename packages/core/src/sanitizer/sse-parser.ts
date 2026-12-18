@@ -84,12 +84,40 @@ function splitGluedData(payload: string): string[] {
 }
 
 function findGluedDataIndex(text: string): number {
-  let index = text.indexOf("data:");
-  while (index >= 0) {
-    let before = index - 1;
-    while (before >= 0 && /\s/.test(text[before] as string)) before--;
-    if (before >= 0 && (text[before] === "}" || text[before] === "]")) return index;
-    index = text.indexOf("data:", index + "data:".length);
+  const first = text.search(/\S/);
+  if (first < 0) return -1;
+  // A "data:" inside a string literal ("Example ] data: hello") is content,
+  // not a glued frame. Only a marker outside every string, at bracket depth
+  // zero, right after the closing } or ] of a completed top-level value,
+  // starts the next event. Requiring the completed value also leaves plain
+  // text payloads intact. Escaped quotes/backslashes are tracked so \" does
+  // not end a string early and \\ does not escape the quote after it.
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  let completedTopLevel = false;
+  for (let i = first; i < text.length; i++) {
+    const ch = text[i] as string;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (completedTopLevel && depth === 0 && text.startsWith("data:", i)) {
+      let before = i - 1;
+      while (before >= first && /\s/.test(text[before] as string)) before--;
+      if (before >= first && (text[before] === "}" || text[before] === "]")) return i;
+    }
+    if (ch === "{" || ch === "[") depth++;
+    else if ((ch === "}" || ch === "]") && depth > 0) {
+      depth--;
+      if (depth === 0) completedTopLevel = true;
+    }
   }
   return -1;
 }
