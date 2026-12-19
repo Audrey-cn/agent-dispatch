@@ -136,9 +136,12 @@ export function RequestDetails({ record: r, close, configure }: { record: Record
         )}
         {configure && configurationLinks(r).map(role=>(
           <button type="button" key={role} className="secondary-button" data-configure={role}
-            onClick={()=>{close();configure(role,r.slotId);}}>
+            onClick={()=>{close();configure(role,r.slotId,r.upstreamId);}}>
             {role==='image'?L('配置图片生成','Configure image generation'):
-              role==='vision'?L('配置识图代读','Configure image reader'):role==='failure'?L('配置故障备援','Configure backup'):L('配置联网搜索','Configure web search')} →
+              role==='vision'?L('配置识图代读','Configure image reader'):
+              role==='failure'?L('配置故障备援','Configure backup'):
+              role==='guard'?L('调整等待时长','Adjust timeout'):
+              L('配置联网搜索','Configure web search')} →
           </button>
         ))}
         <dl className="request-times">

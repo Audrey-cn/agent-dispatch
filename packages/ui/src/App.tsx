@@ -31,6 +31,7 @@ import WelcomeModal from './components/WelcomeModal';
 import TrayPopover from './components/TrayPopover';
 import { I18nContext, fill, type Lang } from './i18n';
 import { AppNotices } from './components/AppNotices';
+import { detectRepeatedFirstChunkTimeout } from './components/inspector/analyze';
 import { BridgePrompt } from './components/BridgePrompt';
 import { useBridgeActions } from './useBridgeActions';
 import { useDesktopSync } from './useDesktopSync';
@@ -66,12 +67,21 @@ export default function App() {
   const [manage, setManage] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const [imageRequest, openImage] = useState(0);
-  const [extensionFocus, setExtensionFocus] = useState<'vision'|'failure'|'search'>();
+  const [extensionFocus, setExtensionFocus] = useState<'vision'|'failure'|'search'|'guard'>();
+  const [guardUpstreamFocus, setGuardUpstreamFocus] = useState<string>();
   const [fallbackRequest, setFallbackRequest] = useState<{slotId:string;role:'vision'|'failure'}>();
-  const configureExtension = (role:'vision'|'failure'|'search'|'image', slotId?:string) => {
+  const configureExtension = (role:'vision'|'failure'|'search'|'image'|'guard', slotId?:string, upstreamId?:string) => {
     if (role === 'image') {
       setExtensionFocus(undefined);
+      setGuardUpstreamFocus(undefined);
       openImage(n=>n+1);
+      setPage('capabilities');
+      return;
+    }
+    if (role === 'guard') {
+      openImage(0);
+      setGuardUpstreamFocus(upstreamId);
+      setExtensionFocus('guard');
       setPage('capabilities');
       return;
     }
@@ -84,6 +94,7 @@ export default function App() {
       setPage('routing');
     } else {
       openImage(0);
+      setGuardUpstreamFocus(undefined);
       setExtensionFocus(role);
       setPage('capabilities');
     }
@@ -104,6 +115,26 @@ export default function App() {
   const { lowBalance, showBalances, muteBalance } = useLowBalance({
     client, tray, setPage, setRoutes, setTakeover, setPreview,
   });
+  const [dismissedFirstChunk, setDismissedFirstChunk] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem('dispatch.dismissedFirstChunkTimeout');
+      return raw ? JSON.parse(raw) as Record<string, number> : {};
+    } catch { return {}; }
+  });
+  const dismissFirstChunkAlert = (upstreamId: string) => {
+    const until = Date.now() + 24 * 60 * 60 * 1000;
+    setDismissedFirstChunk(prev => {
+      const next = { ...prev, [upstreamId]: until };
+      try { localStorage.setItem('dispatch.dismissedFirstChunkTimeout', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+  const slowFirstChunkAlert = useMemo(() => {
+    const candidate = detectRepeatedFirstChunkTimeout(records, upstreams);
+    if (!candidate) return null;
+    if ((dismissedFirstChunk[candidate.upstreamId] ?? 0) > Date.now()) return null;
+    return candidate;
+  }, [dismissedFirstChunk, records, upstreams]);
   const {
     guide, goGuide, pauseGuide, initialHighlight, resolveStartup,
     progress, guideFormClosed, guideAction,
@@ -274,6 +305,19 @@ export default function App() {
       setSaving(false);
     }
     return true;
+  };
+  const applyFirstChunkTimeout = async (upstreamId: string, seconds: number) => {
+    const target = upstreams.find(u => u.id === upstreamId);
+    if (!target) return;
+    const ok = await saveUpstreams(
+      upstreams.map(u => u.id === upstreamId ? { ...u, ttfbTimeoutMs: seconds * 1000 } : u),
+    );
+    if (ok) {
+      notify(L(
+        `已将 ${target.name} 首包等待放宽至 ${seconds} 秒`,
+        `Set ${target.name} first-chunk timeout to ${seconds}s`,
+      ));
+    }
   };
   const applyNetwork = async (changes: NetworkChange[]) => {
     if (!client) throw Error('Unavailable');
@@ -594,6 +638,9 @@ export default function App() {
               setPage={setPage}
               thoughtAlert={thoughtAlert}
               setThoughtAlert={setThoughtAlert}
+              slowFirstChunkAlert={slowFirstChunkAlert}
+              applyFirstChunkTimeout={applyFirstChunkTimeout}
+              dismissFirstChunkAlert={dismissFirstChunkAlert}
               setInspectId={setInspectId}
               imageAlert={imageAlert}
               setImageAlert={setImageAlert}
@@ -677,7 +724,8 @@ export default function App() {
                   <Suspense fallback={<p role="status">{L('正在加载扩展能力…', 'Loading capabilities…')}</p>}>
                     <CapabilitiesDeck
                       initialFocus={extensionFocus}
-                      onFocused={()=>setExtensionFocus(undefined)}
+                      focusUpstreamId={guardUpstreamFocus}
+                      onFocused={()=>{setExtensionFocus(undefined);setGuardUpstreamFocus(undefined);}}
                       onError={warn}
                       onRetry={() => setFailure('')}
                       imageRequest={imageRequest}

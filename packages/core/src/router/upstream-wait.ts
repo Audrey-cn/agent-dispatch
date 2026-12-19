@@ -8,10 +8,13 @@ export function resolveWaitPolicy(
   model: string, effort: ThinkingEffort | undefined, adaptive: boolean,
 ) {
   const profile = resolveBuiltInGuardProfile(model, upstream.baseUrl);
-  const extend = adaptive && profile.tier === "standard" && (effort === "high" || effort === "xhigh" || effort === "max");
+  const standard = adaptive && profile.tier === "standard";
+  const high = standard && (effort === "high" || effort === "xhigh" || effort === "max");
+  const deep = standard && (effort === "xhigh" || effort === "max");
+  const firstLimit = deep ? 90_000 : standard && (effort === "medium" || high) ? 60_000 : 30_000;
   return {
-    first: { base: 30_000, limit: upstream.ttfbTimeoutMs ?? (extend ? 60_000 : 30_000), auto: upstream.ttfbTimeoutMs == null },
-    idle: { base: profile.streamIdleTimeoutMs, limit: upstream.streamIdleTimeoutMs ?? (extend ? 120_000 : profile.streamIdleTimeoutMs),
+    first: { base: 30_000, limit: upstream.ttfbTimeoutMs ?? firstLimit, auto: upstream.ttfbTimeoutMs == null },
+    idle: { base: profile.streamIdleTimeoutMs, limit: upstream.streamIdleTimeoutMs ?? (high ? 120_000 : profile.streamIdleTimeoutMs),
       auto: upstream.streamIdleTimeoutMs == null },
   };
 }

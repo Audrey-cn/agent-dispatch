@@ -1,8 +1,63 @@
 import { continuationReason, continuationSummary, repeatedToolCall, toolWarning } from '../../feedback';
-import type { RecordEntry, RedactedErrorLogEntry, SanitizerAuditEvent, StatsPeriod, UsageStats } from '../../api/client';
+import type { RecordEntry, RedactedErrorLogEntry, SanitizerAuditEvent, StatsPeriod, Upstream, UsageStats } from '../../api/client';
 import { guardCount } from './constants';
 
-export type ConfigureRequest = (role:'vision'|'failure'|'search'|'image', slotId:string) => void;
+export type ConfigureRequest = (role:'vision'|'failure'|'search'|'image'|'guard', slotId:string, upstreamId?:string) => void;
+
+export interface RepeatedFirstChunkTimeout {
+  upstreamId: string;
+  upstreamName: string;
+  count: number;
+  bufferedLikely: boolean;
+  recommendedSec: number;
+}
+
+const FIRST_CHUNK_TIMEOUT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const FIRST_CHUNK_TIMEOUT_THRESHOLD = 3;
+
+export function detectRepeatedFirstChunkTimeout(
+  records: readonly RecordEntry[],
+  upstreams: readonly Upstream[],
+  now = Date.now(),
+): RepeatedFirstChunkTimeout | null {
+  const cutoff = now - FIRST_CHUNK_TIMEOUT_WINDOW_MS;
+  const recent = records.filter(r => {
+    const ts = Date.parse(r.timestamp);
+    return Number.isFinite(ts) ? ts >= cutoff : true;
+  });
+  const counts = new Map<string, { count: number; name: string; latestTs: number }>();
+  for (const r of recent) {
+    if (r.statusCode !== 504 || (r.errorMessage || '').toLowerCase() !== 'upstream first-chunk timeout') continue;
+    if (!r.upstreamId) continue;
+    const ts = Date.parse(r.timestamp) || 0;
+    const prev = counts.get(r.upstreamId);
+    if (!prev) counts.set(r.upstreamId, { count: 1, name: r.upstreamName || r.upstreamId, latestTs: ts });
+    else {
+      prev.count++;
+      if (ts > prev.latestTs) { prev.latestTs = ts; prev.name = r.upstreamName || prev.name; }
+    }
+  }
+  const byId = new Map(upstreams.map(u => [u.id, u]));
+  const candidates = [...counts.entries()]
+    .filter(([id, info]) => {
+      if (info.count < FIRST_CHUNK_TIMEOUT_THRESHOLD) return false;
+      const u = byId.get(id);
+      return !!u?.enabled && (u.ttfbTimeoutMs ?? 0) < 90_000;
+    })
+    .sort((a, b) => b[1].latestTs - a[1].latestTs || b[1].count - a[1].count);
+  if (!candidates.length) return null;
+  const [upstreamId, info] = candidates[0]!;
+  const bufferedLikely = recent.some(r =>
+    r.upstreamId === upstreamId && r.statusCode >= 200 && r.statusCode < 300
+    && r.ttfbMs !== undefined && r.ttfbMs >= 25_000 && Math.abs(r.totalMs - r.ttfbMs) <= 1_500);
+  return {
+    upstreamId,
+    upstreamName: byId.get(upstreamId)?.name || info.name,
+    count: info.count,
+    bufferedLikely,
+    recommendedSec: 90,
+  };
+}
 
 type Entry = RecordEntry | RedactedErrorLogEntry;
 type Language = 'zh' | 'en';
@@ -59,6 +114,8 @@ export function configurationLinks(r: RecordEntry) {
   if (has('image_rejected','image_blocked','vision_relay_failed','vision_relayed','global_vision')) links.push('vision');
   if (has('backup_unavailable','global_failover','context_overflow_failover') ||
       r.billing?.some(c => c.backup || c.role === 'backup') || backupReturned(r)) links.push('failure');
+  if (r.statusCode === 504 && ['upstream first-chunk timeout', 'upstream stream stalled (idle watchdog)'].includes((r.errorMessage || '').toLowerCase()))
+    links.push('guard');
   return links;
 }
 

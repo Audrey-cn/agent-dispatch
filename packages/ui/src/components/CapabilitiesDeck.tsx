@@ -27,7 +27,7 @@ import { guardDraft, withGuardDraft, type GuardDraft, type NetResult, type Searc
 interface Props {
   onError:(message:string)=>void;onRetry:()=>void;
   imageRequest?:number;onImageOpened?:()=>void;
-  initialFocus?:'vision'|'failure'|'search';onFocused?:()=>void;
+  initialFocus?:'vision'|'failure'|'search'|'guard';focusUpstreamId?:string;onFocused?:()=>void;
   state: CapabilitySidecarsState | null;
   routes: Routes;
   upstreams: Upstream[];
@@ -43,7 +43,7 @@ interface Props {
 }
 
 export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOpened,
-  initialFocus,onFocused,
+  initialFocus,focusUpstreamId,onFocused,
   state,
   routes,
   upstreams,
@@ -62,15 +62,19 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
 
   const [openKey, setOpenKey] = useState<SectionKey | null>(null);
   useEffect(() => {
-    if (!initialFocus || !state) return;
-    const section = initialFocus === 'search' ? 'search' : 'fallbacks';
+    if (!initialFocus || (initialFocus !== 'guard' && !state)) return;
+    const section: SectionKey = initialFocus === 'search' ? 'search' : initialFocus === 'guard' ? 'guard' : 'fallbacks';
     if (openKey !== section) { setOpenKey(section); return; }
-    const field = initialFocus === 'search' ? '#cap-search select' : '[data-global="' + initialFocus + '"]';
+    const field = initialFocus === 'search'
+      ? '#cap-search select'
+      : initialFocus === 'guard'
+        ? (focusUpstreamId ? `[data-guard-ttfb="${CSS.escape(focusUpstreamId)}"]` : '#cap-guard select')
+        : '[data-global="' + initialFocus + '"]';
     const control = document.querySelector<HTMLElement>(field) ?? document.getElementById('cap-' + section + '-toggle');
     control?.focus({preventScroll:true});
     control?.scrollIntoView({block:'center'});
     onFocused?.();
-  }, [initialFocus,openKey,onFocused,state]);
+  }, [focusUpstreamId,initialFocus,openKey,onFocused,state]);
   const showSaveError=()=>onError(zh?'保存失败，请检查配置和写入权限后重试。':'Could not save. Check configuration and write permissions, then retry.');
   useEffect(() => {
     if (!imageRequest) return;

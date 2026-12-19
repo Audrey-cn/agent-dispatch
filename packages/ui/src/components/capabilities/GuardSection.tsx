@@ -4,7 +4,7 @@ import { resolveBuiltInGuardProfile } from '../../../../core/src/sanitizer/thoug
 import type { Upstream } from '../../api/client';
 import { IconThoughtGuard } from '../DispatchIcons';
 import { CapabilityHeader } from './CapabilityHeader';
-import { guardDraft, type GuardDraft, type SectionKey } from './shared';
+import { guardDraft, TTFB_MAX_SEC, TTFB_MIN_SEC, type GuardDraft, type SectionKey } from './shared';
 
 const GUARD_PRESETS = [
   { id: 'short', chars: 16000, sec: 60 },
@@ -12,6 +12,12 @@ const GUARD_PRESETS = [
   { id: 'strict', chars: 12000, sec: 35 },
   { id: 'relaxed', chars: 60000, sec: 120 },
   { id: 'off', chars: 0, sec: 0 },
+] as const;
+
+const TTFB_PRESETS = [
+  { id: 'standard', sec: 30 },
+  { id: 'buffered', sec: 90 },
+  { id: 'long', sec: 150 },
 ] as const;
 
 export function GuardSection({
@@ -84,8 +90,8 @@ export function GuardSection({
                   <strong>{zh ? '通用模型（自动标准档）' : 'General Models (Auto Standard)'}</strong>
                   <small className="muted">
                     {zh
-                      ? '默认 28,000 字，首包等待 30 秒，断流超时 60 秒。有可用工具且思考档位为 high、xhigh 或 max 时，分别延长至 60 秒和 120 秒，继续等待同一请求。手动时限优先，探测不延长。'
-                      : '28K characters, 30s for the first chunk and 60s idle. With available tools at high, xhigh or max effort, the same request gets 60s and 120s respectively. Manual timeouts take priority. Probes keep their original limits.'}
+                      ? '默认 28,000 字，首包等待 30 秒，断流超时 60 秒。有可用工具时，medium / high 首包延长至 60 秒（xhigh / max 延至 90 秒），high 及以上断流延至 120 秒，继续等待同一请求。手动时限优先，探测不延长。'
+                      : '28K characters, 30s for the first chunk and 60s idle. With available tools, medium/high extend first-chunk wait to 60s (xhigh/max to 90s), and high+ extends idle wait to 120s on the same request. Manual timeouts take priority. Probes keep their original limits.'}
                   </small>
                 </div>
               </div>
@@ -120,27 +126,41 @@ export function GuardSection({
                 const responsive = u.thoughtPolicy === 'responsive' && u.maxThoughtChars === undefined;
                 const saved = guardDraft(u);
                 const d = guardDrafts[u.id] ?? saved;
-                const dirty = d.maxThoughtChars !== saved.maxThoughtChars || d.streamIdleTimeoutSec !== saved.streamIdleTimeoutSec;
+                const dirty = d.maxThoughtChars !== saved.maxThoughtChars
+                  || d.ttfbTimeoutSec !== saved.ttfbTimeoutSec
+                  || d.streamIdleTimeoutSec !== saved.streamIdleTimeoutSec;
 
                 const matchedPreset = responsive ? 'responsive' : !isCustom && !dirty
                   ? 'auto'
                   : GUARD_PRESETS.find(p => p.chars === d.maxThoughtChars && p.sec === d.streamIdleTimeoutSec)?.id ?? 'custom';
 
+                const matchedTtfbPreset = d.ttfbTimeoutSec === undefined
+                  ? 'auto'
+                  : TTFB_PRESETS.find(p => p.sec === d.ttfbTimeoutSec)?.id ?? 'custom';
+
                 const onPresetChange = (val: string) => {
+                  const base = d.ttfbTimeoutSec !== undefined ? { ttfbTimeoutSec: d.ttfbTimeoutSec } : {};
                   if (val === 'auto' || val === 'responsive') {
-                    setGuardDrafts(prev => ({ ...prev, [u.id]: {} }));
-                    void handleSaveGuards(u.id, {}, val === 'responsive');
+                    setGuardDrafts(prev => ({ ...prev, [u.id]: base }));
+                    void handleSaveGuards(u.id, base, val === 'responsive');
                     return;
                   }
                   const p = GUARD_PRESETS.find(x => x.id === val);
                   if (!p) return;
-                  const nextVal = { maxThoughtChars: p.chars, streamIdleTimeoutSec: p.sec };
+                  const nextVal = { ...base, maxThoughtChars: p.chars, streamIdleTimeoutSec: p.sec };
                   setGuardDrafts(prev => ({ ...prev, [u.id]: nextVal }));
                   void handleSaveGuards(u.id, nextVal);
                 };
 
+                const onTtfbPresetChange = (val: string) => {
+                  const nextSec = val === 'auto' ? undefined : TTFB_PRESETS.find(x => x.id === val)?.sec;
+                  const nextVal: GuardDraft = { ...d, ttfbTimeoutSec: nextSec };
+                  setGuardDrafts(prev => ({ ...prev, [u.id]: nextVal }));
+                  void handleSaveGuards(u.id, nextVal, responsive);
+                };
+
                 return (
-                  <div key={u.id} className="guard-table-row">
+                  <div key={u.id} className="guard-table-row" data-guard-upstream={u.id}>
                     <div style={{ minWidth: 0 }}>
                       <strong style={{ display: 'block', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {u.name}
@@ -203,7 +223,7 @@ export function GuardSection({
                           type="button"
                           className="primary-button"
                           style={{ padding: '4px 10px', fontSize: 11 }}
-                          onClick={() => void handleSaveGuards(u.id)}
+                          onClick={() => void handleSaveGuards(u.id, undefined, responsive)}
                         >
                           {zh ? '保存' : 'Save'}
                         </button>
@@ -212,6 +232,45 @@ export function GuardSection({
                           {d.maxThoughtChars === 0 && d.streamIdleTimeoutSec === 0 ? (zh ? '已关闭' : 'Off') : (zh ? '已生效' : 'Active')}
                         </span>
                       )}
+                    </div>
+                    <div className="guard-continuation guard-ttfb">
+                      <label>
+                        {zh ? '首包等待' : 'First chunk'}
+                        <select
+                          aria-label={zh ? `${u.name} 首包等待模板` : `${u.name} first-chunk wait preset`}
+                          data-guard-ttfb={u.id}
+                          value={matchedTtfbPreset}
+                          disabled={saving}
+                          onChange={e => onTtfbPresetChange(e.target.value)}
+                        >
+                          <option value="auto">{zh ? '自动（按思考档位 30–90s）' : 'Auto (30–90s by effort)'}</option>
+                          <option value="standard">{zh ? '标准直连 (30s)' : 'Standard direct (30s)'}</option>
+                          <option value="buffered">{zh ? '缓冲 / 三方中转 (90s)' : 'Buffered / relay (90s)'}</option>
+                          <option value="long">{zh ? '深度思考慢线 (150s)' : 'Long thinking (150s)'}</option>
+                          {matchedTtfbPreset === 'custom' && <option value="custom">{zh ? '自定义时长' : 'Custom'}</option>}
+                        </select>
+                      </label>
+                      <div className="guard-num-field" style={{ width: 96 }}>
+                        <input
+                          type="number"
+                          min={TTFB_MIN_SEC}
+                          max={TTFB_MAX_SEC}
+                          step={5}
+                          aria-label={zh ? `${u.name} 首包等待秒` : `${u.name} first-chunk timeout seconds`}
+                          value={d.ttfbTimeoutSec ?? ''}
+                          placeholder={autoStrict ? '30' : '30–90'}
+                          onChange={e => setGuardDrafts(prev => ({
+                            ...prev,
+                            [u.id]: { ...d, ttfbTimeoutSec: e.target.value === '' ? undefined : Number(e.target.value) },
+                          }))}
+                        />
+                        <span>{zh ? '秒' : 's'}</span>
+                      </div>
+                      <small className="muted">
+                        {zh
+                          ? `留空恢复自动；可自定义 ${TTFB_MIN_SEC}–${TTFB_MAX_SEC} 秒，适用于不流式输出思考过程或网络延迟较高的线路。`
+                          : `Leave blank for automatic wait, or enter ${TTFB_MIN_SEC}–${TTFB_MAX_SEC}s for buffered relays or high-latency routes.`}
+                      </small>
                     </div>
                     <div className="guard-continuation">
                       <label>

@@ -5,7 +5,13 @@ import type { RecordEntry } from '../src/api/client';
 import LiveInspector, { RecordManager } from '../src/components/LiveInspector';
 import { BillingDetails, SpendingTable } from '../src/components/UsageBudgetPanel';
 import { RequestDetails } from '../src/components/inspector/RequestDetails';
-import { configurationLinks, diagnoseRecord, observedStats, requestResult } from '../src/components/inspector/analyze';
+import {
+  configurationLinks,
+  detectRepeatedFirstChunkTimeout,
+  diagnoseRecord,
+  observedStats,
+  requestResult,
+} from '../src/components/inspector/analyze';
 import { UsageOverview } from '../src/components/inspector/UsageOverview';
 import { nextFailure, requestNotice } from '../src/feedback';
 import GuardStats from '../src/components/GuardStats';
@@ -343,4 +349,37 @@ it('counts only unpriced successes as unknown cost in the spending table', () =>
   expect(html).toContain('1 calls with unknown cost');
   expect(html).not.toContain('2 calls with unknown cost');
   expect(html).toContain('1 unknown');
+});
+
+it('links gateway 504 timeouts to guard settings and detects repeated first-chunk timeouts', () => {
+  const now = Date.parse('2026-12-19T02:00:00.000Z');
+  const timeout = (id: string, ts: string) => entry(id, {
+    timestamp: ts,
+    upstreamId: 'relay',
+    upstreamName: 'Relay',
+    statusCode: 504,
+    errorMessage: 'Upstream first-chunk timeout',
+  });
+  const bufferedOk = entry('ok', {
+    timestamp: '2026-12-19T01:20:00.000Z',
+    upstreamId: 'relay',
+    upstreamName: 'Relay',
+    statusCode: 200,
+    ttfbMs: 32000,
+    totalMs: 32020,
+  });
+  expect(configurationLinks(timeout('t1', '2026-12-19T01:00:00.000Z'))).toEqual(['guard']);
+  const upstreams = [{ id: 'relay', name: 'Relay', enabled: true }] as Parameters<typeof detectRepeatedFirstChunkTimeout>[1];
+  const two = [timeout('t1', '2026-12-19T01:00:00.000Z'), timeout('t2', '2026-12-19T01:10:00.000Z')];
+  expect(detectRepeatedFirstChunkTimeout(two, upstreams, now)).toBeNull();
+  const three = [...two, timeout('t3', '2026-12-19T01:30:00.000Z'), bufferedOk];
+  expect(detectRepeatedFirstChunkTimeout(three, upstreams, now)).toEqual({
+    upstreamId: 'relay',
+    upstreamName: 'Relay',
+    count: 3,
+    bufferedLikely: true,
+    recommendedSec: 90,
+  });
+  const relaxed = [{ id: 'relay', name: 'Relay', enabled: true, ttfbTimeoutMs: 90_000 }] as Parameters<typeof detectRepeatedFirstChunkTimeout>[1];
+  expect(detectRepeatedFirstChunkTimeout(three, relaxed, now)).toBeNull();
 });

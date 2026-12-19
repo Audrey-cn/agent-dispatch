@@ -86,8 +86,17 @@ it.each([true, false])('distinguishes automatic waits and fixed limits in the gu
   expect(html).toContain(zh ? '继续等待同一请求' : 'the same request');
   expect(html).toContain(zh ? '探测不延长' : 'Probes keep their original limits');
   expect(html).toContain('placeholder="60–120"');
+  expect(html).toContain('placeholder="30–90"');
   expect(html.match(/value="60"/g)).toHaveLength(1);
   expect(html).not.toContain('continuation or tool correction');
+});
+
+it('clamps and clears manual first-chunk timeout overrides in guard drafts', () => {
+  const base = { id: 'relay', name: 'Relay' } as Upstream;
+  expect(withGuardDraft(base, { ttfbTimeoutSec: 90 })).toEqual({ ...base, ttfbTimeoutMs: 90_000 });
+  expect(withGuardDraft(base, { ttfbTimeoutSec: 9999 })).toEqual({ ...base, ttfbTimeoutMs: 600_000 });
+  expect(withGuardDraft(base, { ttfbTimeoutSec: 1 })).toEqual({ ...base, ttfbTimeoutMs: 5_000 });
+  expect(withGuardDraft({ ...base, ttfbTimeoutMs: 90_000 }, { ttfbTimeoutSec: undefined })).toEqual(base);
 });
 
 it('isolates image saves and routing saves, explicitly clearing obsolete model pins', () => {

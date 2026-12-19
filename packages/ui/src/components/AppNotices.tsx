@@ -6,7 +6,12 @@ import { useI18n } from '../i18n';
 import type { useSoftwareUpdate } from '../useSoftwareUpdate';
 import type { BridgeChoice } from '../useBridgeActions';
 import { NoticeBar } from './NoticeBar';
-import { configurationLinks, diagnoseRecord, type ConfigureRequest } from './inspector/analyze';
+import {
+  configurationLinks,
+  diagnoseRecord,
+  type ConfigureRequest,
+  type RepeatedFirstChunkTimeout,
+} from './inspector/analyze';
 import type { Page } from './Workspace';
 
 export function AppNotices({
@@ -27,6 +32,9 @@ export function AppNotices({
   setPage,
   thoughtAlert,
   setThoughtAlert,
+  slowFirstChunkAlert,
+  applyFirstChunkTimeout,
+  dismissFirstChunkAlert,
   setInspectId,
   imageAlert,
   setImageAlert,
@@ -58,6 +66,9 @@ export function AppNotices({
   setThoughtAlert: Dispatch<
     SetStateAction<{ detail: string; taskId?: string; id: string; model: string } | null>
   >;
+  slowFirstChunkAlert: RepeatedFirstChunkTimeout | null;
+  applyFirstChunkTimeout: (upstreamId: string, seconds: number) => Promise<void>;
+  dismissFirstChunkAlert: (upstreamId: string) => void;
   setInspectId: Dispatch<SetStateAction<string>>;
   imageAlert: string | null;
   setImageAlert: Dispatch<SetStateAction<string | null>>;
@@ -154,12 +165,14 @@ export function AppNotices({
             {L('查看请求', 'Inspect request')}
           </button>
           {destination ? <button className="secondary-button" data-repair={destination} onClick={() => {
-            configure(destination,requestFailure.slotId);
+            configure(destination,requestFailure.slotId,requestFailure.upstreamId);
             setRequestFailure(null);
           }}>
             {destination === 'search' ? L('配置搜索','Search settings') :
               destination === 'vision' ? L('配置代读','Reader settings') :
-              destination === 'image' ? L('配置生图','Image settings') : L('配置备援','Backup settings')}
+              destination === 'image' ? L('配置生图','Image settings') :
+              destination === 'guard' ? L('调整等待时长','Adjust timeout') :
+              L('配置备援','Backup settings')}
           </button> : !toolAlert && <button className="secondary-button" onClick={() => setPage('upstreams')}>
             {L('供应商', 'Providers')}
           </button>}
@@ -202,6 +215,52 @@ export function AppNotices({
             className="icon-button"
             aria-label={t.modal.close}
             onClick={() => setThoughtAlert(null)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      {slowFirstChunkAlert && (
+        <div key="slow-first-chunk" className="notice-content" role="status">
+          <span>
+            <strong>
+              {L(
+                `多次首包超时（${slowFirstChunkAlert.count} 次）· ${slowFirstChunkAlert.upstreamName}`,
+                `Repeated first-chunk timeouts (${slowFirstChunkAlert.count}×) · ${slowFirstChunkAlert.upstreamName}`,
+              )}
+            </strong>{' '}
+            —{' '}
+            {slowFirstChunkAlert.bufferedLikely
+              ? L(
+                  '疑似三方中转或缓冲线路在思考阶段不流式输出、一次性返回。建议放宽首包等待时长。',
+                  'This provider appears to buffer reasoning before sending the first chunk. Consider extending its first-chunk timeout.',
+                )
+              : L(
+                  '近期连续触发首包等待超时，建议放宽首包等待时长。',
+                  'Recent requests repeatedly timed out waiting for the first chunk. Consider extending its first-chunk timeout.',
+                )}
+          </span>
+          <button
+            type="button"
+            className="primary-button"
+            style={{ padding: '4px 10px', fontSize: 11.5 }}
+            onClick={() => void applyFirstChunkTimeout(slowFirstChunkAlert.upstreamId, slowFirstChunkAlert.recommendedSec)}
+          >
+            {L(`一键放宽至 ${slowFirstChunkAlert.recommendedSec} 秒`, `Set to ${slowFirstChunkAlert.recommendedSec}s`)}
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            style={{ padding: '4px 10px', fontSize: 11.5 }}
+            onClick={() => configure('guard', '', slowFirstChunkAlert.upstreamId)}
+          >
+            {L('自定义时长…', 'Customize…')}
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t.modal.close}
+            onClick={() => dismissFirstChunkAlert(slowFirstChunkAlert.upstreamId)}
           >
             <X size={14} />
           </button>

@@ -42,6 +42,9 @@ describe("wait on the original connection", () => {
     const policy = (m:string, active:boolean, options:Partial<UpstreamProfile>={}) =>
       resolveWaitPolicy({...profile,...options},m,"high",active);
     expect(policy(model,true)).toMatchObject({first:{limit:60000},idle:{limit:120000}});
+    expect(resolveWaitPolicy(profile,model,"medium",true)).toMatchObject({first:{limit:60000},idle:{limit:60000}});
+    expect(resolveWaitPolicy(profile,model,"xhigh",true)).toMatchObject({first:{limit:90000},idle:{limit:120000}});
+    expect(resolveWaitPolicy(profile,model,"max",true)).toMatchObject({first:{limit:90000},idle:{limit:120000}});
     expect(policy("minimax-m4",true)).toMatchObject({first:{limit:30000},idle:{limit:35000}});
     expect(policy(model,false)).toMatchObject({first:{limit:30000},idle:{limit:60000}});
     expect(policy(model,true,{ttfbTimeoutMs:40,streamIdleTimeoutMs:0})).toMatchObject({first:{limit:40},idle:{limit:0}});

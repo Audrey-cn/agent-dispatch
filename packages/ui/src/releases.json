@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.0.8",
+    "zh": [
+      "工具请求的首包等待按思考档位分层延长：medium 与 high 默认 60 秒，xhigh 与 max 默认 90 秒；low 与无工具探测保持 30 秒。手动超时优先。",
+      "「扩展能力 → 思考与断流守护」新增各供应商首包等待模板（自动 / 30s / 90s / 150s）与 5–600 秒自定义时长。",
+      "24 小时内同一供应商连续 3 次首包超时时主动提醒，支持一键放宽至 90 秒或直接跳转调整；504 请求详情同步提供直达入口。"
+    ],
+    "en": [
+      "Tool requests scale first-chunk wait by reasoning effort: 60s for medium and high, 90s for xhigh and max, while low effort and probes stay at 30s. Manual timeouts take priority.",
+      "Capabilities → Thinking & stream guard adds per-provider first-chunk wait presets (Auto / 30s / 90s / 150s) and custom durations from 5 to 600 seconds.",
+      "Repeated first-chunk timeouts (3+ in 24h) show a notice with one-click 90s relaxation or direct jump to guard settings; 504 request details also link straight there."
+    ]
+  },
+  {
     "version": "1.0.7",
     "zh": [
       "修复 Windows 安装器在读取用户安装目录时可能崩溃的问题。",
