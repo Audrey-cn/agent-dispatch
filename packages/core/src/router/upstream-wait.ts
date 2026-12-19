@@ -9,13 +9,20 @@ export function resolveWaitPolicy(
 ) {
   const profile = resolveBuiltInGuardProfile(model, upstream.baseUrl);
   const standard = adaptive && profile.tier === "standard";
-  const high = standard && (effort === "high" || effort === "xhigh" || effort === "max");
+  const mediumOrHigher = standard && (effort === "medium" || effort === "high" || effort === "xhigh" || effort === "max");
   const deep = standard && (effort === "xhigh" || effort === "max");
-  const firstLimit = deep ? 90_000 : standard && (effort === "medium" || high) ? 60_000 : 30_000;
+  const firstLimit = deep ? 90_000 : mediumOrHigher ? 60_000 : 30_000;
+  const tierIdleLimit = deep ? 180_000 : mediumOrHigher ? 120_000 : profile.streamIdleTimeoutMs;
+  const autoIdleLimit = upstream.ttfbTimeoutMs != null
+    ? Math.max(tierIdleLimit, upstream.ttfbTimeoutMs)
+    : tierIdleLimit;
   return {
     first: { base: 30_000, limit: upstream.ttfbTimeoutMs ?? firstLimit, auto: upstream.ttfbTimeoutMs == null },
-    idle: { base: profile.streamIdleTimeoutMs, limit: upstream.streamIdleTimeoutMs ?? (high ? 120_000 : profile.streamIdleTimeoutMs),
-      auto: upstream.streamIdleTimeoutMs == null },
+    idle: {
+      base: profile.streamIdleTimeoutMs,
+      limit: upstream.streamIdleTimeoutMs ?? autoIdleLimit,
+      auto: upstream.streamIdleTimeoutMs == null,
+    },
   };
 }
 

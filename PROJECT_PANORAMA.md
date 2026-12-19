@@ -81,3 +81,9 @@
 - 标准模型在有可用工具时按思考档位分层延长自动首包等待：`low` 30s、`medium`/`high` 60s、`xhigh`/`max` 90s；手动 `ttfbTimeoutMs` 优先。
 - 「扩展能力 → 思考与断流守护」新增各供应商首包等待模板（自动 / 30s / 90s / 150s）与 5–600 秒自定义输入。
 - 24 小时内同一供应商累计 ≥ 3 次 `Upstream first-chunk timeout` 且未放宽至 90s 时，顶部主动提醒并支持一键写入 90s 或跳转定位；单条 504 详情同步直达守护配置。
+
+## 非标上下文兼容、隐性上限诊断与断流续期（1.0.9）
+
+- 标准模型带工具请求的流中断流上限自动延展：`medium`/`high` 120s、`xhigh`/`max` 180s；未手动覆盖断流上限时自动至少对齐已放宽的 `ttfbTimeoutMs`，防止慢中转半途截断。
+- `summarizeGenAIRequest` 与 `error-logs.jsonl` 记录 `turnCount` 与 `estimatedInputTokens`（跳过 base64 图片数据），Inspector 精准区分大上下文空体 403 拦截与鉴权失败，并提供 24 小时内连续拦截提醒及一键收紧槽位上限。
+- 单模型与编排组编辑器均开放 `maxOutputTokens` 编辑，新增 64K / 90K / 128K / 200K 快捷预设与一键同步最大输出，兼容非标上下文窗口并满足 `maxTokens >= 2 × maxOutputTokens` 约束。

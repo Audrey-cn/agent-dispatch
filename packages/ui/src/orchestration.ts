@@ -44,6 +44,26 @@ export function groupContext(slot: Slot, upstreams: Upstream[] = []) {
   return usesAutoContext(slot) ? automaticContext(slot, upstreams) : slot.maxTokens;
 }
 
+export const CONTEXT_WINDOW_PRESETS = [65_536, 90_000, 128_000, 200_000] as const;
+
+export function applyContextWindow<T extends Pick<Slot, 'maxTokens' | 'maxOutputTokens' | 'autoContext'>>(
+  slot: T,
+  maxTokens: number,
+): T {
+  const safeMax = Math.max(2_048, Math.floor(maxTokens));
+  const maxAllowedOutput = Math.floor(safeMax / 2);
+  const nextOutput =
+    slot.maxOutputTokens > maxAllowedOutput
+      ? Math.max(1_024, maxAllowedOutput)
+      : slot.maxOutputTokens;
+  return {
+    ...slot,
+    ...(slot.autoContext !== undefined || 'autoContext' in slot ? { autoContext: false } : {}),
+    maxTokens: safeMax,
+    maxOutputTokens: nextOutput,
+  };
+}
+
 export function saveGroupDraft(
   routes: Routes,
   origin: string,

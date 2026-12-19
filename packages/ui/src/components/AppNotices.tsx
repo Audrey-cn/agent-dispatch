@@ -11,6 +11,7 @@ import {
   diagnoseRecord,
   type ConfigureRequest,
   type RepeatedFirstChunkTimeout,
+  type SuspectedContextCeiling,
 } from './inspector/analyze';
 import type { Page } from './Workspace';
 
@@ -35,6 +36,9 @@ export function AppNotices({
   slowFirstChunkAlert,
   applyFirstChunkTimeout,
   dismissFirstChunkAlert,
+  contextCeilingAlert,
+  applyContextCeiling,
+  dismissContextCeilingAlert,
   setInspectId,
   imageAlert,
   setImageAlert,
@@ -69,6 +73,9 @@ export function AppNotices({
   slowFirstChunkAlert: RepeatedFirstChunkTimeout | null;
   applyFirstChunkTimeout: (upstreamId: string, seconds: number) => Promise<void>;
   dismissFirstChunkAlert: (upstreamId: string) => void;
+  contextCeilingAlert?: SuspectedContextCeiling | null;
+  applyContextCeiling?: (slotId: string, maxTokens: number, maxOutputTokens: number) => Promise<void>;
+  dismissContextCeilingAlert?: (slotId: string) => void;
   setInspectId: Dispatch<SetStateAction<string>>;
   imageAlert: string | null;
   setImageAlert: Dispatch<SetStateAction<string | null>>;
@@ -264,6 +271,65 @@ export function AppNotices({
           >
             <X size={14} />
           </button>
+        </div>
+      )}
+      {contextCeilingAlert && (
+        <div key="context-ceiling" className="notice-content" role="status">
+          <span>
+            <strong>
+              {L(
+                `${contextCeilingAlert.slotName} 在大上下文请求中触发 ${contextCeilingAlert.count} 次上限拦截`,
+                `${contextCeilingAlert.slotName} hit ${contextCeilingAlert.count} context-ceiling rejections`,
+              )}
+            </strong>{' '}
+            —{' '}
+            {contextCeilingAlert.shortChatSucceeded
+              ? L(
+                  `短对话正常，但长对话被拦截，该渠道实际可用窗口可能低于当前设置的 ${contextCeilingAlert.currentMaxTokens.toLocaleString()}。`,
+                  `Short chats succeed while long threads are rejected; the relay's effective window is likely below ${contextCeilingAlert.currentMaxTokens.toLocaleString()}.`,
+                )
+              : L(
+                  `近期大上下文请求连续被上游拦截，建议收紧上下文上限以提前触发自动压缩。`,
+                  `Large-context requests were repeatedly rejected; tighten the slot context window so clients compact earlier.`,
+                )}
+          </span>
+          {applyContextCeiling && (
+            <button
+              type="button"
+              className="primary-button"
+              style={{ padding: '4px 10px', fontSize: 11.5 }}
+              onClick={() =>
+                void applyContextCeiling(
+                  contextCeilingAlert.slotId,
+                  contextCeilingAlert.recommendedMaxTokens,
+                  contextCeilingAlert.recommendedMaxOutputTokens,
+                )
+              }
+            >
+              {L(
+                `一键收紧至 ${Math.round(contextCeilingAlert.recommendedMaxTokens / 1000)}K / ${Math.round(contextCeilingAlert.recommendedMaxOutputTokens / 1000)}K`,
+                `Cap to ${Math.round(contextCeilingAlert.recommendedMaxTokens / 1000)}K / ${Math.round(contextCeilingAlert.recommendedMaxOutputTokens / 1000)}K`,
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            className="secondary-button"
+            style={{ padding: '4px 10px', fontSize: 11.5 }}
+            onClick={() => configure('context', contextCeilingAlert.slotId)}
+          >
+            {L('手动调整…', 'Adjust…')}
+          </button>
+          {dismissContextCeilingAlert && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={t.modal.close}
+              onClick={() => dismissContextCeilingAlert(contextCeilingAlert.slotId)}
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
       )}
       {imageAlert && (

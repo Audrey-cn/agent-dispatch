@@ -22,6 +22,8 @@ export interface RedactedErrorLogEntry extends StreamMetrics {
   hasImages: boolean;
   imageCount: number;
   toolCount: number;
+  turnCount?: number;
+  estimatedInputTokens?: number;
   errorMessage?: string;
   failoverAttempts: InspectorRecord["failoverAttempts"];
   sanitizations: SanitizerAuditEvent[];
@@ -64,6 +66,10 @@ export function toRedactedErrorEntry(record: InspectorRecord): RedactedErrorLogE
     hasImages: record.hasImages,
     imageCount: record.imageCount,
     toolCount: record.toolCount,
+    ...(typeof record.inboundSummary?.turnCount === "number" ? { turnCount: record.inboundSummary.turnCount } : {}),
+    ...(typeof record.inboundSummary?.estimatedInputTokens === "number"
+      ? { estimatedInputTokens: record.inboundSummary.estimatedInputTokens }
+      : {}),
     ...(record.errorMessage ? { errorMessage: record.errorMessage.slice(0, 300) } : {}),
     failoverAttempts: record.failoverAttempts.map(a => ({
       upstreamId: a.upstreamId,

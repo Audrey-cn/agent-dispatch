@@ -74,8 +74,48 @@ export class InspectorRingBuffer {
   }
 }
 
+function estimateTextTokens(text: string): number {
+  if (!text) return 0;
+  let ascii = 0;
+  let nonAscii = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) < 128) ascii++;
+    else nonAscii++;
+  }
+  return Math.ceil(ascii / 4 + nonAscii / 1.5);
+}
+
+function estimateJsonTokens(value: unknown): number {
+  if (value === undefined || value === null) return 0;
+  if (typeof value === "string") return estimateTextTokens(value);
+  try {
+    return estimateTextTokens(JSON.stringify(value));
+  } catch {
+    return 0;
+  }
+}
+
+function estimatePartsTokens(parts?: Array<{
+  text?: string;
+  functionCall?: { name?: string; args?: unknown };
+  functionResponse?: { name?: string; response?: unknown };
+}>): number {
+  if (!parts?.length) return 0;
+  let total = 0;
+  for (const part of parts) {
+    if (part.text) total += estimateTextTokens(part.text);
+    if (part.functionCall) {
+      total += estimateTextTokens(part.functionCall.name ?? "") + estimateJsonTokens(part.functionCall.args);
+    }
+    if (part.functionResponse) {
+      total += estimateTextTokens(part.functionResponse.name ?? "") + estimateJsonTokens(part.functionResponse.response);
+    }
+  }
+  return total;
+}
+
 export function summarizeGenAIRequest(body: GenAIRequestBody): {
-  imageCount: number; mimes: string[]; turnCount: number; toolCount: number;
+  imageCount: number; mimes: string[]; turnCount: number; toolCount: number; estimatedInputTokens: number;
 } {
   const turns = body.contents ?? [];
   const images = requestImages(body);
@@ -83,10 +123,18 @@ export function summarizeGenAIRequest(body: GenAIRequestBody): {
     const mime = part.inlineData?.mimeType ?? part.fileData?.mimeType ?? "";
     return /^[-\w.+]{1,64}\/[-\w.+]{1,64}$/.test(mime) ? mime : "application/octet-stream";
   }))].slice(0, 16);
+  let estimatedInputTokens = estimatePartsTokens(body.systemInstruction?.parts);
+  for (const turn of turns) {
+    estimatedInputTokens += estimatePartsTokens(turn.parts) + 4;
+  }
+  if (body.tools?.length) {
+    estimatedInputTokens += estimateJsonTokens(body.tools);
+  }
   return {
     imageCount: images.length,
     mimes,
     turnCount: turns.length,
     toolCount: (body.tools ?? []).reduce((total, tool) => total + (tool.functionDeclarations?.length ?? 0), 0),
+    estimatedInputTokens,
   };
 }

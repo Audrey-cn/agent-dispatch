@@ -8,7 +8,9 @@ import { RequestDetails } from '../src/components/inspector/RequestDetails';
 import {
   configurationLinks,
   detectRepeatedFirstChunkTimeout,
+  detectSuspectedContextCeiling,
   diagnoseRecord,
+  isSuspectedContextCeiling403,
   observedStats,
   requestResult,
 } from '../src/components/inspector/analyze';
@@ -382,4 +384,74 @@ it('links gateway 504 timeouts to guard settings and detects repeated first-chun
   });
   const relaxed = [{ id: 'relay', name: 'Relay', enabled: true, ttfbTimeoutMs: 90_000 }] as Parameters<typeof detectRepeatedFirstChunkTimeout>[1];
   expect(detectRepeatedFirstChunkTimeout(three, relaxed, now)).toBeNull();
+});
+
+it('distinguishes empty large-context 403 relay ceilings from auth 403 and suggests a paired context cap', () => {
+  const now = Date.parse('2026-12-19T06:00:00.000Z');
+  const auth403 = entry('auth', {
+    timestamp: '2026-12-19T05:00:00.000Z',
+    statusCode: 403,
+    totalMs: 180,
+    toolCount: 2,
+    errorMessage: 'Upstream returned HTTP 403: Invalid API key',
+    inboundSummary: { turnCount: 2, estimatedInputTokens: 600 },
+  });
+  expect(isSuspectedContextCeiling403(auth403)).toBe(false);
+  expect(diagnoseRecord(auth403, 'zh')?.title).toContain('鉴权失败');
+  expect(configurationLinks(auth403)).toEqual([]);
+
+  const ceiling403 = (id: string, ts: string) => entry(id, {
+    timestamp: ts,
+    slotId: 'neon-relay',
+    upstreamId: 'relay',
+    upstreamName: 'Relay',
+    statusCode: 403,
+    totalMs: 4800,
+    toolCount: 130,
+    errorMessage: 'Upstream returned HTTP 403: ',
+    inboundSummary: { turnCount: 78, estimatedInputTokens: 105_000 },
+  });
+  const okChat = entry('ok', {
+    timestamp: '2026-12-19T05:10:00.000Z',
+    slotId: 'neon-relay',
+    upstreamId: 'relay',
+    upstreamName: 'Relay',
+    statusCode: 200,
+    totalMs: 3200,
+    usage: { promptTokenCount: 94_651, candidatesTokenCount: 1200, totalTokenCount: 95_851 },
+  });
+
+  expect(isSuspectedContextCeiling403(ceiling403('c1', '2026-12-19T05:20:00.000Z'))).toBe(true);
+  expect(diagnoseRecord(ceiling403('c1', '2026-12-19T05:20:00.000Z'), 'zh')?.title).toContain('隐性上限');
+  expect(configurationLinks(ceiling403('c1', '2026-12-19T05:20:00.000Z'))).toEqual(['context']);
+
+  const slots = [{
+    slotId: 'neon-relay',
+    displayName: 'Neon Relay',
+    maxTokens: 1_048_576,
+    maxOutputTokens: 65_536,
+    supportsImages: true,
+    targets: [{ upstreamId: 'relay', model: 'gemini-4-neon' }],
+  }] as Parameters<typeof detectSuspectedContextCeiling>[1];
+
+  const records = [
+    okChat,
+    ceiling403('c1', '2026-12-19T05:20:00.000Z'),
+    ceiling403('c2', '2026-12-19T05:30:00.000Z'),
+  ];
+  expect(detectSuspectedContextCeiling(records, slots, now)).toEqual({
+    slotId: 'neon-relay',
+    slotName: 'Neon Relay',
+    upstreamName: 'Relay',
+    count: 2,
+    currentMaxTokens: 1_048_576,
+    recommendedMaxTokens: 90_000,
+    recommendedMaxOutputTokens: 45_000,
+    maxSuccessTokens: 94_651,
+    shortChatSucceeded: true,
+  });
+
+  // Alert clears once the user tightens the slot window.
+  const tightened = [{ ...slots[0]!, maxTokens: 90_000, maxOutputTokens: 45_000 }];
+  expect(detectSuspectedContextCeiling(records, tightened, now)).toBeNull();
 });

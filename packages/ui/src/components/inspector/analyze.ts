@@ -1,8 +1,20 @@
 import { continuationReason, continuationSummary, repeatedToolCall, toolWarning } from '../../feedback';
-import type { RecordEntry, RedactedErrorLogEntry, SanitizerAuditEvent, StatsPeriod, Upstream, UsageStats } from '../../api/client';
+import type { RecordEntry, RedactedErrorLogEntry, SanitizerAuditEvent, Slot, StatsPeriod, Upstream, UsageStats } from '../../api/client';
 import { guardCount } from './constants';
 
-export type ConfigureRequest = (role:'vision'|'failure'|'search'|'image'|'guard', slotId:string, upstreamId?:string) => void;
+export type ConfigureRequest = (role:'vision'|'failure'|'search'|'image'|'guard'|'context', slotId:string, upstreamId?:string) => void;
+
+export interface SuspectedContextCeiling {
+  slotId: string;
+  slotName: string;
+  upstreamName: string;
+  count: number;
+  currentMaxTokens: number;
+  recommendedMaxTokens: number;
+  recommendedMaxOutputTokens: number;
+  maxSuccessTokens?: number;
+  shortChatSucceeded: boolean;
+}
 
 export interface RepeatedFirstChunkTimeout {
   upstreamId: string;
@@ -57,6 +69,135 @@ export function detectRepeatedFirstChunkTimeout(
     bufferedLikely,
     recommendedSec: 90,
   };
+}
+
+const CONTEXT_CEILING_WINDOW_MS = 24 * 60 * 60 * 1000;
+const CONTEXT_CEILING_THRESHOLD = 2;
+
+export function recordEstimatedInputTokens(r: Entry): number | undefined {
+  if ('usage' in r && typeof r.usage?.promptTokenCount === 'number' && r.usage.promptTokenCount > 0) {
+    return r.usage.promptTokenCount;
+  }
+  if ('estimatedInputTokens' in r && typeof r.estimatedInputTokens === 'number' && r.estimatedInputTokens > 0) {
+    return r.estimatedInputTokens;
+  }
+  const summary = 'inboundSummary' in r ? r.inboundSummary : undefined;
+  if (summary && typeof summary.estimatedInputTokens === 'number' && summary.estimatedInputTokens > 0) {
+    return summary.estimatedInputTokens;
+  }
+  return undefined;
+}
+
+export function recordTurnCount(r: Entry): number | undefined {
+  if ('turnCount' in r && typeof r.turnCount === 'number' && r.turnCount > 0) return r.turnCount;
+  const summary = 'inboundSummary' in r ? r.inboundSummary : undefined;
+  if (summary && typeof summary.turnCount === 'number' && summary.turnCount > 0) return summary.turnCount;
+  return undefined;
+}
+
+export function isContextOverflowError(r: Entry): boolean {
+  const msg = (r.errorMessage || '').toLowerCase();
+  return (
+    r.statusCode === 413 ||
+    /context[_ ](?:length[_ ]exceeded|window[_ ]exceeded|overflow)|maximum context length|exceeds? (?:the )?(?:maximum )?context|too many (?:input )?tokens|prompt is too long/i.test(
+      msg,
+    )
+  );
+}
+
+export function isSuspectedContextCeiling403(r: Entry): boolean {
+  if (r.statusCode !== 403) return false;
+  const raw = (r.errorMessage || '').trim().toLowerCase();
+  const bare403 = !raw || /^upstream returned http 403\s*:?\s*$/.test(raw);
+  if (!bare403) return false;
+  const tokens = recordEstimatedInputTokens(r);
+  const turns = recordTurnCount(r);
+  return (
+    (tokens !== undefined && tokens >= 40_000) ||
+    (turns !== undefined && turns >= 24) ||
+    (r.toolCount >= 30 && r.totalMs >= 2_000)
+  );
+}
+
+export function detectSuspectedContextCeiling(
+  records: readonly RecordEntry[],
+  slots: readonly Slot[],
+  now = Date.now(),
+): SuspectedContextCeiling | null {
+  const cutoff = now - CONTEXT_CEILING_WINDOW_MS;
+  const recent = records.filter(r => {
+    const ts = Date.parse(r.timestamp);
+    return Number.isFinite(ts) ? ts >= cutoff : true;
+  });
+  const bySlot = new Map<string, {
+    count: number;
+    latestTs: number;
+    upstreamName: string;
+    minFailedTokens?: number;
+  }>();
+  for (const r of recent) {
+    if (!r.slotId) continue;
+    if (!isSuspectedContextCeiling403(r) && !isContextOverflowError(r)) continue;
+    const ts = Date.parse(r.timestamp) || 0;
+    const tokens = recordEstimatedInputTokens(r);
+    const prev = bySlot.get(r.slotId);
+    if (!prev) {
+      bySlot.set(r.slotId, {
+        count: 1,
+        latestTs: ts,
+        upstreamName: r.upstreamName || r.upstreamId,
+        minFailedTokens: tokens,
+      });
+    } else {
+      prev.count++;
+      if (ts > prev.latestTs) {
+        prev.latestTs = ts;
+        prev.upstreamName = r.upstreamName || prev.upstreamName;
+      }
+      if (tokens !== undefined && (prev.minFailedTokens === undefined || tokens < prev.minFailedTokens)) {
+        prev.minFailedTokens = tokens;
+      }
+    }
+  }
+  const slotById = new Map(slots.map(s => [s.slotId, s]));
+  const candidates = [...bySlot.entries()]
+    .filter(([slotId, info]) => info.count >= CONTEXT_CEILING_THRESHOLD && slotById.has(slotId))
+    .sort((a, b) => b[1].latestTs - a[1].latestTs || b[1].count - a[1].count);
+
+  for (const [slotId, info] of candidates) {
+    const slot = slotById.get(slotId)!;
+    const successes = recent.filter(r => r.slotId === slotId && r.statusCode >= 200 && r.statusCode < 300);
+    let maxSuccessTokens: number | undefined;
+    for (const ok of successes) {
+      const tokens = recordEstimatedInputTokens(ok);
+      if (tokens !== undefined && (maxSuccessTokens === undefined || tokens > maxSuccessTokens)) {
+        maxSuccessTokens = tokens;
+      }
+    }
+    let recommendedMaxTokens = 90_000;
+    if (maxSuccessTokens !== undefined && maxSuccessTokens >= 24_000) {
+      recommendedMaxTokens = Math.max(32_000, Math.floor(maxSuccessTokens / 10_000) * 10_000);
+    } else if (info.minFailedTokens !== undefined && info.minFailedTokens >= 40_000) {
+      recommendedMaxTokens = Math.max(32_000, Math.floor((info.minFailedTokens * 0.85) / 10_000) * 10_000);
+    }
+    if (slot.maxTokens <= recommendedMaxTokens + 8_000) continue;
+    const recommendedMaxOutputTokens = Math.max(
+      1_024,
+      Math.min(slot.maxOutputTokens, Math.floor(recommendedMaxTokens / 2)),
+    );
+    return {
+      slotId,
+      slotName: slot.displayName || slot.slotId,
+      upstreamName: info.upstreamName,
+      count: info.count,
+      currentMaxTokens: slot.maxTokens,
+      recommendedMaxTokens,
+      recommendedMaxOutputTokens,
+      maxSuccessTokens,
+      shortChatSucceeded: successes.length > 0,
+    };
+  }
+  return null;
 }
 
 type Entry = RecordEntry | RedactedErrorLogEntry;
@@ -116,6 +257,8 @@ export function configurationLinks(r: RecordEntry) {
       r.billing?.some(c => c.backup || c.role === 'backup') || backupReturned(r)) links.push('failure');
   if (r.statusCode === 504 && ['upstream first-chunk timeout', 'upstream stream stalled (idle watchdog)'].includes((r.errorMessage || '').toLowerCase()))
     links.push('guard');
+  if (isSuspectedContextCeiling403(r) || isContextOverflowError(r))
+    links.push('context');
   return links;
 }
 
@@ -217,6 +360,23 @@ function diagnoseOutcome(
         'The request stopped. Check the reader connection and vision test. The full conversation was not sent to the reader.',
       ),
     };
+  if (isSuspectedContextCeiling403(r)) {
+    const tokens = recordEstimatedInputTokens(r);
+    const turns = recordTurnCount(r);
+    const scale = [
+      tokens ? L(`约 ${Math.round(tokens / 1000)}K tokens`, `~${Math.round(tokens / 1000)}K tokens`) : '',
+      turns ? L(`${turns} 轮`, `${turns} turns`) : '',
+    ].filter(Boolean).join(' · ');
+    const scalePrefix = scale ? L(`本次请求规模较大（${scale}），`, `This request was large (${scale}) and `) : '';
+    return {
+      tone: 'error',
+      title: L('疑似上下文超出中转隐性上限（HTTP 403）', 'Likely exceeded relay context ceiling (HTTP 403)'),
+      advice: scalePrefix + L(
+        '上游返回空体 403（非典型密钥错误）。若短对话/新对话正常、仅长对话触发，通常说明中转渠道的实际可用窗口低于标准值。建议调小该模型组的上下文上限以提前触发自动压缩，旧对话可先执行 /compact。',
+        'the upstream returned an empty HTTP 403 (atypical for key errors). If new or short chats succeed, the relay likely enforces a smaller effective context window than advertised. Lower this slot\'s context window so the client compacts earlier, and compact long threads first.',
+      ),
+    };
+  }
   if (code === 401 || code === 403)
     return {
       tone: 'error',
@@ -263,18 +423,13 @@ function diagnoseOutcome(
             )),
     };
   }
-  if (
-    code === 413 ||
-    /context[_ ](?:length[_ ]exceeded|window[_ ]exceeded|overflow)|maximum context length|exceeds? (?:the )?(?:maximum )?context|too many (?:input )?tokens|prompt is too long/i.test(
-      msg,
-    )
-  )
+  if (isContextOverflowError(r))
     return {
       tone: 'amber',
       title: L('上下文超出上游模型窗口上限', 'Request exceeded upstream context window'),
       advice: L(
-        '请缩短历史对话、移除旧图片，或在槽位添加上下文窗口更大的备援模型。',
-        'Shorten the conversation, remove earlier images, or add a backup with a larger context window.',
+        '请缩短历史对话、移除旧图片，或调小该模型组的上下文上限以提前触发客户端自动压缩。',
+        'Shorten the conversation, remove earlier images, or lower this slot\'s context window so the client compacts earlier.',
       ),
     };
   if (code === 400)

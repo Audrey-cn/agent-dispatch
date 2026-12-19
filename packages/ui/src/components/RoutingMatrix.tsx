@@ -8,7 +8,7 @@ import { providerReady } from '../onboarding';
 import {SlotGlyph, SlotTypePicker} from './SlotTypePicker';
 import { ModalBackdrop } from './ModalBackdrop';
 import OrchestratorDeck,{GroupResults,type GroupInput} from './OrchestratorDeck';
-import {asGroupDraft, isGroup, reorderCatalog} from '../orchestration';
+import {applyContextWindow, asGroupDraft, CONTEXT_WINDOW_PRESETS, isGroup, reorderCatalog} from '../orchestration';
 import {nativeDefault,shouldCheckAfterSave} from '../vision-policy';
 import {usePendingRequest} from '../usePendingRequest';
 import {useSlotProbe} from '../useSlotProbe';
@@ -35,7 +35,7 @@ const LABELS={
 export interface Props {
  create:()=>void;
  onConfigureFallback?:(role:FallbackRole)=>void;
- fallbackRequest?:{slotId:string;role:FallbackRole};
+ fallbackRequest?:{slotId:string;role:FallbackRole|'context'};
  onFallbackOpened?:()=>void;
  guided?:{providerId?:string;closed:(saved:boolean)=>void};
  onSortingChange?:(active:boolean)=>void;
@@ -67,7 +67,7 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
  };
  const [initialSingle,setInitialSingle]=useState<Slot>();
  const origin=initialSingle?.slotId??'';
- const [anchor,setAnchor]=useState<'image'|'backup'|'thinking'>();
+ const [anchor,setAnchor]=useState<'image'|'backup'|'thinking'|'context'>();
  const [confirmLeave,setConfirmLeave]=useState<FallbackRole>();
  const [localBackup,setLocalBackup]=useState(false);
  const [pendingBackup,setPendingBackup]=useState(false);
@@ -75,7 +75,7 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
  useEffect(()=>{
    if(!anchor)return;
    const section=editorBody.current?.querySelector<HTMLElement>(
-     anchor==='thinking'?'[data-slot-thinking] summary':anchor==='image'?'[data-fallback-mode=vision]':'[data-fallback-mode=failure]');
+     anchor==='thinking'?'[data-slot-thinking] summary':anchor==='context'?'[data-context-tokens]':anchor==='image'?'[data-fallback-mode=vision]':'[data-fallback-mode=failure]');
    section?.focus({preventScroll:true});
    (section?.closest('.slot-policy')??section?.closest('details')??section)?.scrollIntoView({block:'nearest'});
  },[anchor]);
@@ -182,7 +182,8 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
  const unchangedFallback=savedFallback?.upstreamId===draft?.visionFallback?.upstreamId &&
    savedFallback?.model===draft?.visionFallback?.model;
  const sameTargets=!!initialSingle&&JSON.stringify(initialSingle.targets)===JSON.stringify(draft?.targets);
- const invalidFallback=emptyBackup||pendingBackup||(!sameTargets&&duplicateBackup)||
+ const invalidLimits=!!draft&&(!Number.isSafeInteger(draft.maxTokens)||!Number.isSafeInteger(draft.maxOutputTokens)||draft.maxOutputTokens<1||draft.maxTokens<2*draft.maxOutputTokens);
+ const invalidFallback=emptyBackup||pendingBackup||invalidLimits||(!sameTargets&&duplicateBackup)||
    !!(fallbackIssue&&(!unchangedFallback||(!sameTargets&&sameReader)));
  const closeEditor = () => {
    setConfirmLeave(undefined);
@@ -210,7 +211,7 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
      selectSlot(slot.slotId);
      if(isGroup(slot))setGroupDraft(slot);
      else open(slot);
-     setAnchor(request.role==='vision'?'image':'backup');
+     setAnchor(request.role==='vision'?'image':request.role==='context'?'context':'backup');
    }
    onFallbackOpened?.();
  });
@@ -264,7 +265,7 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
     <SlotThinking slot={draft} model={model} provider={provider} initialFocus={anchor==='thinking'}
       profile={findCap(draft.targets[0]?.upstreamId||'',model)} manual={thinkingTouched}
       onChange={(next,manual)=>{if(manual!==undefined)setThinkingTouched(manual);setDraft(next)}}/>
-    <details className="disclosure" data-slot-advanced open={anchor==='image'||anchor==='backup'}>
+    <details className="disclosure" data-slot-advanced open={anchor==='image'||anchor==='backup'||anchor==='context'}>
      <summary>{zh?'高级设置':'Advanced settings'}<small className={invalidFallback?'error':undefined}>{invalidFallback
        ? (zh?'请完善兜底设置':'Finish fallback setup') : (zh?'模型兜底与上下文':'Fallbacks and context')}</small></summary>
      <div className="disclosure-body">
@@ -296,17 +297,35 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
        </>}
       </>}
       <div className="form-grid">
-       <label>{t.routing.contextTokens}<input type="number" value={draft.maxTokens}
-        onChange={e=>setDraft({...draft,maxTokens:Math.max(+e.target.value,2*draft.maxOutputTokens)})}/></label>
-       <label>{t.routing.maxOutput}<input type="number" value={draft.maxOutputTokens}
-        onChange={e=>setDraft({...draft,maxOutputTokens:+e.target.value,maxTokens:Math.max(draft.maxTokens,2*+e.target.value)})}/></label>
-       {model&&<div className="full">
-        <button type="button" data-model-limits className="text-button" onClick={()=>{
+       <label>{t.routing.contextTokens}<input data-context-tokens type="number" min={2048} step={1} value={draft.maxTokens || ''}
+        onChange={e=>setDraft({...draft,maxTokens:Number(e.target.value)})}/></label>
+       <label>{t.routing.maxOutput}<input data-max-output-tokens type="number" min={1} step={1} value={draft.maxOutputTokens || ''}
+        onChange={e=>setDraft({...draft,maxOutputTokens:Number(e.target.value)})}/></label>
+       <div className="full" style={{display:'flex',flexWrap:'wrap',gap:'6px',alignItems:'center'}}>
+        <small className="muted">{zh?'非标中转快捷上限：':'Quick relay caps:'}</small>
+        {CONTEXT_WINDOW_PRESETS.map(preset=>(
+         <button key={preset} type="button" className="text-button" data-context-preset={preset}
+          onClick={()=>setDraft(applyContextWindow(draft,preset))}>
+          {preset===65_536?'64K':`${Math.round(preset/1000)}K`}
+         </button>
+        ))}
+        {model&&<button type="button" data-model-limits className="text-button" onClick={()=>{
          const {maxTokens,maxOutputTokens}=primarySettings(model,provider);
          setDraft({...draft,maxTokens,maxOutputTokens});
         }}>{hint?.maxTokens||hint?.maxOutputTokens
           ? (zh?'恢复模型配置中的上限':'Restore model limits')
-          : (zh?'恢复推荐上限':'Restore suggested limits')}</button>
+          : (zh?'恢复推荐上限':'Restore suggested limits')}</button>}
+       </div>
+       {invalidLimits&&<div className="full">
+        <small role="alert" className="error">
+         {zh?'上下文长度须为整数，且至少为最大输出长度的两倍。':'Context window must be a whole number at least twice the max output.'}
+        </small>
+        {Number.isSafeInteger(draft.maxTokens)&&draft.maxTokens>=2048&&draft.maxTokens<2*draft.maxOutputTokens&&(
+         <button type="button" className="text-button" data-sync-max-output style={{marginLeft:'8px'}}
+          onClick={()=>setDraft(applyContextWindow(draft,draft.maxTokens))}>
+          {zh?`同步最大输出为 ${Math.floor(draft.maxTokens/2).toLocaleString()}`:`Sync max output to ${Math.floor(draft.maxTokens/2).toLocaleString()}`}
+         </button>
+        )}
        </div>}
       </div>
      {initialSingle&&<div className="full">

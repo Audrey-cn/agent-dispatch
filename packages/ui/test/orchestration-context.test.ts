@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Slot, Routes } from '../src/api/client';
-import { groupContext, saveGroupDraft } from '../src/orchestration';
+import { applyContextWindow, groupContext, saveGroupDraft } from '../src/orchestration';
 import { expandSlotToAntigravityModels } from '../../core/src/sanitizer/effort';
 
 const group: Slot = {
@@ -57,4 +57,26 @@ it('matches short model names only at boundaries', () => {
     groupContext({ ...group, targets: [{ upstreamId: 'primary', model }] });
   expect(windowFor('foo3-private')).toBe(65536);
   expect(windowFor('provider/o3-mini')).toBe(400000);
+});
+
+it('auto-clamps maxOutputTokens when lowering a slot for non-standard relay context limits', () => {
+  const large: Slot = {
+    slotId: 'relay-neon',
+    displayName: 'Relay Neon',
+    maxTokens: 1_048_576,
+    maxOutputTokens: 65_536,
+    supportsImages: true,
+    targets: [{ upstreamId: 'relay', model: 'gemini-4-neon' }],
+  };
+  const capped = applyContextWindow(large, 90_000);
+  expect(capped.maxTokens).toBe(90_000);
+  expect(capped.maxOutputTokens).toBe(45_000);
+  // language_server invariant holds without inflating maxTokens back up.
+  expect(expandSlotToAntigravityModels(capped)[0]).toMatchObject({
+    maxTokens: 90_000,
+    maxOutputTokens: 45_000,
+  });
+  // Does not raise an already-smaller maxOutputTokens.
+  const smallOut = applyContextWindow({ ...large, maxOutputTokens: 16_384 }, 90_000);
+  expect(smallOut.maxOutputTokens).toBe(16_384);
 });

@@ -31,7 +31,7 @@ import WelcomeModal from './components/WelcomeModal';
 import TrayPopover from './components/TrayPopover';
 import { I18nContext, fill, type Lang } from './i18n';
 import { AppNotices } from './components/AppNotices';
-import { detectRepeatedFirstChunkTimeout } from './components/inspector/analyze';
+import { detectRepeatedFirstChunkTimeout, detectSuspectedContextCeiling } from './components/inspector/analyze';
 import { BridgePrompt } from './components/BridgePrompt';
 import { useBridgeActions } from './useBridgeActions';
 import { useDesktopSync } from './useDesktopSync';
@@ -69,8 +69,8 @@ export default function App() {
   const [imageRequest, openImage] = useState(0);
   const [extensionFocus, setExtensionFocus] = useState<'vision'|'failure'|'search'|'guard'>();
   const [guardUpstreamFocus, setGuardUpstreamFocus] = useState<string>();
-  const [fallbackRequest, setFallbackRequest] = useState<{slotId:string;role:'vision'|'failure'}>();
-  const configureExtension = (role:'vision'|'failure'|'search'|'image'|'guard', slotId?:string, upstreamId?:string) => {
+  const [fallbackRequest, setFallbackRequest] = useState<{slotId:string;role:'vision'|'failure'|'context'}>();
+  const configureExtension = (role:'vision'|'failure'|'search'|'image'|'guard'|'context', slotId?:string, upstreamId?:string) => {
     if (role === 'image') {
       setExtensionFocus(undefined);
       setGuardUpstreamFocus(undefined);
@@ -83,6 +83,15 @@ export default function App() {
       setGuardUpstreamFocus(upstreamId);
       setExtensionFocus('guard');
       setPage('capabilities');
+      return;
+    }
+    if (role === 'context') {
+      const targetSlot = routes.slots.find(s => s.slotId === slotId);
+      if (targetSlot) {
+        setSelectedSlot(targetSlot.slotId);
+        setFallbackRequest({ slotId: targetSlot.slotId, role: 'context' });
+      }
+      setPage('routing');
       return;
     }
     const slot = routes.slots.find(s => s.slotId === slotId);
@@ -135,6 +144,26 @@ export default function App() {
     if ((dismissedFirstChunk[candidate.upstreamId] ?? 0) > Date.now()) return null;
     return candidate;
   }, [dismissedFirstChunk, records, upstreams]);
+  const [dismissedContextCeiling, setDismissedContextCeiling] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem('dispatch.dismissedContextCeiling');
+      return raw ? JSON.parse(raw) as Record<string, number> : {};
+    } catch { return {}; }
+  });
+  const dismissContextCeilingAlert = (slotId: string) => {
+    const until = Date.now() + 24 * 60 * 60 * 1000;
+    setDismissedContextCeiling(prev => {
+      const next = { ...prev, [slotId]: until };
+      try { localStorage.setItem('dispatch.dismissedContextCeiling', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+  const contextCeilingAlert = useMemo(() => {
+    const candidate = detectSuspectedContextCeiling(records, routes.slots);
+    if (!candidate) return null;
+    if ((dismissedContextCeiling[candidate.slotId] ?? 0) > Date.now()) return null;
+    return candidate;
+  }, [dismissedContextCeiling, records, routes.slots]);
   const {
     guide, goGuide, pauseGuide, initialHighlight, resolveStartup,
     progress, guideFormClosed, guideAction,
@@ -316,6 +345,22 @@ export default function App() {
       notify(L(
         `已将 ${target.name} 首包等待放宽至 ${seconds} 秒`,
         `Set ${target.name} first-chunk timeout to ${seconds}s`,
+      ));
+    }
+  };
+  const applyContextCeiling = async (slotId: string, maxTokens: number, maxOutputTokens: number) => {
+    const target = routes.slots.find(s => s.slotId === slotId);
+    if (!target) return;
+    const ok = await saveRoutes({
+      ...routes,
+      slots: routes.slots.map(s =>
+        s.slotId === slotId ? { ...s, autoContext: false, maxTokens, maxOutputTokens } : s,
+      ),
+    });
+    if (ok) {
+      notify(L(
+        `已将 ${target.displayName || target.slotId} 上下文上限收紧至 ${maxTokens.toLocaleString()} / 最大输出 ${maxOutputTokens.toLocaleString()}`,
+        `Capped ${target.displayName || target.slotId} context to ${maxTokens.toLocaleString()} / max output ${maxOutputTokens.toLocaleString()}`,
       ));
     }
   };
@@ -641,6 +686,9 @@ export default function App() {
               slowFirstChunkAlert={slowFirstChunkAlert}
               applyFirstChunkTimeout={applyFirstChunkTimeout}
               dismissFirstChunkAlert={dismissFirstChunkAlert}
+              contextCeilingAlert={contextCeilingAlert}
+              applyContextCeiling={applyContextCeiling}
+              dismissContextCeilingAlert={dismissContextCeilingAlert}
               setInspectId={setInspectId}
               imageAlert={imageAlert}
               setImageAlert={setImageAlert}

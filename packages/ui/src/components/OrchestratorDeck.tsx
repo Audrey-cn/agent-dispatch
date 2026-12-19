@@ -26,7 +26,7 @@ import { VisionFallbackEditor } from './VisionFallbackEditor';
 import { nativeDefault, shouldCheckAfterSave } from '../vision-policy';
 import { automaticOutput, contextMembers, UNKNOWN_CONTEXT, LEGACY_CONTEXT, LEGACY_OUTPUT } from '../../../core/src/router/group-context';
 import { parseModelEffort } from '../../../core/src/sanitizer/effort';
-import { auxiliaryRoles, groupContext, saveGroupDraft, usesAutoContext } from '../orchestration';
+import { applyContextWindow, auxiliaryRoles, CONTEXT_WINDOW_PRESETS, groupContext, saveGroupDraft, usesAutoContext } from '../orchestration';
 import ModelSelect, { inferDefaultModelForUpstream } from './ModelSelect';
 import { Prompt } from './Workspace';
 import './group-editor.css';
@@ -54,7 +54,7 @@ export function roleForSave(role: AuxiliaryRole, keywords: Record<string, string
 
 interface Props {
   initial: Slot | null;
-  initialSection?: 'image' | 'backup' | 'thinking';
+  initialSection?: 'image' | 'backup' | 'thinking' | 'context';
   routes: Routes;
   upstreams: Upstream[];
   capabilities?: ModelCapabilityRecord[];
@@ -165,7 +165,7 @@ export default function OrchestratorDeck({
   const limits = autoContext ? contextMembers(draft, upstreams).filter(m => m.maxTokens === context) : [];
   const fallback = UNKNOWN_CONTEXT.toLocaleString(zh ? 'zh-CN' : 'en-US');
   const outputLimit = autoContext ? automaticOutput(draft, upstreams, context) : draft.maxOutputTokens;
-  const invalidContext = !Number.isSafeInteger(context) || context < 2 * outputLimit;
+  const invalidContext = !Number.isSafeInteger(context) || !Number.isSafeInteger(outputLimit) || outputLimit < 1 || context < 2 * outputLimit;
   const prepared = roles.map(r => roleForSave(r, keywords));
   // An untouched imported rule with no keywords remains dormant. Require a
   // usable trigger when the user creates or edits a custom rule.
@@ -530,9 +530,10 @@ export default function OrchestratorDeck({
         {outputLimit < draft.maxOutputTokens && <small role="status">
           {L('按当前模型限制，最大输出将调整为 ', 'Maximum output will be limited to ')}{outputLimit.toLocaleString()}
         </small>}
-        <details className="disclosure group-context tabular-nums">
+        <details className="disclosure group-context tabular-nums" open={initialSection === 'context' || undefined}>
           <summary>
             {t.routing.contextTokens} · {context.toLocaleString(zh ? 'zh-CN' : 'en-US')}
+            {' / '}{t.routing.maxOutput} · {outputLimit.toLocaleString(zh ? 'zh-CN' : 'en-US')}
             {autoContext ? L('（自动）', ' (Auto)') : L('（手动）', ' (Manual)')}
           </summary>
           <div className="disclosure-body">
@@ -540,13 +541,28 @@ export default function OrchestratorDeck({
               <label>
                 {t.routing.contextTokens}
                 <input
+                  data-context-tokens
                   type="number"
-                  min={2 * draft.maxOutputTokens}
+                  min={2048}
                   step={1}
                   value={context || ''}
                   aria-invalid={invalidContext}
                   onChange={(e) =>
-                    setDraft({ ...draft, autoContext: false, maxTokens: Number(e.target.value) })
+                    setDraft({ ...draft, autoContext: false, maxTokens: Number(e.target.value), maxOutputTokens: outputLimit })
+                  }
+                />
+              </label>
+              <label>
+                {t.routing.maxOutput}
+                <input
+                  data-max-output-tokens
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={outputLimit || ''}
+                  aria-invalid={invalidContext}
+                  onChange={(e) =>
+                    setDraft({ ...draft, autoContext: false, maxTokens: context, maxOutputTokens: Number(e.target.value) })
                   }
                 />
               </label>
@@ -557,6 +573,30 @@ export default function OrchestratorDeck({
               >
                 {L('恢复自动适配', 'Use automatic window')}
               </button>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginTop: '6px' }}>
+              <small className="muted">{L('非标中转快捷上限：', 'Quick relay caps:')}</small>
+              {CONTEXT_WINDOW_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="text-button"
+                  data-context-preset={preset}
+                  onClick={() => setDraft(applyContextWindow({ ...draft, autoContext: false, maxTokens: context, maxOutputTokens: outputLimit }, preset))}
+                >
+                  {preset === 65_536 ? '64K' : `${Math.round(preset / 1000)}K`}
+                </button>
+              ))}
+              {invalidContext && Number.isSafeInteger(context) && context >= 2048 && context < 2 * outputLimit && (
+                <button
+                  type="button"
+                  className="text-button"
+                  data-sync-max-output
+                  onClick={() => setDraft(applyContextWindow({ ...draft, autoContext: false, maxTokens: context, maxOutputTokens: outputLimit }, context))}
+                >
+                  {L(`同步最大输出为 ${Math.floor(context / 2).toLocaleString()}`, `Sync max output to ${Math.floor(context / 2).toLocaleString()}`)}
+                </button>
+              )}
             </div>
             {limits.length > 0 && (
               <small className="context-source">

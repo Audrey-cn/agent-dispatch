@@ -5,7 +5,7 @@ import { continuationReason, repeatedToolCall } from '../../feedback';
 import { fill, protocolLabel, useI18n } from '../../i18n.js';
 import { BillingDetails } from '../UsageBudgetPanel';
 import { ImageDeliveryDetails } from './ImageDeliveryDetails';
-import { configurationLinks, diagnoseRecord, recoveryDetail, requestResult, type ConfigureRequest } from './analyze';
+import { configurationLinks, diagnoseRecord, recordEstimatedInputTokens, recordTurnCount, recoveryDetail, requestResult, type ConfigureRequest } from './analyze';
 import { COLUMNS_EN, COLUMNS_ZH, FIX_TEXT_EN, FIX_TEXT_ZH, MAIN, guarded } from './constants';
 
 export function RequestDetails({ record: r, close, configure }: { record: RecordEntry; close: () => void; configure?: ConfigureRequest }) {
@@ -141,6 +141,7 @@ export function RequestDetails({ record: r, close, configure }: { record: Record
               role==='vision'?L('配置识图代读','Configure image reader'):
               role==='failure'?L('配置故障备援','Configure backup'):
               role==='guard'?L('调整等待时长','Adjust timeout'):
+              role==='context'?L('调整上下文上限','Adjust context window'):
               L('配置联网搜索','Configure web search')} →
           </button>
         ))}
@@ -217,6 +218,10 @@ export function RequestDetails({ record: r, close, configure }: { record: Record
           <h4>{t.inspector.inbound}</h4>
           <p>
             {fill(t.inspector.images, { n: r.imageCount })} · {fill(t.inspector.tools, { n: r.toolCount })}
+            {recordTurnCount(r) !== undefined ? ` · ${L(`${recordTurnCount(r)} 轮`, `${recordTurnCount(r)} turns`)}` : ''}
+            {recordEstimatedInputTokens(r) !== undefined
+              ? ` · ${L(`约 ${recordEstimatedInputTokens(r)!.toLocaleString()} input tokens`, `~${recordEstimatedInputTokens(r)!.toLocaleString()} input tokens`)}`
+              : ''}
           </p>
           <pre>
             {JSON.stringify(

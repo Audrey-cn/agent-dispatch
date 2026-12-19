@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.0.9",
+    "zh": [
+      "流中断流上限自适应延长：medium 与 high 档默认 120 秒，xhigh 与 max 档 180 秒，且自动对齐已放宽的首包等待，减少慢中转半途截断。",
+      "单模型与编排组均开放最大输出编辑，并提供 64K / 90K / 128K / 200K 非标中转快捷上限与自动同步，解除上下文调小限制。",
+      "请求与错误日志记录轮数与估算输入 token，精准识别大上下文空体 403 隐性拦截，支持一键收紧模型上下文上限。"
+    ],
+    "en": [
+      "Adaptive stream idle timeouts scale to 120s for medium/high and 180s for xhigh/max, and automatically match extended first-chunk timeouts to prevent mid-stream truncation.",
+      "Single-slot and group editors both support max output editing with 64K/90K/128K/200K quick relay presets and one-click output sync.",
+      "Logs record turn counts and estimated input tokens, distinguishing empty large-context 403 relay ceilings from auth errors with one-click context capping."
+    ]
+  },
+  {
     "version": "1.0.8",
     "zh": [
       "工具请求的首包等待按思考档位分层延长：medium 与 high 默认 60 秒，xhigh 与 max 默认 90 秒；low 与无工具探测保持 30 秒。手动超时优先。",
