@@ -4,20 +4,19 @@
 
 在常用客户端里选择模型，用同一个本机入口接入不同供应商。Dispatch 转换请求、修复不兼容的参数与工具回执，并在「请求与用量」中记录实际发生的转发、辅助调用及备援。
 
-## [Dispatch v1.0.9](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.9) · 更新与下载
+## [Dispatch v1.0.10](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.10) · 更新与下载
 
-- **流中断流自适应续期**　标准模型带工具请求时，`medium` / `high` 流中断流默认延长至 120 秒，`xhigh` / `max` 延长至 180 秒，并自动对齐已放宽的首包等待，减少慢中转输出半途截断。
-- **非标上下文窗口兼容**　单模型与编排组均开放最大输出编辑，新增 64K / 90K / 128K / 200K 快捷上限与一键同步最大输出，兼容实际窗口小于标准值的中转渠道。
-- **隐性上限日志与一键收紧**　请求与脱敏错误日志新增轮数及估算输入 token，精准区分大上下文空体 403 拦截与鉴权失败，连续触发时主动提醒并支持一键收紧上限。
+- **工具与响应 Schema 全协议加固**　OpenAI 适配器改为仅透传标准 `{ name, description, parameters }` 字段，剥离 Gemini 私有声明键，修复严格上游渠道的 `HTTP 400: schema at top-level must be a boolean or an object`。
+- **JSON Schema 边界清理扩展**　统一在 OpenAI、OpenAI Responses、Anthropic 与 Google 原生适配器中自动清理可空数组类型、空枚举、非法 `anyOf/oneOf/allOf`、双字段冲突及重复/悬空 `required`。
 
 | 平台 | 安装包 | 其他格式 |
 | --- | --- | --- |
-| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-arm64-mac.zip) |
-| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-mac.zip) |
-| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch.Setup.1.0.9.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch.1.0.9.exe) |
-| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-linux-x86_64.AppImage) |
+| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-mac.zip) |
+| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch.Setup.1.0.10.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch.1.0.10.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-linux-x86_64.AppImage) |
 
-[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
+[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
 
 ## 从旧版升级
 
@@ -27,7 +26,7 @@
 
 **仍在使用 Mirage 0.6.x**　先备份配置，等请求结束并退出 Mirage，再手动安装上表中的 Dispatch。旧版更新器无法跨品牌安装。首次启动会迁移默认目录中的供应商、模型槽位和接管恢复快照，归档能核实归属的旧接入。编辑过的说明和归属不明的配置保留待核对。自定义目录、旧应用和登录项请按[升级与恢复指南](docs/upgrade.md)处理。
 
-**升级后核对**　回到「软件更新」确认版本为 v1.0.9，检查供应商、模型槽位和「客户端接入」开关。升级会保留已保存的供应商地址。曾使用火山方舟旧预设的用户，请核对地址和密钥是否属于预期的计费套餐。
+**升级后核对**　回到「软件更新」确认版本为 v1.0.10，检查供应商、模型槽位和「客户端接入」开关。升级会保留已保存的供应商地址。曾使用火山方舟旧预设的用户，请核对地址和密钥是否属于预期的计费套餐。
 
 此前已接管 Antigravity（反重力）的用户可按需运行「网关体检」，确认显示「Antigravity 接管状态正常」，并核对网关地址与快照数量。运行体检可能计费。若客户端原来使用原生连接，保持开关关闭即可。
 

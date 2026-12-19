@@ -230,7 +230,7 @@ export function openaiToGenAI(raw: unknown): { model: string; isStream: boolean;
           return [{
             name: fn.name,
             description: typeof fn.description === "string" ? fn.description : undefined,
-            parameters: fn.parameters && typeof fn.parameters === "object" ? fn.parameters as Record<string, unknown> : undefined,
+            parameters: fn.parameters && typeof fn.parameters === "object" && !Array.isArray(fn.parameters) ? fn.parameters as Record<string, unknown> : undefined,
           }];
         }),
       }].filter(g => g.functionDeclarations.length > 0)
@@ -258,7 +258,7 @@ export function openaiToGenAI(raw: unknown): { model: string; isStream: boolean;
     } else if (rf.type === "json_schema") {
       generationConfig.responseMimeType = "application/json";
       const js = object(rf.json_schema);
-      if (js.schema && typeof js.schema === "object") {
+      if (js.schema && typeof js.schema === "object" && !Array.isArray(js.schema)) {
         generationConfig.responseSchema = js.schema as Record<string, unknown>;
       }
     }
@@ -384,7 +384,7 @@ export function anthropicToGenAI(raw: unknown): { model: string; isStream: boole
         return [{
           name: t.name,
           description: typeof t.description === "string" ? t.description : undefined,
-          parameters: t.input_schema && typeof t.input_schema === "object" ? t.input_schema as Record<string, unknown> : undefined,
+          parameters: t.input_schema && typeof t.input_schema === "object" && !Array.isArray(t.input_schema) ? t.input_schema as Record<string, unknown> : undefined,
         }];
       })
     : [];
@@ -860,7 +860,7 @@ export function openaiResponsesToGenAI(raw: unknown): { model: string; isStream:
         return [{
           name: t.name,
           description: typeof t.description === "string" ? t.description : undefined,
-          parameters: t.parameters && typeof t.parameters === "object" ? t.parameters as Record<string, unknown> : undefined,
+          parameters: t.parameters && typeof t.parameters === "object" && !Array.isArray(t.parameters) ? t.parameters as Record<string, unknown> : undefined,
         }];
       })
     : [];
@@ -885,7 +885,7 @@ export function openaiResponsesToGenAI(raw: unknown): { model: string; isStream:
       generationConfig.responseMimeType = "application/json";
     } else if (fmt.type === "json_schema") {
       generationConfig.responseMimeType = "application/json";
-      if (fmt.schema && typeof fmt.schema === "object") {
+      if (fmt.schema && typeof fmt.schema === "object" && !Array.isArray(fmt.schema)) {
         generationConfig.responseSchema = fmt.schema as Record<string, unknown>;
       }
     }

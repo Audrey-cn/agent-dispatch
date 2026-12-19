@@ -1,4 +1,4 @@
-export { sanitizeSchema } from "./schema.js";
+export { isPlainObjectSchema, resolveToolParametersSchema, sanitizeSchema } from "./schema.js";
 export {
   parseModelEffort,
   resolveThinkingEffort,

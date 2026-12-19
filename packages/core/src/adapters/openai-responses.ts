@@ -3,7 +3,7 @@ import { replayAssistantMedia } from "../media.js";
 import { guarded } from "./guarded.js";
 import { normalizeImageMime, responsesImageData } from "./image-mime.js";
 import { isPublicHttpUrl } from "../capabilities/url-context.js";
-import { mapEffortToOpenAI, resolveModelQuirkProfile, resolveThinkingEffort, sanitizeSchema } from "../sanitizer/index.js";
+import { isPlainObjectSchema, mapEffortToOpenAI, resolveModelQuirkProfile, resolveThinkingEffort, resolveToolParametersSchema, sanitizeSchema } from "../sanitizer/index.js";
 import type { GenAIInlineData, GenAIPart, GenAIRequestBody, SanitizerAuditEvent, UpstreamProfile } from "../types.js";
 import {
   type AdapterContext, type AdapterOptions, type AdapterResult, UpstreamError,
@@ -148,10 +148,13 @@ export function buildOpenAIResponsesRequest(
   const request: Record<string, unknown> = { model, input, stream: isStream };
   const instructions = systemText(body);
   if (instructions) request.instructions = instructions;
-  let tools = (body.tools ?? []).flatMap(tool => tool.functionDeclarations ?? []).map(({ name, description, parameters }) => {
-    const schema = parameters ?? { type: "object", properties: {} };
-    return { type: "function", name, description, parameters: flags.sanitizeSchema ? sanitizeSchema(schema, audits) : schema, strict: false };
-  });
+  let tools = (body.tools ?? []).flatMap(tool => tool.functionDeclarations ?? []).map(declaration => ({
+    type: "function",
+    name: declaration.name,
+    ...(declaration.description !== undefined ? { description: declaration.description } : {}),
+    parameters: resolveToolParametersSchema(declaration, flags.sanitizeSchema, audits),
+    strict: false,
+  }));
   const fcConfig = body.toolConfig?.functionCallingConfig;
   const allowedNames = (fcConfig?.allowedFunctionNames ?? []).filter((n): n is string => typeof n === "string" && n.length > 0);
   if (tools.length && allowedNames.length) {
@@ -200,8 +203,13 @@ export function buildOpenAIResponsesRequest(
   if (gen?.responseMimeType?.toLowerCase() === "application/json" || gen?.responseSchema) {
     if (gen.responseSchema) {
       const cleanSchema = flags.sanitizeSchema ? sanitizeSchema(gen.responseSchema, audits) : gen.responseSchema;
-      request.text = { format: { type: "json_schema", name: "dispatch_response", schema: cleanSchema } };
-      audits.push({ rule: "structured_output_mapped", detail: "Mapped responseSchema -> OpenAI Responses text.format: json_schema" });
+      if (isPlainObjectSchema(cleanSchema)) {
+        request.text = { format: { type: "json_schema", name: "dispatch_response", schema: cleanSchema } };
+        audits.push({ rule: "structured_output_mapped", detail: "Mapped responseSchema -> OpenAI Responses text.format: json_schema" });
+      } else {
+        request.text = { format: { type: "json_object" } };
+        audits.push({ rule: "structured_output_mapped", detail: "Mapped responseMimeType -> OpenAI Responses text.format: json_object" });
+      }
     } else {
       request.text = { format: { type: "json_object" } };
       audits.push({ rule: "structured_output_mapped", detail: "Mapped responseMimeType -> OpenAI Responses text.format: json_object" });

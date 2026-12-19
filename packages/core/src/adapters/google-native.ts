@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { mapImages } from "../media.js";
 import { guarded } from "./guarded.js";
 import { isPublicHttpUrl } from "../capabilities/url-context.js";
+import { isPlainObjectSchema } from "../sanitizer/index.js";
 import { lookupModelDefaults } from "../router/model-defaults.js";
 import { parseModelEffort } from "../sanitizer/index.js";
 import type { GenAIFunctionResponse, GenAIPart, GenAIStreamFrame } from "../types.js";
@@ -173,6 +174,32 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
   } else if (thinking?.thinkingLevel && thinking.thinkingBudget !== undefined) {
     const { thinkingBudget: _budget, ...thinkingConfig } = thinking;
     body.generationConfig = { ...body.generationConfig, thinkingConfig };
+  }
+  if (body.tools?.length) {
+    body.tools = body.tools.map(tool => {
+      if (!tool.functionDeclarations?.length) return tool;
+      return {
+        ...tool,
+        functionDeclarations: tool.functionDeclarations.map(decl => {
+          const record = decl as unknown as Record<string, unknown>;
+          const hasParams = record.parameters !== undefined;
+          const hasJsonSchema = record.parametersJsonSchema !== undefined;
+          if (!hasParams && !hasJsonSchema) return decl;
+          const next: Record<string, unknown> = { ...record };
+          if (hasParams && !isPlainObjectSchema(next.parameters)) {
+            delete next.parameters;
+          }
+          if (hasJsonSchema && !isPlainObjectSchema(next.parametersJsonSchema)) {
+            delete next.parametersJsonSchema;
+          }
+          // Gemini API rejects declarations that specify both parameters and parametersJsonSchema.
+          if (next.parameters !== undefined && next.parametersJsonSchema !== undefined) {
+            delete next.parametersJsonSchema;
+          }
+          return next as unknown as typeof decl;
+        }),
+      };
+    });
   }
   const response = await post(ctx, url, headers, body);
   await requireOk(response);

@@ -87,3 +87,8 @@
 - 标准模型带工具请求的流中断流上限自动延展：`medium`/`high` 120s、`xhigh`/`max` 180s；未手动覆盖断流上限时自动至少对齐已放宽的 `ttfbTimeoutMs`，防止慢中转半途截断。
 - `summarizeGenAIRequest` 与 `error-logs.jsonl` 记录 `turnCount` 与 `estimatedInputTokens`（跳过 base64 图片数据），Inspector 精准区分大上下文空体 403 拦截与鉴权失败，并提供 24 小时内连续拦截提醒及一键收紧槽位上限。
 - 单模型与编排组编辑器均开放 `maxOutputTokens` 编辑，新增 64K / 90K / 128K / 200K 快捷预设与一键同步最大输出，兼容非标上下文窗口并满足 `maxTokens >= 2 × maxOutputTokens` 约束。
+
+## 工具与响应 Schema 全协议加固（1.0.10）
+
+- `openai.ts` 仅透传标准 `{ name, description, parameters }`，剥离 Gemini 私有声明字段；`openai.ts`、`openai-responses.ts`、`anthropic.ts` 统一使用 `resolveToolParametersSchema` 并对 `responseSchema` 做顶层对象兜底。
+- `schema.ts`、`inbound.ts` 与 `google-native.ts` 全面防护数组逃逸、双字段冲突、`type: ["string", "null"]`、`TYPE_UNSPECIFIED`、空 `enum`、非法 `anyOf/oneOf/allOf`、非对象 `additionalProperties/items` 及重复/悬空 `required`。

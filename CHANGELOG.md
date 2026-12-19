@@ -1,4 +1,9 @@
-# Dispatch 1.0.9
+# Dispatch 1.0.10
+
+- **工具与响应 Schema 全协议加固**　OpenAI 适配器改为仅透传标准 `{ name, description, parameters }` 字段，彻底剥离 Gemini 私有键（如 `parametersJsonSchema` / `response` / `behavior`），消除严格上游渠道的 `HTTP 400: schema at top-level must be a boolean or an object`。
+- **JSON Schema 边界清理扩展**　统一在 OpenAI、OpenAI Responses、Anthropic 与 Google 原生适配器中兜底非对象/数组顶层 Schema，自动清理联合类型数组 `type: ["string", "null"]`、`TYPE_UNSPECIFIED`、空 `enum`、非法 `anyOf/oneOf/allOf`、非对象 `additionalProperties/items` 及重复/悬空 `required`。
+
+## Dispatch 1.0.9
 
 - **流中断流自适应续期**　标准模型带工具请求时，`medium` / `high` 档位流中断流上限自动延展至 120 秒，`xhigh` / `max` 延展至 180 秒；未单独设置断流上限且放宽了首包等待时，断流上限自动至少对齐首包时长，避免慢中转生成中途被截断。
 - **非标上下文窗口全面兼容**　单模型与编排组编辑器均支持自由编辑上下文与最大输出长度，新增 64K / 90K / 128K / 200K 快捷上限与「同步最大输出」一键适配，自动满足客户端 `maxTokens >= 2 × maxOutputTokens` 规则。

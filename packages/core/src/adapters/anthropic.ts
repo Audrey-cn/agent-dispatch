@@ -3,7 +3,7 @@ import { replayAssistantMedia } from "../media.js";
 import { guarded } from "./guarded.js";
 import { normalizeImageMime } from "./image-mime.js";
 import { isPublicHttpUrl } from "../capabilities/url-context.js";
-import { mapEffortToAnthropicBudget, resolveThinkingEffort, sanitizeSchema, usesResponsiveGuard } from "../sanitizer/index.js";
+import { mapEffortToAnthropicBudget, resolveThinkingEffort, resolveToolParametersSchema, sanitizeSchema, usesResponsiveGuard } from "../sanitizer/index.js";
 import type { GenAIPart, GenAIRequestBody, SanitizerAuditEvent, UpstreamProfile } from "../types.js";
 import {
   type AdapterContext, type AdapterOptions, type AdapterResult, UpstreamError,
@@ -224,10 +224,11 @@ export function buildAnthropicRequest(
     jsonRule = `Return strictly valid raw JSON only. Do NOT wrap output in markdown code fences or include any commentary.${schemaHint}`;
     audits.push({ rule: "structured_output_mapped", detail: "Injected strict JSON Schema output constraint for Anthropic" });
   }
-  let tools: Array<Record<string, unknown>> = (body.tools ?? []).flatMap(tool => tool.functionDeclarations ?? []).map(tool => {
-    const schema = tool.parameters ?? { type: "object", properties: {} };
-    return { name: tool.name, description: tool.description, input_schema: flags.sanitizeSchema ? sanitizeSchema(schema, audits) : schema };
-  });
+  let tools: Array<Record<string, unknown>> = (body.tools ?? []).flatMap(tool => tool.functionDeclarations ?? []).map(tool => ({
+    name: tool.name,
+    ...(tool.description !== undefined ? { description: tool.description } : {}),
+    input_schema: resolveToolParametersSchema(tool, flags.sanitizeSchema, audits),
+  }));
   const fcConfig = body.toolConfig?.functionCallingConfig;
   const allowedNames = (fcConfig?.allowedFunctionNames ?? []).filter((n): n is string => typeof n === "string" && n.length > 0);
   if (tools.length && allowedNames.length) {

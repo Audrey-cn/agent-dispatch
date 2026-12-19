@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.0.10",
+    "zh": [
+      "OpenAI 适配器仅透传标准工具字段，彻底剥离 Gemini 私有声明键，修复严格上游渠道的 HTTP 400 顶层 Schema 校验报错。",
+      "全协议统一加固 JSON Schema 清理：自动规范化可空数组类型、空枚举、非法组合器、双字段冲突及重复或悬空必填项。"
+    ],
+    "en": [
+      "OpenAI tool forwarding now sends only standard fields and strips Gemini-only keys, fixing HTTP 400 top-level schema validation errors on strict upstreams.",
+      "Hardened JSON Schema sanitization across all adapters for nullable type arrays, empty enums, invalid combinators, dual schema fields, and invalid required entries."
+    ]
+  },
+  {
     "version": "1.0.9",
     "zh": [
       "流中断流上限自适应延长：medium 与 high 档默认 120 秒，xhigh 与 max 档 180 秒，且自动对齐已放宽的首包等待，减少慢中转半途截断。",

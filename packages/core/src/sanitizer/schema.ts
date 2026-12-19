@@ -25,6 +25,31 @@ interface Stats {
   required: number;
 }
 
+export function isPlainObjectSchema(value: unknown): value is Record<string, unknown> {
+  return isPlainObject(value);
+}
+
+export function resolveToolParametersSchema(
+  declaration: { parameters?: unknown; parametersJsonSchema?: unknown },
+  shouldSanitize: boolean,
+  audits: SanitizerAuditEvent[],
+): Record<string, unknown> {
+  const fallback: Record<string, unknown> = { type: "object", properties: {} };
+  const raw = declaration.parameters ?? declaration.parametersJsonSchema;
+  if (!isPlainObject(raw)) {
+    if (raw !== undefined && raw !== null) {
+      audits.push({
+        rule: "schema_cleanup",
+        detail: "Replaced non-object top-level tool parameter schema with empty object schema",
+        count: 1,
+      });
+    }
+    return fallback;
+  }
+  const result = shouldSanitize ? sanitizeSchema(raw, audits) : raw;
+  return isPlainObject(result) ? result : fallback;
+}
+
 export function sanitizeSchema(schema: unknown, audits: SanitizerAuditEvent[]): unknown {
   const stats: Stats = { int64: 0, types: 0, stripped: 0, properties: 0, items: 0, required: 0 };
   const result = walk(schema, stats);
@@ -75,11 +100,81 @@ function walk(value: unknown, stats: Stats): unknown {
 
   const type = out["type"];
   if (typeof type === "string") {
-    const lower = type.toLowerCase();
-    if (lower !== type) {
-      out["type"] = lower;
-      stats.types++;
+    if (type.toUpperCase() === "TYPE_UNSPECIFIED") {
+      delete out["type"];
+      stats.stripped++;
+    } else {
+      const lower = type.toLowerCase();
+      if (lower !== type) {
+        out["type"] = lower;
+        stats.types++;
+      }
     }
+  } else if (Array.isArray(type)) {
+    const primary = type.find(
+      (entry): entry is string => typeof entry === "string" && entry.toLowerCase() !== "null" && entry.toUpperCase() !== "TYPE_UNSPECIFIED",
+    );
+    if (primary) {
+      out["type"] = primary.toLowerCase();
+      stats.types++;
+    } else {
+      delete out["type"];
+      stats.stripped++;
+    }
+  }
+
+  if (
+    out["additionalProperties"] !== undefined &&
+    typeof out["additionalProperties"] !== "boolean" &&
+    !isPlainObject(out["additionalProperties"])
+  ) {
+    delete out["additionalProperties"];
+    stats.stripped++;
+  }
+
+  if (
+    out["items"] !== undefined &&
+    typeof out["items"] !== "boolean" &&
+    !isPlainObject(out["items"]) &&
+    !Array.isArray(out["items"])
+  ) {
+    delete out["items"];
+    stats.stripped++;
+  }
+
+  for (const combinator of ["anyOf", "oneOf", "allOf"] as const) {
+    const list = out[combinator];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) {
+      delete out[combinator];
+      stats.stripped++;
+      continue;
+    }
+    const valid = list.filter(entry => isPlainObject(entry) || typeof entry === "boolean");
+    if (valid.length !== list.length) stats.stripped += list.length - valid.length;
+    if (valid.length === 0) {
+      delete out[combinator];
+      stats.stripped++;
+    } else {
+      out[combinator] = valid;
+    }
+  }
+
+  if (Array.isArray(out["enum"]) && out["enum"].length === 0) {
+    delete out["enum"];
+    stats.stripped++;
+  }
+
+  if (isPlainObject(out["properties"])) {
+    const cleanedProps: Record<string, unknown> = {};
+    for (const [propKey, propSchema] of Object.entries(out["properties"])) {
+      if (isPlainObject(propSchema) || typeof propSchema === "boolean") {
+        cleanedProps[propKey] = propSchema;
+      } else {
+        stats.stripped++;
+      }
+    }
+    out["properties"] = cleanedProps;
   }
 
   if (out["type"] === "object" && out["properties"] === undefined) {
@@ -87,15 +182,24 @@ function walk(value: unknown, stats: Stats): unknown {
     stats.properties++;
   }
 
-  if (Array.isArray(out["required"]) && isPlainObject(out["properties"])) {
-    const properties = out["properties"];
-    const required = out["required"];
-    const kept = required.filter(
-      (entry): entry is string => typeof entry === "string" && Object.prototype.hasOwnProperty.call(properties, entry),
-    );
-    if (kept.length !== required.length) {
-      stats.required += required.length - kept.length;
-      out["required"] = kept;
+  if (out["required"] !== undefined) {
+    if (!Array.isArray(out["required"])) {
+      delete out["required"];
+      stats.required++;
+    } else {
+      const required = out["required"];
+      const seen = new Set<string>();
+      const properties = isPlainObject(out["properties"]) ? out["properties"] : undefined;
+      const kept = required.filter((entry): entry is string => {
+        if (typeof entry !== "string" || seen.has(entry)) return false;
+        if (properties && !Object.prototype.hasOwnProperty.call(properties, entry)) return false;
+        seen.add(entry);
+        return true;
+      });
+      if (kept.length !== required.length) {
+        stats.required += required.length - kept.length;
+        out["required"] = kept;
+      }
     }
   }
 

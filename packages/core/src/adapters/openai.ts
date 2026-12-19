@@ -3,7 +3,7 @@ import { replayAssistantMedia } from "../media.js";
 import { guarded } from "./guarded.js";
 import { normalizeImageMime } from "./image-mime.js";
 import { isPublicHttpUrl } from "../capabilities/url-context.js";
-import { InlineThinkSplitter, mapEffortToOpenAI, resolveModelQuirkProfile, resolveThinkingEffort, sanitizeSchema } from "../sanitizer/index.js";
+import { InlineThinkSplitter, isPlainObjectSchema, mapEffortToOpenAI, resolveModelQuirkProfile, resolveThinkingEffort, resolveToolParametersSchema, sanitizeSchema } from "../sanitizer/index.js";
 import type { GenAIPart, GenAIRequestBody, SanitizerAuditEvent, UpstreamProfile } from "../types.js";
 import {
   type AdapterContext, type AdapterOptions, type AdapterResult, UpstreamError,
@@ -204,10 +204,14 @@ export function buildOpenAIRequest(
   }
 
   let tools = (body.tools ?? []).flatMap(tool => tool.functionDeclarations ?? []).map(declaration => {
-    const parameters = declaration.parameters ?? { type: "object", properties: {} };
+    const fn: { name: string; description?: string; parameters: Record<string, unknown> } = {
+      name: declaration.name,
+      ...(declaration.description !== undefined ? { description: declaration.description } : {}),
+      parameters: resolveToolParametersSchema(declaration, flags.sanitizeSchema, audits),
+    };
     return {
       type: "function",
-      function: { ...declaration, parameters: flags.sanitizeSchema ? sanitizeSchema(parameters, audits) : parameters },
+      function: fn,
     };
   });
   const request: Record<string, unknown> = { model, messages, stream: isStream };
@@ -291,12 +295,18 @@ export function buildOpenAIRequest(
     };
     if (generation?.responseSchema) {
       const cleanSchema = flags.sanitizeSchema ? sanitizeSchema(generation.responseSchema, audits) : generation.responseSchema;
-      request.response_format = {
-        type: "json_schema",
-        json_schema: { name: "dispatch_response", schema: cleanSchema },
-      };
-      ensureJsonWord();
-      audits.push({ rule: "structured_output_mapped", detail: "Mapped responseSchema -> OpenAI response_format: json_schema" });
+      if (isPlainObjectSchema(cleanSchema)) {
+        request.response_format = {
+          type: "json_schema",
+          json_schema: { name: "dispatch_response", schema: cleanSchema },
+        };
+        ensureJsonWord();
+        audits.push({ rule: "structured_output_mapped", detail: "Mapped responseSchema -> OpenAI response_format: json_schema" });
+      } else {
+        request.response_format = { type: "json_object" };
+        ensureJsonWord();
+        audits.push({ rule: "structured_output_mapped", detail: "Mapped responseMimeType -> OpenAI response_format: json_object" });
+      }
     } else {
       request.response_format = { type: "json_object" };
       ensureJsonWord();

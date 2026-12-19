@@ -2,20 +2,19 @@
 
 A local AI gateway for model selection, protocol conversion, tool call compatibility and request diagnostics. [Download Dispatch](https://github.com/Audrey-cn/agent-dispatch/releases/latest) · [中文](README.md)
 
-## [Dispatch v1.0.9](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.9) · Changes and downloads
+## [Dispatch v1.0.10](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.10) · Changes and downloads
 
-- **Adaptive stream idle timeouts** · Standard tool requests now extend stream idle limits to 120s for `medium`/`high` and 180s for `xhigh`/`max`, and automatically match any extended first-chunk timeout to prevent mid-stream truncation on slow relays.
-- **Non-standard context window compatibility** · Both single-slot and group editors now allow editing max output tokens alongside context window, with 64K / 90K / 128K / 200K quick presets and one-click output sync.
-- **Relay ceiling telemetry & one-click cap** · Request summaries and redacted error logs now record turn counts and estimated input tokens, distinguishing empty large-context 403 relay ceilings from auth errors with proactive notices and one-click context capping.
+- **Hardened tool & response schema forwarding** · OpenAI tool declarations now send only standard `{ name, description, parameters }` fields and strip Gemini-only keys (`parametersJsonSchema`, `response`, `behavior`), fixing `HTTP 400: schema at top-level must be a boolean or an object` on strict upstreams.
+- **Broader JSON Schema sanitization** · Normalized nullable type arrays (`["string", "null"]`), `TYPE_UNSPECIFIED`, empty `enum`, invalid `anyOf`/`oneOf`/`allOf`, non-object `additionalProperties`/`items`, dual Google schema fields, and duplicate/dangling `required` entries across all adapters.
 
 | Platform | Installer | Alternative |
 | --- | --- | --- |
-| macOS · Apple silicon | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-arm64-mac.zip) |
-| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-mac.zip) |
-| Windows x64 | [Installer](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch.Setup.1.0.9.exe) | [Portable](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch.1.0.9.exe) |
-| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/Dispatch-1.0.9-linux-x86_64.AppImage) |
+| macOS · Apple silicon | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-mac.zip) |
+| Windows x64 | [Installer](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch.Setup.1.0.10.exe) | [Portable](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch.1.0.10.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-linux-x86_64.AppImage) |
 
-[SHA-256 checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.9/SHA256SUMS.txt) · [Full changelog](CHANGELOG.md) · macOS builds are not notarized by Apple.
+[SHA-256 checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/SHA256SUMS.txt) · [Full changelog](CHANGELOG.md) · macOS builds are not notarized by Apple.
 
 ## Upgrade
 
@@ -25,7 +24,7 @@ A local AI gateway for model selection, protocol conversion, tool call compatibi
 
 **Coming from Mirage 0.6.x** · Back up your settings, wait for active requests to finish, quit Mirage and install Dispatch manually. The old updater cannot install the renamed app. On first launch, Dispatch migrates providers, slots and recovery snapshots from the default location. It archives verified legacy integrations and preserves edited or ambiguous entries for review. See the [migration guide](docs/upgrade.md) for custom folders, login items and recovery.
 
-**After restarting** · Confirm v1.0.9 under **Software updates**. Review **Providers**, **Model orchestration** and **Clients**. Upgrades preserve saved endpoints. If you used an older Volcengine Ark preset, verify that the endpoint and key match your intended billing plan.
+**After restarting** · Confirm v1.0.10 under **Software updates**. Review **Providers**, **Model orchestration** and **Clients**. Upgrades preserve saved endpoints. If you used an older Volcengine Ark preset, verify that the endpoint and key match your intended billing plan.
 
 If Antigravity was connected through Dispatch, you can run **Gateway health check** to confirm **Antigravity bridge active**, the gateway address and the snapshot count. Usage charges may apply. Leave native connections switched off in Dispatch.
 
