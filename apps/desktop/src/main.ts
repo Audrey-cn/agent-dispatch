@@ -500,7 +500,7 @@ async function requestQuit(): Promise<void> {
 
 function setupTray(): void {
   tray = new Tray(createTrayIcon());
-  tray.setToolTip("Dispatch — GenAI Gateway for Antigravity");
+  if (process.platform !== "darwin") tray.setToolTip("Dispatch");
   tray.on("click", () => toggleTrayPopover());
   tray.on("right-click", () => {
     const prefs = readDesktopPrefs();

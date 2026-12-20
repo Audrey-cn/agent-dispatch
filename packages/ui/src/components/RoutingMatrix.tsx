@@ -8,7 +8,8 @@ import { providerReady } from '../onboarding';
 import {SlotGlyph, SlotTypePicker} from './SlotTypePicker';
 import { ModalBackdrop } from './ModalBackdrop';
 import OrchestratorDeck,{GroupResults,type GroupInput} from './OrchestratorDeck';
-import {applyContextWindow, asGroupDraft, CONTEXT_WINDOW_PRESETS, isGroup, reorderCatalog} from '../orchestration';
+import {applyContextWindow, asGroupDraft, CONTEXT_WINDOW_PRESETS, isGroup, reorderCatalog, resolveEditedSlotId} from '../orchestration';
+import {parseModelEffort} from '../../../core/src/sanitizer/effort';
 import {nativeDefault,shouldCheckAfterSave} from '../vision-policy';
 import {usePendingRequest} from '../usePendingRequest';
 import {useSlotProbe} from '../useSlotProbe';
@@ -83,15 +84,15 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
  const [autoCheck,setAutoCheck]=useState(true);
  const [visionTouched,setVisionTouched]=useState(false);
  const [thinkingTouched,setThinkingTouched]=useState(false);
+ const [slotIdTouched,setSlotIdTouched]=useState(false);
  const resetCaps=()=>{setVisionTouched(false);setThinkingTouched(false)};
  const {test, testing, run:runTest}=useSlotProbe({routes,upstreams,capabilities,probe:onProbe,legacyProbe:probe});
  const findCap=(upstreamId:string,modelId:string)=>{const clean=modelId.replace(/\[\d+[kKmM]\]$/,'').trim();return capabilities.find(c=>!c.imageOnly&&c.upstreamId===upstreamId&&c.model===clean)};
- const open=(s?:Slot)=>{setLocalBackup(false);setPendingBackup(false);setAnchor(undefined);setAutoCheck(true);setPendingGroup(undefined);setInitialSingle(s);setManual(false);resetCaps();setDraft(s?{...s}:{slotId:'',displayName:'',maxTokens:65536,maxOutputTokens:8192,supportsImages:false,targets:[]})};
+ const open=(s?:Slot)=>{setLocalBackup(false);setPendingBackup(false);setAnchor(undefined);setAutoCheck(true);setPendingGroup(undefined);setInitialSingle(s);setManual(false);setSlotIdTouched(false);resetCaps();setDraft(s?{...s}:{slotId:'',displayName:'',maxTokens:65536,maxOutputTokens:8192,supportsImages:false,targets:[]})};
  const reorderSlots=(fromId:string,toId:string)=>{
    const slots=reorderCatalog(routes.slots,fromId,toId);
    if(slots!==routes.slots)void save({...routes,slots});
  };
- const uniqueId=(model:string)=>{const base=model.trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||`model-${Date.now()}`;const taken=new Set(routes.slots.filter(s=>s.slotId!==origin).map(s=>s.slotId));let id=base,n=2;while(taken.has(id))id=`${base}-${n++}`;return id};
  const offerAutoCheck=!!draft&&!visionTouched&&!!onProbeVision&&
    shouldCheckAfterSave(draft,initialSingle,upstreams,capabilities);
  const staleSingle=!!initialSingle&&JSON.stringify(initialSingle)!==JSON.stringify(routes.slots.find(s=>s.slotId===origin));
@@ -104,10 +105,12 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
    if(target.model||manual||!original||original.model||original.upstreamId!==target.upstreamId)return target.model;
    return upstreams.find(u=>u.id===target.upstreamId)?.defaultModel||origin;
  };
- const saveWithOverrides=async(next:Routes,checkId?:string)=>{
+ const initialModel=initialSingle?.targets[0]?.model||upstreams.find(u=>u.id===initialSingle?.targets[0]?.upstreamId)?.defaultModel||origin;
+ const saveWithOverrides=async(next:Routes,checkId?:string,savedSlotId?:string)=>{
    if(staleSingle||!await save(next,checkId))return false;
    const target=draft?.targets[0];
-   const final=origin?next.slots.find(s=>s.slotId===origin)?.targets[0]:target;
+   const lookupId=savedSlotId||origin;
+   const final=lookupId?next.slots.find(s=>s.slotId===lookupId)?.targets[0]:target;
    const resolved=effectiveModel(draft);
    if((visionTouched||thinkingTouched)&&draft&&target?.upstreamId&&resolved&&onSaveCapabilityOverride&&
      final?.upstreamId===target.upstreamId&&final.model===target.model){
@@ -119,12 +122,19 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
  };
  const commit=async(s:Slot)=>{
    const model=effectiveModel(s);
-   // Client bindings reference the slot ID, not its current provider or model.
-   const slotId=origin||uniqueId(model);
+   const slotId=resolveEditedSlotId({
+     origin,
+     draftSlotId:s.slotId,
+     slotIdTouched,
+     initialModel,
+     nextModel:model,
+     slots:routes.slots,
+   });
    const slot={...s,slotId,displayName:s.displayName.trim()||model};
    const slots=origin?routes.slots.map(x=>x.slotId===origin?slot:x):[...routes.slots,slot];
-   if(!await saveWithOverrides({...routes,defaultSlotId:routes.defaultSlotId||slotId,slots},
-     offerAutoCheck&&autoCheck?slotId:undefined))return false;
+   const defaultSlotId=!routes.defaultSlotId||routes.defaultSlotId===origin?slotId:routes.defaultSlotId;
+   if(!await saveWithOverrides({...routes,defaultSlotId,slots},
+     offerAutoCheck&&autoCheck?slotId:undefined,slotId))return false;
    selectSlot(slotId);
    return true;
  };
@@ -182,8 +192,19 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
  const unchangedFallback=savedFallback?.upstreamId===draft?.visionFallback?.upstreamId &&
    savedFallback?.model===draft?.visionFallback?.model;
  const sameTargets=!!initialSingle&&JSON.stringify(initialSingle.targets)===JSON.stringify(draft?.targets);
+ const resolvedSlotId=draft?resolveEditedSlotId({
+   origin,
+   draftSlotId:draft.slotId,
+   slotIdTouched,
+   initialModel,
+   nextModel:model,
+   slots:routes.slots,
+ }):'';
+ const duplicateSlotId=!!resolvedSlotId&&routes.slots.some(s=>s.slotId!==origin&&s.slotId===resolvedSlotId);
+ const reservedSlotId=!!resolvedSlotId&&resolvedSlotId!==origin&&!!parseModelEffort(resolvedSlotId).effort;
+ const invalidSlotId=slotIdTouched&&(!resolvedSlotId||duplicateSlotId||reservedSlotId);
  const invalidLimits=!!draft&&(!Number.isSafeInteger(draft.maxTokens)||!Number.isSafeInteger(draft.maxOutputTokens)||draft.maxOutputTokens<1||draft.maxTokens<2*draft.maxOutputTokens);
- const invalidFallback=emptyBackup||pendingBackup||invalidLimits||(!sameTargets&&duplicateBackup)||
+ const invalidFallback=emptyBackup||pendingBackup||invalidLimits||invalidSlotId||(!sameTargets&&duplicateBackup)||
    !!(fallbackIssue&&(!unchangedFallback||(!sameTargets&&sameReader)));
  const closeEditor = () => {
    setConfirmLeave(undefined);
@@ -297,6 +318,30 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
        </>}
       </>}
       <div className="form-grid">
+       <label className="full">{zh?'槽位 ID（客户端可见）':'Slot ID (visible to clients)'}
+        <input data-slot-id type="text" value={slotIdTouched?draft.slotId:resolvedSlotId}
+         onChange={e=>{setSlotIdTouched(true);setDraft({...draft,slotId:e.target.value})}}/>
+       </label>
+       {origin&&resolvedSlotId&&resolvedSlotId!==origin&&(
+        <div className="full" style={{display:'flex',flexWrap:'wrap',gap:'8px',alignItems:'center'}}>
+         <small className="muted">
+          {zh?`更换目标模型后将同步更新槽位 ID：${origin} → ${resolvedSlotId}`:`Slot ID will update with the new model: ${origin} → ${resolvedSlotId}`}
+         </small>
+         <button type="button" className="text-button" data-keep-origin-id
+          onClick={()=>{setSlotIdTouched(true);setDraft({...draft,slotId:origin})}}>
+          {zh?'保留原 ID':'Keep original ID'}
+         </button>
+        </div>
+       )}
+       {invalidSlotId&&(
+        <div className="full">
+         <small role="alert" className="error">
+          {!resolvedSlotId?(zh?'槽位 ID 不能为空。':'Slot ID is required.')
+           :duplicateSlotId?(zh?'槽位 ID 与其他槽位重复。':'Slot ID already exists.')
+           :(zh?'槽位 ID 不能以思考档位后缀结尾。':'Slot ID cannot end with an effort suffix.')}
+         </small>
+        </div>
+       )}
        <label>{t.routing.contextTokens}<input data-context-tokens type="number" min={2048} step={1} value={draft.maxTokens || ''}
         onChange={e=>setDraft({...draft,maxTokens:Number(e.target.value)})}/></label>
        <label>{t.routing.maxOutput}<input data-max-output-tokens type="number" min={1} step={1} value={draft.maxOutputTokens || ''}

@@ -46,6 +46,32 @@ export function groupContext(slot: Slot, upstreams: Upstream[] = []) {
 
 export const CONTEXT_WINDOW_PRESETS = [65_536, 90_000, 128_000, 200_000] as const;
 
+export function uniqueSlotId(model: string, slots: readonly Pick<Slot, 'slotId'>[], ignoreSlotId = ''): string {
+  const base = model.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `model-${Date.now()}`;
+  const taken = new Set(slots.filter(s => s.slotId !== ignoreSlotId).map(s => s.slotId));
+  let id = base;
+  let n = 2;
+  while (taken.has(id)) id = `${base}-${n++}`;
+  return id;
+}
+
+export function resolveEditedSlotId(params: {
+  origin: string;
+  draftSlotId: string;
+  slotIdTouched: boolean;
+  initialModel: string;
+  nextModel: string;
+  slots: readonly Pick<Slot, 'slotId'>[];
+}): string {
+  const { origin, draftSlotId, slotIdTouched, initialModel, nextModel, slots } = params;
+  if (slotIdTouched) return draftSlotId.trim();
+  if (!origin) return uniqueSlotId(nextModel, slots);
+  const prev = initialModel.trim().toLowerCase();
+  const next = nextModel.trim().toLowerCase();
+  if (!next || prev === next) return origin;
+  return uniqueSlotId(nextModel, slots, origin);
+}
+
 export function applyContextWindow<T extends Pick<Slot, 'maxTokens' | 'maxOutputTokens' | 'autoContext'>>(
   slot: T,
   maxTokens: number,

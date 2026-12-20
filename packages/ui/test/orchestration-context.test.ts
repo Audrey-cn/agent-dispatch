@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Slot, Routes } from '../src/api/client';
-import { applyContextWindow, groupContext, saveGroupDraft } from '../src/orchestration';
+import { applyContextWindow, groupContext, resolveEditedSlotId, saveGroupDraft, uniqueSlotId } from '../src/orchestration';
 import { expandSlotToAntigravityModels } from '../../core/src/sanitizer/effort';
 
 const group: Slot = {
@@ -79,4 +79,64 @@ it('auto-clamps maxOutputTokens when lowering a slot for non-standard relay cont
   // Does not raise an already-smaller maxOutputTokens.
   const smallOut = applyContextWindow({ ...large, maxOutputTokens: 16_384 }, 90_000);
   expect(smallOut.maxOutputTokens).toBe(16_384);
+});
+
+it('syncs single-slot IDs when changing target model while preserving IDs for non-model edits', () => {
+  const slots = [
+    { slotId: 'gemini-4-hydrogen' },
+    { slotId: 'hy4flash-free' },
+    { slotId: 'deepseek-v4-1-flash' },
+  ];
+
+  // New slot generates a unique slug and suffixes on collision.
+  expect(uniqueSlotId('hy4flash-free', slots)).toBe('hy4flash-free-2');
+  expect(uniqueSlotId('hy4flash-free', slots, 'hy4flash-free')).toBe('hy4flash-free');
+
+  // Editing an existing slot without changing the target model preserves origin slotId.
+  expect(
+    resolveEditedSlotId({
+      origin: 'gemini-4-hydrogen',
+      draftSlotId: 'gemini-4-hydrogen',
+      slotIdTouched: false,
+      initialModel: 'gemini-4-hydrogen',
+      nextModel: 'gemini-4-hydrogen',
+      slots,
+    }),
+  ).toBe('gemini-4-hydrogen');
+
+  // Editing an existing slot to a different target model syncs slotId away from reserved IDs.
+  expect(
+    resolveEditedSlotId({
+      origin: 'gemini-4-hydrogen',
+      draftSlotId: 'gemini-4-hydrogen',
+      slotIdTouched: false,
+      initialModel: 'gemini-4-hydrogen',
+      nextModel: 'hy4flash-free',
+      slots: [{ slotId: 'gemini-4-hydrogen' }],
+    }),
+  ).toBe('hy4flash-free');
+
+  // Collision on rename gets suffixed cleanly.
+  expect(
+    resolveEditedSlotId({
+      origin: 'gemini-4-hydrogen',
+      draftSlotId: 'gemini-4-hydrogen',
+      slotIdTouched: false,
+      initialModel: 'gemini-4-hydrogen',
+      nextModel: 'hy4flash-free',
+      slots,
+    }),
+  ).toBe('hy4flash-free-2');
+
+  // Manual override in Advanced Settings (e.g. "保留原 ID" or custom alias) always wins.
+  expect(
+    resolveEditedSlotId({
+      origin: 'gemini-4-hydrogen',
+      draftSlotId: '  custom-alias  ',
+      slotIdTouched: true,
+      initialModel: 'gemini-4-hydrogen',
+      nextModel: 'hy4flash-free',
+      slots,
+    }),
+  ).toBe('custom-alias');
 });

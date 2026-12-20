@@ -1,4 +1,9 @@
-# Dispatch 1.0.10
+# Dispatch 1.0.11
+
+- **编辑单模型槽位时自动同步槽位 ID**　在「模型编排」编辑已有单模型槽位并更换目标模型时，自动将客户端可见槽位 ID 同步为新模型的唯一标识（同步更新默认槽位绑定），避免残留旧模型或保留字 ID 导致客户端菜单异常；未更换模型时保持原 ID 不变，高级设置新增可编辑的「槽位 ID」与一键「保留原 ID」。
+- **macOS 菜单栏托盘提示条修复**　移除 macOS 端托盘图标 `setToolTip` 调用，消除鼠标划过或打开托盘小窗后系统提示条卡在屏幕顶栏下方不消失的问题（Windows / Linux 保留简短提示）。
+
+## Dispatch 1.0.10
 
 - **工具与响应 Schema 全协议加固**　OpenAI 适配器改为仅透传标准 `{ name, description, parameters }` 字段，彻底剥离 Gemini 私有键（如 `parametersJsonSchema` / `response` / `behavior`），消除严格上游渠道的 `HTTP 400: schema at top-level must be a boolean or an object`。
 - **JSON Schema 边界清理扩展**　统一在 OpenAI、OpenAI Responses、Anthropic 与 Google 原生适配器中兜底非对象/数组顶层 Schema，自动清理联合类型数组 `type: ["string", "null"]`、`TYPE_UNSPECIFIED`、空 `enum`、非法 `anyOf/oneOf/allOf`、非对象 `additionalProperties/items` 及重复/悬空 `required`。
