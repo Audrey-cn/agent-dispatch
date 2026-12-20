@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Provider and model compatibility / 模型兼容性共测
+    url: https://github.com/Audrey-cn/agent-dispatch/issues/12
+    about: Add a sanitized observation to the running matrix. 在现有讨论里补充脱敏结果。
+  - name: Windows and Linux tray / 托盘共测
+    url: https://github.com/Audrey-cn/agent-dispatch/issues/15
+    about: Include your OS and desktop environment. 请注明系统与桌面环境。

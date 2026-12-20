@@ -97,6 +97,8 @@
 
 ## 在本机运行
 
+**第一次贡献** · [用模拟目录测试翻页](CONTRIBUTING.md#first-pr) · [入门任务](https://github.com/Audrey-cn/agent-dispatch/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [供应商与模型共测](https://github.com/Audrey-cn/agent-dispatch/issues/12) · [Windows 和 Linux 托盘反馈](https://github.com/Audrey-cn/agent-dispatch/issues/15)
+
 使用 Node.js 22.13+（22.x）或 24+ 和 npm，在项目根目录执行。当前源码构建的桌面端需要 macOS 12 或更新版本（Electron 43）。
 
 ```sh

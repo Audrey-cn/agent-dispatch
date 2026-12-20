@@ -1,0 +1,35 @@
+name: Reproducible bug / 可复现问题
+description: Report an unexpected result with a minimal example. 用最小样例说明异常行为。
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use invented values. Never attach tokens, full logs, real prompts, config files, database exports or private endpoints. Keep security reports out of public issues.
+        请用虚构数据。不要上传密钥、完整日志、真实提示词、配置、数据库或私有地址。安全问题请勿公开披露。
+  - type: input
+    id: environment
+    attributes:
+      label: Dispatch version and OS / 版本与系统
+      description: Include CPU architecture and client version if relevant. 可补充 CPU 架构和客户端版本。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal steps / 最短复现步骤
+      description: Include the protocol and streaming mode if relevant. 如涉及协议转换，请注明协议与流式设置。
+    validations:
+      required: true
+  - type: textarea
+    id: observation
+    attributes:
+      label: Expected and actual behavior / 预期与实际结果
+      description: What did you expect and what changed? Include a frequency if intermittent. 偶发问题请注明尝试次数和出现次数。
+    validations:
+      required: true
+  - type: textarea
+    id: fixture
+    attributes:
+      label: Optional synthetic example / 合成样例（可选）
+      description: A tiny mock response or a failing test is enough. 可以只贴精简的模拟响应或失败用例。

@@ -60,6 +60,8 @@ When both routes work, automatic mode recommends a switch only if two tests agre
 
 ## Development
 
+**First contribution** · [Test catalog pagination offline](CONTRIBUTING.md#first-pr) · [Open starter tasks](https://github.com/Audrey-cn/agent-dispatch/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [Provider reports](https://github.com/Audrey-cn/agent-dispatch/issues/12) · [Windows and Linux tray reports](https://github.com/Audrey-cn/agent-dispatch/issues/15)
+
 For isolated development use Node.js 22.13+ (22.x) or 24+. Desktop builds from the current source require macOS 12 or later (Electron 43). Run `npm ci` followed by `npm run dev:sandbox`. See [contributing](CONTRIBUTING.md) for testing and [the architecture overview](PROJECT_PANORAMA.md) for module boundaries.
 
 ## Maintainer’s note on open research
