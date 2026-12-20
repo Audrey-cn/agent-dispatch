@@ -2,19 +2,18 @@
 
 A local AI gateway for model selection, protocol conversion, tool call compatibility and request diagnostics. [Download Dispatch](https://github.com/Audrey-cn/agent-dispatch/releases/latest) · [中文](README.md)
 
-## [Dispatch v1.0.10](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.10) · Changes and downloads
+## [Dispatch v1.0.12](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.12) · Changes and downloads
 
-- **Hardened tool & response schema forwarding** · OpenAI tool declarations now send only standard `{ name, description, parameters }` fields and strip Gemini-only keys (`parametersJsonSchema`, `response`, `behavior`), fixing `HTTP 400: schema at top-level must be a boolean or an object` on strict upstreams.
-- **Broader JSON Schema sanitization** · Normalized nullable type arrays (`["string", "null"]`), `TYPE_UNSPECIFIED`, empty `enum`, invalid `anyOf`/`oneOf`/`allOf`, non-object `additionalProperties`/`items`, dual Google schema fields, and duplicate/dangling `required` entries across all adapters.
+- **Desktop task continuity** · Match tool receipts by call ID and name to avoid misaligned receipts, and reset replay-block gating on new receipts to prevent repeated short stops during recovery.
 
 | Platform | Installer | Alternative |
 | --- | --- | --- |
-| macOS · Apple silicon | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-arm64-mac.zip) |
-| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-mac.zip) |
-| Windows x64 | [Installer](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch.Setup.1.0.10.exe) | [Portable](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch.1.0.10.exe) |
-| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/Dispatch-1.0.10-linux-x86_64.AppImage) |
+| macOS · Apple silicon | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-mac.zip) |
+| Windows x64 | [Installer](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch.Setup.1.0.12.exe) | [Portable](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch.1.0.12.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-linux-x86_64.AppImage) |
 
-[SHA-256 checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.10/SHA256SUMS.txt) · [Full changelog](CHANGELOG.md) · macOS builds are not notarized by Apple.
+[SHA-256 checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/SHA256SUMS.txt) · [Full changelog](CHANGELOG.md) · macOS builds are not notarized by Apple.
 
 ## Upgrade
 
@@ -24,13 +23,13 @@ A local AI gateway for model selection, protocol conversion, tool call compatibi
 
 **Coming from Mirage 0.6.x** · Back up your settings, wait for active requests to finish, quit Mirage and install Dispatch manually. The old updater cannot install the renamed app. On first launch, Dispatch migrates providers, slots and recovery snapshots from the default location. It archives verified legacy integrations and preserves edited or ambiguous entries for review. See the [migration guide](docs/upgrade.md) for custom folders, login items and recovery.
 
-**After restarting** · Confirm v1.0.10 under **Software updates**. Review **Providers**, **Model orchestration** and **Clients**. Upgrades preserve saved endpoints. If you used an older Volcengine Ark preset, verify that the endpoint and key match your intended billing plan.
+**After restarting** · Confirm v1.0.12 under **Software updates**. Review **Providers**, **Model orchestration** and **Clients**. Upgrades preserve saved endpoints. If you used an older Volcengine Ark preset, verify that the endpoint and key match your intended billing plan.
 
 If Antigravity was connected through Dispatch, you can run **Gateway health check** to confirm **Antigravity bridge active**, the gateway address and the snapshot count. Usage charges may apply. Leave native connections switched off in Dispatch.
 
 ## Connect your first model
 
-Select a provider and plan, check the endpoint and protocol, then enter your key. Pick a suggested model, fetch the account catalog or enter a model ID. Suggestions do not confirm access. [How presets work](docs/model-presets.md) Create a model slot and connect a client. Model tests may use paid quota. Send a short message and open **Usage & logs** to check the provider, repairs and reported usage. Turn off gateway takeover to restore the previous connection. Keep the app running while a client points to it.
+Select a provider and plan, check the endpoint and protocol, then enter your key. Pick a suggested model, fetch the account catalog or enter a model ID. Suggestions do not confirm access. See [model preset notes (Chinese)](docs/model-presets.md) and [community compatibility reports](docs/provider-compatibility.md). Create a model slot and connect a client. Model tests may use paid quota. Send a short message and open **Usage & logs** to check the provider, repairs and reported usage. Turn off gateway takeover to restore the previous connection. Keep the app running while a client points to it.
 
 The primary provider menu lists enabled providers. Promoting a configured backup moves the previous primary behind it. Other providers appear only when their default model matches the slot’s current model. Changes apply to the next request.
 
@@ -53,6 +52,8 @@ If you set a daily spending limit, an interrupted request with an unknown cost c
 ## Direct and proxy connections
 
 When both routes work, automatic mode recommends a switch only if two tests agree and the slower route takes at least 1.6 times as long, with a difference of at least 200 ms. Speed fluctuations alone never prompt a switch for a manually selected route. Changes you confirm in the health check apply to the next request.
+
+[Detailed guide to web search, proxy selection and usage budgets](docs/search-proxy-budgets.md).
 
 ## Development
 

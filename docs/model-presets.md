@@ -20,6 +20,8 @@
 | 思考档位 | 参考 [Gemini 思考说明](https://ai.google.dev/gemini-api/docs/thinking)区分支持三档和四档的型号。导入时只保留允许的档位与有效默认档。客户端模型 ID 携带的档位应传到原生请求，并消除冲突的预算参数。 |
 | 导入与图标 | 只读解析 CC Switch 的本地配置，按所选供应商和已入库模型过滤参数。图标本地加载，来源包括 [Lobe Icons](https://github.com/lobehub/lobe-icons)。未知域名回退到首字母。 |
 
+[英文预设贡献实操指南](provider-preset-contributing.md) · [社区兼容性共测](provider-compatibility.md)
+
 ## 维护与验收
 
 新增套餐时先确认计费入口、协议和目录地址，再更新共享表。新增型号时先核对具体型号的公开参数，将具体型号排在系列规则之前。缺乏依据的字段保留未知，避免把客户端建议写成实测结果。正常启动无需同步外部模板。

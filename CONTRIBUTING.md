@@ -36,7 +36,9 @@ npm test
 
 ## Good First Contributions · 欢迎贡献的方向
 
-- New provider presets & curated model catalogs (`packages/ui/src/presets.ts`, `packages/core/src/router/models-discovery.ts`)
+- New provider presets & curated model catalogs ([offline preset walkthrough](docs/provider-preset-contributing.md), [shared definitions](packages/core/src/router/provider-presets.ts), [model discovery](packages/core/src/router/models-discovery.ts))
+- [Community provider and model compatibility reports](docs/provider-compatibility.md) · 社区兼容性共测
+- [English guide to search, proxy selection and usage budgets](docs/search-proxy-budgets.md)
 - Model capability / thinking-tier profiles (`packages/ui/src/model-defaults.ts`, `packages/core/src/sanitizer/model-profiles.ts`)
 - Inbound/outbound protocol edge cases (OpenAI / Anthropic / Responses / GenAI)
 - Cross-platform desktop polish (Windows / Linux tray, installer icons, auto-restart)
