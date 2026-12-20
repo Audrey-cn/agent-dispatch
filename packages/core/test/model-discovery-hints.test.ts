@@ -32,6 +32,38 @@ it("uses only Gemini limits on each page, without per-model lookups, inferred fe
   expect(searches).toEqual(["", "?pageToken=page2"]);
 });
 
+it("stops when Gemini repeats a pagination cursor", async () => {
+  const { request, searches, result } = catalog("google-native", [
+    { data: { models: [{ name: "models/first" }], nextPageToken: "repeat" } },
+    { data: { models: [{ name: "models/second" }], nextPageToken: "repeat" } },
+  ]);
+  const summary = await result;
+  expect(summary).toMatchObject({
+    ok: false,
+    models: [],
+    totalCount: 0,
+    error: "Upstream returned an invalid model list cursor",
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(searches).toEqual(["", "?pageToken=repeat"]);
+});
+
+it("stops when Anthropic repeats a pagination cursor", async () => {
+  const { request, searches, result } = catalog("anthropic", [
+    { data: { data: [{ id: "anthropic-first" }], has_more: true, last_id: "repeat" } },
+    { data: { data: [{ id: "anthropic-second" }], has_more: true, last_id: "repeat" } },
+  ]);
+  const summary = await result;
+  expect(summary).toMatchObject({
+    ok: false,
+    models: [],
+    totalCount: 0,
+    error: "Upstream returned an invalid model list cursor",
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(searches).toEqual(["", "?after_id=repeat"]);
+});
+
 it("distinguishes Anthropic output max_tokens from ambiguous generic max_tokens", async () => {
   const { request, result } = catalog("anthropic", [
     { data: { data: [{id: "a", max_input_tokens: 200000, max_tokens: 32000}] } },
