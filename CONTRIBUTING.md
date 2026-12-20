@@ -3,14 +3,33 @@
 Welcome! We warmly welcome issues, provider presets, protocol fixes, UI refinements, and upstream Pull Requests.  
 欢迎任何形式的 Issue、供应商预设、协议兼容修复、UI 体验打磨与上游 PR！
 
+## First PR
+
+**只想先跑一条测试？** 在仓库根目录安装依赖后，用模拟的供应商响应验证模型列表翻页。无需 API 密钥、付费调用或启动桌面端。现有共测请优先补充到下方对应讨论。
+
+Use Node.js 22.13+ on the 22.x line or Node.js 24+ with npm. From a fresh clone, run the following commands at the repository root. Dependency installation needs registry access. The test uses local fixtures.
+
+```sh
+npm ci
+npm test -- packages/core/test/model-discovery-hints.test.ts
+```
+
+Start with the [catalog helper](packages/core/test/model-discovery-hints.test.ts). It records the request count and query strings. If a second page repeats its cursor, should the first page be shown as a complete catalog? [Issue #21](https://github.com/Audrey-cn/agent-dispatch/issues/21) gives the expected behavior. Pick an [open starter task](https://github.com/Audrey-cn/agent-dispatch/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) and check for a PR in progress before coding. English and Chinese are welcome.
+
+| What you observed / 反馈方向 | Where to contribute / 入口 |
+| --- | --- |
+| Provider, model or routing compatibility / 供应商与模型 | Append a [sanitized observation](docs/provider-compatibility.md) to [#12](https://github.com/Audrey-cn/agent-dispatch/issues/12). |
+| Windows or Linux tray behavior / 托盘 | Add your OS, desktop environment and observed behavior to [#15](https://github.com/Audrey-cn/agent-dispatch/issues/15). |
+| A separate reproducible bug / 独立缺陷 | [Search first](https://github.com/Audrey-cn/agent-dispatch/issues), then [file a minimal report](https://github.com/Audrey-cn/agent-dispatch/issues/new?template=bug_report.yml). |
+
 ## Quick Dev Setup · 本地开发与隔离沙盒
 
-Dispatch ships with a zero-risk local sandbox that **never touches** your real `~/.gemini/config/config.json`:
+To try the UI with a mock upstream, run the sandbox from a fresh clone. If you already ran `npm ci` above, skip to `npm run dev:sandbox`.
 
 ```bash
 git clone https://github.com/Audrey-cn/agent-dispatch.git
 cd agent-dispatch
-npm install
+npm ci
 npm run dev:sandbox
 ```
 
