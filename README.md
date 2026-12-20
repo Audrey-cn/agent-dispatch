@@ -4,18 +4,21 @@
 
 在常用客户端里选择模型，用同一个本机入口接入不同供应商。Dispatch 转换请求、修复不兼容的参数与工具回执，并在「请求与用量」中记录实际发生的转发、辅助调用及备援。
 
-## [Dispatch v1.0.12](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.12) · 更新与下载
+## [Dispatch v1.0.13](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.13) · 更新与下载
 
-- **桌面任务连续性守护**　按调用 ID 和名称匹配工具回执，降低乱序回执误判；收到新回执后重置重复操作阻断门槛，减少任务恢复时反复短截断。
+- **安全维护**　升级 Electron 至 43.10.1，并更新打包与测试依赖。Windows 安装器使用上游安全路径复制实现。
+- **社区与文档**　加入[兼容性共测规范](docs/provider-compatibility.md)、[离线预设贡献指南](docs/provider-preset-contributing.md)和[英文搜索、代理与用量预算指南](docs/search-proxy-budgets.md)。
+
+**macOS 系统要求**　v1.0.13 需要 macOS 12 或更新版本。macOS 11 用户需先升级系统。
 
 | 平台 | 安装包 | 其他格式 |
 | --- | --- | --- |
-| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-arm64-mac.zip) |
-| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-mac.zip) |
-| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch.Setup.1.0.12.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch.1.0.12.exe) |
-| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/Dispatch-1.0.12-linux-x86_64.AppImage) |
+| macOS · Apple 芯片 | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-mac.zip) |
+| Windows x64 | [安装版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch.Setup.1.0.13.exe) | [便携版](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch.1.0.13.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-linux-x86_64.AppImage) |
 
-[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.12/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
+[SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/SHA256SUMS.txt) · [完整更新记录](CHANGELOG.md) · macOS 安装包未经 Apple 公证。
 
 ## 从旧版升级
 
@@ -25,7 +28,7 @@
 
 **仍在使用 Mirage 0.6.x**　先备份配置，等请求结束并退出 Mirage，再手动安装上表中的 Dispatch。旧版更新器无法跨品牌安装。首次启动会迁移默认目录中的供应商、模型槽位和接管恢复快照，归档能核实归属的旧接入。编辑过的说明和归属不明的配置保留待核对。自定义目录、旧应用和登录项请按[升级与恢复指南](docs/upgrade.md)处理。
 
-**升级后核对**　回到「软件更新」确认版本为 v1.0.12，检查供应商、模型槽位和「客户端接入」开关。升级会保留已保存的供应商地址。曾使用火山方舟旧预设的用户，请核对地址和密钥是否属于预期的计费套餐。
+**升级后核对**　回到「软件更新」确认版本为 v1.0.13，检查供应商、模型槽位和「客户端接入」开关。升级会保留已保存的供应商地址。曾使用火山方舟旧预设的用户，请核对地址和密钥是否属于预期的计费套餐。
 
 此前已接管 Antigravity（反重力）的用户可按需运行「网关体检」，确认显示「Antigravity 接管状态正常」，并核对网关地址与快照数量。运行体检可能计费。若客户端原来使用原生连接，保持开关关闭即可。
 
