@@ -61,3 +61,9 @@ When both routes work, automatic mode recommends a switch only if two tests agre
 ## Development
 
 For isolated development use Node.js 22.13+ (22.x) or 24+. Desktop builds from the current source require macOS 12 or later (Electron 43). Run `npm ci` followed by `npm run dev:sandbox`. See [contributing](CONTRIBUTING.md) for testing and [the architecture overview](PROJECT_PANORAMA.md) for module boundaries.
+
+## Maintainer’s note on open research
+
+I oppose [Anthropic’s different rules for public and internal models in LLM pretraining research](https://www.anthropic.com/news/expanding-safeguards-ai-research). I ask Anthropic and those acting on its behalf to refrain from using this project for training, evaluation, or improving Claude and Claude Code.
+
+This is a voluntary request from the maintainer. It changes no license, grants no additional rights, and does not restrict independent developers’ choice of tools.
