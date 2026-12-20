@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^22.13.0 || >=24.0.0"
   },
   "scripts": {
     "build": "npm run build --workspace=@dispatch/core && npm run build --workspace=@dispatch/cli && npm run build --workspace=@dispatch/ui && npm run build --workspace=@dispatch/desktop",
@@ -31,13 +31,22 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.0",
-    "electron-builder": "26.0.12",
+    "electron-builder": "26.18.1",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.76.0",
-    "vitest": "^3.1.2"
+    "vitest": "4.1.12"
   },
-  "version": "1.0.12"
+  "version": "1.0.12",
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "8.1.10",
+      "semver@~7.7.3": "7.8.6"
+    },
+    "node-gyp": {
+      "tar": "8.1.10"
+    }
+  }
 }

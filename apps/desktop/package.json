@@ -21,12 +21,12 @@
     "@dispatch/core": "*"
   },
   "devDependencies": {
-    "electron": "35.7.5"
+    "electron": "43.10.1"
   },
   "build": {
     "appId": "com.audrey.dispatch",
     "productName": "Dispatch",
-    "electronVersion": "35.7.5",
+    "electronVersion": "43.10.1",
     "directories": {
       "output": "../../release"
     },
