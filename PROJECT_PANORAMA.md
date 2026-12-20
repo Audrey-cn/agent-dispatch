@@ -72,7 +72,7 @@
 
 ## Windows 安装与更新修复（1.0.7）
 
-- 固定 electron-builder 26.0.12 的 NSIS 模板回移植上游 [#9769](https://github.com/electron-userland/electron-builder/pull/9769) 的有界路径复制。打包结束还原原模板，模板不匹配时构建失败。
+- 1.0.7 曾对 electron-builder 26.0.12 的 NSIS 模板回移植上游 [#9769](https://github.com/electron-userland/electron-builder/pull/9769) 的有界路径复制。当前固定 26.18.1 已包含该修复，Windows 打包前只读核对有界复制与内存释放，若模板变化则构建失败。
 - Windows 自动更新等待旧进程退出，备份安装目录和对应注册表记录，使用静默安装；新版完成网关和界面初始化后才提交。安装失败或启动未确认时恢复旧应用。用户配置目录独立保留。
 - Windows 发布流水线在一次性运行器上验证实际安装器的首次静默安装、覆盖安装以及安装后模拟回环；故障回滚通过独立 Windows 进程夹具验证。
 
@@ -92,3 +92,10 @@
 
 - `openai.ts` 仅透传标准 `{ name, description, parameters }`，剥离 Gemini 私有声明字段；`openai.ts`、`openai-responses.ts`、`anthropic.ts` 统一使用 `resolveToolParametersSchema` 并对 `responseSchema` 做顶层对象兜底。
 - `schema.ts`、`inbound.ts` 与 `google-native.ts` 全面防护数组逃逸、双字段冲突、`type: ["string", "null"]`、`TYPE_UNSPECIFIED`、空 `enum`、非法 `anyOf/oneOf/allOf`、非对象 `additionalProperties/items` 及重复/悬空 `required`。
+
+## 依赖安全维护
+
+- Electron 43.10.1 已修复本次审计报告的 Electron 高危项，并保留 macOS 12 支持。Electron 44 及以上要求 macOS 13；Electron 38 及以上要求 macOS 12。源码构建使用 Node 22.13+（22.x）或 24+。在 Electron 43 结束官方支持前需复查受支持版本。[Electron 破坏性变更](https://github.com/electron/electron/blob/v43.10.1/docs/breaking-changes.md) · [支持周期](https://github.com/electron/electron/blob/v43.10.1/docs/tutorial/electron-timelines.md)
+- electron-builder 26.18.1 与 Vitest 4.1.12 更新构建、测试依赖。构建链的 tar 固定到修复后的 8.1.10，app-builder-lib 的 7.7.x semver 约束定向更新为 7.8.6。上游接受这些修复版本后移除 overrides。
+- 本次 npm 审计仍有 glob / minimatch 引起的中危打包链条记录。旧版 glob 与新主版本的 API 存在差异，构建依赖需随上游兼容升级；源码构建只使用项目内受控的文件模式与归档。应用发行包内的 Electron 版本与开发依赖固定为同一版本。
+- 新版 Electron 按需安装运行时，CI 从桌面 workspace 安装并定位运行时和 Linux sandbox；冒烟测试从同一 workspace 定位二进制。手动运行发布工作流的分支版本只生成测试安装包和校验清单，实际 GitHub Release 仍由匹配的标签推送触发。

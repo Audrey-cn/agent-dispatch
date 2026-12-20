@@ -66,10 +66,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libnotify4 libxtst6
       - run: npm ci
+      - name: 下载安装固定的 Electron 运行时
+        run: npm exec --workspace=@dispatch/desktop -- install-electron
       - name: 配置 Electron 的 Chromium 沙箱
         if: runner.os == 'Linux'
         run: |
-          helper=node_modules/electron/dist/chrome-sandbox
+          electron=$(node -p 'require("node:module").createRequire(require("node:path").resolve("apps/desktop/package.json"))("electron")')
+          helper="$(dirname "$electron")/chrome-sandbox"
           sudo chown root:root "$helper"
           sudo chmod 4755 "$helper"
       - run: npm run lint

@@ -1,8 +1,8 @@
-import { cpSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { safeNsisUserPath } from "./nsis-path-fix.mjs";
+import { assertSafeNsisUserPath } from "./nsis-path-check.mjs";
 import { createRequire } from "node:module";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -16,7 +16,8 @@ const npmCmd = isWin ? "npm.cmd" : "npm";
 const require = createRequire(import.meta.url);
 const builderManifest = require.resolve("electron-builder/package.json");
 const builder = require(builderManifest);
-if (builder.version !== "26.0.12") throw Error("Run npm ci with the locked electron-builder version.");
+const expectedBuilder = require(join(root, "package.json")).devDependencies["electron-builder"];
+if (builder.version !== expectedBuilder) throw Error("Run npm ci with the locked electron-builder version.");
 const builderCli = resolve(dirname(builderManifest), builder.bin["electron-builder"]);
 
 const platform = {darwin: "--mac", win32: "--win", linux: "--linux"}[process.platform];
@@ -52,9 +53,8 @@ cpSync(join(coreSrc, "package.json"), join(stagedCore, "package.json"));
 cpSync(join(coreSrc, "dist"), join(stagedCore, "dist"), { recursive: true });
 
 const nsisTemplate = join(dirname(require.resolve("app-builder-lib/package.json")), "templates", "nsis", "multiUser.nsh");
-const originalNsis = isWin ? readFileSync(nsisTemplate, "utf8") : undefined;
 try {
-  if (originalNsis !== undefined) writeFileSync(nsisTemplate, safeNsisUserPath(originalNsis));
+  if (isWin) assertSafeNsisUserPath(readFileSync(nsisTemplate, "utf8"));
   console.log(`[dispatch-pack] Running electron-builder (${builderFlags.join(" ")})...`);
   execFileSync(
     process.execPath,
@@ -62,6 +62,5 @@ try {
     { cwd: root, stdio: "inherit", shell: false },
   );
 } finally {
-  if (originalNsis !== undefined) writeFileSync(nsisTemplate, originalNsis);
   rmSync(stagedCore, { recursive: true, force: true });
 }

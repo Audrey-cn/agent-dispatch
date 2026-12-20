@@ -1,6 +1,7 @@
 // Run the compiled Electron app with isolated gateway, config and Chromium profiles.
 const { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } = require('node:fs');
 const { join } = require('node:path');
+const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
 const { once } = require('node:events');
 const assert = require('node:assert/strict');
@@ -231,7 +232,8 @@ async function launch() {
       DISPATCH_SMOKE_GATEWAY: '1',
       DISPATCH_SMOKE_CAPTURE: process.env.DISPATCH_SMOKE_CAPTURE || '',
     };
-    const electron = require('electron');
+    const desktopRequire = createRequire(join(__dirname, '../apps/desktop/package.json'));
+    const electron = desktopRequire('electron');
     const args = [__filename, '--user-data-dir=' + join(root, 'profile'), '--disable-gpu'];
     // Launch the bundle as Finder does. Directly spawning its executable on macOS
     // can leave Chromium helpers waiting after the application emits "quit".

@@ -57,4 +57,4 @@ When both routes work, automatic mode recommends a switch only if two tests agre
 
 ## Development
 
-For isolated development run `npm ci` followed by `npm run dev:sandbox`. See [contributing](CONTRIBUTING.md) for testing and [the architecture overview](PROJECT_PANORAMA.md) for module boundaries.
+For isolated development use Node.js 22.13+ (22.x) or 24+. Desktop builds from the current source require macOS 12 or later (Electron 43). Run `npm ci` followed by `npm run dev:sandbox`. See [contributing](CONTRIBUTING.md) for testing and [the architecture overview](PROJECT_PANORAMA.md) for module boundaries.
