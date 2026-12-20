@@ -146,3 +146,34 @@ it("blocks the same command twice in one reply and after a broken stream even if
   expect(send(tasks,[call({...args,CommandLine:"python3 other.py",toolSummary:"Different"})]).trace.state).toBe("tool");
   tasks.clear();
 });
+
+it("matches out-of-order tool results and lets new receipts reset replay-block gating", () => {
+  const tasks = new DesktopTasks(vi.fn());
+  const read = { functionCall: { name: "read_file", args: { Path: "a.ts" } } };
+  const first = call({ ...args, toolSummary: "First" });
+  const second = call({ ...args, CommandLine: "python3 other.py", toolSummary: "Second" });
+  const task = tasks.open(taskBody, "slot")!;
+  task.transform("data: " + JSON.stringify(frame([first, second])) + "\n\n");
+  task.finish(record);
+
+  const mixed = { ...taskBody, contents: [...body.contents!,
+    { role: "model", parts: [first, second] },
+    { role: "user", parts: [{ functionResponse: { name: "other_tool", response: { output: "ignored" } } }] },
+    { role: "user", parts: [{ functionResponse: { name: "run_command", response: { output: "ok" } } }] },
+  ] };
+  send(tasks, [], "MAX_TOKENS", mixed);
+  const replay = send(tasks, [call({ ...args, toolSummary: "First" })], "STOP", mixed);
+  expect(replay.trace).toMatchObject({ state: "handoff", blocked: 1 });
+  expect(send(tasks, [call({ ...args, toolSummary: "First" })], "STOP", mixed).trace.state).toBe("blocked");
+
+  const progressed = { ...mixed, contents: [...mixed.contents,
+    { role: "model", parts: [read] },
+    { role: "user", parts: [{ functionResponse: { name: "read_file", response: { output: "done" } } }] },
+  ] };
+  send(tasks, [read], "STOP", progressed);
+  const retried = send(tasks, [call({ ...args, toolSummary: "First" })], "STOP", progressed);
+  expect(retried.trace).toMatchObject({ state: "handoff", blocked: 3 });
+  const retriedAgain = send(tasks, [call({ ...args, toolSummary: "First" })], "STOP", progressed);
+  expect(retriedAgain.trace).toMatchObject({ state: "blocked", blocked: 4 });
+  tasks.clear();
+});

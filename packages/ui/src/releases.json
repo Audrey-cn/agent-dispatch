@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.0.12",
+    "zh": [
+      "桌面任务连续性守护加固：按调用 ID 和名称匹配工具回执，防止乱序回执误判缺回执；收到新回执后重置重复操作阻断门槛，避免中断后反复陷入 blocked 短截断。"
+    ],
+    "en": [
+      "Hardened desktop task continuity: match tool results by call ID and name to avoid misaligned receipts, and reset replay-block gating on new receipts to prevent repeated blocked short stops."
+    ]
+  },
+  {
     "version": "1.0.11",
     "zh": [
       "编辑单模型槽位并更换目标模型时，自动同步客户端可见槽位 ID；未换模型保持原 ID，高级设置支持手动编辑或一键保留原 ID。",

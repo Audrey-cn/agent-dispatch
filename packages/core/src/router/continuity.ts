@@ -12,6 +12,7 @@ interface Entry {
   issued: Map<string, string>;
   expires: number;
   stalls: number;
+  replayBlocks: number;
   waiting: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -59,7 +60,7 @@ export class DesktopTasks {
     const entry: Entry = this.entries.get(key) ?? {
       trace: { id: randomUUID().slice(0, 12), state: "incomplete", interruptions: 0, resumed: 0,
         receipts: 0, blocked: 0, tokens: 0, usageComplete: true },
-      issued: new Map(), stalls: 0, waiting: false, expires: 0,
+      issued: new Map(), stalls: 0, replayBlocks: 0, waiting: false, expires: 0,
     };
     this.entries.delete(key);
     if (this.entries.size >= maxTasks) {
@@ -84,8 +85,13 @@ export class DesktopTasks {
         const result = p.functionResponse;
         if (!result) continue;
         receipts++;
-        const call = pending.shift();
-        if (!call || result.name !== call.name || (result.id && result.id !== call.id)) continue;
+        // Match by id first, then first pending call with the same name so
+        // interleaved or out-of-order tool results do not misalign the queue.
+        let index = result.id ? pending.findIndex(c => c.id === result.id) : -1;
+        if (index < 0) index = pending.findIndex(c => c.name === result.name);
+        if (index < 0) continue;
+        const call = pending.splice(index, 1)[0]!;
+        if (result.name !== call.name || (result.id && call.id && result.id !== call.id)) continue;
         const id = effect(call);
         if (!id || !entry.issued.has(id) || !result.response ||
             typeof result.response !== "object" || "error" in result.response) continue;
@@ -97,7 +103,10 @@ export class DesktopTasks {
       }
     }
     const newReceipts = Math.max(0, receipts - trace.receipts);
-    if (newReceipts) entry.stalls = 0;
+    if (newReceipts) {
+      entry.stalls = 0;
+      entry.replayBlocks = 0;
+    }
     trace.receipts = Math.max(trace.receipts, receipts);
     const zh = /[\u3400-\u9fff]/.test(user);
     const inResponse = new Set<string>();
@@ -121,6 +130,7 @@ export class DesktopTasks {
           if (id && (inResponse.has(id) || (trace.interruptions && entry.issued.has(id)))) {
             missingReceipt ||= !acknowledged.has(id);
             trace.blocked++;
+            entry.replayBlocks++;
             blocked = changed = true;
             return false;
           }
@@ -135,7 +145,7 @@ export class DesktopTasks {
         if (c.finishReason) {
           // One opportunity to use an existing receipt. Never replay the operation
           // ourselves, or continue blindly if the outcome is unknown.
-          if (blocked && !missingReceipt && !sent && !answer && trace.blocked === 1 &&
+          if (blocked && !missingReceipt && !sent && !answer && entry.replayBlocks === 1 &&
               c.finishReason === "STOP" && entry.stalls < maxStalls - 1) {
             c.finishReason = "MAX_TOKENS";
             blocked = false;
