@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.0.11",
+    "zh": [
+      "编辑单模型槽位并更换目标模型时，自动同步客户端可见槽位 ID；未换模型保持原 ID，高级设置支持手动编辑或一键保留原 ID。",
+      "macOS 托盘移除长提示条，修复鼠标划过或打开托盘面板后提示文字卡在顶栏下方不消失的问题。"
+    ],
+    "en": [
+      "Editing a single-slot to a different model now syncs its client-visible ID; non-model edits keep the original ID, with manual override available.",
+      "Removed the macOS tray tooltip so its text no longer stays stuck under the menu bar after hovering or opening the tray panel."
+    ]
+  },
+  {
     "version": "1.0.10",
     "zh": [
       "OpenAI 适配器仅透传标准工具字段，彻底剥离 Gemini 私有声明键，修复严格上游渠道的 HTTP 400 顶层 Schema 校验报错。",
