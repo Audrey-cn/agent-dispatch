@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.0.13",
+    "zh": [
+      "安全维护：升级内置 Electron 至 43.10.1，保留 macOS 12（Monterey）支持。本版本要求 macOS 12 或更新版本，macOS 11 用户需先升级系统。",
+      "升级 electron-builder、Vitest 及受影响的归档依赖，核对上游 Windows 安装路径修复。三端原生构建与实际 Windows 安装、覆盖安装通过。",
+      "新增供应商与模型兼容性报告规范、预设贡献示例，以及英文搜索、代理和用量预算指南。"
+    ],
+    "en": [
+      "Security maintenance: upgraded the bundled Electron runtime to 43.10.1, retaining macOS 12 (Monterey) support. This release requires macOS 12 or later; macOS 11 users should upgrade their OS first.",
+      "Updated electron-builder, Vitest and archive dependencies. Verified the Windows installer path fix, native builds on three operating systems, and Windows installation and overwrite.",
+      "Added provider/model compatibility reporting, an offline provider-preset contribution example, and an English guide to web search, proxy selection and usage budgets."
+    ]
+  },
+  {
     "version": "1.0.12",
     "zh": [
       "桌面任务连续性守护加固：按调用 ID 和名称匹配工具回执，防止乱序回执误判缺回执；收到新回执后重置重复操作阻断门槛，避免中断后反复陷入 blocked 短截断。"
