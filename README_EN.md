@@ -2,21 +2,21 @@
 
 A local AI gateway for model selection, protocol conversion, tool call compatibility and request diagnostics. [Download Dispatch](https://github.com/Audrey-cn/agent-dispatch/releases/latest) · [中文](README.md)
 
-## [Dispatch v1.0.13](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.13) · Changes and downloads
+## [Dispatch v1.0.14](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.14) · Changes and downloads
 
-- **Security maintenance** · Electron 43.10.1, updated packaging and test dependencies, and the upstream Windows installer path fix.
-- **Community and documentation** · [Compatibility reporting](docs/provider-compatibility.md), [offline provider-preset contribution](docs/provider-preset-contributing.md), and [web search, proxy and usage budgets](docs/search-proxy-budgets.md).
+- **SSE stability and resource protection** · Bound raw SSE line size, release the reader on overflow, and preserve streamed tool and no-replay safeguards.
+- **Community regression coverage** · Added offline tests for repeated Gemini and Anthropic model-catalog pagination cursors.
 
-**macOS requirement** · v1.0.13 requires macOS 12 or later. macOS 11 users should upgrade their OS first.
+**macOS requirement** · v1.0.14 requires macOS 12 or later. macOS 11 users should upgrade their OS first.
 
 | Platform | Installer | Alternative |
 | --- | --- | --- |
-| macOS · Apple silicon | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-arm64-mac.zip) |
-| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-mac.zip) |
-| Windows x64 | [Installer](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch.Setup.1.0.13.exe) | [Portable](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch.1.0.13.exe) |
-| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/Dispatch-1.0.13-linux-x86_64.AppImage) |
+| macOS · Apple silicon | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch-1.0.14-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch-1.0.14-arm64-mac.zip) |
+| macOS · Intel | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch-1.0.14.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch-1.0.14-mac.zip) |
+| Windows x64 | [Installer](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch.Setup.1.0.14.exe) | [Portable](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch.1.0.14.exe) |
+| Linux x64 | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch-1.0.14-linux-amd64.deb) | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch-1.0.14-linux-x86_64.AppImage) |
 
-[SHA-256 checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.13/SHA256SUMS.txt) · [Full changelog](CHANGELOG.md) · macOS builds are not notarized by Apple.
+[SHA-256 checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/SHA256SUMS.txt) · [Full changelog](CHANGELOG.md) · macOS builds are not notarized by Apple.
 
 ## Upgrade
 
@@ -26,7 +26,7 @@ A local AI gateway for model selection, protocol conversion, tool call compatibi
 
 **Coming from Mirage 0.6.x** · Back up your settings, wait for active requests to finish, quit Mirage and install Dispatch manually. The old updater cannot install the renamed app. On first launch, Dispatch migrates providers, slots and recovery snapshots from the default location. It archives verified legacy integrations and preserves edited or ambiguous entries for review. See the [migration guide](docs/upgrade.md) for custom folders, login items and recovery.
 
-**After restarting** · Confirm v1.0.13 under **Software updates**. Review **Providers**, **Model orchestration** and **Clients**. Upgrades preserve saved endpoints. If you used an older Volcengine Ark preset, verify that the endpoint and key match your intended billing plan.
+**After restarting** · Confirm v1.0.14 under **Software updates**. Review **Providers**, **Model orchestration** and **Clients**. Upgrades preserve saved endpoints. If you used an older Volcengine Ark preset, verify that the endpoint and key match your intended billing plan.
 
 If Antigravity was connected through Dispatch, you can run **Gateway health check** to confirm **Antigravity bridge active**, the gateway address and the snapshot count. Usage charges may apply. Leave native connections switched off in Dispatch.
 

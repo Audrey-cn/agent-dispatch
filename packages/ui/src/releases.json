@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.0.14",
+    "zh": [
+      "SSE 原始行缓冲限制：四种上游协议共用单行 16 Mi UTF-16 代码单元上限，超限立即终止响应并释放读取器，避免未换行数据持续累积。",
+      "保留有效流式响应及工具交付保护；超限的已提交请求不会自动重放或改投备援。",
+      "补充 Gemini、Anthropic 重复分页游标离线回归测试，感谢社区贡献者 BalderSKY。"
+    ],
+    "en": [
+      "Limit raw SSE lines to 16 Mi UTF-16 code units across four protocols. Oversized lines terminate the response and release the reader to prevent unbounded accumulation.",
+      "Preserve valid streaming and tool-delivery safeguards. Accepted requests that exceed the limit are not replayed or routed to a backup automatically.",
+      "Added offline Gemini and Anthropic regression tests for repeated catalog pagination cursors. Thanks to community contributor BalderSKY."
+    ]
+  },
+  {
     "version": "1.0.13",
     "zh": [
       "安全维护：升级内置 Electron 至 43.10.1，保留 macOS 12（Monterey）支持。本版本要求 macOS 12 或更新版本，macOS 11 用户需先升级系统。",
