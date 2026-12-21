@@ -7,7 +7,7 @@
       "补充 Gemini、Anthropic 重复分页游标离线回归测试，感谢社区贡献者 BalderSKY。"
     ],
     "en": [
-      "Bound raw SSE lines to 16 Mi UTF-16 code units across all four upstream protocols. Oversized lines terminate the response and release the reader, preventing unbounded accumulation of unterminated data.",
+      "Limit raw SSE lines to 16 Mi UTF-16 code units across four protocols. Oversized lines terminate the response and release the reader to prevent unbounded accumulation.",
       "Preserve valid streaming and tool-delivery safeguards. Accepted requests that exceed the limit are not replayed or routed to a backup automatically.",
       "Added offline Gemini and Anthropic regression tests for repeated catalog pagination cursors. Thanks to community contributor BalderSKY."
     ]
