@@ -7,15 +7,44 @@ export type SseEvent =
   | { type: "done" }
   | { type: "error_json"; error: unknown };
 
+// A physical line includes its field name and CR, but excludes LF. This
+// leaves room for base64 for a 10 MiB image plus the surrounding JSON.
+const MAX_RAW_LINE_CHARS = 16 * 1024 * 1024;
+
+export class SseRawLineLimitError extends Error {
+  constructor() {
+    super("Upstream SSE line exceeds the raw buffer limit");
+  }
+}
+
 export class ResilientSseParser {
+  private rawLineLimitExceeded = false;
   private buffer = "";
 
   push(chunk: string): SseEvent[] {
+    if (this.rawLineLimitExceeded) throw new SseRawLineLimitError();
+    let start = 0;
+    let prefixLength = this.buffer.length;
+    for (;;) {
+      const newline = chunk.indexOf("\n", start);
+      const end = newline < 0 ? chunk.length : newline;
+      if (prefixLength + end - start > MAX_RAW_LINE_CHARS) {
+        this.buffer = "";
+        this.rawLineLimitExceeded = true;
+        throw new SseRawLineLimitError();
+      }
+      if (newline < 0) break;
+      prefixLength = 0;
+      start = newline + 1;
+    }
     this.buffer += chunk;
-    return this.drain(false);
+    // Only a new LF can complete a line. Avoid rescanning the retained prefix
+    // for CRLF and LF each time an unterminated line receives another chunk.
+    return start === 0 ? [] : this.drain(false);
   }
 
   flush(): SseEvent[] {
+    if (this.rawLineLimitExceeded) throw new SseRawLineLimitError();
     return this.drain(true);
   }
 

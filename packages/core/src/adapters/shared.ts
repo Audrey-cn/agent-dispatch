@@ -3,6 +3,7 @@ import { requestImages, wireImageCount } from "../media.js";
 import { dispatchFetch } from "./transport.js";
 import type { MeterTarget, UsageMeter, SettleUsage } from "../inspector/usage-budget-types.js";
 import { ResilientSseParser, ToolCallIdTracker } from "../sanitizer/index.js";
+import { SseRawLineLimitError } from "../sanitizer/sse-parser.js";
 import type {
   GenAIPart, GenAIRequestBody, GenAIStreamFrame, GenAIUsageMetadata,
   SanitizerAuditEvent, ThinkingEffort, TopologyContext, UpstreamProfile,
@@ -283,6 +284,15 @@ export async function* events<T>(response: Response, onDone?: () => void): Async
   const parser = new ResilientSseParser();
   const decoder = new TextDecoder();
 
+  function push(text: string): ReturnType<ResilientSseParser["push"]> {
+    try {
+      return parser.push(text);
+    } catch (error) {
+      if (error instanceof SseRawLineLimitError) throw new UpstreamError(502, error.message);
+      throw error;
+    }
+  }
+
   function* decode(batch: ReturnType<ResilientSseParser["push"]>): Generator<T | null> {
     for (const event of batch) {
       if (event.type === "done") {
@@ -300,12 +310,12 @@ export async function* events<T>(response: Response, onDone?: () => void): Async
   }
 
   for await (const chunk of chunks(response)) {
-    for (const event of decode(parser.push(decoder.decode(chunk, { stream: true })))) {
+    for (const event of decode(push(decoder.decode(chunk, { stream: true })))) {
       if (event === null) return;
       yield event;
     }
   }
-  for (const event of decode([...parser.push(decoder.decode()), ...parser.flush()])) {
+  for (const event of decode([...push(decoder.decode()), ...parser.flush()])) {
     if (event === null) return;
     yield event;
   }
