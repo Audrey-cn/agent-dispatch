@@ -1,4 +1,12 @@
-# Dispatch 1.0.13
+# Dispatch 1.0.14
+
+- **SSE 原始行缓冲保护**　四种协议单条物理行限制为 16 Mi UTF-16 代码单元。超限立即终止上游流、释放读取器，避免未换行数据持续累积和重复扫描。
+- **流式工具与恢复边界**　保留有效帧、现有工具交付检查及已提交请求的禁止自动重放规则。
+- **社区回归**　补充 Gemini、Anthropic 重复模型目录分页游标测试，感谢 BalderSKY 的贡献。
+
+[响应策略](docs/10-RESPONSE-POLICY.md) · [升级与恢复](docs/upgrade.md)
+
+## Dispatch 1.0.13
 
 - **桌面运行时安全维护**　Electron 升级至 43.10.1。新版要求 macOS 12 或更新版本，macOS 11 用户需先升级系统。
 - **构建与测试工具链**　electron-builder 升级至 26.18.1、Vitest 升级至 4.1.12，并更新受影响的 tar 和 semver 依赖。Windows 安装器使用上游的有界路径复制实现，保留构建前安全核对。
