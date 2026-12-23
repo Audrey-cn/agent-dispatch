@@ -1,63 +1,78 @@
 <div align="center">
-  <img src="apps/desktop/branding/DispatchDock.png" alt="Dispatch" width="88" />
-  <h1>Dispatch</h1>
-  <p><strong>本地优先的 AI 模型网关与协议兼容修复层，专为编程 Agent 打造。</strong></p>
-  <p>
-    <a href="https://github.com/Audrey-cn/agent-dispatch/releases/latest"><img src="https://img.shields.io/github/v/release/Audrey-cn/agent-dispatch?style=flat-square&color=2563eb" alt="Latest Release" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-64748b?style=flat-square" alt="Platforms" />
-    <img src="https://img.shields.io/badge/node-%3E%3D22.13-339933?style=flat-square" alt="Node 22+" />
-  </p>
-  <p>
-    <a href="#下载安装">下载安装</a> ·
-    <a href="#为什么需要-dispatch">核心能力</a> ·
-    <a href="#工作原理">工作原理</a> ·
-    <a href="#快速上手">快速上手</a> ·
-    <a href="#本地开发与贡献">开发指南</a> ·
-    <a href="README.md">English</a>
-  </p>
+
+<img src="docs/assets/hero-dispatch.webp" alt="Agent Dispatch — 本地 AI 模型网关" width="100%" />
+
+# ⚡ Agent Dispatch
+
+**本地优先的 AI 模型网关与协议兼容修复层，专为编程 Agent 打造。<br />从本机 `127.0.0.1` 统一调度 OpenAI / Anthropic / Gemini，实时修复坏掉的工具调用与 SSE 流。**
+
+[**English**](README.md) · **简体中文**
+
+<br />
+
+[![下载最新版](https://img.shields.io/github/v/release/Audrey-cn/agent-dispatch?label=Download&style=for-the-badge&color=2563EB&logo=github)](https://github.com/Audrey-cn/agent-dispatch/releases/latest)
+[![四协议互通](https://img.shields.io/badge/Protocols-OpenAI%20%7C%20Anthropic%20%7C%20Gemini-6366F1?style=for-the-badge)](#-为什么需要-dispatch)
+[![绝不盲目重放](https://img.shields.io/badge/Guard-Zero_Blind_Replay-10B981?style=for-the-badge)](#-安全防护与详细文档)
+[![三端桌面+CLI](https://img.shields.io/badge/Desktop_%2B_CLI-macOS_%7C_Win_%7C_Linux-0EA5E9?style=for-the-badge)](#-下载安装)
+[![MIT 许可](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
+
 </div>
 
 ---
 
-**Dispatch** 在你的本机（`127.0.0.1`）运行桌面工作台与 CLI 网关：用同一个入口接入 **OpenAI Chat Completions**、**OpenAI Responses**、**Anthropic Messages** 与 **Google Gemini** 原生接口，在转发链路中实时修复不兼容的工具参数与 SSE 流，并完整记录每一次调用、识图代读、备援与费用。
+```yaml
+# $ dispatch --manifest
+gateway:    127.0.0.1:18765（桌面工作台 + CLI · 纯本机回环）
+protocols:  OpenAI Chat · OpenAI Responses · Anthropic Messages · Google Gemini
+clients:    Claude Code · Codex · Cursor · Antigravity · 任意兼容客户端
+locale:     自动识别 LC_ALL / LC_MESSAGES / LANG（中文环境默认中文，非中文默认英文）
+guarantees:
+  - 本地实时修复跨协议工具 Schema 报错与参数大小写
+  - 有界 SSE 流保护；遇到中途失败绝不盲目重放造成重复扣费
+  - 一键接管客户端配置，关闭即按字节还原快照
+```
 
-> **多语言支持**：Dispatch 启动时自动检测系统语言环境（`LC_ALL`、`LC_MESSAGES`、`LANG`、`LANGUAGE` 及系统/浏览器 locale）——中文环境默认显示中文，非中文环境默认显示英文，设置页随时一键切换。
+<div align="center">
+
+| 🔌 **四协议互通** | 🛡️ **绝不盲目重放** | 👁️ **识图代读兜底** | 📸 **可逆一键接管** |
+| :---: | :---: | :---: | :---: |
+| **统一本机入口**<br /><sub>OpenAI · Responses · Anthropic · Gemini</sub> | **告别重复扣费陷阱**<br /><sub>遇到 408/5xx 中断停止并展示回执</sub> | **纯文本模型也能看图**<br /><sub>原生识图优先 · 按需显式开启代读</sub> | **按字节无损回滚**<br /><sub>关掉开关立即恢复原有客户端配置</sub> |
+
+</div>
 
 ---
 
-## 为什么需要 Dispatch？
+## ⚡ 为什么需要 Dispatch
 
-| 常见痛点 | Dispatch 的解法 |
+| 编程 Agent 常见翻车现场 | Dispatch 本地帮你兜住 |
 | --- | --- |
-| **多协议与中转接口割裂** | 一次配置 OpenAI / Anthropic / Gemini / 兼容中转供应商，统一向 Claude Code、Codex、Cursor、Antigravity 等客户端提供清晰模型槽位。 |
-| **工具参数报错与 SSE 断流** | 自动剥离跨协议私有 Schema 字段、就地修正唯一对应的参数大小写（如 `type_name` → `TypeName`）、限制超长异常 SSE 原始行，且**遇到状态不明的中途失败（408/500/502/504）绝不盲目重放**。 |
-| **纯文本模型遇到发图请求** | 可选开启已验证的**识图代读**，原生识图优先，仅在主模型明确不支持图片时接手代读。 |
-| **改坏客户端配置难还原** | 一键接管客户端并保留恢复快照，关闭开关即按字节还原原有配置。 |
-| **黑盒计费与隐性慢节点** | **请求与用量**本地记录每次转发路径、修复记录、耗时、直连/代理测速与每日费用上限。 |
+| **上游报 `HTTP 400` 拒收工具 Schema** | 自动剥离跨协议私有键、清理非法联合/空枚举 Schema，并就地修正唯一对应的参数大小写（`type_name` → `TypeName`）。 |
+| **SSE 流卡死、乱帧或中途断连** | 限制异常超长原始 SSE 行，为高思考档位自动延长等待（`60s` / `120s`），输出开始后失败绝不盲目重放。 |
+| **纯文本强模型突然收到图片** | 仅把含图轮次交给已验证的识图模型代读，再将描述交回主模型继续推理。 |
+| **黑盒计费与慢线路卡顿** | **请求与用量**本地审计每次转发、修复、耗时与每日费用上限；直连/代理连续两次测速一致才建议切换。 |
 
 ---
 
-## 工作原理
+## 🧭 工作原理
 
 ```mermaid
 flowchart LR
-    C["编程 Agent 与客户端\n(Claude Code · Codex · Cursor · Antigravity · CLI)"] --> G["Dispatch 本机网关\n127.0.0.1"]
-    subgraph G["Dispatch 本地网关（桌面端 + CLI）"]
+    C["编程 Agent 与客户端\nClaude Code · Codex · Cursor · Antigravity"] --> G["Dispatch 本机网关 · 127.0.0.1"]
+    subgraph G["Agent Dispatch（桌面端 + CLI）"]
       direction TB
-      R["多协议转换\n与模型编排路由"]
-      S["工具 Schema 修复\n与有界 SSE 流保护"]
-      V["识图代读 · 故障备援\n与直连/代理测速"]
-      L["实时请求审计\n耗时 · 用量 · 预算上限"]
+      R["多协议转换与模型编排路由"]
+      S["工具 Schema 修复与有界 SSE 保护"]
+      V["识图代读 · 故障备援 · 直连/代理测速"]
+      L["实时请求审计 · 耗时与每日预算守护"]
     end
     G --> U["上游模型供应商\nOpenAI · Anthropic · Gemini · 自定义中转"]
 ```
 
 ---
 
-## 下载安装
+## 📦 下载安装
 
-最新稳定版：**[Dispatch v1.0.14](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.14)**（[全部版本](https://github.com/Audrey-cn/agent-dispatch/releases) · [完整更新记录](CHANGELOG.md) · [SHA-256 校验清单](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/SHA256SUMS.txt)）
+最新稳定版：**[Dispatch v1.0.14](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.14)** · [全部版本](https://github.com/Audrey-cn/agent-dispatch/releases) · [完整更新记录](CHANGELOG.md) · [SHA-256 校验](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/SHA256SUMS.txt)
 
 | 平台 | 推荐安装包 | 其他格式 |
 | --- | --- | --- |
@@ -66,55 +81,47 @@ flowchart LR
 | **Windows x64** | [安装版 (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch.Setup.1.0.14.exe) | [便携版 (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch.1.0.14.exe) |
 | **Linux x64** | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch-1.0.14-linux-x86_64.AppImage) | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.14/Dispatch-1.0.14-linux-amd64.deb) |
 
-> **系统说明**：macOS 版本需要 **macOS 12+**，当前未经过 Apple 公证。
+> macOS 版本需要 **macOS 12+**，当前未经 Apple 公证。
 
 <details>
 <summary><strong>从旧版 Dispatch 或早期 Mirage 0.6.x 升级迁移</strong></summary>
 
 - **已安装 Dispatch**：打开「设置 → 通用 → 软件更新 → 检查更新」，下载校验后安装重启即可。
-- **仍在使用早期 Mirage 0.6.x**：先备份配置并等待请求结束退出旧版，手动安装 Dispatch 后首次启动会自动迁移默认目录中的供应商、模型槽位与恢复快照。完整步骤见[升级与恢复指南](docs/upgrade.md)。
+- **早期 Mirage 0.6.x 用户**：先备份配置并退出旧版，手动安装 Dispatch 后首次启动会自动迁移默认目录中的供应商、槽位与恢复快照。完整说明见[升级与恢复指南](docs/upgrade.md)。
 
 </details>
 
 ---
 
-## 快速上手
+## 🚀 60 秒快速上手
 
-1. **添加供应商**：在「供应商 → 添加供应商」选择套餐，核对地址和协议后填写密钥，可从预设或账户目录选择模型（[查看预设规则](docs/model-presets.md)）。
-2. **编排模型槽位**：在「模型编排」添加单模型或协同编排组，可按需运行连通性与识图测试（*注意：测试可能消耗真实额度*）。
-3. **接入客户端**：在「客户端接入」打开目标客户端网关接管，或使用页面内的本机地址与专用密钥手动接入。
-4. **实时审计**：发一条短消息，在「请求与用量」核对上游、修复记录、耗时与用量；随时可关闭接管还原原配置。
-
----
-
-## 核心防护与文档索引
-
-- **结果不明时绝不盲目重放**：遇到明确限流/不可用（HTTP 429 / 503）可触发已授权备援；遇到 HTTP 408 / 500 / 502 / 504、连接中断或已开始输出后的失败，停止自动重发并在「请求与用量」展示工具回执，避免重复计费或副作用重放。
-- **高思考档位自适应等待**：标准模型在 `high` / `xhigh` / `max` 档带工具运行时，默认最多等 60 秒首包、120 秒流间隔。
-- **额外请求显式可控**：识图代读、独立联网搜索、生图分流与全局备援默认关闭，仅在显式配置保存后触发。
-
-### 详细文档
-- [响应策略、限流与思考保护](docs/10-RESPONSE-POLICY.md)
-- [账户、备份与恢复](docs/11-ACCOUNTS-AND-RECOVERY.md)
-- [社区供应商与模型兼容性共测](docs/provider-compatibility.md) · [英文搜索、代理与预算指南](docs/search-proxy-budgets.md)
-- [项目全景架构](PROJECT_PANORAMA.md) · [代码索引](INDEX.md) · [本地图片代读与备援示例](docs/examples/vision-fallback.mjs)
+1. **添加供应商** — 打开「供应商 → 添加供应商」，选定协议（OpenAI / Responses / Anthropic / Gemini）并填入密钥。
+2. **创建模型槽位** — 在「模型编排」绑定单模型或协同编排组（*注：连通性/识图实测可能消耗额度*）。
+3. **接入客户端** — 在「客户端接入」开启接管，或把任意 CLI 指向 `127.0.0.1:18765` 与本机密钥。
+4. **实时审计** — 发一条测试消息，在「请求与用量」直观查看上游路径、修复明细与用量。
 
 ---
 
-## 本地开发与贡献
+## 🛡️ 安全防护与详细文档
 
-使用 **Node.js 22.13+（22.x）或 24+** 与 `npm`：
+- **额外请求全部显式可控**：识图代读、独立联网搜索、生图分流与全局备援默认关闭。
+- **故障策略透明**：明确限流（HTTP `429`/`503`）可切已授权备援；状态不明的中断（`408`/`500`/`502`/`504`）停止重放并展示工具回执。
+- **深入文档**：[响应策略与思考保护](docs/10-RESPONSE-POLICY.md) · [账户备份与恢复](docs/11-ACCOUNTS-AND-RECOVERY.md) · [社区供应商共测](docs/provider-compatibility.md) · [架构全景](PROJECT_PANORAMA.md) · [代码索引](INDEX.md)
+
+---
+
+## 🛠️ 本地开发与贡献
+
+需要 **Node.js 22.13+（22.x）或 24+** 与 `npm`：
 
 ```bash
 npm ci
-npm run dev:sandbox       # 隔离沙盒与模拟服务，安全开发
-npm test                  # 运行全量 Vitest 测试套件
-npm run start:desktop     # 启动桌面开发版
+npm run dev:sandbox       # 隔离沙盒与模拟服务
+npm test                  # 运行全量 Vitest 测试（100+ 测试文件）
+npm run start:desktop     # 启动 Electron 桌面端
 ```
 
-安装包构建：`npm run dist:mac`、`npm run dist:win`、`npm run dist:linux`。
-
-**第一次贡献**：[用模拟目录测试翻页](CONTRIBUTING.md#first-pr) · [入门任务](https://github.com/Audrey-cn/agent-dispatch/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [供应商共测 (#12)](https://github.com/Audrey-cn/agent-dispatch/issues/12) · [托盘反馈 (#15)](https://github.com/Audrey-cn/agent-dispatch/issues/15)
+**欢迎参与**：[首个 PR 指南](CONTRIBUTING.md#first-pr) · [入门任务](https://github.com/Audrey-cn/agent-dispatch/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [供应商共测 (#12)](https://github.com/Audrey-cn/agent-dispatch/issues/12) · [托盘反馈 (#15)](https://github.com/Audrey-cn/agent-dispatch/issues/15)
 
 ---
 
