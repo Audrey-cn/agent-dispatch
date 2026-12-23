@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.0.15",
+    "zh": [
+      "系统语言自动适配：按 LC_ALL、LC_MESSAGES、LANG、LANGUAGE 与系统/浏览器 locale 自动选择首屏语言，非中文环境默认显示英文，中文环境保持默认中文。",
+      "新增英文优先旗舰主页、3 列实机桌面工作台画廊与同步中文文档 README.zh-CN.md，方便国际用户与 Linux AppImage 目录快速了解与安装。"
+    ],
+    "en": [
+      "Automatic locale detection: reads LC_ALL, LC_MESSAGES, LANG, LANGUAGE, and OS/browser locale on first run so non-Chinese environments launch in English by default while Chinese locales stay Chinese.",
+      "Refreshed English-first README with a 3-column desktop workbench gallery and synchronized Chinese docs (README.zh-CN.md) for international and Linux AppImage users."
+    ]
+  },
+  {
     "version": "1.0.14",
     "zh": [
       "SSE 原始行缓冲限制：四种上游协议共用单行 16 Mi UTF-16 代码单元上限，超限立即终止响应并释放读取器，避免未换行数据持续累积。",
