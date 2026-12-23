@@ -658,7 +658,7 @@ async function smoke() {
     await wait('[data-vision-probe-primary]:enabled');
     await chooseValue('[data-fallback-mode=vision]','local');
     await wait('[data-vision-probe-relay]:enabled');
-    assert.match(await evaluate("document.querySelector('[data-vision-fallback]').textContent"), /拒收图片|image rejection/i);
+    assert.match(await evaluate("document.querySelector('[data-vision-fallback]').textContent"), /拒收图片|rejected images|image rejection/i);
     assert.deepEqual(imageChecks, ['demo-chat']);
     await click('[data-vision-probe-relay]');
     await wait('[data-vision-recommend]:enabled');
