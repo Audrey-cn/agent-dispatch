@@ -86,7 +86,7 @@ declare global { interface Window { dispatchDesktop?: {version?():Promise<string
   agents?: AgentAPI;
   openCcSwitch?(app:string, model?:string):Promise<boolean>;
   remindLater?(version:string):Promise<void>;
-  installUpdate?(version:string):Promise<UpdateState|undefined>;cancelUpdate?():Promise<void>;highlights?(legacy:boolean,ack:boolean):Promise<string|null>;manageBridge?():Promise<void>;showTray?():Promise<void>;routesChanged?(restart?:boolean):Promise<void>;setLanguage?(lang:'zh'|'en'):Promise<void>;platform?:string;getConnection():Promise<Connection>;openDeck():Promise<void>;getPrefs?():Promise<DesktopPrefs>;setPrefs?(patch:Partial<DesktopPrefs>):Promise<DesktopPrefs>;onNavigate?(cb:(page:string)=>void):()=>void;onOpenDiagnostics?(cb:()=>void):()=>void;onRefreshState?(cb:()=>void):()=>void;onUpdateAvailable?(cb:(info:UpdateState)=>void):()=>void} } }
+  installUpdate?(version:string):Promise<UpdateState|undefined>;cancelUpdate?():Promise<void>;highlights?(legacy:boolean,ack:boolean):Promise<string|null>;manageBridge?():Promise<void>;showTray?():Promise<void>;routesChanged?(restart?:boolean):Promise<void>;setLanguage?(lang:'zh'|'en'):Promise<void>;initialLanguage?:'zh'|'en';platform?:string;getConnection():Promise<Connection>;openDeck():Promise<void>;getPrefs?():Promise<DesktopPrefs>;setPrefs?(patch:Partial<DesktopPrefs>):Promise<DesktopPrefs>;onNavigate?(cb:(page:string)=>void):()=>void;onOpenDiagnostics?(cb:()=>void):()=>void;onRefreshState?(cb:()=>void):()=>void;onUpdateAvailable?(cb:(info:UpdateState)=>void):()=>void} } }
 export interface LocalHistory {
  days:number; entries:{ id:string; timestamp:string; slotId:string; upstreamId:string; targetModel:string; statusCode:number;totalMs:number;tokens?:number;failovers:number }[];
 }

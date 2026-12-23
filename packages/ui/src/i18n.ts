@@ -337,6 +337,19 @@ export const useLang=():Lang=>useContext(I18nContext);
 
 export const useI18n=():{lang:Lang;t:Dict}=>{const lang=useLang();return {lang,t:getDict(lang)}};
 
-export const loadLang=():Lang=>localStorage.getItem('dispatch-lang')==='en'?'en':'zh';
+export const detectLang=(saved:string|null|undefined,desktopLang?:string|null,browserLangs?:readonly string[]):Lang=>{
+  if(saved==='en'||saved==='zh')return saved;
+  if(desktopLang==='en'||desktopLang==='zh')return desktopLang;
+  const primary=browserLangs?.find(Boolean);
+  if(primary&&/^zh(?:[-_.]|$)/i.test(primary.trim()))return 'zh';
+  return 'en';
+};
+
+export const loadLang=():Lang=>{
+  const saved=typeof localStorage!=='undefined'?localStorage.getItem('dispatch-lang'):null;
+  const desktopLang=typeof window!=='undefined'?window.dispatchDesktop?.initialLanguage:undefined;
+  const browserLangs=typeof navigator!=='undefined'?(navigator.languages?.length?navigator.languages:[navigator.language]):[];
+  return detectLang(saved,desktopLang,browserLangs);
+};
 
 export const saveLang=(lang:Lang):void=>localStorage.setItem('dispatch-lang',lang);
