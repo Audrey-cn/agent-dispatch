@@ -5,6 +5,7 @@ import type {DesktopPrefs,UpdateState} from './update-types.js';
 declare const location: { readonly protocol: string };
 export interface DispatchDesktopBridge {
   platform: NodeJS.Platform;
+  initialLanguage?: "zh" | "en";
   openCcSwitch(app:string, model?:string):Promise<boolean>;
   version():Promise<string>;
   getUpdateState(): Promise<UpdateState | null>;
@@ -38,8 +39,18 @@ let pendingDiagnostics=false;
 let diagnostics:(()=>void)|undefined;
 ipcRenderer.on("dispatch:navigate", (_event,page:string)=>{if(navigate)navigate(page);else pendingPage=page});
 ipcRenderer.on("dispatch:open-diagnostics",()=>{if(diagnostics)diagnostics();else pendingDiagnostics=true});
+function detectPosixInitialLanguage(env: NodeJS.ProcessEnv): "zh" | "en" | undefined {
+  for (const key of ["LC_ALL", "LC_MESSAGES", "LANG"] as const) {
+    const raw = env[key]?.trim();
+    if (raw) return /^zh(?:[-_.]|$)/i.test(raw) ? "zh" : "en";
+  }
+  const first = env.LANGUAGE?.split(":").map(part => part.trim()).find(Boolean);
+  if (first) return /^zh(?:[-_.]|$)/i.test(first) ? "zh" : "en";
+  return undefined;
+}
 const api: DispatchDesktopBridge = {
   platform: process.platform,
+  initialLanguage: detectPosixInitialLanguage(process.env),
   openCcSwitch: (app, model) => ipcRenderer.invoke("dispatch:open-cc-switch", app, model),
   version: () => ipcRenderer.invoke("dispatch:version"),
   getUpdateState: () => ipcRenderer.invoke("dispatch:get-update-state"),

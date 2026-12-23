@@ -15,6 +15,7 @@ import type { DesktopPrefs, UpdateState } from './update-types.js';
 import type { IpcContext, DispatchServer } from './ipc/context.js';
 import { registerAppIpc } from './ipc/app.js';
 import { registerUpdatesIpc } from './ipc/updates.js';
+import { resolveDesktopLanguage } from './locale.js';
 import { net, app, screen, BrowserWindow, dialog, Menu, nativeImage, Notification, shell, Tray } from "electron";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -41,7 +42,7 @@ const localClients = app.isPackaged && !UI_DEV_URL && !process.env.DISPATCH_CONF
   !Object.keys(process.env).some(key => key.startsWith("DISPATCH_SMOKE_"));
 let agents: AgentManager;
 const LANGUAGE_PATH = join(DATA_DIR, "language.txt");
-let language = "zh";
+let language: string = resolveDesktopLanguage(null, process.env);
 const L = (zh: string, en: string) => language === "en" ? en : zh;
 const PREFS_PATH = join(DATA_DIR, "desktop-prefs.json");
 const LINUX_AUTOSTART_PATH = join(homedir(), ".config", "autostart", "dispatch.desktop");
@@ -779,7 +780,9 @@ if (!hasSingleInstanceLock) {
   app.whenReady().then(async () => {
     if (legacyLaunchConflict(process.env)) throw Error("Update launch options to the DISPATCH_ prefix first.");
     const migrated = localClients && await migrateGateway(DATA_DIR, app.getPath("appData"), app.getPath("userData"), PORT);
-    try { if (readFileSync(LANGUAGE_PATH, "utf8") === "en") language = "en"; } catch { /* first run */ }
+    let savedLang: string | null = null;
+    try { savedLang = readFileSync(LANGUAGE_PATH, "utf8"); } catch { /* first run */ }
+    language = resolveDesktopLanguage(savedLang, process.env, app.getLocale());
     // A replacement at the same path can leave the previous artwork on the running tile.
     if (process.platform === "darwin") {
       const icon = join(brandingDir, "DispatchDock.png");
