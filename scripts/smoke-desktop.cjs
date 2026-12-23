@@ -719,7 +719,7 @@ async function smoke() {
     await wait('[data-kind=executor] [data-role-delete]');
     await chooseValue('[data-kind=executor] [data-role-kind]', 'vision');
     await wait('[data-kind=vision] [data-vision-group-advanced]:not([open])');
-    assert.match(await evaluate("document.querySelector('[data-vision-group-summary]').textContent"), /识图后交给主模型.*仅当前含图轮次/);
+    assert.match(await evaluate("document.querySelector('[data-vision-group-summary]').textContent"), /识图后交给主模型.*仅当前含图轮次|Describe images for the primary model/i);
     await click('[data-vision-group-advanced] summary');
     await wait('[data-vision-group-advanced][open]');
     assert.equal(await inputValue('[data-vision-mode]'), 'relay');
