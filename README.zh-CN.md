@@ -42,6 +42,30 @@ guarantees:
 
 ---
 
+## 🖥️ 桌面工作台实机界面
+
+<table>
+  <tr>
+    <td align="center" width="33.3%">
+      <a href="docs/assets/ui-orchestration.png"><img src="docs/assets/ui-orchestration.png" alt="模型编排工作台" width="100%" /></a><br />
+      <strong>模型编排工作台</strong><br />
+      <sub>单模型与协同编排组 · 一键连通性测试</sub>
+    </td>
+    <td align="center" width="33.3%">
+      <a href="docs/assets/ui-inspector.png"><img src="docs/assets/ui-inspector.png" alt="实时请求审计与备援链路" width="100%" /></a><br />
+      <strong>实时请求审计</strong><br />
+      <sub>503 显式备援轨迹 · 耗时与用量明细</sub>
+    </td>
+    <td align="center" width="33.3%">
+      <a href="docs/assets/ui-takeover.png"><img src="docs/assets/ui-takeover.png" alt="一键可逆客户端接管" width="100%" /></a><br />
+      <strong>一键可逆接管</strong><br />
+      <sub>Claude Code / Codex 接入 · 随时快照还原</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## ⚡ 为什么需要 Dispatch
 
 | 编程 Agent 常见翻车现场 | Dispatch 本地帮你兜住 |

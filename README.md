@@ -42,6 +42,30 @@ guarantees:
 
 ---
 
+## 🖥️ Desktop Workbench Preview
+
+<table>
+  <tr>
+    <td align="center" width="33.3%">
+      <a href="docs/assets/ui-orchestration.png"><img src="docs/assets/ui-orchestration.png" alt="Model Orchestration Workbench" width="100%" /></a><br />
+      <strong>Model Orchestration</strong><br />
+      <sub>Single slots &amp; role groups · Live model probe</sub>
+    </td>
+    <td align="center" width="33.3%">
+      <a href="docs/assets/ui-inspector.png"><img src="docs/assets/ui-inspector.png" alt="Live Request Inspector & Failover Trace" width="100%" /></a><br />
+      <strong>Live Request Inspector</strong><br />
+      <sub>Explicit 503 failover trace · Latency &amp; tokens</sub>
+    </td>
+    <td align="center" width="33.3%">
+      <a href="docs/assets/ui-takeover.png"><img src="docs/assets/ui-takeover.png" alt="Reversible Client Takeover" width="100%" /></a><br />
+      <strong>Reversible Client Takeover</strong><br />
+      <sub>One-click Claude Code / Codex binding · Snapshot rollback</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## ⚡ Why Dispatch
 
 | When Your Agent Breaks | What Dispatch Does Locally |
