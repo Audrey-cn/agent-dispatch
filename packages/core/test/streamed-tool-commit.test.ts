@@ -27,12 +27,12 @@ const streams = {
     truncated: { type: "response.incomplete", response: { incomplete_details: { reason: "max_output_tokens" }, usage } },
   },
 };
-function run(protocol: keyof typeof streams | "google-native", events: unknown[], isStream = true) {
+function run(protocol: keyof typeof streams | "google-native", events: unknown[], isStream = true, wire?: string) {
   const frames: GenAIStreamFrame[] = [];
   const progress = vi.fn();
   const settle = vi.fn();
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected second request"))
-    .mockResolvedValueOnce(isStream ? new Response(events.map(x => "data: " + JSON.stringify(x) + "\n\n").join("")) : Response.json(events[0]));
+    .mockResolvedValueOnce(isStream ? new Response(wire ?? events.map(x => "data: " + JSON.stringify(x) + "\n\n").join("")) : Response.json(events[0]));
   const ctx: AdapterContext = {
     upstream: { protocol, name: "fixture", id: "fixture", enabled: true, apiKey: "fixture",
       baseUrl: "https://fixture.invalid", sanitizer: { ...DEFAULT_SANITIZER_FLAGS } },
@@ -148,6 +148,17 @@ describe("Google native streamed tool completion", () => {
     await expect(t.execute()).rejects.toMatchObject({ statusCode: 502 });
     expect(t.tools()).toEqual([]);
     expect(t.settle).toHaveBeenCalledWith(502, usageMetadata);
+  });
+  it("rejects a truncated multiline tool event at EOF without releasing a tool", async () => {
+    const frame = { candidates: [{ content: { parts: [{ functionCall: { name: "save", args: { key: "item" } } }] },
+      finishReason: "STOP" }], usageMetadata: usage };
+    const json = JSON.stringify(frame);
+    const split = json.indexOf('"finishReason"');
+    const wire = "data: " + json.slice(0, split) + "\ndata: " + json.slice(split, -1) + "\n";
+    const t = run("google-native", [], true, wire);
+    await expect(t.execute()).rejects.toMatchObject({ statusCode: 502, message: "Upstream sent malformed SSE JSON" });
+    expect(t.frames).toEqual([]);
+    expect(t.tools()).toEqual([]);
   });
   it("waits for the matching candidate, preserving image data and the original signature", async () => {
     const t = run("google-native", [first, { candidates: [{ index: 1, finishReason: "STOP" }] },

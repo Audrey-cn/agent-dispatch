@@ -390,6 +390,44 @@ describe("ResilientSseParser", () => {
     ]);
   });
 
+  it("reassembles a multiline JSON event across LF and split CRLF boundaries", () => {
+    const parser = new ResilientSseParser();
+    expect(parser.push('data: {"text":\r')).toEqual([]);
+    expect(parser.push('\ndata: "hello"}\r')).toEqual([]);
+    expect(parser.push('\n\r\n')).toEqual([
+      { type: "data", payload: '{"text":\n"hello"}' },
+    ]);
+  });
+
+  it("keeps multiline reassembly across comments and emits following events", () => {
+    const parser = new ResilientSseParser();
+    expect(parser.push('data: {"text":\n: keep-alive\n')).toEqual([]);
+    expect(parser.push('data: "hello"}\n\n')).toEqual([
+      { type: "data", payload: '{"text":\n"hello"}' },
+    ]);
+    expect(parser.push('data: {"next":1}\ndata: {"after":2}\ndata:[DONE]\n')).toEqual([
+      { type: "data", payload: '{"next":1}' },
+      { type: "data", payload: '{"after":2}' },
+      { type: "done" },
+    ]);
+  });
+
+  it("reassembles glued frames after a multiline event once it is complete", () => {
+    const parser = new ResilientSseParser();
+    expect(parser.push('data: {"text":\ndata: "hello"}data: {"b":2}\n')).toEqual([
+      { type: "data", payload: '{"text":\n"hello"}' },
+      { type: "data", payload: '{"b":2}' },
+    ]);
+  });
+
+  it("emits a truncated multiline payload once at EOF for JSON validation", () => {
+    const parser = new ResilientSseParser();
+    expect(parser.push('data: {"text":\ndata: "hello"')).toEqual([]);
+    expect(parser.flush()).toEqual([
+      { type: "data", payload: '{"text":\n"hello"' },
+    ]);
+  });
+
   it("accepts missing space after data: and [DONE]", () => {
     const parser = new ResilientSseParser();
     expect(parser.push('data:{"x":1}\ndata:[DONE]\n')).toEqual([
@@ -487,6 +525,17 @@ describe("SSE adapter events", () => {
     const value = { text: "Example ] data: hello" };
     const response = new Response("data: " + JSON.stringify(value) + "\n\n");
     await expect(collect<typeof value>(response)).resolves.toEqual([value]);
+  });
+
+  it("reassembles a multiline JSON event exactly once", async () => {
+    const value = { text: "hello" };
+    const response = new Response('data: {"text":\r\ndata: "hello"}\r\n\r\n');
+    await expect(collect<typeof value>(response)).resolves.toEqual([value]);
+  });
+
+  it("rejects a truncated multiline JSON event at EOF", async () => {
+    const response = new Response('data: {"text":\ndata: "hello"\n');
+    await expect(collect<unknown>(response)).rejects.toThrow("malformed SSE JSON");
   });
 
   it("still fails on malformed JSON", async () => {
