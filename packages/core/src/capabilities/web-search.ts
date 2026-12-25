@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { searchIntent } from "../adapters/search-tools.js";
 import { dispatchFetch } from "../adapters/transport.js";
 import type {
@@ -12,7 +13,7 @@ export interface WebSearchResultItem {
 }
 
 export interface WebSearchExecutionResult {
-  provider: "tavily" | "bocha" | "brave" | "searxng" | "google-news-rss" | "bing-rss" | "wikipedia" | "live-weather" | "tech-api";
+  provider: "tavily" | "bocha" | "brave" | "searxng" | "google-news-rss" | "bing-rss" | "wikipedia" | "live-weather" | "tech-api" | "monid";
   query: string;
   results: WebSearchResultItem[];
   elapsedMs: number;
@@ -77,6 +78,48 @@ export function parseBingRssXml(xml: string, maxResults = 5): WebSearchResultIte
     }
   }
   return items;
+}
+
+async function searchMonid(query: string, apiKey: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
+  type Row = { title?: string; url?: string; text?: string };
+  type Run = {
+    runId?: string;
+    status?: string;
+    providerResponse?: { httpStatus?: number };
+    output?: Row[] | { results?: Row[] };
+  };
+  const options = {
+    redirect: "error" as const,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+  };
+  const api = "https://api.monid.ai";
+  const res = await dispatchFetch(`${api}/v1/run`, {
+    ...options, method: "POST",
+    body: JSON.stringify({
+      provider: "everyinfra", endpoint: "/web/search",
+      input: { body: { keyword: query, limit: maxResults } },
+    }),
+  });
+  if (!res.ok) throw new Error(`Monid HTTP ${res.status}`);
+  let run = await res.json() as Run;
+  if (res.status === 202) {
+    if (!run.runId) throw new Error("Missing Monid run ID");
+    const url = `${api}/v1/runs/${encodeURIComponent(run.runId)}`;
+    while (!["COMPLETED", "FAILED", "TIMED_OUT", "STOPPED", "BLOCKED"].includes(run.status ?? "")) {
+      await delay(2_000, undefined, { signal: options.signal });
+      const poll = await dispatchFetch(url, { ...options, method: "GET" });
+      if (!poll.ok) throw new Error(`Monid HTTP ${poll.status}`);
+      run = await poll.json() as Run;
+    }
+  }
+  if (run.status && run.status !== "COMPLETED") throw new Error(`Monid run ${run.status}`);
+  const status = run.providerResponse?.httpStatus;
+  if (status && status >= 400) throw new Error(`EveryInfra HTTP ${status}`);
+  const rows = Array.isArray(run.output) ? run.output : run.output?.results ?? [];
+  return rows.filter(r => r.title && r.url && /^https?:\/\//i.test(r.url))
+    .slice(0, maxResults)
+    .map(r => ({ title: r.title!, url: r.url!, snippet: (r.text ?? "").slice(0, 320) }));
 }
 
 async function searchTavily(query: string, apiKey: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
@@ -230,6 +273,11 @@ export async function runExternalSearchCascade(
   // one service, never the next configured key or an unrelated free service.
   let run: (() => Promise<WebSearchResultItem[]>) | undefined;
   switch (mode) {
+    case "monid": {
+      const apiKey = process.env.MONID_API_KEY?.trim();
+      if (apiKey) run = () => searchMonid(query, apiKey, maxResults, signal);
+      break;
+    }
     case "tavily":
       if (resolvedKeys.tavily) run = () => searchTavily(query, resolvedKeys.tavily!, maxResults, signal);
       break;

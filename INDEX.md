@@ -16,6 +16,7 @@
 | 扩展分区与开关 | [草稿和保存](packages/ui/src/components/CapabilitiesDeck.tsx) · [分流开关](packages/ui/src/components/capabilities/RoutingSection.tsx) · [测试](packages/ui/test/capabilities-deck.test.ts) |
 | 生图与用量 | [生图协议](packages/core/src/capabilities/image-sidecar.ts) · [MCP](packages/core/src/routes/mcp.ts) · [网关体检](packages/core/src/inspector/diagnostics.ts) |
 | 单模型例外与日志跳转 | [高级设置](packages/ui/src/components/SlotFallbackMode.tsx) · [异常识别](packages/ui/src/components/inspector/analyze.ts) · [请求详情](packages/ui/src/components/inspector/RequestDetails.tsx) |
+| Monid（EveryInfra） | [外部搜索](packages/core/src/capabilities/web-search.ts) · [模拟测试](packages/core/test/monid-search.test.ts) |
 | 联网搜索 | [工具选择与参数](packages/core/src/adapters/search-tools.ts) · [授权和路由](packages/core/src/capabilities/search-policy.ts) · [搜索设置](packages/ui/src/components/capabilities/SearchSection.tsx) |
 | 供应商网络 | [体检](packages/ui/src/components/DiagnosticsModal.tsx) · [管理接口](packages/core/src/routes/admin.ts) · [网络设置测试](packages/core/test/network-mode.test.ts) |
 | Windows 安装与回滚 | [安装路径检查](scripts/nsis-path-check.mjs) · [更新助手](apps/desktop/src/windows-update.ts) · [真实安装验证](scripts/smoke-windows-installer.mjs) · [回滚测试](packages/ui/test/windows-update.test.ts) |
