@@ -2,6 +2,9 @@
 
 | 范围 | 入口 |
 | --- | --- |
+| 工作台外观与信号 | [统一 Token](packages/ui/src/tokens.css) · [主题与动效控制](packages/ui/src/useThemeLang.ts) · [生效信号流](packages/ui/src/components/EffectiveSignalFlow.tsx) · [回归](packages/ui/test/effective-signal-flow.test.ts) |
+| 用量与请求指标 | [参考单价](packages/core/src/inspector/builtin-pricing.ts) · [预算](packages/core/src/inspector/usage-budget.ts) · [请求指标](packages/ui/src/components/inspector/analyze.ts) · [回归](packages/ui/test/inspector-metrics.test.ts) |
+| 客户端与编排 | [接管与档位](packages/core/src/config/agent-manager.ts) · [重启接口](packages/core/src/routes/admin.ts) · [客户端设置](packages/ui/src/components/AgentAccess.tsx) · [令牌输入](packages/ui/src/components/TokenInput.tsx) |
 | 首次配置与模板 | [来源与验收](docs/model-presets.md) · [供应商和套餐](packages/core/src/router/provider-presets.ts) · [模型参数](packages/core/src/router/model-defaults.ts) · [入库](packages/ui/src/provider-catalog.ts) |
 | 导入与模型目录 | [CC Switch](packages/core/src/router/cc-switch-import.ts) · [粘贴导入](packages/core/src/router/smart-import.ts) · [目录查询](packages/core/src/router/models-discovery.ts) · [导入回归](packages/core/test/cc-switch-import.test.ts) |
 | 供应商与编排图标 | [品牌匹配](packages/ui/src/components/ProviderIcon.tsx) · [供应商](packages/ui/src/components/UpstreamsVault.tsx) · [模型编排](packages/ui/src/components/RouteWorkbench.tsx) |

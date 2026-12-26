@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type UpstreamProfile, type UpstreamProtocol } from "../types.js";
-import { parseCodexAccount, readRowsReadOnly, DEFAULT_CC_SWITCH_DB_PATH } from "./cc-switch-import.js";
+import { isGatewayLoopback, parseCodexAccount, readRowsReadOnly, DEFAULT_CC_SWITCH_DB_PATH } from "./cc-switch-import.js";
 import { applyAccounts, previewAccounts, type Account, type AccountChoice, type AccountMatch } from "./account-import.js";
 import { type BridgeStore, isUpstreamProtocol, validateUpstreamUrl } from "./store.js";
 import { PROVIDER_PRESETS, findProviderPreset } from "./provider-presets.js";
@@ -44,15 +44,6 @@ function maskSecret(key: string): string {
 
 function normalizeUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
-}
-
-function isLoopbackHost(url: URL): boolean {
-  const host = url.hostname.toLowerCase();
-  return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
-}
-
-function isOllamaLocal(url: URL): boolean {
-  return isLoopbackHost(url) && (url.port === "11434" || url.hostname.toLowerCase() === "ollama");
 }
 
 function str(value: unknown): string {
@@ -111,7 +102,7 @@ function scanLocalDirectTools(): InternalLocalCandidate[] {
     const defaultModel = str(env.ANTHROPIC_MODEL) || str(env.ANTHROPIC_DEFAULT_SONNET_MODEL);
     try {
       const parsed = validateUpstreamUrl(baseUrl);
-      if (apiKey && !isLoopbackHost(parsed)) {
+      if (apiKey && !isGatewayLoopback(parsed)) {
         const inferred = inferProtocolAndHint(baseUrl, "anthropic");
         out.push({
           sourceId: "local-claude-code",
@@ -138,7 +129,7 @@ function scanLocalDirectTools(): InternalLocalCandidate[] {
     try {
       const toml = existsSync(codexTomlPath) ? readFileSync(codexTomlPath, "utf8") : "";
       const account = parseCodexAccount(toml, str(codexAuth?.OPENAI_API_KEY), "codex");
-      if (account?.apiKey && !isLoopbackHost(validateUpstreamUrl(account.baseUrl))) {
+      if (account?.apiKey && !isGatewayLoopback(validateUpstreamUrl(account.baseUrl))) {
         const inferred = inferProtocolAndHint(account.baseUrl, account.protocol);
         out.push({
           sourceId: "local-codex",
@@ -166,7 +157,7 @@ function scanLocalDirectTools(): InternalLocalCandidate[] {
     const defaultModel = str(env.GEMINI_MODEL);
     try {
       const parsed = validateUpstreamUrl(baseUrl);
-      if (apiKey && !isLoopbackHost(parsed)) {
+      if (apiKey && !isGatewayLoopback(parsed)) {
         out.push({
           sourceId: "local-gemini-cli",
           source: "gemini-cli",
@@ -198,7 +189,7 @@ function scanLocalDirectTools(): InternalLocalCandidate[] {
       if (!baseUrl) continue;
       try {
         const parsed = validateUpstreamUrl(baseUrl);
-        if (isLoopbackHost(parsed) && !isOllamaLocal(parsed)) continue;
+        if (isGatewayLoopback(parsed)) continue;
         const npmPkg = str(cfg?.npm);
         const inferred = inferProtocolAndHint(baseUrl, npmPkg);
         const modelsObj = (cfg?.models && typeof cfg.models === "object") ? cfg.models as Record<string, unknown> : {};
@@ -384,7 +375,7 @@ export function parseSmartImportText(
     } catch {
       return;
     }
-    if (isLoopbackHost(parsedUrl) && !isOllamaLocal(parsedUrl)) return;
+    if (isGatewayLoopback(parsedUrl)) return;
 
     const inferred = inferProtocolAndHint(rawUrl, contextText, explicitProtocol);
     const protocol = inferred.protocol;
@@ -489,7 +480,7 @@ export function applyParsedImportCandidates(
     let url: URL;
     try { url = validateUpstreamUrl(baseUrl); }
     catch { continue; }
-    if (isLoopbackHost(url) && !isOllamaLocal(url)) continue;
+    if (isGatewayLoopback(url)) continue;
     accounts.push({ ...item, sourceId, baseUrl, apiKey: item.apiKey.trim(),
       name: item.name.trim() || url.hostname, defaultModel: item.defaultModel?.trim() || item.enabledModels?.[0] });
   }

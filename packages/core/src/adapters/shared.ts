@@ -247,10 +247,11 @@ export async function requireOk(response: Response): Promise<void> {
   const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"), limited ? 86_400_000 : undefined);
   let isContextOverflow = response.status === 413;
   let rawText = "";
-  if (response.status === 400 || response.status === 413 || response.status === 422 || response.status === 429 || response.status >= 500) {
+  if (response.status === 403 || response.status === 400 || response.status === 413 || response.status === 422 || response.status === 429 || response.status >= 500) {
     try {
-      rawText = (await response.text()).slice(0, 2048);
-      if (!limited && isContextOverflowText(rawText)) isContextOverflow = true;
+      const probeText = (await response.text()).slice(0, 2048);
+      if (response.status !== 403) rawText = probeText;
+      if (!limited && isContextOverflowText(probeText)) isContextOverflow = true;
     } catch {
       // Ignore body read failure.
     }

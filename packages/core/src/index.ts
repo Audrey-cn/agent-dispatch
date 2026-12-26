@@ -29,3 +29,5 @@ export { localAccessKey } from "./config/access.js";
 export { readImage as readClientImage, writeImage as writeClientImage, privateFile as privateClientFile } from "./config/agent-files.js";
 export { parse as parseClientToml } from "smol-toml";
 export { modify as modifyClientJson, applyEdits as editClientJson, parseTree as readClientJsonTree } from "jsonc-parser";
+
+export { lookupBuiltinModelPrice, estimateReferenceUsd, type BuiltinModelPrice, type ReferenceCostEstimate } from "./inspector/builtin-pricing.js";

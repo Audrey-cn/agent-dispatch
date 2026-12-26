@@ -33,6 +33,7 @@
 .provider-icon[data-provider-brand="together"] { --provider-art: url('./provider-icons/together-color.svg'); }
 .provider-icon[data-provider-brand="perplexity"] { --provider-art: url('./provider-icons/perplexity-color.svg'); }
 .provider-icon[data-provider-brand="aihubmix"] { --provider-art: url('./provider-icons/aihubmix-color.svg'); }
+.provider-icon[data-provider-brand="stepfun"] { --provider-art: url('./provider-icons/stepfun-color.svg'); }
 
 .provider-icon[data-provider-brand="kimi"] { --provider-mask: url('./agent-icons/kimi.svg'); }
 .provider-icon[data-provider-brand="opencode"] { --provider-mask: url('./agent-icons/opencode.svg'); }

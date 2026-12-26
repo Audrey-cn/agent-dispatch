@@ -2,6 +2,38 @@ import { continuationReason, continuationSummary, repeatedToolCall, toolWarning 
 import type { RecordEntry, RedactedErrorLogEntry, SanitizerAuditEvent, Slot, StatsPeriod, Upstream, UsageStats } from '../../api/client';
 import { guardCount } from './constants';
 
+import { parseModelEffort } from '../../../../core/src/sanitizer/effort';
+import { estimateReferenceUsd } from '../../../../core/src/inspector/builtin-pricing';
+
+export function recordOutputTokPerSec(r: Pick<RecordEntry, 'usage' | 'billing' | 'totalMs' | 'firstOutputMs' | 'ttfbMs'>) {
+  const tokens = r.usage?.candidatesTokenCount ?? r.billing?.at(-1)?.usage?.candidatesTokenCount ?? 0;
+  const genMs = r.totalMs - (r.firstOutputMs ?? r.ttfbMs ?? 0);
+  if (tokens > 0 && Number.isFinite(genMs) && genMs >= 150) {
+    return Math.round((tokens / (genMs / 1000)) * 10) / 10;
+  }
+}
+
+export function recordThinkingEffort(r: Pick<RecordEntry, 'sanitizations' | 'slotId' | 'targetModel'>) {
+  for (const audit of r.sanitizations) {
+    if (audit.rule !== 'thinking_effort_mapped') continue;
+    const mapped = /\bto (low|medium|high|xhigh|max)\b/i.exec(audit.detail);
+    if (mapped) return mapped[1]!.toLowerCase();
+  }
+  return parseModelEffort(r.slotId).effort ?? parseModelEffort(r.targetModel).effort;
+}
+
+export function recordReferenceUsd(r: RecordEntry) {
+  if (r.billing?.length) {
+    let sum: number | undefined;
+    for (const call of r.billing) {
+      const cost = call.estimatedUsd ?? call.referenceUsd;
+      if (cost !== undefined) sum = (sum ?? 0) + cost;
+    }
+    return sum;
+  }
+  if (r.usage) return estimateReferenceUsd(r.targetModel || r.slotId, r.usage, { timestamp: r.timestamp })?.usd;
+}
+
 export type ConfigureRequest = (role:'vision'|'failure'|'search'|'image'|'guard'|'context', slotId:string, upstreamId?:string) => void;
 
 export interface SuspectedContextCeiling {

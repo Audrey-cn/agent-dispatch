@@ -4,6 +4,19 @@
 
 应用只处理客户端发来的网关请求。客户端管理登录和对话，用户指定主模型及可用的辅助与备援规则。网关不创建独立任务、学习模型优先级或要求用户验收工单。新增请求必须有可追溯的触发条件，未知的用量与外部效果必须保留为未知。
 
+## 工作台外观与信号流
+
+- `packages/ui/src/tokens.css` 合并双套 `:root` 变量为单一真源，统一明暗双态与五组强调色（海蓝、松石青、暖琥珀、静谧紫、极简黑白），跨主窗口与托盘实时同步。
+- 顶栏默认以实时网关遥测胶囊替代 605 KB 插画横幅（展示监听端口、接入/槽位数及近 10 分钟成功请求的净解码 `tok/s` 或 P50 首包延迟，点击直达请求与用量），并在「设置 → 通用」保留经典插画横幅切换项。
+- `EffectiveSignalFlow` 在槽位详情中以四节点拓扑展示「入站槽位 → 主路执行 → 识图与联网 → 备援接力」，用实线顺向流光表达激活主干、慢速步进虚线表达热备待命；窄容器（`< 380px`）自动收敛为双列卡片避免横向溢出，窗口失焦、隐藏或开启 `prefers-reduced-motion` 时自动暂停动画以保持后台零额外 GPU 消耗。验证见 `effective-signal-flow.test.ts`、`workbench.test.ts` 与 `scripts/smoke-desktop.cjs`。
+
+## 用量、接管与模型编排
+
+- 内置单价按调用时间估算，DeepSeek V4 使用北京时间分档。参考金额独立累计，只有用户保存的单价参与预算。生成速度从首个输出开始计时，缺失时用首字节时间，低于 150 毫秒时隐藏。短请求的 403 上下文超限只记录分类，错误消息保留状态码。
+- Claude Code 的四个档位可独立选择目录中的模型，空项跟随默认模型。接管预览、目录刷新和恢复使用同一份绑定记录。CC Switch 导入时复制本机密钥，链接保留占位符。
+- macOS 客户端状态与重启分别使用 `GET /admin/client-runtime` 和 `POST /admin/client-restart`。沙盒模拟执行，网关忙时拒绝重启。上下文和输出上限支持 128k、90k、1m 等写法。
+- 用 `npm run typecheck`、`npm run lint` 和 Vitest 复核。参考金额与预算隔离见 `builtin-pricing.test.ts`，短请求见 `tier-a-regressions.test.ts`，档位与恢复见 `agent-manager.test.ts`，重启见 `local-recovery.test.ts`，界面指标与输入见 `inspector-metrics.test.ts` 和 `orchestration-context.test.ts`。
+
 ## 请求路径
 
 客户端 → 本机认证 → 入站格式转换 → 槽位与明确规则 → 请求修复与可选辅助 → 上游 → 流式或完整响应 → 请求与用量。

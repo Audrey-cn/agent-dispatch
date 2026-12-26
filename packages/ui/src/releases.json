@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.0.16",
+    "zh": [
+      "工作台视觉与信号流升级：合并统一明暗与五色主题 Token，顶栏默认升级为实时遥测胶囊（可选经典横幅），槽位与编排组新增微动效生效信号流拓扑图。",
+      "可观测性与客户端编排：内置 83+ 模型参考单价（含 DeepSeek V4 北京时间错峰估算）、扣除首包后的真实解码 tok/s，支持 Claude Code 四档独立绑定与桌面客户端安全重启。",
+      "网关协议加固与预设更新：支持多行 SSE JSON 重组、大上下文 403 免误判密钥失效、中档工具任务 28K 思考守护、Gemini 非字符枚举清理，并新增阶跃星辰 StepFun 等最新模型预设。"
+    ],
+    "en": [
+      "Workbench & signal flow: unified 5-accent tokens, a live topbar telemetry capsule (classic banner optional), and an animated signal-flow diagram for slots and groups.",
+      "Observability & client tiers: 83+ built-in reference rates (with DeepSeek V4 off-peak tiers), net decode tok/s, Claude Code 4-tier bindings, and safe desktop client restarts.",
+      "Protocol hardening & presets: multiline SSE JSON reassembly, 403 context-limit key protection, 28K medium tool thought guard, Gemini enum stringification, and StepFun presets."
+    ]
+  },
+  {
     "version": "1.0.15",
     "zh": [
       "系统语言自动适配：按 LC_ALL、LC_MESSAGES、LANG、LANGUAGE 与系统/浏览器 locale 自动选择首屏语言，非中文环境默认显示英文，中文环境保持默认中文。",

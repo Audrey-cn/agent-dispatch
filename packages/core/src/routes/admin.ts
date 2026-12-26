@@ -14,7 +14,7 @@ import { getDispatchMcpStatus, resolveAntigravityMcpConfigPath } from "../capabi
 import { runExternalSearchCascade } from "../capabilities/web-search.js";
 import { object } from "../config/atomic.js";
 import { exchange } from "../config/exchange.js";
-import { desktopRunning, restartDesktop } from "../config/restart.js";
+import { clientDesktopRunning, restartClientDesktop } from "../config/restart.js";
 import { SyncConflict, SyncUnverified } from "../config/secure-sync.js";
 import { TakeoverConflict } from "../config/takeover.js";
 import { runGlobalDiagnostics } from "../inspector/diagnostics.js";
@@ -542,38 +542,50 @@ export async function handleAdmin(
     // Keep serving existing image clients. Host configuration belongs to the host.
     case "POST /admin/mcp/install":
       return json(res, 410, { error: "Client integration management is no longer available." });
+    case "GET /admin/client-runtime":
+    case "POST /admin/client-restart":
     case "GET /admin/antigravity/runtime":
     case "POST /admin/antigravity/restart": {
+      const legacy = url.pathname.startsWith("/admin/antigravity/");
+      const input = !legacy && req.method === "POST" ? object(await readBody(req)) : undefined;
+      const client = legacy ? "antigravity" : input ? input.client : url.searchParams.get("client");
+      if (client !== "antigravity" && client !== "claude-desktop" && client !== "codex") {
+        throw new UpstreamError(400, "Unknown desktop client");
+      }
+      if (input?.launchOnly !== undefined && typeof input.launchOnly !== "boolean") {
+        throw new UpstreamError(400, "Invalid launchOnly");
+      }
+      const name = client === "antigravity" ? "Antigravity Desktop" : client === "codex" ? "Codex" : "Claude Desktop";
       const realAgyConfig = resolve(join(homedir(), ".gemini", "config", "config.json"));
       const isSandboxConfig = Boolean(options.configPath && resolve(options.configPath) !== realAgyConfig);
       const simulate = options.sandbox || isSandboxConfig || process.env.DISPATCH_RESTART_DRY_RUN === "1";
       if (req.method === "GET") {
-        const running = simulate ? true : process.platform === "darwin" ? await desktopRunning().catch(() => null) : null;
-        return json(res, 200, { running, busy: ctx.state.pendingWork > 0 });
+        const running = simulate ? true : process.platform === "darwin" ? await clientDesktopRunning(client).catch(() => null) : null;
+        return json(res, 200, { running, busy: ctx.state.pendingWork > 0 || ctx.clientBusy(client) });
       }
       // The restart POST itself counts as one pending operation.
-      if (ctx.state.pendingWork > 1) return json(res, 200, { restarted: false, busy: true, message: "Gateway busy" });
+      if (ctx.state.pendingWork > 1 || ctx.clientBusy(client)) return json(res, 200, { restarted: false, busy: true, message: "Gateway busy" });
       if (simulate) {
         return json(res, 200, {
           restarted: false,
           simulated: true,
-          message: "沙盒模式已模拟重启 Antigravity（未影响本机真实应用）",
+          message: `沙盒模式已模拟重启 ${name}（未影响本机真实应用）`,
         });
       }
       if (process.platform !== "darwin") {
         return json(res, 200, {
           restarted: false,
-          message: "Auto-restart is currently supported on macOS; please restart Antigravity Desktop manually.",
+          message: `Auto-restart is currently supported on macOS. Please restart ${name} manually.`,
         });
       }
       try {
-        const launchOnly = url.searchParams.get("launchOnly") === "1";
-        await restartDesktop(undefined, launchOnly);
+        const launchOnly = legacy ? url.searchParams.get("launchOnly") === "1" : input?.launchOnly === true;
+        await restartClientDesktop(client, launchOnly);
         return json(res, 200, launchOnly
-          ? { restarted: false, opened: true, message: "Antigravity Desktop 已打开" }
-          : { restarted: true, message: "Antigravity Desktop 已重新启动" });
+          ? { restarted: false, opened: true, message: `${name} 已打开` }
+          : { restarted: true, message: `${name} 已重新启动` });
       } catch {
-        throw new UpstreamError(500, "Restart not confirmed. Check Antigravity and restart manually.");
+        throw new UpstreamError(500, `Restart not confirmed. Check ${name} and restart manually.`);
       }
     }
     case "POST /admin/diagnostics/run": {

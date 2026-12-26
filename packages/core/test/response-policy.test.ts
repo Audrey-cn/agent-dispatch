@@ -15,7 +15,8 @@ describe("task-based thought guard", () => {
     "applies the same task limits to %s", model => {
       const select = (effort: "low" | "medium" | "max", tools: boolean, limit?: number) =>
         resolveTaskGuard(settings, model, effort, tools, limit);
-      expect(select("medium", true, 8192)).toMatchObject({ maxThoughtChars: 16000, maxThoughtMs: 60000 });
+      expect(select("medium", true, 8192)).toMatchObject({ maxThoughtChars: 28000, maxThoughtMs: 120000 });
+      expect(select("low", true, 8192)).toMatchObject({ maxThoughtChars: 16000, maxThoughtMs: 60000 });
       expect(select("low", false, 32768).maxThoughtChars).toBe(16000);
       expect(select("medium", false, 4096).maxThoughtChars).toBe(16000);
       expect(select("medium", false, 8192).maxThoughtChars).toBe(28000);

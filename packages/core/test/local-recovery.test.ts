@@ -330,6 +330,10 @@ it("signals only the request that actually changed Antigravity settings", async 
   expect(await send("takeover/restore", { source: "official" })).toBe("1");
   writeFileSync(path, '{"changed":true}');
   expect(await send("takeover/restore", { source: "official" })).toBeNull();
+  for (const client of ["codex", "claude-desktop"]) {
+    expect(await api("client-runtime?client=" + client)).toEqual({ busy: false, running: true });
+    expect(await api("client-restart", { client, launchOnly: true })).toMatchObject({ simulated: true, restarted: false });
+  }
   expect(await api("antigravity/runtime")).toEqual({ busy: false, running: true });
   expect(await api("antigravity/restart", {})).toMatchObject({ simulated: true, restarted: false });
 });
@@ -345,6 +349,7 @@ it("does not restart while another request is still being processed", async () =
     req.write("{");
     await expect.poll(() => app.activeRequests).toBe(1);
     expect(await api("antigravity/runtime")).toMatchObject({ busy: true });
+    expect(await api("client-restart", { client: "codex" })).toMatchObject({ busy: true, restarted: false });
     expect(await api("antigravity/restart", {})).toMatchObject({ busy: true, restarted: false });
   } finally { req.destroy(); }
   await expect.poll(() => app.activeRequests).toBe(0);

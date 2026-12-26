@@ -311,3 +311,5 @@ SOFTWARE.
   .agent-row[data-client-state] {padding-block:6px}
   .agent-mode-note {padding:5px 0}
 }
+
+.agent-tiers .agent-model { margin-top: 8px; grid-template-columns: 64px minmax(0, 1fr); }

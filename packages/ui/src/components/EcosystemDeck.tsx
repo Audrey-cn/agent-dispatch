@@ -209,6 +209,7 @@ export default function EcosystemDeck({
   const sendImport = async (target: DeepLinkTarget, model?: string) => {
     const attempt: ClientSetup = { mode: 'create', started: Date.now(), target, model, state: 'opening' };
     setSetup(attempt);
+    await copyText('key', '<LOCAL_KEY>');
     let sent = false;
     try {
       sent = await window.dispatchDesktop?.openCcSwitch?.(target.app, model) ?? false;
@@ -263,7 +264,7 @@ export default function EcosystemDeck({
   const showManual = () => { setSetup(null); if (openManual) openManual(); else setImporting(false); };
   if (agents && !importing && !manual) return (
     <>
-      <AgentAccess onConnected={onConnected} openRoutes={openRoutes} configure={configure} hasProviders={hasProviders}
+      <AgentAccess client={client} onConnected={onConnected} openRoutes={openRoutes} configure={configure} hasProviders={hasProviders}
         api={agents} routes={routes} bridge={bridge} manual={showManual} ccSwitch={() => setImporting(true)}
         setupQoder={client && status ? qoder => setSetup({ mode: 'create', started: Date.now(), qoder }) : undefined}/>
       {client && setup?.qoder && <ClientAccess client={client} routes={routes} root={rootUrl} setup={setup}
@@ -417,6 +418,9 @@ export default function EcosystemDeck({
           )}
         </p>
 
+        <p role="status">{copied === 'key'
+          ? L('密钥已复制，可在 CC Switch 中粘贴。', 'Key copied. Paste it in CC Switch.')
+          : L('选择客户端，复制密钥并在 CC Switch 中打开。', 'Choose a client to copy the key and open CC Switch.')}</p>
         <div className="eco-deeplink-grid">
           {importTargets.map((target) => {
             return (

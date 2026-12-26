@@ -138,8 +138,7 @@ export function isKnownOpenAIImageHost(baseUrl: string): boolean {
     const host = new URL(baseUrl).hostname.toLowerCase();
     return (
       host === "api.openai.com" ||
-      host === "apihub.agnes-ai.com" ||
-      host.endsWith(".agnes-ai.com") ||
+      isAgnesHost(host) ||
       host.endsWith(".siliconflow.cn") ||
       host === "api.siliconflow.cn" ||
       host === "api-inference.modelscope.cn" ||
@@ -152,11 +151,26 @@ export function isKnownOpenAIImageHost(baseUrl: string): boolean {
   }
 }
 
+function isAgnesHost(host: string): boolean {
+  return host === "agnes-ai.com" || host.endsWith(".agnes-ai.com");
+}
+
+export function configuredImageModel(upstream: UpstreamProfile, model = "", mode: ImageSidecarMode = "auto"): string {
+  if (!/^agnes-/i.test(model)) return model;
+  if (upstream.protocol === "google-native") return "";
+  if (mode === "custom") return model;
+  try {
+    return isAgnesHost(new URL(upstream.baseUrl).hostname.toLowerCase()) ? model : "";
+  } catch {
+    return "";
+  }
+}
+
 export function defaultImageModelForUpstream(u: UpstreamProfile): string {
   if (u.protocol === "google-native") return "gemini-3.1-flash-lite-image";
   try {
     const host = new URL(u.baseUrl).hostname.toLowerCase();
-    if (host.includes("agnes-ai.com")) return "agnes-image-2.1-flash";
+    if (isAgnesHost(host)) return "agnes-image-2.1-flash";
     if (host.includes("siliconflow")) return "black-forest-labs/FLUX.1-schnell";
     if (host.includes("modelscope.cn")) return "AI-ModelScope/FLUX.1-dev";
     if (host.includes("bigmodel.cn")) return "cogview-4-250304";
@@ -253,7 +267,7 @@ export class CapabilitySidecarStore {
         enabled.find(u => u.protocol === "openai" && isKnownOpenAIImageHost(u.baseUrl));
     }
     const resolvedModel = imgUpstream
-      ? (this.config.image.model || defaultImageModelForUpstream(imgUpstream))
+      ? (configuredImageModel(imgUpstream, this.config.image.model, imageMode) || defaultImageModelForUpstream(imgUpstream))
       : undefined;
 
     return {

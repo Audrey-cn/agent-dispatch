@@ -92,3 +92,34 @@ it('separates billing credentials for the same origin even on different plan pat
   expect(differentPlans(preset('minimax-cn'),preset('minimax-api-cn'))).toBe(true);
   expect(differentPlans(preset('deepseek'),preset('deepseek-anthropic'))).toBe(false);
 });
+
+it('tracks the December 2026 catalog: retired k3, new flagships and the StepFun preset', () => {
+  for (const id of ['kimi-coding', 'kimi-coding-global']) {
+    expect(preset(id).suggestedModels).toEqual(['kimi-for-coding', 'k3.1-pro', 'k3.1-pro-highspeed']);
+    expect(preset(id).hintZh).toContain('262144');
+    expect(preset(id).hintEn).toContain('1M context');
+    expect(preset(id).hintEn).toContain('256K');
+  }
+  for (const id of ['moonshot', 'moonshot-global']) {
+    expect(preset(id).suggestedModels).toEqual(['kimi-k3.1-pro', 'kimi-k3.2-flash', 'kimi-k3']);
+  }
+  for (const id of ['opencode-go', 'opencode-go-openai', 'opencode-api']) {
+    expect(preset(id).suggestedModels).toEqual(['kimi-k3.1-pro', 'deepseek-v4.1-flash', 'mimo-v2.6-pro']);
+  }
+  for (const id of ['ark-coding', 'ark-coding-openai', 'ark-agent', 'ark-agent-anthropic']) {
+    expect(preset(id).suggestedModels).toContain('doubao-seed-2.2-turbo');
+  }
+  expect(preset('qwen').suggestedModels).toEqual(['qwen4-max', 'qwen3-max', 'qwen3-coder-plus', 'qwen3.8-flash']);
+  expect(preset('openai').suggestedModels).toEqual(['gpt-6.3-astra', 'gpt-6.2-sol']);
+  expect(preset('openai-responses').suggestedModels)
+    .toEqual(['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra']);
+  expect(preset('anthropic').suggestedModels)
+    .toEqual(['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5']);
+  expect(preset('google').suggestedModels)
+    .toEqual(['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+  expect(preset('stepfun')).toMatchObject({
+    family: 'stepfun', planType: 'api', protocol: 'openai',
+    baseUrl: 'https://api.stepfun.com/v1', suggestedModels: ['step-5'],
+  });
+  expect(preset('stepfun').suggestedModels).not.toContain('step-5-preview');
+});

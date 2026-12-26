@@ -90,7 +90,7 @@ async function checkTrayGeometry(deck) {
       // The deck owns the settings. Back-to-back synthetic storage writes in
       // the tray can race with the previous theme being saved by the deck.
       await deck.webContents.executeJavaScript(`(() => {
-        const controls = document.querySelectorAll('.setting-appearance select');
+        const controls = document.querySelectorAll('.setting-appearance select:not([data-masthead-select])');
         if (controls.length !== 2) throw Error('Missing appearance controls');
         for (const [index, value] of ${JSON.stringify([lang, theme])}.entries()) {
           const field = controls[index];
@@ -367,11 +367,12 @@ async function smoke() {
   const headers = new Map();
   const checkHeader = async (page) => {
     if (page) await wait('.rail [data-page=' + page + '][aria-current=page]');
-    await wait('.deskbar img[data-agent-banner=dispatch]');
+    await wait('.deskbar .dispatch-masthead');
     const layout = await evaluate(`(async () => {
       const bar = document.querySelector('.workspace-body .deskbar');
       const img = bar.querySelector('img[data-agent-banner=dispatch]');
-      await Promise.all([img.decode(), document.fonts.ready]);
+      const capsule = bar.querySelector(".dispatch-masthead [data-telemetry-capsule]");
+      await Promise.all([img?.decode(), document.fonts.ready]);
       const nav = document.querySelector('.rail [aria-current=page] .nav-title');
       const title = bar.querySelector('h1');
       const bounds = bar.getBoundingClientRect();
@@ -384,8 +385,8 @@ async function smoke() {
         failures.push('health not in sidebar');
       if (!title?.textContent.trim() || title.textContent.trim() !== nav?.textContent.trim()) failures.push('section title');
       if (document.querySelector('.deskbar .desk-sections, .desk-hero-art') ||
-          bar.querySelectorAll('img[data-agent-banner=dispatch]').length !== 1) failures.push('structure');
-      if (!img.naturalWidth || !img.naturalHeight || ![img,...parts].every(el =>
+          bar.querySelectorAll('.dispatch-masthead img[data-agent-banner=dispatch], .dispatch-masthead [data-telemetry-capsule]').length !== 1) failures.push('structure');
+      if ((img && (!img.naturalWidth || !img.naturalHeight)) || ![img || capsule,...parts].every(el =>
         el && el.checkVisibility({opacityProperty:true,visibilityProperty:true}) && el.offsetWidth && el.offsetHeight))
         failures.push('hidden header item');
       if (failures.length) return {failures};
@@ -395,7 +396,9 @@ async function smoke() {
       if (boxes.some((box,i) => i && box.left < boxes[i-1].right-1)) failures.push('overlap');
       const [, , portrait, jump] = boxes;
       const cx = portrait.x + portrait.width/2, cy = portrait.y + portrait.height/2;
-      const art = img.getBoundingClientRect();
+      const art = (img || capsule).getBoundingClientRect();
+      if (capsule && (Math.abs(art.x + art.width/2 - cx) > 1 || Math.abs(art.y + art.height/2 - cy) > 1))
+        failures.push('capsule alignment');
       if (cx < art.left || cx > art.right || cy < art.top || cy > art.bottom) failures.push('empty portrait crop');
       return {failures, key:[innerWidth,innerHeight,document.documentElement.lang,parts[0].ariaExpanded].join('/'),
         metrics:{height:bounds.height,cx,cy,jumpX:jump.x,jumpY:jump.y,healthX:health.x,healthY:health.y}};

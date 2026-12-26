@@ -6,6 +6,7 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 const ttl = 15 * 60_000;
 const maxTasks = 256;
 const maxStalls = 3;
+const maxThoughtStalls = 6;
 
 interface Entry {
   trace: TaskContinuity;
@@ -110,6 +111,7 @@ export class DesktopTasks {
     trace.receipts = Math.max(trace.receipts, receipts);
     const zh = /[\u3400-\u9fff]/.test(user);
     const inResponse = new Set<string>();
+    let thoughtChars = 0;
     let sent = false, answer = false, blocked = false, missingReceipt = false;
     let state: TaskContinuity["state"] = "incomplete";
     return {
@@ -123,6 +125,7 @@ export class DesktopTasks {
         if (c.content) c.content.parts = c.content.parts.filter(part => {
           const call = part.functionCall;
           if (!call) {
+            if (part.thought) thoughtChars += part.text?.trim().length ?? 0;
             answer ||= !part.thought && !!(part.text?.trim() || part.inlineData || part.fileData);
             return true;
           }
@@ -154,12 +157,15 @@ export class DesktopTasks {
           if (blocked) state = "blocked";
           else if (c.finishReason === "MAX_TOKENS") {
             trace.interruptions++;
-            state = ++entry.stalls >= maxStalls ? "stalled" : "handoff";
+            const ceiling = thoughtChars >= 4000 ? maxThoughtStalls : maxStalls;
+            state = ++entry.stalls >= ceiling ? "stalled" : "handoff";
           } else if (c.finishReason === "STOP") state = sent ? "tool" : answer ? "answer" : "incomplete";
           if (state === "stalled" || state === "blocked") {
             const message = state === "blocked"
               ? zh ? "已拦截中断后重复的操作。请核对工具回执，再决定是否重试。" : "Repeated action blocked after interruption. Check tool results before retrying."
-              : zh ? "连续三次中断，未收到新的工具回执。请核对进度后继续。" : "Three interruptions without new tool results. Check progress before continuing.";
+              : entry.stalls >= maxThoughtStalls
+                ? zh ? "连续六次中断，未收到新的工具回执。请核对进度后继续。" : "Six interruptions without new tool results. Check progress before continuing."
+                : zh ? "连续三次中断，未收到新的工具回执。请核对进度后继续。" : "Three interruptions without new tool results. Check progress before continuing.";
             c.content ??= { role: "model", parts: [] };
             c.content.parts.push({ text: "\n\n" + message });
             c.finishReason = "STOP";

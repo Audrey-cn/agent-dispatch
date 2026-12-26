@@ -5,6 +5,7 @@ import { estimateGenAITokens, UpstreamError } from "../adapters/index.js";
 import { atomicWrite, isMissing, object } from "../config/atomic.js";
 import { keysOfUpstream } from "../router/key-pool.js";
 import { getAuxiliaryRoles } from "../router/group-context.js";
+import { estimateReferenceUsd } from "./builtin-pricing.js";
 import { parseModelEffort } from "../sanitizer/effort.js";
 import type { GenAIUsageMetadata, RoutesConfig, UpstreamProfile } from "../types.js";
 import type { StatsPeriod } from "./usage-stats.js";
@@ -94,6 +95,7 @@ function addUsage(row: ChargeRow, call: UsageCall) {
     row.output += call.usage.candidatesTokenCount;
     row.cached += call.usage.cachedContentTokenCount ?? 0;
   }
+  if (call.referenceUsd !== undefined) row.referenceUsd = (row.referenceUsd ?? 0) + call.referenceUsd;
   if (call.estimatedUsd !== undefined) {
     row.priced++;
     row.estimatedUsd = (row.estimatedUsd ?? 0) + call.estimatedUsd;
@@ -123,6 +125,7 @@ function aggregate(days: DailyCharges[]): ChargeRow[] {
         entry[field] += row[field];
       }
       if (row.unpricedFailures) entry.unpricedFailures = (entry.unpricedFailures ?? 0) + row.unpricedFailures;
+      if (row.referenceUsd !== undefined) entry.referenceUsd = (entry.referenceUsd ?? 0) + row.referenceUsd;
       if (row.estimatedUsd !== undefined) entry.estimatedUsd = (entry.estimatedUsd ?? 0) + row.estimatedUsd;
       entry.upstreamName = row.upstreamName;
     }
@@ -163,6 +166,7 @@ export class UsageBudgetStore {
         if (!Array.isArray(day.rows) || !/^\d{4}-\d\d-\d\d$/.test(day.date)) throw new Error("Invalid billing date");
         for (const row of day.rows) {
           if (!row.slotId || !Number.isSafeInteger(row.calls) || !Number.isSafeInteger(row.priced) ||
+              (row.referenceUsd !== undefined && (!Number.isFinite(row.referenceUsd) || row.referenceUsd < 0)) ||
               (row.priced && (!Number.isFinite(row.estimatedUsd) || row.estimatedUsd! < 0))) throw new Error("Invalid billing row");
           row.unpricedSuccesses ??= Math.max(0, row.calls - row.failures - row.priced);
         }
@@ -304,6 +308,11 @@ export class UsageBudgetStore {
         const measured = measuredTokens(usage);
         if (measured) {
           call.usage = measured;
+          const ref = estimateReferenceUsd(model, measured, { timestamp: new Date().toISOString() });
+          if (ref) {
+            call.referenceUsd = ref.usd;
+            if (ref.tier) call.priceTier = ref.tier;
+          }
           if (price) call.estimatedUsd = priced(price, measured.promptTokenCount, measured.candidatesTokenCount, measured.cachedContentTokenCount);
         }
         this.record(identity, call, date);

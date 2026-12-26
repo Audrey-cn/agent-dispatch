@@ -1,0 +1,97 @@
+.signal-flow-card {
+  container: signal-flow / inline-size;
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px;
+}
+.signal-flow-card h4 { margin: 6px 0; color: var(--muted); }
+.signal-flow-grid {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 24px minmax(0,1fr) 28px minmax(0,1.25fr);
+  grid-template-rows: repeat(2, 1fr);
+  row-gap: 6px;
+  align-items: center;
+}
+.signal-flow-card[data-branches="3"] .signal-flow-grid {
+  grid-template-rows: repeat(3, 1fr);
+}
+.signal-flow-grid > :nth-child(-n+4) { grid-row: 1 / 3; }
+.signal-flow-card[data-branches="3"] .signal-flow-grid > :nth-child(-n+4) { grid-row: 1 / 4; }
+.signal-flow-grid > :nth-child(2) { grid-column: 2; }
+.signal-flow-grid > :nth-child(3) { grid-column: 3; }
+.signal-flow-grid > :nth-child(4) { grid-column: 4; }
+.signal-flow-grid svg { width: 100%; height: 100%; min-height: 0; fill: var(--muted); }
+.signal-flow-grid path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+}
+.signal-flow-grid path.signal-junction {
+  stroke: var(--accent);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.signal-flow-grid [data-branch="synergy"] path { stroke: var(--teal); }
+.signal-flow-grid [data-branch="synergy"] .signal-pulse {
+  stroke: color-mix(in srgb, var(--teal) 30%, var(--surface));
+  animation-duration: 2.5s;
+}
+.signal-flow-grid [data-wire="off"] path { stroke: var(--muted); opacity: .35; }
+.signal-flow-grid [data-wire="standby"] path {
+  stroke-dasharray: 3.5 3.5;
+  animation: signal-drift 3.6s linear infinite;
+}
+.signal-flow-grid [data-branch="standby"][data-wire="standby"] path {
+  stroke: color-mix(in srgb, var(--warn) 70%, var(--accent));
+  animation-duration: 3.8s;
+}
+.signal-flow-grid .signal-pulse {
+  stroke: color-mix(in srgb, var(--accent) 35%, var(--surface));
+  stroke-dasharray: 10 36;
+  animation: signal-pulse 2.8s linear infinite;
+}
+.signal-flow-card[data-active="true"] .signal-pulse {
+  stroke: var(--ok);
+  stroke-width: 2.5;
+  animation-duration: 1.4s;
+}
+@keyframes signal-pulse { to { stroke-dashoffset: -46; } }
+@keyframes signal-drift { to { stroke-dashoffset: -7; } }
+.signal-flow-grid [data-signal-node] {
+  min-width: 0;
+  padding: 7px 8px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
+.signal-flow-grid [data-signal-node="primary"] { background: var(--hero); }
+.signal-flow-grid [data-signal-node="synergy"] {
+  border-color: color-mix(in srgb, var(--teal) 32%, var(--line));
+  background: color-mix(in srgb, var(--teal) 8%, var(--surface));
+}
+.signal-flow-grid button:hover { border-color: var(--ring); }
+.signal-flow-grid :is(small,strong) {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.signal-flow-grid small { color: var(--muted); font-size: 11px; }
+@container signal-flow (width < 380px) {
+  .signal-flow-grid,
+  .signal-flow-card[data-branches="3"] .signal-flow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; gap: 6px; }
+  .signal-flow-grid > :nth-child(-n+4),
+  .signal-flow-card[data-branches="3"] .signal-flow-grid > :nth-child(-n+4) { grid-row: auto; grid-column: auto; }
+  .signal-flow-grid svg { display: none; }
+  .signal-flow-grid [data-signal-node] { border-left: 2px solid var(--ring); }
+  .signal-flow-grid [data-signal-node="synergy"] { border-left-color: var(--teal); }
+  .signal-flow-grid [data-signal-node="standby"] { border-left-color: var(--warn); }
+}
+:root[data-motion-paused='true'] .signal-flow-card * { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .signal-flow-card * { animation-play-state: paused; }
+}

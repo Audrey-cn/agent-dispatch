@@ -62,3 +62,38 @@ export async function restartDesktop(
   }
   throw new Error('Launch not confirmed');
 }
+
+export type RestartableDesktopClient = "antigravity" | "claude-desktop" | "codex";
+const applications: Record<RestartableDesktopClient, string> = {
+  antigravity: "Antigravity",
+  "claude-desktop": "Claude",
+  codex: "Codex",
+};
+
+function desktopSystem(target: RestartableDesktopClient) {
+  if (!Object.hasOwn(applications, target)) throw Error("Unknown desktop client");
+  if (target === "antigravity") return mac;
+  const app = applications[target];
+  return {
+    async running() {
+      try {
+        await run('/usr/bin/pgrep', ['-x', '-u', String(process.getuid!()), app], { timeout: 2000 });
+        return true;
+      } catch (error) {
+        if ((error as { code?: number }).code === 1) return false;
+        throw error;
+      }
+    },
+    quit: () => run('/usr/bin/osascript', ['-e', `tell application "${app}" to quit`], { timeout: 8000 }),
+    launch: () => run('/usr/bin/open', ['-a', app], { timeout: 8000 }),
+    wait: mac.wait,
+  };
+}
+
+export async function clientDesktopRunning(target: RestartableDesktopClient) {
+  return desktopSystem(target).running();
+}
+
+export async function restartClientDesktop(target: RestartableDesktopClient, launchOnly = false) {
+  return restartDesktop(desktopSystem(target), launchOnly);
+}

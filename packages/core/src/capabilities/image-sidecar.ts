@@ -5,7 +5,7 @@ import type {
   GenAIRequestBody, GenAIStreamFrame, SanitizerAuditEvent, UpstreamProfile,
 } from "../types.js";
 import {
-  type CapabilitySidecarsConfig, defaultImageModelForUpstream, isKnownOpenAIImageHost,
+  type CapabilitySidecarsConfig, configuredImageModel, defaultImageModelForUpstream, isKnownOpenAIImageHost,
 } from "./sidecars-store.js";
 import { fetchPublicBinary } from "./url-context.js";
 
@@ -73,8 +73,8 @@ export function resolveImageSidecarTarget(
   }
   if (!upstream) return undefined;
 
-  const model = config.image.model
-    || (upstream.protocol === "google-native" && IMAGE_MODEL_PATTERN.test(requestedModel)
+  const model = configuredImageModel(upstream, config.image.model, config.image.mode)
+    || (upstream.protocol === "google-native" && /^(?:models\/)?(?:gemini-[\w.-]+-image(?:$|[-@])|imagen(?:$|[-.]))/i.test(requestedModel)
       ? requestedModel
       : defaultImageModelForUpstream(upstream));
   return { upstream, model };

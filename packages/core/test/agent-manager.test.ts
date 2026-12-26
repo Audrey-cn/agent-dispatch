@@ -1205,3 +1205,23 @@ it.skipIf(process.platform === "win32")("keeps temporary launch available when c
   manager.close();
   expect(keys.list()).toEqual([]);
 });
+
+it("binds Claude tiers independently through catalog refresh and restores the original bytes", () => {
+  const {mgr, put, read, routes, info, apply} = setup();
+  put(claude, original);
+  const tierModels = { opus: "other@effort-high", fable: "other@effort-high" };
+  const request = { ids: ["claude" as const], action: "takeover" as const, model, tierModels };
+  expect(mgr.preview({...request, tierModels: { haiku: "missing" }}).items[0]?.ok).toBe(false);
+  const plan = mgr.preview(request);
+  expect(plan.request.tierModels).toEqual(tierModels);
+  expect(mgr.apply(plan.id)[0]?.ok).toBe(true);
+  expect(info("claude").tierModels).toEqual(tierModels);
+  routes.push({...routes[0]!, slotId: "added"});
+  expect(mgr.syncCatalogs("claude")[0]?.ok).toBe(true);
+  expect(JSON.parse(read(claude)).env).toMatchObject({
+    ANTHROPIC_DEFAULT_OPUS_MODEL: "other@effort-high", ANTHROPIC_DEFAULT_FABLE_MODEL: "other@effort-high",
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: model, ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+  });
+  expect(apply(["claude"], "restore")[0]?.ok).toBe(true);
+  expect(read(claude)).toBe(original);
+});

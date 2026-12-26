@@ -96,14 +96,14 @@ flowchart LR
 
 ## 📦 下载安装
 
-最新稳定版：**[Dispatch v1.0.15](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.15)** · [全部版本](https://github.com/Audrey-cn/agent-dispatch/releases) · [完整更新记录](CHANGELOG.md) · [SHA-256 校验](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/SHA256SUMS.txt)
+最新稳定版：**[Dispatch v1.0.16](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.16)** · [全部版本](https://github.com/Audrey-cn/agent-dispatch/releases) · [完整更新记录](CHANGELOG.md) · [SHA-256 校验](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/SHA256SUMS.txt)
 
 | 平台 | 推荐安装包 | 其他格式 |
 | --- | --- | --- |
-| **macOS · Apple 芯片** | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-arm64-mac.zip) |
-| **macOS · Intel** | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-mac.zip) |
-| **Windows x64** | [安装版 (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch.Setup.1.0.15.exe) | [便携版 (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch.1.0.15.exe) |
-| **Linux x64** | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-linux-x86_64.AppImage) | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-linux-amd64.deb) |
+| **macOS · Apple 芯片** | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-arm64-mac.zip) |
+| **macOS · Intel** | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-mac.zip) |
+| **Windows x64** | [安装版 (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch.Setup.1.0.16.exe) | [便携版 (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch.1.0.16.exe) |
+| **Linux x64** | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-linux-x86_64.AppImage) | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-linux-amd64.deb) |
 
 > macOS 版本需要 **macOS 12+**，当前未经 Apple 公证。
 

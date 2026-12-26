@@ -35,11 +35,13 @@ export interface ChargeIdentity {
 }
 
 export interface UsageCall extends ChargeIdentity {
+  priceTier?: "peak" | "off-peak";
   elapsedMs: number;
   statusCode?: number;
   skipped?: SkipReason;
   usage?: GenAIUsageMetadata;
   estimatedUsd?: number;
+  referenceUsd?: number;
 }
 
 export interface ChargeRow extends ChargeIdentity {
@@ -54,6 +56,7 @@ export interface ChargeRow extends ChargeIdentity {
   output: number;
   cached: number;
   estimatedUsd?: number;
+  referenceUsd?: number;
 }
 
 export interface UsageBudgetReport {

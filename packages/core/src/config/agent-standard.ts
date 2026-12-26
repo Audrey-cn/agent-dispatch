@@ -1,3 +1,4 @@
+import type { ClaudeModelTiers } from "./agent-api.js";
 import { providerTemplate } from "./legacy.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -32,8 +33,11 @@ function eol(text: string) {
 function validateContext(ctx: Omit<AgentEdit, "files" | "action">) {
   const local = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})$/.exec(ctx.root);
   if (!local || Number(local[1]) > 65535 || !/^[A-Za-z0-9_-]{1,256}$/.test(ctx.key) ||
-      placeholder(ctx.key) || !/^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_@.+:/-]{0,255}$/u.test(ctx.model) ||
-      ctx.model.split("/").some(s => !s || s === "." || s === "..")) throw Error("invalid");
+      placeholder(ctx.key)) throw Error("invalid");
+  for (const model of [ctx.model, ...Object.values(ctx.tierModels ?? {})]) {
+    if (typeof model !== "string" || !/^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_@.+:/-]{0,255}$/u.test(model) ||
+        model.split("/").some(s => !s || s === "." || s === "..")) throw Error("invalid");
+  }
   for (const limit of [ctx.maxTokens, ctx.maxOutputTokens]) {
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw Error("invalid");
   }
@@ -52,6 +56,11 @@ function adapter(edit: (ctx: AgentEdit) => Record<string, string>): NonNullable<
     }
   };
 }
+function bindClaudeTiers(env: Dict, model: string, tierModels?: ClaudeModelTiers) {
+  for (const family of ["OPUS", "SONNET", "HAIKU", "FABLE"]) {
+    env[`ANTHROPIC_DEFAULT_${family}_MODEL`] = tierModels?.[family.toLowerCase() as keyof ClaudeModelTiers] || model;
+  }
+}
 function claudeLaunch(ctx: AgentLaunchContext): AgentLaunch {
   validateContext(ctx);
   const env: Record<string, string> = {
@@ -60,7 +69,7 @@ function claudeLaunch(ctx: AgentLaunchContext): AgentLaunch {
   if (ctx.catalog) env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
   if (ctx.maxTokens !== undefined) env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(ctx.maxTokens);
   if (ctx.maxOutputTokens !== undefined) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(ctx.maxOutputTokens);
-  for (const family of ["OPUS", "SONNET", "HAIKU", "FABLE"]) env[`ANTHROPIC_DEFAULT_${family}_MODEL`] = ctx.model;
+  bindClaudeTiers(env, ctx.model, ctx.tierModels);
   return { args: [], env };
 }
 function geminiLaunch(ctx: AgentLaunchContext): AgentLaunch {
@@ -131,7 +140,7 @@ function settings(raw: string = "", changes: (doc: Dict) => Dict): string {
   return bom + applyEdits(text, edits);
 }
 
-function claude({ files, action, model, key, root, maxTokens, maxOutputTokens, catalog, historical }: AgentEdit) {
+function claude({ files, action, model, key, root, maxTokens, maxOutputTokens, catalog, historical, tierModels }: AgentEdit) {
   if (action !== "takeover") throw Error("unsupported");
   const result = settings(files[claudeSettings], doc => {
     const env = doc.env === undefined ? {} : object(doc.env);
@@ -154,7 +163,7 @@ function claude({ files, action, model, key, root, maxTokens, maxOutputTokens, c
     // controls alone, even for IDs that the CLI maps to a built-in model.
     if (maxTokens !== undefined) next.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(maxTokens);
     if (maxOutputTokens !== undefined) next.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(maxOutputTokens);
-    for (const family of ["OPUS", "SONNET", "HAIKU", "FABLE"]) next[`ANTHROPIC_DEFAULT_${family}_MODEL`] = model;
+    bindClaudeTiers(next, model, tierModels);
     for (const name of ["ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_DEFAULT_MODEL"]) {
       if (Object.hasOwn(env, name)) next[name] = model;
     }

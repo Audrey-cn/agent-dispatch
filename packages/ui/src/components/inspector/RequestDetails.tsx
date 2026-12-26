@@ -5,10 +5,13 @@ import { continuationReason, repeatedToolCall } from '../../feedback';
 import { fill, protocolLabel, useI18n } from '../../i18n.js';
 import { BillingDetails } from '../UsageBudgetPanel';
 import { ImageDeliveryDetails } from './ImageDeliveryDetails';
-import { configurationLinks, diagnoseRecord, recordEstimatedInputTokens, recordTurnCount, recoveryDetail, requestResult, type ConfigureRequest } from './analyze';
+import { configurationLinks, diagnoseRecord, recordEstimatedInputTokens, recordTurnCount, recoveryDetail, recordOutputTokPerSec, recordThinkingEffort, recordReferenceUsd, requestResult, type ConfigureRequest } from './analyze';
 import { COLUMNS_EN, COLUMNS_ZH, FIX_TEXT_EN, FIX_TEXT_ZH, MAIN, guarded } from './constants';
 
 export function RequestDetails({ record: r, close, configure }: { record: RecordEntry; close: () => void; configure?: ConfigureRequest }) {
+  const reference = r.billing?.length ? undefined : recordReferenceUsd(r);
+  const speed = recordOutputTokPerSec(r);
+  const effort = recordThinkingEffort(r);
   const { t, lang } = useI18n();
   const L = (zh: string, en: string) => (lang === 'zh' ? zh : en);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -146,6 +149,8 @@ export function RequestDetails({ record: r, close, configure }: { record: Record
           </button>
         ))}
         <dl className="request-times">
+          {speed !== undefined && <div><dt>{L('生成速度', 'Decode speed')}</dt><dd>{speed} tok/s</dd></div>}
+          {effort && <div><dt>{L('思考档位', 'Effort')}</dt><dd>{effort}</dd></div>}
           <div>
             <dt>{L('总耗时', 'Duration')}</dt>
             <dd>{ms(r.totalMs)}</dd>
@@ -179,6 +184,7 @@ export function RequestDetails({ record: r, close, configure }: { record: Record
           <p>
             {r.usage.totalTokenCount.toLocaleString()} tokens ·{' '}
             {fill(t.inspector.inOut, { i: r.usage.promptTokenCount, o: r.usage.candidatesTokenCount })}
+            {reference !== undefined && ' · ' + L('参考', 'Ref') + ' ~$' + reference.toLocaleString('en-US', { maximumFractionDigits: 6 })}
             {r.usage.thoughtsTokenCount ? ' · ' + L('思考 ', 'Reasoning ') + r.usage.thoughtsTokenCount : ''}
           </p>
         )}

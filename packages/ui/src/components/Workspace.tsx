@@ -38,7 +38,7 @@ export type Page = (typeof navigation)[number][0] | 'orchestrator' | 'cc-switch'
 export function Workspace({
   page,
   setPage,
-  port,
+  port, masthead = 'telemetry', telemetry,
   lang,
   issue,
   diagnose,
@@ -52,6 +52,14 @@ export function Workspace({
   page: Page;
   setPage: (p: Page) => void;
   port?: number;
+  masthead?: 'telemetry' | 'classic';
+  telemetry?: {
+    slotCount: number;
+    bridgedClients?: number;
+    recentTps?: number | null;
+    recentMedianMs?: number | null;
+    onOpenInspector?: () => void;
+  };
   lang: Lang;
   issue: boolean;
   diagnose: () => void;
@@ -71,6 +79,14 @@ export function Workspace({
   const zh = lang === 'zh',
     current = page === 'cc-switch' || page === 'client-manual' ? 'ecosystem'
       : page === 'orchestrator' ? 'routing' : page;
+  const count = telemetry?.bridgedClients
+    ? telemetry.bridgedClients + (zh ? ' 接入' : ' active')
+    : telemetry?.slotCount ? telemetry.slotCount + (zh ? ' 槽位' : ' slots') : '';
+  const metric = telemetry?.recentTps ? telemetry.recentTps.toFixed(1) + ' tok/s'
+    : telemetry?.recentMedianMs != null ? telemetry.recentMedianMs + ' ms'
+    : zh ? '网关在线' : 'Online';
+  const signal = port ? [':' + port, count, metric].filter(Boolean).join(' · ')
+    : zh ? '网关离线' : 'Offline';
   const item = navigation.find((x) => x[0] === current)!;
   const navigate = (id: Page) => {
     setPage(id);
@@ -281,8 +297,17 @@ export function Workspace({
               <div className="desk-notice" role="status">{notice}</div>
             </div>
           </div>
-          <div className="dispatch-masthead" aria-hidden="true">
-            <img src={dispatchArt} alt="" draggable={false} data-agent-banner="dispatch" />
+          <div className="dispatch-masthead" data-masthead={masthead}>
+            {masthead === 'classic' ? (
+              <img src={dispatchArt} alt="" draggable={false} data-agent-banner="dispatch" />
+            ) : (
+              <button type="button" className="signal-capsule" data-telemetry-capsule
+                title={signal + (zh ? ' · 打开检查器' : ' · Open inspector')}
+                onClick={() => telemetry?.onOpenInspector ? telemetry.onOpenInspector() : navigate('inspector')}>
+                <i className={'signal ' + (!port ? 'inactive' : '')} aria-hidden="true" />
+                <span>{signal}</span>
+              </button>
+            )}
           </div>
           <div className="desk-utilities">
             <button

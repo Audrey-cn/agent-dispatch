@@ -73,7 +73,7 @@ it.each([
   ['gemini-4-neon',1048576,65536,4], ['gemini-4-carbon',1048576,32768,3],
   ['openai/gpt-4.1',1047576,32768,0], ['gpt-6.2-sol',1050000,128000,3],
   ['deepseek-v4-pro',1000000,384000,2], ['mimo-v2.6-pro',1048576,131072,2],
-  ['MiniMax-M4',1000000,131072,2], ['kimi-for-coding',262144,32768,2],
+  ['MiniMax-M4',1000000,131072,2], ['kimi-for-coding',1000000,65536,2],
   ['claude-haiku-5-5',1000000,128000,4], ['qwen3-coder-plus',1000000,65536,0],
 ] as const)('uses a specific template for %s',(id,maxTokens,maxOutputTokens,count)=>{
   const d=lookupModelDefaults(id);

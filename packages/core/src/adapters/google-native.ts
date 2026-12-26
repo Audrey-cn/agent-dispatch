@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { mapImages } from "../media.js";
 import { guarded } from "./guarded.js";
 import { isPublicHttpUrl } from "../capabilities/url-context.js";
+import { sanitizeGoogleNativeSchema } from "../sanitizer/schema.js";
 import { isPlainObjectSchema } from "../sanitizer/index.js";
 import { lookupModelDefaults } from "../router/model-defaults.js";
 import { parseModelEffort } from "../sanitizer/index.js";
@@ -195,6 +196,12 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
           // Gemini API rejects declarations that specify both parameters and parametersJsonSchema.
           if (next.parameters !== undefined && next.parametersJsonSchema !== undefined) {
             delete next.parametersJsonSchema;
+          }
+          if (ctx.upstream.sanitizer.sanitizeSchema) {
+            for (const key of ["parameters", "parametersJsonSchema"]) {
+              const schema = next[key];
+              if (isPlainObjectSchema(schema)) next[key] = sanitizeGoogleNativeSchema(schema, ctx.audits);
+            }
           }
           return next as unknown as typeof decl;
         }),

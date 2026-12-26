@@ -1,4 +1,4 @@
-import type { AgentId, AgentInfo } from "./agent-api.js";
+import type { AgentId, AgentInfo, ClaudeModelTiers } from "./agent-api.js";
 export type AgentFiles = Record<string, string | undefined>;
 export interface AgentModel {
   model: string;
@@ -13,6 +13,7 @@ export function agentModelLabel({model, displayName}: AgentModel): string {
   return label && !/[$\x00-\x1f\x7f{}]|%[A-Za-z_]\w*%|mrg_/i.test(label) ? label : model;
 }
 export interface AgentEdit extends AgentModel {
+  tierModels?: ClaudeModelTiers;
   /** Only used to reconstruct an existing journal. Never set from a client request. */
   historical?: boolean;
   files: AgentFiles;
@@ -39,7 +40,7 @@ export function agentModels(ctx: AgentEdit): readonly AgentModel[] {
         if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw Error("invalid");
       }
     }
-    if (!seen.has(ctx.model)) throw Error("invalid");
+    if (!seen.has(ctx.model) || Object.values(ctx.tierModels ?? {}).some(id => !seen.has(id))) throw Error("invalid");
     return ctx.catalog;
   }
   const {model, maxTokens, maxOutputTokens} = ctx;

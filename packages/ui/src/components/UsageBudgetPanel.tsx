@@ -1,3 +1,4 @@
+import { lookupBuiltinModelPrice } from '../../../core/src/inspector/builtin-pricing';
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { DispatchAdminClient, RecordEntry, StatsPeriod } from '../api/client';
@@ -40,6 +41,11 @@ const causes: Record<SkipReason, [string, string]> = {
     'Billing storage unavailable. Check the local data directory.',
   ],
 };
+
+function charge(row: UsageCall | ChargeRow, lang: Lang) {
+  if (row.estimatedUsd !== undefined || row.referenceUsd === undefined) return money(row.estimatedUsd, lang);
+  return '~' + money(row.referenceUsd, lang) + (lang === 'zh' ? ' (参考)' : ' (ref)');
+}
 
 function money(cost: number | undefined, lang: Lang) {
   if (cost === undefined) return lang === 'zh' ? '未知' : 'Unknown';
@@ -103,7 +109,9 @@ export function BillingDetails({ calls }: { calls: UsageCall[] }) {
                 : zh
                   ? '用量未知'
                   : 'Unknown usage'}{' '}
-              · {money(call.estimatedUsd, lang)}
+              · {charge(call, lang)}
+              {call.estimatedUsd === undefined && call.priceTier && <small> · {call.priceTier === 'peak'
+                ? (zh ? '高峰' : 'peak') : (zh ? '空闲' : 'off-peak')}</small>}
             </span>
           )}
         </div>
@@ -119,12 +127,17 @@ export function SpendingTable({ rows }: { rows: ChargeRow[] }) {
   const subtotal = rows.some(r => r.priced > 0)
     ? rows.reduce((sum, row) => sum + (row.estimatedUsd ?? 0), 0)
     : undefined;
+  const reference = subtotal === undefined && rows.some(row => row.referenceUsd !== undefined)
+    ? rows.reduce((sum, row) => sum + (row.referenceUsd ?? 0), 0)
+    : undefined;
   const unknown = rows.reduce((count, row) => count + row.unpricedSuccesses + (row.unpricedFailures ?? 0), 0);
   return (
     <div className="budget-table" tabIndex={0} role="region" aria-label={L('分账明细', 'Cost breakdown')}>
       <table>
         <caption>
-          {L('本周期估算', 'Period estimate')} · {money(subtotal, lang)}
+          {reference === undefined
+            ? L('本周期估算', 'Period estimate') + ' · ' + money(subtotal, lang)
+            : L('参考估算', 'Reference est.') + ' · ~' + money(reference, lang)}
           {unknown > 0 && L(' · 另有 ' + unknown + ' 次费用未知', ' · ' + unknown + ' calls with unknown cost')}
         </caption>
         <thead>
@@ -177,7 +190,7 @@ export function SpendingTable({ rows }: { rows: ChargeRow[] }) {
                 )}
               </td>
               <td>
-                {r.calls ? money(r.estimatedUsd, lang) : '—'}
+                {r.calls ? charge(r, lang) : '—'}
                 {r.unpricedSuccesses + (r.unpricedFailures ?? 0) > 0 && (
                   <small>
                     {r.unpricedSuccesses + (r.unpricedFailures ?? 0)}
@@ -329,6 +342,7 @@ function PriceEditor({ report, save, busy }: EditorProps) {
     ]),
   ];
   const model = modelId || models[0] || '';
+  const reference = lookupBuiltinModelPrice(model);
   const saved = report.policy.prices.find((p) => p.upstreamId === upstreamId && p.model === model);
   function submit(form: HTMLFormElement) {
     const data = new FormData(form);
@@ -418,6 +432,17 @@ function PriceEditor({ report, save, busy }: EditorProps) {
             <button className="primary-button" type="submit" disabled={busy}>
               {L('保存单价', 'Save prices')}
             </button>
+            {reference && (
+              <button type="button" className="text-button" disabled={busy} onClick={event => {
+                const form = event.currentTarget.form!;
+                for (const field of ['input', 'output', 'cached'] as const) {
+                  const input = form.elements.namedItem(field) as HTMLInputElement;
+                  input.value = String(reference[field]);
+                }
+              }}>
+                {L('填入参考单价', 'Fill reference rate')}
+              </button>
+            )}
             {saved && (
               <button
                 type="button"

@@ -39,6 +39,8 @@ const brands = new Map(Object.entries({
   'api.together.ai': 'together',
   'api.perplexity.ai': 'perplexity',
   'aihubmix.com': 'aihubmix',
+  'api.stepfun.com': 'stepfun',
+  'api.stepfun.ai': 'stepfun',
 }));
 
 export function providerBrand(baseUrl?: string) {

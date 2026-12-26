@@ -636,7 +636,17 @@ export async function executeWithFailover(
               detail: "No eligible backup after HTTP " + lastError.statusCode + " from " + target.model });
           }
           if (isHardKeyError) {
-            options.keyPool?.recordHardFailure(target.upstream.id, keyEntry.index, keyEntry.key, lastError.statusCode);
+            const message = lastError.message.trim();
+            const ambiguous403 = lastError.statusCode === 403 && (
+              lastError.isContextOverflow ||
+              ((!message || /^upstream returned http 403\s*:?\s*$/i.test(message)) &&
+                ((ctx.body.contents?.length ?? 0) >= 16 || estimateGenAITokens(ctx.body) >= 32_000)) ||
+              (/(?:\b|_)(?:context|tokens?|length|payload|model[\s_-]+not[\s_-]+allowed)(?:\b|_)/i.test(message) &&
+                !/(?:\b|_)(?:keys?|auth\w*|permissions?|quota|account|credentials?)(?:\b|_)/i.test(message))
+            );
+            if (!ambiguous403) {
+              options.keyPool?.recordHardFailure(target.upstream.id, keyEntry.index, keyEntry.key, lastError.statusCode);
+            }
             if (hasNextKey) {
               options.attempts.push({
                 upstreamId: target.upstream.id, model: target.model,

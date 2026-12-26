@@ -494,3 +494,36 @@ describe("SSE adapter events", () => {
     await expect(collect<unknown>(response)).rejects.toThrow("malformed SSE JSON");
   });
 });
+
+it.each(["\n", "\r\n"])("assembles multiline SSE with separator %j", newline => {
+  const parser = new ResilientSseParser();
+  const stream = ['data: {"text":', ':keepalive', 'data: "hello"}', '', 'data: [1,', 'data:  2]data: {}', 'data: [DONE]', ''].join(newline);
+  const events = [...stream].flatMap(char => parser.push(char));
+  expect(events).toEqual([
+    { type: "data", payload: '{"text":\n"hello"}' },
+    { type: "data", payload: '[1,\n 2]' },
+    { type: "data", payload: '{}' },
+    { type: "done" },
+  ]);
+});
+
+it("emits complete frames immediately and preserves truncated JSON at event end and EOF", async () => {
+  const parser = new ResilientSseParser();
+  const frames = ['{invalid', '{"error":null}', '{"error":false}', '{"error":""}', '{]', 'plain'];
+  expect(parser.push(frames.map(value => "data: " + value + "\n").join("")))
+    .toEqual(frames.map(payload => ({ type: "data", payload })));
+  expect(parser.push('data: {"a":\n\ndata: {"b":\ndata: 1\n')).toEqual([{ type: "data", payload: '{"a":' }]);
+  expect(parser.flush()).toEqual([{ type: "data", payload: '{"b":\n1' }]);
+  const response = new Response('data: {"tool":\ndata: {"name":"run"}\n');
+  await expect(async () => {
+    for await (const event of sseEvents(response)) void event;
+  }).rejects.toThrow("Upstream sent malformed SSE JSON");
+});
+
+it("enforces the raw buffer limit across data lines", () => {
+  const parser = new ResilientSseParser();
+  const line = "data: " + " ".repeat(8 * 1024 * 1024) + "\n";
+  parser.push("data: {\n" + line);
+  expect(() => parser.push(line)).toThrow(/raw buffer limit/);
+  expect(() => parser.flush()).toThrow(/raw buffer limit/);
+});

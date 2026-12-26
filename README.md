@@ -96,14 +96,14 @@ flowchart LR
 
 ## 📦 Download
 
-Latest stable release: **[Dispatch v1.0.15](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.15)** · [All Releases](https://github.com/Audrey-cn/agent-dispatch/releases) · [Changelog](CHANGELOG.md) · [SHA-256 Checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/SHA256SUMS.txt)
+Latest stable release: **[Dispatch v1.0.16](https://github.com/Audrey-cn/agent-dispatch/releases/tag/v1.0.16)** · [All Releases](https://github.com/Audrey-cn/agent-dispatch/releases) · [Changelog](CHANGELOG.md) · [SHA-256 Checksums](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/SHA256SUMS.txt)
 
 | Platform | Primary Installer | Alternative |
 | --- | --- | --- |
-| **macOS · Apple Silicon** | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-arm64-mac.zip) |
-| **macOS · Intel** | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-mac.zip) |
-| **Windows x64** | [Installer (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch.Setup.1.0.15.exe) | [Portable (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch.1.0.15.exe) |
-| **Linux x64** | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-linux-x86_64.AppImage) | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.15/Dispatch-1.0.15-linux-amd64.deb) |
+| **macOS · Apple Silicon** | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-arm64.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-arm64-mac.zip) |
+| **macOS · Intel** | [DMG](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16.dmg) | [ZIP](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-mac.zip) |
+| **Windows x64** | [Installer (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch.Setup.1.0.16.exe) | [Portable (.exe)](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch.1.0.16.exe) |
+| **Linux x64** | [AppImage](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-linux-x86_64.AppImage) | [DEB](https://github.com/Audrey-cn/agent-dispatch/releases/download/v1.0.16/Dispatch-1.0.16-linux-amd64.deb) |
 
 > macOS builds require **macOS 12+** and are currently not notarized by Apple.
 

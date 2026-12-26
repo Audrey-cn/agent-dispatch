@@ -1,3 +1,4 @@
+import { resolveTaskGuard } from "../src/sanitizer/thought-guard.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildThoughtContinuationBody,
@@ -157,4 +158,13 @@ describe("adaptive thought limits", () => {
       expect(ctx.audits.some(a=>a.rule==="thinking_runaway_rescued" && a.detail.includes("max_tokens"))).toBe(true);
     } finally { fetch.mockRestore(); }
   });
+});
+
+
+it("keeps the standard tool budget unless effort or output is explicitly low", () => {
+  const settings = { baseUrl: "", thoughtPolicy: "responsive" as const };
+  expect(resolveTaskGuard(settings, "standard", undefined, true).maxThoughtChars).toBe(28000);
+  expect(resolveTaskGuard(settings, "standard", "low", true).maxThoughtChars).toBe(16000);
+  expect(resolveTaskGuard(settings, "standard", "medium", true, 4096).maxThoughtChars).toBe(16000);
+  expect(resolveTaskGuard(settings, "standard", "high", true, 16384).maxThoughtChars).toBe(56000);
 });

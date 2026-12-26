@@ -59,7 +59,7 @@ export function resolveTaskGuard(upstream: GuardSettings, model: string, effort?
   }
   const high = effort === "high" || effort === "xhigh" || effort === "max";
   const extended = high && hasTools && outputLimit !== undefined && outputLimit >= 16_384;
-  const short = !high && (hasTools || effort === "low" || (outputLimit !== undefined && outputLimit <= 4096));
+  const short = !high && (effort === "low" || (outputLimit !== undefined && outputLimit <= 4096));
   const maxThoughtChars = Math.min(profile.maxThoughtChars, short ? 16_000 : extended ? 56_000 : 28_000);
   const maxThoughtMs = maxThoughtChars <= 16_000 ? 60_000 : maxThoughtChars <= 28_000 ? 120_000 : 180_000;
   return { streamIdleTimeoutMs, maxThoughtChars, maxThoughtMs };

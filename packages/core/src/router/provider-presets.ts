@@ -12,6 +12,7 @@ const familyNames = {
   opencode: { zh: 'OpenCode', en: 'OpenCode' },
   deepseek: { zh: 'DeepSeek', en: 'DeepSeek' },
   openai: { zh: 'OpenAI', en: 'OpenAI' },
+  stepfun: { zh: '阶跃星辰 StepFun', en: 'StepFun' },
 };
 
 export interface ProviderPreset {
@@ -46,9 +47,10 @@ export function findProviderPreset({ baseUrl, protocol }: Pick<ProviderPreset, '
 
 // Cross-checked against CC Switch 5f62d5ee, src/config/{presetFamilies,opencodeProviderPresets,
 // claudeProviderPresets}.ts. Prefer the vendor's current endpoints and model IDs.
-const arkCodingModels = ['deepseek-v4.1-flash-economy', 'doubao-seed-2.1-pro', 'glm-5.4', 'kimi-k3.1-pro'];
-const arkAgentModels = ['doubao-seed-2.1-pro', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash-economy'];
-const kimiCodingModels = ['kimi-for-coding', 'k3-256k', 'k3'];
+const arkCodingModels = ['deepseek-v4.1-flash-economy', 'doubao-seed-2.1-pro', 'doubao-seed-2.2-turbo', 'glm-5.4', 'kimi-k3.1-pro'];
+const arkAgentModels = ['doubao-seed-2.1-pro', 'doubao-seed-2.2-turbo', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash-economy'];
+// k3 / k3-256k retired from Kimi For Coding on Dec 18.
+const kimiCodingModels = ['kimi-for-coding', 'k3.1-pro', 'k3.1-pro-highspeed'];
 const deepseekModels = ['deepseek-flash', 'deepseek-v4-pro'];
 const glmCodingModels = ['glm-5.3-flash', 'glm-5.4', 'glm-5.3'];
 
@@ -162,8 +164,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'openai',
     baseUrl: 'https://api.kimi.com/coding/v1',
     suggestedModels: [...kimiCodingModels],
-    hintZh: '使用国内 Kimi Code 会员密钥，模型别名取决于会员等级。',
-    hintEn: 'Use a China Kimi Code key. Model aliases depend on your membership tier.',
+    hintZh: '使用国内 Kimi Code 会员密钥。kimi-for-coding 支持 1M 上下文；Plus/Moderato 等级的 k3.1-pro 上限 256K（262144）。',
+    hintEn: 'Use a China Kimi Code key. kimi-for-coding supports 1M context; k3.1-pro on Plus/Moderato tiers is capped at 256K (262144).',
   },
   {
     id: 'kimi-coding-global',
@@ -176,8 +178,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'openai',
     baseUrl: 'https://api.kimi.ai/coding/v1',
     suggestedModels: [...kimiCodingModels],
-    hintZh: '使用国际版 Kimi Code 会员密钥，模型别名取决于会员等级。',
-    hintEn: 'Use a global Kimi Code key. Model aliases depend on your membership tier.',
+    hintZh: '使用国际版 Kimi Code 会员密钥。kimi-for-coding 支持 1M 上下文；Plus/Moderato 等级的 k3.1-pro 上限 256K（262144）。',
+    hintEn: 'Use a global Kimi Code key. kimi-for-coding supports 1M context; k3.1-pro on Plus/Moderato tiers is capped at 256K (262144).',
   },
   {
     id: 'glm-coding',
@@ -218,7 +220,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'anthropic',
     baseUrl: 'https://opencode.ai/inference/go/anthropic',
     catalogPath: '/inference/go/v1/models',
-    suggestedModels: ['kimi-k3'],
+    suggestedModels: ['kimi-k3.1-pro', 'deepseek-v4.1-flash', 'mimo-v2.6-pro'],
   },
   {
     id: 'opencode-go-openai',
@@ -231,7 +233,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'openai',
     baseUrl: 'https://opencode.ai/inference/go/openai/v1',
     catalogPath: '/inference/go/v1/models',
-    suggestedModels: ['kimi-k3'],
+    suggestedModels: ['kimi-k3.1-pro', 'deepseek-v4.1-flash', 'mimo-v2.6-pro'],
   },
 
   // ── 官方按量 API ──
@@ -362,7 +364,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     planType: 'api',
     protocol: 'openai',
     baseUrl: 'https://api.moonshot.cn/v1',
-    suggestedModels: ['kimi-k3.1-pro', 'kimi-k3'],
+    suggestedModels: ['kimi-k3.1-pro', 'kimi-k3.2-flash', 'kimi-k3'],
   },
   {
     id: 'moonshot-global',
@@ -374,7 +376,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     planType: 'api',
     protocol: 'openai',
     baseUrl: 'https://api.moonshot.ai/v1',
-    suggestedModels: ['kimi-k3.1-pro', 'kimi-k3'],
+    suggestedModels: ['kimi-k3.1-pro', 'kimi-k3.2-flash', 'kimi-k3'],
   },
   {
     id: 'qwen',
@@ -385,7 +387,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     planType: 'api',
     protocol: 'openai',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    suggestedModels: ['qwen3-max', 'qwen3-coder-plus', 'qwen-plus'],
+    suggestedModels: ['qwen4-max', 'qwen3-max', 'qwen3-coder-plus', 'qwen3.8-flash'],
   },
   {
     id: 'openai',
@@ -397,7 +399,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     planType: 'api',
     protocol: 'openai',
     baseUrl: 'https://api.openai.com/v1',
-    suggestedModels: ['gpt-6.2-sol'],
+    suggestedModels: ['gpt-6.3-astra', 'gpt-6.2-sol'],
     hintZh: '使用工具时请核对模型的 Chat 接口支持情况。Codex 可选择 Responses。',
     hintEn: 'Check tool support on Chat for this model. For Codex, choose Responses.',
   },
@@ -411,7 +413,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     planType: 'api',
     protocol: 'openai-responses',
     baseUrl: 'https://api.openai.com/v1',
-    suggestedModels: ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra'],
+    suggestedModels: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra'],
   },
   {
     id: 'anthropic',
@@ -422,7 +424,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     planType: 'api',
     protocol: 'anthropic',
     baseUrl: 'https://api.anthropic.com',
-    suggestedModels: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-sonnet-5'],
+    suggestedModels: ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'],
   },
   {
     id: 'google',
@@ -434,7 +436,19 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'google-native',
     baseUrl: 'https://generativelanguage.googleapis.com',
     // https://ai.google.dev/gemini-api/docs/deprecations
-    suggestedModels: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    suggestedModels: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+  },
+  {
+    id: 'stepfun',
+    family: 'stepfun',
+    nameZh: '阶跃星辰 StepFun',
+    nameEn: 'StepFun',
+    tagZh: '按量 API',
+    tagEn: 'Pay-as-you-go',
+    planType: 'api',
+    protocol: 'openai',
+    baseUrl: 'https://api.stepfun.com/v1',
+    suggestedModels: ['step-5'],
   },
 
   // ── 聚合中转 / 自建 / 本地 ──
@@ -449,7 +463,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'openai',
     baseUrl: 'https://opencode.ai/inference/openai/v1',
     catalogPath: '/inference/v1/models',
-    suggestedModels: ['kimi-k3', 'deepseek-v4.1-flash'],
+    suggestedModels: ['kimi-k3.1-pro', 'deepseek-v4.1-flash', 'mimo-v2.6-pro'],
     hintZh: '使用 OpenCode 按量余额，Go 订阅请选 Go 专属地址。',
     hintEn: 'Uses the OpenCode pay-as-you-go balance. Select Go for a subscription.',
   },

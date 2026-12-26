@@ -1,3 +1,4 @@
+import { resolveImageSidecarTarget } from "../src/capabilities/image-sidecar.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -632,4 +633,30 @@ describe("Capability Sidecars: Web Search Policy, Image Soft-Degradation & PDF/A
     assert.ok(oaiParts.some(part => part.type === "text" && part.text?.includes("audio/mpeg")));
     assert.equal(oaiAudits.filter(a => a.rule === "attachment_downgraded").length, 1);
   });
+});
+
+
+it("resolves persisted Agnes models only for Agnes endpoints", () => {
+  const dir = mkdtempSync(join(tmpdir(), "image-model-"));
+  try {
+    const model = "Agnes-image-2.1-flash";
+    writeFileSync(join(dir, "capability-sidecars.json"), JSON.stringify({ image: { mode: "auto", model } }));
+    const store = new CapabilitySidecarStore(dir);
+    const upstream: UpstreamProfile = {
+      id: "image", name: "image", protocol: "google-native", enabled: true, apiKey: "fixture",
+      baseUrl: "https://generativelanguage.googleapis.com", sanitizer: DEFAULT_SANITIZER_FLAGS,
+    };
+    const resolve = (requested: string) => resolveImageSidecarTarget(store.get(), [upstream], requested)?.model;
+    assert.equal(resolve("gemini-2.5-flash-image"), "gemini-2.5-flash-image");
+    assert.equal(resolve(model), "gemini-3.1-flash-lite-image");
+    assert.equal(store.getEffectiveStatus([upstream]).image.resolvedModel, "gemini-3.1-flash-lite-image");
+    upstream.protocol = "openai";
+    upstream.baseUrl = "https://api.openai.com";
+    assert.equal(resolve(model), "gpt-image-1");
+    upstream.baseUrl = "https://apihub.agnes-ai.com";
+    assert.equal(resolve("other"), model);
+    assert.equal(store.getEffectiveStatus([upstream]).image.resolvedModel, model);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

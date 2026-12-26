@@ -41,7 +41,8 @@ import { usePendingRequest } from './usePendingRequest';
 import { useNavigation } from './useNavigation';
 import { useOnboarding } from './useOnboarding';
 import { useRestartState } from './useRestartState';
-import { useThemeLang } from './useThemeLang';
+import { recordOutputTokPerSec } from './components/inspector/analyze';
+import { ACCENT_OPTIONS, type MastheadMode, useThemeLang } from './useThemeLang';
 import { useToast } from './useToast';
 import { auxiliaryRoles } from './orchestration';
 import { describeVisionIssue } from './vision';
@@ -110,7 +111,12 @@ export default function App() {
   };
   const client = useMemo(() => (connection ? new DispatchAdminClient(connection) : null), [connection]);
   const tray = query.get('mode') === 'tray' || connection?.mode === 'tray';
-  const { theme, setTheme, lang, setLang, t } = useThemeLang(tray);
+  const { theme, setTheme, accent, setAccent, masthead, setMasthead, lang, setLang, t } = useThemeLang(tray);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
   const zh = lang === 'zh';
   const L = (a: string, b: string) => (zh ? a : b);
   const { toast, toastPage, failure, setFailure, setToast, notify, warn } = useToast(page, lang);
@@ -138,6 +144,20 @@ export default function App() {
       return next;
     });
   };
+  const { recentTps, recentMedianMs } = useMemo(() => {
+    const recent = records.filter(record => {
+      const age = now - Date.parse(record.timestamp);
+      return age >= 0 && age <= 600000 && record.statusCode >= 200 && record.statusCode < 300;
+    }).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+    const recentTps = recent.map(recordOutputTokPerSec).find(speed => speed && speed > 0);
+    const times = recent.map(record => record.ttfbMs)
+      .filter((ms): ms is number => ms != null && Number.isFinite(ms) && ms >= 0)
+      .sort((a, b) => a - b);
+    const middle = Math.floor(times.length / 2);
+    const recentMedianMs = times.length
+      ? Math.round((times[middle]! + times[Math.floor((times.length - 1) / 2)]!) / 2) : null;
+    return { recentTps, recentMedianMs };
+  }, [records, now]);
   const slowFirstChunkAlert = useMemo(() => {
     const candidate = detectRepeatedFirstChunkTimeout(records, upstreams);
     if (!candidate) return null;
@@ -634,6 +654,13 @@ export default function App() {
   return (
     <I18nContext.Provider value={lang}>
       <Workspace
+        masthead={masthead}
+        telemetry={{
+          slotCount: routes.slots.length,
+          bridgedClients: takeover?.status === 'bridged' ? 1 : 0,
+          recentTps, recentMedianMs,
+          onOpenInspector: () => setPage('inspector'),
+        }}
         page={page}
         setPage={(p) => {
           setEditor(null);
@@ -725,7 +752,7 @@ export default function App() {
                   />
                 )}
                 {routePage ? (
-                  <RoutingMatrix
+                  <RoutingMatrix sidecars={sidecars}
                     fallbackRequest={fallbackRequest}
                     onFallbackOpened={()=>setFallbackRequest(undefined)}
                     onConfigureFallback={configureExtension}
@@ -937,6 +964,29 @@ export default function App() {
                           <select value={theme} onChange={(e) => setTheme(e.target.value)}>
                             <option value="dark">{L('深色', 'Dark')}</option>
                             <option value="light">{L('浅色', 'Light')}</option>
+                          </select>
+                        </label>
+                        <div className="accent-options" role="group" aria-label={L('主题强调色', 'Accent color')}>
+                          <span>{L('主题强调色', 'Accent color')}</span>
+                          <span className="accent-swatches">
+                            {ACCENT_OPTIONS.map(id => {
+                              const label = {
+                                blue: L('海蓝', 'Slate Blue'), teal: L('松石青', 'Signal Teal'),
+                                amber: L('暖琥珀', 'Oxide Amber'), violet: L('静谧紫', 'Violet Iris'),
+                                mono: L('极简黑白', 'Monochrome'),
+                              }[id];
+                              return <button key={id} type="button" data-accent-choice={id} data-accent={id}
+                                title={label} aria-label={label} aria-pressed={accent === id}
+                                onClick={() => setAccent(id)} />;
+                            })}
+                          </span>
+                        </div>
+                        <label>
+                          {L('顶栏样式', 'Topbar display')}
+                          <select data-masthead-select value={masthead}
+                            onChange={e => setMasthead(e.target.value as MastheadMode)}>
+                            <option value="telemetry">{L('实时遥测胶囊', 'Live signal capsule')}</option>
+                            <option value="classic">{L('经典插画横幅', 'Classic banner')}</option>
                           </select>
                         </label>
                       </div>

@@ -29,6 +29,40 @@ export function isPlainObjectSchema(value: unknown): value is Record<string, unk
   return isPlainObject(value);
 }
 
+export function sanitizeGoogleNativeSchema(
+  schema: Record<string, unknown>, audits: SanitizerAuditEvent[],
+): Record<string, unknown> {
+  let count = 0;
+  function visit(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(visit);
+    if (!isPlainObject(value)) return value;
+    const result = { ...value };
+    for (const key of ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]) {
+      const fields = value[key];
+      if (isPlainObject(fields)) {
+        result[key] = Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, visit(field)]));
+      }
+    }
+    for (const key of ["items", "prefixItems", "additionalProperties", "contains", "anyOf", "allOf", "oneOf", "not", "if", "then", "else"]) {
+      if (key in value) result[key] = visit(value[key]);
+    }
+    if (Array.isArray(value.enum) && value.enum.some(item => typeof item !== "string")) {
+      const items = value.enum.filter(item => ["string", "number", "boolean"].includes(typeof item));
+      if (items.length) {
+        result.enum = [...new Set(items.map(String))];
+        if (items.some(item => typeof item !== "string")) result.type = "string";
+      } else {
+        delete result.enum;
+      }
+      count++;
+    }
+    return result;
+  }
+  const result = visit(schema) as Record<string, unknown>;
+  if (count) audits.push({ rule: "schema_cleanup", detail: "Normalized Gemini tool enums", count });
+  return result;
+}
+
 export function resolveToolParametersSchema(
   declaration: { parameters?: unknown; parametersJsonSchema?: unknown },
   shouldSanitize: boolean,

@@ -3,7 +3,7 @@ import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { clientModelDisplayName, discoverableSlots } from "../sanitizer/effort.js";
 import type { ModelSlot } from "../types.js";
-import type { AgentAction, AgentId, AgentInfo, AgentIssue, AgentLaunchHandle, AgentLaunchRequest, AgentPlan, AgentRequest, AgentResult } from "./agent-api.js";
+import type { ClaudeModelTiers, AgentAction, AgentId, AgentInfo, AgentIssue, AgentLaunchHandle, AgentLaunchRequest, AgentPlan, AgentRequest, AgentResult } from "./agent-api.js";
 import { agentModels, type AgentLaunch, type AgentModel, type AgentAdapter } from "./agent-adapter.js";
 import { digest, privateFile, readImage, writeImage, type Images } from "./agent-files.js";
 import { atomicWrite, jsonText } from "./atomic.js";
@@ -33,6 +33,7 @@ interface Options {
 }
 
 interface Journal {
+  tierModels?: ClaudeModelTiers;
   version: 1;
   origin: string;
   model: string;
@@ -79,6 +80,12 @@ function issue(e: unknown): AgentIssue {
 }
 const safeModel = (s: unknown): s is string => typeof s === "string" && !!s && s.length <= 256 &&
   !/[\x00-\x1f\x7f]|mrg_|[0-9a-f]{48}/i.test(s);
+function checkedTiers(tiers: ClaudeModelTiers): ClaudeModelTiers {
+  if (!tiers || typeof tiers !== "object" || Array.isArray(tiers) ||
+      Object.entries(tiers).some(([family, id]) =>
+        !["opus", "sonnet", "haiku", "fable"].includes(family) || !safeModel(id))) throw Error("invalid");
+  return { ...tiers };
+}
 const keyId = /^[a-f0-9]{24}$/;
 const journalLimit = 32 * 1024 * 1024;
 const placeholder = "mrg_" + "0".repeat(24) + "_" + "x".repeat(43);
@@ -129,27 +136,27 @@ export class AgentManager {
       info.detected;
   }
 
-  private launchHash(agent: AgentAdapter, model: string) {
-    return digest([this.origin, agent.id, agent.command, model, this.options.slots()]);
+  private launchHash(agent: AgentAdapter, model: string, tierModels?: ClaudeModelTiers) {
+    return digest([this.origin, agent.id, agent.command, model, tierModels, this.options.slots()]);
   }
 
-  private launchPrompt(agent: AgentAdapter, model: string, key: string) {
+  private launchPrompt(agent: AgentAdapter, model: string, key: string, tierModels?: ClaudeModelTiers) {
     const slot = this.slot(model);
     if (!slot) throw Error("unavailable");
     const catalog = this.catalog();
     if (catalog.some(entry => !safeModel(entry.model))) throw Error("invalid");
     return { slot, context: {
-      root: this.origin, key, model, catalog,
+      root: this.origin, key, model, catalog, tierModels,
       displayName: catalog.find(entry => entry.model === model)?.displayName,
       maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens,
     } };
   }
 
-  private launch(agent: AgentAdapter, model: string) {
+  private launch(agent: AgentAdapter, model: string, tierModels?: ClaudeModelTiers) {
     if (!agent.launch || !agent.command || !this.options.launch) throw Error("unsupported");
-    const { slot, context } = this.launchPrompt(agent, model, "");
+    const { slot, context } = this.launchPrompt(agent, model, "", tierModels);
     const issued = this.keys.create(
-      { name: agent.name + " (launch)", slotIds: [slot.slotId] }, this.options.slots(), undefined, { temporary: true });
+      { name: agent.name + " (launch)", slotIds: [...new Set([slot.slotId, ...Object.values(tierModels ?? {}).map(id => this.slot(id)!.slotId)])] }, this.options.slots(), undefined, { temporary: true });
     const cleanup = () => {
       if (!this.temporary.has(issued.client.id)) return;
       try { this.keys.revoke(issued.client.id); this.temporary.delete(issued.client.id); }
@@ -183,8 +190,12 @@ export class AgentManager {
           !agent.files.some(file => file.startsWith(dir.name + "/"))))) ||
         !["takeover", "add"].includes(j.action) || !Object.keys(j.original).length) throw Error("invalid");
     if (j.addedAllSlots !== undefined && (!j.addedModel || typeof j.addedAllSlots !== "boolean")) throw Error("invalid");
+    if (j.tierModels !== undefined) {
+      if (agent.id !== "claude" || !j.catalog) throw Error("invalid");
+      checkedTiers(j.tierModels);
+    }
     if (j.catalog !== undefined) {
-      agentModels({catalog:j.catalog, action:j.action, model:j.model, key:placeholder, root:j.origin, files:{}});
+      agentModels({tierModels:j.tierModels, catalog:j.catalog, action:j.action, model:j.model, key:placeholder, root:j.origin, files:{}});
     }
     for (const images of [j.original, j.reconciled]) {
       if (images === undefined) continue;
@@ -224,7 +235,7 @@ export class AgentManager {
     const edit = agent.edit;
     const render = (baseline: Images, historical: boolean) => edit({
       historical,
-      action: journal.action, model: journal.model, root: journal.origin, key, catalog: journal.catalog,
+      action: journal.action, model: journal.model, tierModels: journal.tierModels, root: journal.origin, key, catalog: journal.catalog,
       displayName: journal.catalog?.find(entry => entry.model === journal.model)?.displayName,
       maxTokens: limits?.maxTokens, maxOutputTokens: limits?.maxOutputTokens,
       files: Object.fromEntries(Object.entries({ ...current, ...baseline }).map(([p, f]) => [p, f?.text])),
@@ -287,6 +298,7 @@ export class AgentManager {
       // be read. Do not grant any actions until live checks have also passed.
       if (journal) {
         info.model = journal.model;
+        if (journal.tierModels) info.tierModels = journal.tierModels;
         info.keyId = journal.keyId;
         info.files = Object.keys(journal.original);
       }
@@ -403,7 +415,7 @@ export class AgentManager {
         const grant = this.keys.authenticate(key);
         if (!grant || grant.id !== journal.keyId) throw Error("revoked");
         if (!grant.allSlots || (agent.id === "claude-desktop") !== !!grant.claudeDesktop) throw Error("unsupported");
-        const request = {ids: [agent.id], action: journal.action, model: journal.model};
+        const request = {ids: [agent.id], action: journal.action, model: journal.model, tierModels: journal.tierModels};
         const targets = this.targets(ctx, request, key);
         for (const [name, desired] of Object.entries(targets)) {
           if (!Object.hasOwn(journal.original, name) || !desired || !ctx.current[name]) throw Error("changed");
@@ -430,7 +442,7 @@ export class AgentManager {
   private fingerprint(ctx: Context, operation: Operation, targets: Images) {
     const scope = !operation.model ? undefined : operation.legacyAddition
       ? this.slot(operation.model) : this.options.slots();
-    return digest([ctx.current, ctx.journal, targets, scope]);
+    return digest([ctx.current, ctx.journal, targets, scope, operation.tierModels]);
   }
 
   private targets(ctx: Context, request: Operation, key = placeholder): Images {
@@ -449,7 +461,7 @@ export class AgentManager {
     const catalog = request.legacyAddition ? undefined : this.catalog();
     if (catalog?.some(entry => !safeModel(entry.model))) throw Error("invalid");
     const edits = agent.edit({
-      catalog,
+      catalog, tierModels: agent.id === "claude" ? request.tierModels : undefined,
       action, model, key, root: this.origin, displayName: catalog?.find(entry => entry.model === model)?.displayName,
       maxTokens: slot.maxTokens, maxOutputTokens: slot.maxOutputTokens,
       files: Object.fromEntries(Object.entries(baseline).map(([p, image]) => [p, image?.text])),
@@ -478,8 +490,8 @@ export class AgentManager {
         const model = request.model;
         if (!safeModel(model)) throw Error("invalid");
         const probe = "mrg_" + "a".repeat(24) + "_" + "b".repeat(43);
-        validateLaunch(agent.launch(this.launchPrompt(agent, model, probe).context), probe);
-        return { item: { id, ok: true, files: [] }, hash: this.launchHash(agent, model) };
+        validateLaunch(agent.launch(this.launchPrompt(agent, model, probe, request.tierModels).context), probe);
+        return { item: { id, ok: true, files: [] }, hash: this.launchHash(agent, model, request.tierModels) };
       }
       const operation = this.operation(ctx, request);
       const targets = this.targets(ctx, operation);
@@ -508,6 +520,10 @@ export class AgentManager {
       if (!safeModel(input.model)) throw Error("invalid");
       request.model = input.model;
     }
+    if (input.tierModels !== undefined) {
+      if (!request.ids.includes("claude") || !["takeover", "launch"].includes(request.action)) throw Error("invalid");
+      request.tierModels = checkedTiers(input.tierModels);
+    }
     const rows = request.ids.map(id => this.prepare(id, request));
     const id = randomUUID();
     this.plan = { id, request, rows, expires: this.now() + 120_000 };
@@ -528,8 +544,8 @@ export class AgentManager {
           if (!ctx.info.actions.includes("launch") || !agent.launch || !agent.command || !this.options.launch) {
             throw Error(ctx.info.issue ?? "changed");
           }
-          if (!plan.request.model || this.launchHash(agent, plan.request.model) !== hash) throw Error("changed");
-          this.launch(agent, plan.request.model);
+          if (!plan.request.model || this.launchHash(agent, plan.request.model, plan.request.tierModels) !== hash) throw Error("changed");
+          this.launch(agent, plan.request.model, plan.request.tierModels);
           return item;
         }
         if (!ctx.info.actions.includes(plan.request.action)) throw Error("changed");
@@ -579,6 +595,7 @@ export class AgentManager {
           targets = this.targets(ctx, request, key);
           const original = Object.fromEntries(Object.keys(targets).map(p => [p, current[p]!]));
           next = { version: 1, origin: this.origin, action, model, keyId: client.id, oldKeyId: journal?.keyId,
+            tierModels: agent.id === "claude" ? request.tierModels : undefined,
             catalog: client.allSlots ? this.catalog() : undefined,
             addedAllSlots: action === "takeover" ? (journal?.action === "add" ? !!journal.catalog : journal?.addedAllSlots) : undefined,
             addedModel: action === "takeover" ? (journal?.action === "add" ? journal.model : journal?.addedModel) : undefined,

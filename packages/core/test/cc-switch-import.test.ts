@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyCcSwitchImport, previewCcSwitchProviders, readRowsReadOnly } from "../src/router/cc-switch-import.js";
-import { applyLocalAppsImport, previewLocalAppsImport } from "../src/router/smart-import.js";
+import { applyLocalAppsImport, parseSmartImportText, previewLocalAppsImport } from "../src/router/smart-import.js";
 import { BridgeStore } from "../src/router/store.js";
 
 const sandbox = vi.hoisted(() => ({ home: "fixture-home" }));
@@ -210,4 +210,31 @@ it("uses the same selected provider for local Codex without sending auth.json to
   expect(await scan(relay + "requires_openai_auth = false")).toEqual([]);
   expect(await scan(relay + 'env_key = "OPENAI_API_KEY"')).toEqual([]);
   expect(await scan(relay + "requires_openai_auth = true")).toMatchObject([{ baseUrl: "https://relay.test" }]);
+});
+
+it.each(["hermes", "dsh", "claude-desktop"])("imports %s local accounts while excluding gateway ports", async app => {
+  function row(port: number, key = "fixture-key") {
+    const url = "http://localhost:" + port + (app === "dsh" ? "/anthropic" : "/v1");
+    if (app === "hermes") return {
+      base_url: url, api_key: key, key_env: "TOKEN", default_model: "a", models: ["b", "a"],
+      context_length: 65536, api_mode: "responses",
+    };
+    if (app === "dsh") return { options: { baseURL: url, apiKey: key }, models: { a: {}, b: {} } };
+    return { env: { ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: key, ANTHROPIC_MODEL: "a" } };
+  }
+  fixtures(app, [8000, 11434, 1234, 8080, 18765, 19765, 15721].map(port => row(port))
+    .concat(app === "claude-desktop" ? [] : [row(9000, "")]));
+  const rows = await readRowsReadOnly(dbPath);
+  expect(rows).toHaveLength(4);
+  expect(rows[0]).toMatchObject({ defaultModel: "a", protocol: app === "hermes" ? "openai-responses" : "anthropic" });
+  if (app !== "claude-desktop") expect(rows[0]?.enabledModels).toEqual(["a", "b"]);
+  if (app === "hermes") expect(rows[0]?.modelHints).toEqual({ a: { maxTokens: 65536 } });
+  expect(await readRowsReadOnly(dbPath, [8000])).toHaveLength(3);
+});
+
+it("applies the same gateway port exclusions to pasted local accounts", () => {
+  const urls = ["http://127.0.0.1:8000/v1", "http://[::1]:1234/v1", "http://localhost:18765/v1",
+    "http://127.0.0.1:19765/v1", "http://[::1]:15721/v1"];
+  const input = urls.map(baseUrl => ({ baseUrl, apiKey: "fixture-key", model: "local" }));
+  expect(parseSmartImportText(JSON.stringify(input), []).map(item => item.baseUrl)).toEqual(urls.slice(0, 2));
 });

@@ -102,14 +102,20 @@ it.each(['zh','en'] as const)('routes client actions to a single destination in 
   expect(html).not.toContain('route-toolbar');
 });
 
-it.each(['en', 'zh'] as const)('keeps the portrait and global actions separate from section controls in %s', lang => {
+it.each(['en', 'zh'] as const)('keeps the masthead and global actions separate from section controls in %s', lang => {
   for (const page of ['routing', 'orchestrator', 'upstreams', 'capabilities',
     'ecosystem', 'cc-switch', 'client-manual', 'inspector', 'settings'] as const) {
     const html = renderToStaticMarkup(h(Workspace, {
       page, setPage:noop, port:1234, lang, issue:false, diagnose:noop, children:null, mac:true, notice:null,
     }));
     const bar = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
-    expect(bar.match(/data-agent-banner="dispatch"/g)).toHaveLength(1);
+    expect(bar).toContain('data-telemetry-capsule');
+    expect(bar).not.toContain('data-agent-banner="dispatch"');
+    const classic = renderToStaticMarkup(h(Workspace, {
+      page, setPage:noop, port:1234, lang, issue:false, diagnose:noop, children:null, mac:true, notice:null,
+      masthead:'classic',
+    }));
+    expect(classic).toContain('data-agent-banner="dispatch"');
     expect(bar).toContain('<h1>');
     expect(bar).toContain('class="jump-trigger"');
     expect(bar).not.toContain('class="diag-trigger"');

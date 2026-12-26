@@ -6,7 +6,7 @@ import {
 import { CLAUDE_DESKTOP_LIMIT } from '../../../core/src/config/agent-models';
 import { clientModelDisplayName, discoverableSlots } from '../../../core/src/sanitizer/effort';
 import type {
-  AgentAPI, AgentId, AgentInfo, AgentIssue, AgentPlan, AgentRequest, AgentResult, Routes, Takeover,
+  DispatchAdminClient, ClaudeModelTiers, AgentAPI, AgentId, AgentInfo, AgentIssue, AgentPlan, AgentRequest, AgentResult, Routes, Takeover,
 } from '../api/client';
 import { useLang } from '../i18n';
 import { Prompt } from './Workspace';
@@ -18,7 +18,7 @@ export type AgentBridge = { restart?: () => void; state: Takeover; toggle: () =>
 type Action = 'add' | 'takeover' | 'restore' | 'launch' | 'forget';
 type Operation = { action: Action; targets: AgentInfo[]; skipped?: AgentInfo[]; fullRestore?: boolean };
 type Outcome = { results: AgentResult[]; action: Action; conflicts: AgentInfo[] };
-type Props = { setupQoder?: (agent: AgentInfo) => void; onConnected?: (active: boolean) => void; openRoutes?: () => void; configure?: () => void; hasProviders?: boolean; api: AgentAPI; routes: Routes; bridge?: AgentBridge; manual: () => void; ccSwitch: () => void };
+type Props = { client?: DispatchAdminClient; setupQoder?: (agent: AgentInfo) => void; onConnected?: (active: boolean) => void; openRoutes?: () => void; configure?: () => void; hasProviders?: boolean; api: AgentAPI; routes: Routes; bridge?: AgentBridge; manual: () => void; ccSwitch: () => void };
 const active = (a: AgentInfo) => a.state === 'managed' || a.state === 'added';
 const writing = (action: Action) => action === 'takeover' || action === 'add';
 const issues: Record<AgentIssue, [string, string]> = {
@@ -166,7 +166,7 @@ export function GatewaySwitch({ name, managed, disabled, hint, change }: {
     title={disabled && hint ? hint : action + ' · ' + name} onClick={change}/>;
 }
 
-export function AgentAccess({ api, routes, bridge, manual, ccSwitch, setupQoder, configure, onConnected, openRoutes, hasProviders }: Props) {
+export function AgentAccess({ client, api, routes, bridge, manual, ccSwitch, setupQoder, configure, onConnected, openRoutes, hasProviders }: Props) {
   const zh = useLang() === 'zh';
   const [items, setItems] = useState<AgentInfo[]>();
   const [loading, setLoading] = useState(false);
@@ -392,7 +392,7 @@ export function AgentAccess({ api, routes, bridge, manual, ccSwitch, setupQoder,
       </button>
     </div>}
     {saving && <p role="status" className="agent-info">{zh ? '正在应用变更…' : 'Applying changes…'}</p>}
-    {applied && <AgentOutcome outcome={applied} clients={items ?? []} sandbox={api.sandbox}
+    {applied && <AgentOutcome client={client} outcome={applied} clients={items ?? []} sandbox={api.sandbox}
       busy={busy} refresh={refresh} dismiss={() => setApplied(undefined)}/>}
     <AgentList key={String(api.sandbox)} clients={all} filter={filter} loading={!items && !failed} failed={failed}
       sandbox={api.sandbox} restart={!!bridge?.restart} manual={manual} row={row}
@@ -436,7 +436,45 @@ function clientStep(a: AgentInfo, action: Action, zh: boolean) {
   return steps.join(zh ? '，再' : '. ');
 }
 
-export function AgentOutcome({ outcome, clients, sandbox, busy, refresh, dismiss }: {
+function RestartClient({ client, target, busy }: {
+  client: DispatchAdminClient; target: 'codex' | 'claude-desktop'; busy: boolean;
+}) {
+  const zh = useLang() === 'zh';
+  const [running, setRunning] = useState<boolean | null>(null);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    let live = true;
+    void client.clientRuntime(target).then(runtime => {
+      if (live) setRunning(runtime.running);
+    }).catch(() => { if (live) setRunning(null); });
+    return () => { live = false; };
+  }, [client, target]);
+  if (running === null) return null;
+  const name = target === 'codex' ? 'Codex' : 'Claude Desktop';
+  const restart = async () => {
+    setPending(true);
+    try {
+      const result = await client.restartClient(target, !running);
+      setMessage(result.busy ? (zh ? '网关忙，请稍后重试' : 'Gateway busy. Try again later.')
+        : result.opened || result.restarted ? (zh ? '已启动' : 'Started') : result.message);
+      if (result.opened) setRunning(true);
+    } catch {
+      setMessage(zh ? '请手动核对应用状态' : 'Check the application status manually.');
+    } finally {
+      setPending(false);
+    }
+  };
+  return <>
+    <button type="button" className="text-button" disabled={busy || pending} onClick={restart}>
+      {(running ? (zh ? '重启 ' : 'Restart ') : (zh ? '打开 ' : 'Open ')) + name}
+    </button>
+    {message && <span role="status">{message}</span>}
+  </>;
+}
+
+export function AgentOutcome({ client, outcome, clients, sandbox, busy, refresh, dismiss }: {
+  client?: DispatchAdminClient;
   outcome: Outcome; clients: AgentInfo[]; sandbox: boolean; busy: boolean; refresh: () => void; dismiss: () => void;
 }) {
   const zh = useLang() === 'zh';
@@ -494,6 +532,9 @@ export function AgentOutcome({ outcome, clients, sandbox, busy, refresh, dismiss
         <RefreshCw size={14} className={busy ? 'agent-spin' : ''}/>
         {pending ? (zh ? '刷新验证' : 'Refresh to verify') : (zh ? '刷新状态' : 'Refresh status')}
       </button>}
+      {client && !sandbox && action !== 'forget' && action !== 'launch' && results.map(row =>
+        row.ok && (row.id === 'codex' || row.id === 'claude-desktop') &&
+          <RestartClient key={row.id} client={client} target={row.id} busy={busy}/>)}
       <button type="button" className="text-button" data-agent="result-dismiss" onClick={dismiss}>{zh ? '知道了' : 'Got it'}</button>
     </div>
   </div>;
@@ -609,6 +650,9 @@ export function matchesPlan(plan: AgentPlan, request: AgentRequest, targets?: Ag
   })) return false;
   const same = (ids: AgentId[]) => ids.length === request.ids.length &&
     new Set(ids).size === ids.length && ids.every(id => request.ids.includes(id));
+  const tiers = plan.request.tierModels;
+  if (Object.keys(tiers ?? {}).length !== Object.keys(request.tierModels ?? {}).length ||
+      Object.entries(request.tierModels ?? {}).some(([key, id]) => tiers?.[key as keyof ClaudeModelTiers] !== id)) return false;
   return !!plan.id && plan.request.action === request.action && plan.request.model === request.model &&
     plan.request.fullRestore === request.fullRestore && same(plan.request.ids) && same(plan.items.map(item => item.id));
 }
@@ -634,6 +678,8 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
   const current = targets.length === 1 && targets[0]?.model;
   const [model, setModel] = useState(() => options.find(o => o.id === current)?.id ??
     options.find(o => o.preferred)?.id ?? options[0]?.id ?? '');
+  const bindTiers = action === 'takeover' && targets.some(a => a.id === 'claude');
+  const [tierModels, setTierModels] = useState<ClaudeModelTiers>({});
   const [risk, acknowledge] = useState(false);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ request: AgentRequest; plan?: AgentPlan }>();
@@ -641,8 +687,9 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
   const launching = action === 'launch';
   const valid = !needsModel || options.some(o => o.id === model);
   const request = useMemo<AgentRequest>(() => ({
+    ...(bindTiers && Object.keys(tierModels).length ? { tierModels } : {}),
     ids: targets.map(a => a.id), action, ...(needsModel ? { model } : {}), ...(fullRestore ? { fullRestore } : {}),
-  }), [targets, action, needsModel, model, fullRestore]);
+  }), [targets, action, needsModel, model, fullRestore, bindTiers, tierModels]);
   useEffect(() => {
     if (!valid) return;
     let live = true;
@@ -719,6 +766,21 @@ export function AgentPreview({ operation, api, routes, cancel, apply, openRoutes
             </select>
           </label>
           </details>
+          {bindTiers && !!options.length && <details className="agent-tiers">
+            <summary>{zh ? 'Claude Code 档位分流（可选）' : 'Claude Code tier bindings (optional)'}</summary>
+            {(['opus', 'sonnet', 'haiku', 'fable'] as const).map(family => <label className="agent-model" key={family}>
+              {family[0]!.toUpperCase() + family.slice(1)}
+              <select value={tierModels[family] ?? ''} onChange={event => {
+                const next = { ...tierModels };
+                if (event.target.value) next[family] = event.target.value;
+                else delete next[family];
+                setTierModels(next);
+              }}>
+                <option value="">{zh ? '跟随主模型' : 'Follow default'}</option>
+                {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+            </label>)}
+          </details>}
           {!options.length && <p role="alert" className="agent-caution">{overLimit
             ? (zh ? 'Claude Desktop 最多写入 ' + CLAUDE_DESKTOP_LIMIT + ' 个模型 ID，请减少槽位或思考档位。'
               : 'Claude Desktop supports up to ' + CLAUDE_DESKTOP_LIMIT + ' model IDs. Reduce the number of slots or tiers.')

@@ -177,3 +177,15 @@ it("matches out-of-order tool results and lets new receipts reset replay-block g
   expect(retriedAgain.trace).toMatchObject({ state: "blocked", blocked: 4 });
   tasks.clear();
 });
+
+it("allows six substantive thought interruptions across streamed frames", () => {
+  const tasks = new DesktopTasks(vi.fn());
+  for (let turn = 1; turn <= 6; turn++) {
+    const task = tasks.open(taskBody, "slot")!;
+    for (const text of ["a".repeat(2000), "b".repeat(2000)]) {
+      task.transform("data: " + JSON.stringify(frame([{ thought: true, text }], "")) + "\n\n");
+    }
+    task.transform("data: " + JSON.stringify(frame([], "MAX_TOKENS")) + "\n\n");
+    expect(task.finish(record)).toMatchObject({ interruptions: turn, state: turn === 6 ? "stalled" : "handoff" });
+  }
+});

@@ -1,3 +1,4 @@
+import type { RestartableDesktopClient } from '../../../core/src/config/restart';
 import type { ClientKey, ClientVerification } from '../../../core/src/config/client-keys';
 import type { StreamMetrics } from '../../../core/src/types';
 import type { UsageOutcomes } from '../../../core/src/inspector/usage-stats';
@@ -182,6 +183,13 @@ export class DispatchAdminClient {
  capabilitySidecars(){return this.request<CapabilitySidecarsState>('/admin/capability-sidecars')}
  saveCapabilitySidecars(payload:Record<string,unknown>){return this.request<CapabilitySidecarsState>('/admin/capability-sidecars','PUT',payload)}
  testWebSearch(query?:string){return this.request<WebSearchTestResult>('/admin/capability-sidecars/test-search','POST',query?{query}:{})}
+ clientRuntime(client: RestartableDesktopClient) {
+  return this.request<{running:boolean|null;busy:boolean}>('/admin/client-runtime?client='+encodeURIComponent(client));
+ }
+ restartClient(client: RestartableDesktopClient, launchOnly=false) {
+  return this.request<{restarted:boolean;opened?:boolean;simulated?:boolean;busy?:boolean;message:string}>(
+   '/admin/client-restart','POST',{client,launchOnly});
+ }
  antigravityRuntime(){return this.request<{running:boolean|null;busy:boolean}>('/admin/antigravity/runtime')}
  restartAntigravity(launchOnly=false){
   return this.request<{restarted:boolean;opened?:boolean;simulated?:boolean;busy?:boolean;message:string}>(

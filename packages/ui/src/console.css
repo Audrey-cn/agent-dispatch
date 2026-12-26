@@ -443,3 +443,44 @@
 .diagnostic-intro {margin: 0; line-height: 1.8; font-size: 13px}
 .diagnostic-toolbar {display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap}
 .provider-catalog-link {margin-left: auto; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
+
+.dispatch-masthead[data-masthead="telemetry"] {
+  mask-image: none;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.deskbar button.signal-capsule {
+  max-width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 88%, var(--canvas));
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.signal-capsule .signal { flex: none; }
+.signal-capsule span { overflow: hidden; text-overflow: ellipsis; }
+.deskbar button.signal-capsule:hover { border-color: var(--ring); }
+.setting-block > .accent-options { gap: 12px; flex-wrap: wrap; }
+.accent-swatches { display: inline-flex; align-items: center; gap: 8px; }
+.accent-swatches button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--brand);
+}
+.accent-swatches button[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ring);
+}

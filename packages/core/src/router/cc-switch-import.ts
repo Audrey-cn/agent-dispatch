@@ -43,9 +43,11 @@ function maskSecret(key: string): string {
   return `${key.slice(0, 4)}••••${key.slice(-4)}`;
 }
 
-function isLoopbackHost(url: URL): boolean {
-  const host = url.hostname.toLowerCase();
-  return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+export function isGatewayLoopback(url: URL, excludeLoopbackPorts: readonly number[] = []): boolean {
+  const host = url.hostname.replace(/\.$/, "");
+  const loopback = /^127\.\d+\.\d+\.\d+$/.test(host) || host === "localhost" || host === "[::1]";
+  const port = Number(url.port);
+  return loopback && ([18765, 19765, 15721].includes(port) || excludeLoopbackPorts.includes(port));
 }
 
 function str(value: unknown): string {
@@ -135,7 +137,7 @@ function agyModels(gateway: Record<string, unknown>, legacyModel: unknown) {
   return { defaultModel, enabledModels, ...(Object.keys(modelHints).length ? { modelHints } : {}) };
 }
 
-function parseRow(row: Record<string, unknown>): ParsedCandidate | undefined {
+function parseRow(row: Record<string, unknown>, excludeLoopbackPorts: readonly number[]): ParsedCandidate | undefined {
   const sourceId = str(row.id);
   const appType = str(row.app_type);
   const name = str(row.name) || sourceId;
@@ -156,7 +158,7 @@ function parseRow(row: Record<string, unknown>): ParsedCandidate | undefined {
   let baseUrl: string;
   let apiKey: string;
   let models: Pick<CcSwitchCandidate, "defaultModel" | "enabledModels" | "modelHints">;
-  if (appType === "claude") {
+  if (appType === "claude" || appType === "claude-desktop") {
     protocol = "anthropic";
     baseUrl = str(env.ANTHROPIC_BASE_URL) || "https://api.anthropic.com";
     apiKey = str(env.ANTHROPIC_AUTH_TOKEN) || str(env.ANTHROPIC_API_KEY);
@@ -164,6 +166,28 @@ function parseRow(row: Record<string, unknown>): ParsedCandidate | undefined {
       maxTokens: envLimit(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS),
       maxOutputTokens: envLimit(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS),
     });
+  } else if (appType === "hermes" || appType === "dsh") {
+    const options = record(settings.options);
+    const hermes = appType === "hermes";
+    baseUrl = str(hermes ? settings.base_url : options?.baseURL);
+    apiKey = str(hermes ? settings.api_key : options?.apiKey);
+    if (!apiKey) return undefined;
+    const mode = str(hermes ? settings.api_mode : options?.api_mode ?? options?.protocol);
+    if (hermes) {
+      protocol = mode === "anthropic" ? "anthropic" : mode === "responses" ? "openai-responses" : "openai";
+    } else {
+      protocol = mode === "anthropic" || /\/anthropic(?:\/|$)/i.test(baseUrl) ? "anthropic" : "openai";
+    }
+    const listed = Array.isArray(settings.models) ? settings.models
+      : hermes ? [] : Object.keys(record(settings.models) ?? {});
+    const ids = listed.map(modelId).filter(Boolean);
+    const preferred = hermes ? str(settings.default_model) || str(settings.model) : "";
+    const selected: typeof models = singleModel(preferred || ids[0], {
+      maxTokens: hermes && typeof settings.context_length === "number" ? settings.context_length : undefined,
+    });
+    models = selected.defaultModel
+      ? { ...selected, enabledModels: [...new Set([selected.defaultModel, ...ids])] }
+      : {};
   } else if (appType === "codex") {
     if (settings.config !== undefined && typeof settings.config !== "string") return undefined;
     const key = str(record(settings.auth)?.OPENAI_API_KEY) || str(env.OPENAI_API_KEY);
@@ -207,7 +231,7 @@ function parseRow(row: Record<string, unknown>): ParsedCandidate | undefined {
   } catch {
     return undefined;
   }
-  if (isLoopbackHost(parsedUrl)) return undefined;
+  if (isGatewayLoopback(parsedUrl, excludeLoopbackPorts)) return undefined;
 
   return {
     sourceId: `cc::${appType}::${sourceId}`,
@@ -222,7 +246,7 @@ function parseRow(row: Record<string, unknown>): ParsedCandidate | undefined {
   };
 }
 
-export async function readRowsReadOnly(dbPath: string): Promise<ParsedCandidate[]> {
+export async function readRowsReadOnly(dbPath: string, excludeLoopbackPorts: readonly number[] = []): Promise<ParsedCandidate[]> {
   if (!existsSync(dbPath)) return [];
   const sqliteModule = await import("node:sqlite") as unknown as {
     DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => SqliteDatabase;
@@ -230,10 +254,10 @@ export async function readRowsReadOnly(dbPath: string): Promise<ParsedCandidate[
   const db = new sqliteModule.DatabaseSync(dbPath, { readOnly: true });
   try {
     const rows = db.prepare(
-      "SELECT id, app_type, name, settings_config FROM providers WHERE app_type IN ('claude', 'codex', 'gemini', 'agy') ORDER BY app_type, sort_index, name",
+      "SELECT id, app_type, name, settings_config FROM providers WHERE app_type IN ('claude', 'codex', 'gemini', 'agy', 'claude-desktop', 'hermes', 'dsh') ORDER BY app_type, sort_index, name",
     ).all();
     return rows.flatMap(row => {
-      const parsed = parseRow(row);
+      const parsed = parseRow(row, excludeLoopbackPorts);
       return parsed ? [parsed] : [];
     });
   } finally {
@@ -244,8 +268,9 @@ export async function readRowsReadOnly(dbPath: string): Promise<ParsedCandidate[
 export async function previewCcSwitchProviders(
   existingUpstreams: UpstreamProfile[],
   dbPath = DEFAULT_CC_SWITCH_DB_PATH,
+  excludeLoopbackPorts: readonly number[] = [],
 ): Promise<{ dbExists: boolean; dbPath: string; candidates: CcSwitchCandidate[] }> {
-  const parsed = await readRowsReadOnly(dbPath);
+  const parsed = await readRowsReadOnly(dbPath, excludeLoopbackPorts);
   const candidates = previewAccounts(parsed, existingUpstreams).map(item => ({
     ...item, sourceId: item.sourceId.slice(("cc::" + item.appType + "::").length),
   }));
@@ -256,7 +281,8 @@ export async function applyCcSwitchImport(
   store: BridgeStore,
   items: Array<AccountChoice & { appType: string }>,
   dbPath = DEFAULT_CC_SWITCH_DB_PATH,
+  excludeLoopbackPorts: readonly number[] = [],
 ) {
   const choices = items.map(item => ({ ...item, sourceId: `cc::${item.appType}::${item.sourceId}` }));
-  return applyAccounts(store, await readRowsReadOnly(dbPath), choices);
+  return applyAccounts(store, await readRowsReadOnly(dbPath, excludeLoopbackPorts), choices);
 }

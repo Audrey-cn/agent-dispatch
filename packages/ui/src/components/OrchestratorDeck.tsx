@@ -1,3 +1,4 @@
+import { TokenInput } from './TokenInput';
 import { editedSlotName, slotNameForModel } from '../../../core/src/router/slot-name';
 import { thinkingDefaults } from '../model-defaults';
 import { SlotThinking } from './SlotThinking';
@@ -540,31 +541,13 @@ export default function OrchestratorDeck({
             <div className="group-fields">
               <label>
                 {t.routing.contextTokens}
-                <input
-                  data-context-tokens
-                  type="number"
-                  min={2048}
-                  step={1}
-                  value={context || ''}
-                  aria-invalid={invalidContext}
-                  onChange={(e) =>
-                    setDraft({ ...draft, autoContext: false, maxTokens: Number(e.target.value), maxOutputTokens: outputLimit })
-                  }
-                />
+                <TokenInput invalid={invalidContext} value={context}
+                  change={value => setDraft({...draft, autoContext: false, maxTokens: value, maxOutputTokens: outputLimit})}/>
               </label>
               <label>
                 {t.routing.maxOutput}
-                <input
-                  data-max-output-tokens
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={outputLimit || ''}
-                  aria-invalid={invalidContext}
-                  onChange={(e) =>
-                    setDraft({ ...draft, autoContext: false, maxTokens: context, maxOutputTokens: Number(e.target.value) })
-                  }
-                />
+                <TokenInput output invalid={invalidContext} value={outputLimit}
+                  change={value => setDraft({...draft, autoContext: false, maxTokens: context, maxOutputTokens: value})}/>
               </label>
               <button
                 className="text-button"

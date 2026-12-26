@@ -20,6 +20,14 @@ export class SseRawLineLimitError extends Error {
 export class ResilientSseParser {
   private rawLineLimitExceeded = false;
   private buffer = "";
+  private pendingData: { lines: string[]; length: number; scan: JsonScan } | undefined;
+
+  private exceedLimit(): never {
+    this.buffer = "";
+    this.pendingData = undefined;
+    this.rawLineLimitExceeded = true;
+    throw new SseRawLineLimitError();
+  }
 
   push(chunk: string): SseEvent[] {
     if (this.rawLineLimitExceeded) throw new SseRawLineLimitError();
@@ -29,9 +37,7 @@ export class ResilientSseParser {
       const newline = chunk.indexOf("\n", start);
       const end = newline < 0 ? chunk.length : newline;
       if (prefixLength + end - start > MAX_RAW_LINE_CHARS) {
-        this.buffer = "";
-        this.rawLineLimitExceeded = true;
-        throw new SseRawLineLimitError();
+        this.exceedLimit();
       }
       if (newline < 0) break;
       prefixLength = 0;
@@ -64,6 +70,7 @@ export class ResilientSseParser {
       const rest = this.buffer.replace(/\r$/, "");
       this.buffer = "";
       if (rest.trim()) this.processLine(rest, events);
+      this.finishPending(events);
     }
 
     return events;
@@ -71,26 +78,89 @@ export class ResilientSseParser {
 
   private processLine(line: string, events: SseEvent[]): void {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith(":")) return;
+    if (!trimmed) return this.finishPending(events);
+    if (trimmed.startsWith(":")) return;
 
     if (trimmed.startsWith("data:")) {
-      // shortcut: each data: line is treated as a full frame (GenAI SSE); upgrade if multi-line data fields are needed.
-      const payload = trimmed.slice("data:".length);
-      for (const part of splitGluedData(payload)) {
-        if (part === "[DONE]") {
-          events.push({ type: "done" });
-          continue;
-        }
-        const error = parseJsonError(part);
-        if (error.hit) events.push({ type: "error_json", error: error.error });
-        else events.push({ type: "data", payload: part });
+      const payload = line.trimStart().slice(5).replace(/^ /, "");
+      const pending = this.pendingData;
+      if (pending) {
+        pending.length += 1 + payload.length;
+        if (pending.length > MAX_RAW_LINE_CHARS) this.exceedLimit();
+        pending.lines.push(payload);
+        scanJson(payload, pending.scan);
+        if (!pending.scan.stack.length || pending.scan.invalid) this.finishPending(events);
+      } else {
+        this.emitData(payload, events);
       }
       return;
     }
+    if (this.pendingData) return;
 
     // Non-SSE body (e.g. HTTP 200 with {"error": ...} instead of an event stream).
     const error = parseJsonError(trimmed);
     if (error.hit) events.push({ type: "error_json", error: error.error });
+  }
+
+  private finishPending(events: SseEvent[]): void {
+    const pending = this.pendingData;
+    if (!pending) return;
+    this.pendingData = undefined;
+    const payload = pending.lines.join("\n");
+    if (pending.scan.stack.length || pending.scan.invalid) {
+      events.push({ type: "data", payload });
+    } else {
+      this.emitData(payload, events);
+    }
+  }
+
+  private emitData(payload: string, events: SseEvent[]): void {
+    for (const raw of splitGluedData(payload)) {
+      const part = raw.trim();
+      if (part === "[DONE]") {
+        events.push({ type: "done" });
+        continue;
+      }
+      if (part.startsWith("{") || part.startsWith("[")) {
+        const scan: JsonScan = { stack: [], inString: false, escaped: false, invalid: false };
+        scanJson(raw, scan);
+        if (scan.stack.length && !scan.invalid) {
+          this.pendingData = { lines: [raw], length: raw.length, scan };
+          return;
+        }
+      }
+      const error = parseJsonError(part);
+      if (error.hit) events.push({ type: "error_json", error: error.error });
+      else events.push({ type: "data", payload: part });
+    }
+  }
+}
+
+interface JsonScan {
+  stack: string[];
+  inString: boolean;
+  escaped: boolean;
+  invalid: boolean;
+}
+
+// Scan each fragment once while waiting for the outermost closing delimiter.
+function scanJson(fragment: string, scan: JsonScan): void {
+  for (const ch of fragment) {
+    if (scan.inString) {
+      if (scan.escaped) scan.escaped = false;
+      else if (ch === "\\") scan.escaped = true;
+      else if (ch === '"') scan.inString = false;
+    } else if (ch === '"') {
+      scan.inString = true;
+    } else if (ch === "{" || ch === "[") {
+      scan.stack.push(ch === "{" ? "}" : "]");
+    } else if (ch === "}" || ch === "]") {
+      if (scan.stack.pop() !== ch) scan.invalid = true;
+      if (!scan.stack.length || scan.invalid) return;
+    } else if (!/[\s,:0-9.eE+\-truefalsn]/.test(ch)) {
+      scan.invalid = true;
+      return;
+    }
   }
 }
 
@@ -102,13 +172,12 @@ function splitGluedData(payload: string): string[] {
   for (;;) {
     const index = findGluedDataIndex(rest);
     if (index < 0) {
-      const tail = rest.trim();
-      if (tail) parts.push(tail);
+      if (rest.trim()) parts.push(rest);
       return parts;
     }
     const head = rest.slice(0, index).trim();
     if (head) parts.push(head);
-    rest = rest.slice(index + "data:".length);
+    rest = rest.slice(index + "data:".length).replace(/^ /, "");
   }
 }
 
@@ -162,7 +231,10 @@ function parseJsonError(text: string): { hit: boolean; error?: unknown } {
       "error" in parsed &&
       !("candidates" in parsed)
     ) {
-      return { hit: true, error: (parsed as { error: unknown }).error };
+      const error = parsed.error;
+      if (error !== null && error !== undefined && error !== false && error !== "") {
+        return { hit: true, error };
+      }
     }
   } catch {
     // not JSON — a regular SSE metadata line

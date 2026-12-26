@@ -1,3 +1,4 @@
+import { TokenInput } from './TokenInput';
 import type { ChangePrimary } from './PrimaryProvider';
 import {editedSlotName,slotNameForModel} from '../../../core/src/router/slot-name';
 import {inheritedFallbacks,prefersNative} from '../fallbacks';
@@ -43,6 +44,7 @@ export interface Props {
  inspect:(r:RecordEntry)=>void;selectedSlot:string;selectSlot:(id:string)=>void;
  records:RecordEntry[];choose:ChangePrimary;editor:string|null;clearEditor:()=>void;probeSynergy:(id:string)=>Promise<SynergyProbeResult>;
  routes:Routes;upstreams:Upstream[];save:(r:Routes,autoSlotId?:string)=>Promise<boolean>;
+ sidecars?:import('../api/client').CapabilitySidecarsState | null;
  capabilities?:ModelCapabilityRecord[];
  onSaveCapabilityOverride?:(payload:{upstreamId:string;model:string;supportsImages?:boolean;supportsThinking?:boolean})=>Promise<void>;
  probe?:(id:string)=>Promise<string>;
@@ -51,7 +53,7 @@ export interface Props {
  takeover?:Takeover|null;takeoverPreview?:{before:unknown;after:unknown}|null;
  onApplyTakeover?:()=>void;onRestoreTakeover?:(source:string)=>void;onLoadTakeoverPreview?:()=>void;
 }
-export default function RoutingMatrix({create,onConfigureFallback,fallbackRequest,onFallbackOpened,guided,onSortingChange,inspect,selectedSlot,selectSlot,records,choose,editor,clearEditor,probeSynergy,routes,upstreams,capabilities=[],onSaveCapabilityOverride,save,probe,onProbe,onProbeVision}:Props) {
+export default function RoutingMatrix({sidecars,create,onConfigureFallback,fallbackRequest,onFallbackOpened,guided,onSortingChange,inspect,selectedSlot,selectSlot,records,choose,editor,clearEditor,probeSynergy,routes,upstreams,capabilities=[],onSaveCapabilityOverride,save,probe,onProbe,onProbeVision}:Props) {
  const {t,lang}=useI18n();
  const L=LABELS[lang];
  const [committing,setCommitting]=useState(false);
@@ -243,7 +245,7 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
    setChoosing(!guided);
    clearEditor();
  });
- return <div><RouteWorkbench create={create} onSortingChange={onSortingChange} inspect={inspect} selectedSlot={selectedSlot} selectSlot={selectSlot} routes={routes} records={records} upstreams={upstreams} capabilities={capabilities} choose={choose} probeGroup={runGroup} test={test}
+ return <div><RouteWorkbench sidecars={sidecars} create={create} onSortingChange={onSortingChange} inspect={inspect} selectedSlot={selectedSlot} selectSlot={selectSlot} routes={routes} records={records} upstreams={upstreams} capabilities={capabilities} choose={choose} probeGroup={runGroup} test={test}
    edit={(s,section)=>{
      if(isGroup(s))setGroupDraft(s);
      else open(s);
@@ -342,10 +344,10 @@ export default function RoutingMatrix({create,onConfigureFallback,fallbackReques
          </small>
         </div>
        )}
-       <label>{t.routing.contextTokens}<input data-context-tokens type="number" min={2048} step={1} value={draft.maxTokens || ''}
-        onChange={e=>setDraft({...draft,maxTokens:Number(e.target.value)})}/></label>
-       <label>{t.routing.maxOutput}<input data-max-output-tokens type="number" min={1} step={1} value={draft.maxOutputTokens || ''}
-        onChange={e=>setDraft({...draft,maxOutputTokens:Number(e.target.value)})}/></label>
+       <label>{t.routing.contextTokens}<TokenInput value={draft.maxTokens}
+                  change={value => setDraft({...draft,maxTokens: value})}/></label>
+       <label>{t.routing.maxOutput}<TokenInput output value={draft.maxOutputTokens}
+                  change={value => setDraft({...draft,maxOutputTokens: value})}/></label>
        <div className="full" style={{display:'flex',flexWrap:'wrap',gap:'6px',alignItems:'center'}}>
         <small className="muted">{zh?'非标中转快捷上限：':'Quick relay caps:'}</small>
         {CONTEXT_WINDOW_PRESETS.map(preset=>(

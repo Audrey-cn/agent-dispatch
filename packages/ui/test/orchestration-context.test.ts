@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Slot, Routes } from '../src/api/client';
-import { applyContextWindow, groupContext, resolveEditedSlotId, saveGroupDraft, uniqueSlotId } from '../src/orchestration';
+import { parseTokenShorthand, applyContextWindow, groupContext, resolveEditedSlotId, saveGroupDraft, uniqueSlotId } from '../src/orchestration';
 import { expandSlotToAntigravityModels } from '../../core/src/sanitizer/effort';
 
 const group: Slot = {
@@ -139,4 +139,18 @@ it('syncs single-slot IDs when changing target model while preserving IDs for no
       slots,
     }),
   ).toBe('custom-alias');
+});
+
+it('parses binary windows and decimal token shorthand', () => {
+  for (const size of [4, 8, 16, 32, 64, 128, 256, 512]) {
+    expect(parseTokenShorthand(size + 'K')).toBe(size * 1024);
+  }
+  for (const raw of ['1m', '1M', '1_000_000', ' 1,000,000 ']) expect(parseTokenShorthand(raw)).toBe(1_000_000);
+  expect(parseTokenShorthand('90k')).toBe(90000);
+  expect(parseTokenShorthand('200k')).toBe(200000);
+  expect(parseTokenShorthand('90000')).toBe(90000);
+  expect(parseTokenShorthand('1.5m')).toBe(1500000);
+  for (const raw of ['', '0', '-1', '1.2', '1e3', '1kk', '999999999999999999']) {
+    expect(parseTokenShorthand(raw)).toBeUndefined();
+  }
 });

@@ -7,6 +7,7 @@ export const agentIds = [
 export type AgentId = typeof agentIds[number];
 export type AgentAction = "takeover" | "add" | "restore" | "launch" | "forget";
 export type AgentIssue = "conflict" | "unsupported" | "unsafe" | "changed" | "invalid" | "missing" | "permission" | "revoked" | "failed" | "interrupted" | "busy" | "expired" | "unavailable";
+export type ClaudeModelTiers = Partial<Record<"opus" | "sonnet" | "haiku" | "fable", string>>;
 export interface AgentInfo {
   id: AgentId;
   name: string;
@@ -20,6 +21,7 @@ export interface AgentInfo {
   actions: AgentAction[];
   issue?: AgentIssue;
   model?: string;
+  tierModels?: ClaudeModelTiers;
   /** The credential follows the live catalog. Absent on unmanaged clients. */
   allSlots?: boolean;
   /** A static client may need a fresh export. Live API discovery has already changed. */
@@ -35,6 +37,7 @@ export interface AgentRequest {
   ids: AgentId[];
   action: AgentAction;
   model?: string;
+  tierModels?: ClaudeModelTiers;
   /** Explicit opt-in for a single upgraded client, bypassing its previous add-only stage. */
   fullRestore?: boolean;
 }

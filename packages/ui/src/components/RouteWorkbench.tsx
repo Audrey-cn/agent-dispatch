@@ -29,7 +29,8 @@ import { nativeVisionRecord, sameVisionTarget, visionEvidenceLabel, visionProvid
 import { SlotGlyph } from './SlotTypePicker';
 import { ProviderIcon } from './ProviderIcon';
 import { Prompt } from './Workspace';
-import { prefersNative } from '../fallbacks';
+import { EffectiveSignalFlow } from './EffectiveSignalFlow';
+import { prefersNative, inheritedFallbacks } from '../fallbacks';
 import { thinkingHint, thinkingLabel } from './SlotThinking';
 import { previousProbe, probeLabel, shortProbeLabel, type ProbeSummary } from '../probe-summary';
 import type { SlotProbeReport } from '../slot-probe';
@@ -69,7 +70,7 @@ export function RouteWorkbench({
   routes,
   upstreams,
   records,
-  capabilities = [],
+  sidecars, capabilities = [],
   edit,
   remove,
   reorder,
@@ -86,6 +87,7 @@ export function RouteWorkbench({
   routes: Routes;
   upstreams: Upstream[];
   records: RecordEntry[];
+  sidecars?: import('../api/client').CapabilitySidecarsState | null;
   capabilities?: ModelCapabilityRecord[];
   edit: (s: Slot, section?: 'image' | 'backup' | 'thinking') => void;
   test?: { slotId: string; key?: string; report?: SlotProbeReport; summary?: ProbeSummary };
@@ -183,6 +185,7 @@ export function RouteWorkbench({
   const hasLatency = medians.some((ms) => ms !== null);
   const roles = auxiliaryRoles(s);
   const fallback = s.targets[1];
+  const inherited = inheritedFallbacks(s, routes, upstreams, capabilities);
   const backupCount = Math.max(0, s.targets.length - 1);
   const probeKey = routes.probeKeys?.[s.slotId];
   const current = test?.slotId === s.slotId && test.key === probeKey ? test : undefined;
@@ -423,6 +426,35 @@ export function RouteWorkbench({
           }}
         />
 
+        <EffectiveSignalFlow slot={s} zh={zh} isDefault={isDefault} primary={primary}
+          resolvedModel={model} nativeVision={!!nativeVision} sidecars={sidecars}
+          readerProviderName={provider((s.visionFallback ?? readers[0]?.target ?? inherited.vision)?.upstreamId)?.name}
+          readerModel={(() => {
+            const readerTarget = s.visionFallback ?? readers[0]?.target ?? inherited.vision;
+            return readerTarget ? modelName(readerTarget, provider(readerTarget.upstreamId), s.slotId) : undefined;
+          })()}
+          synergyMembers={isGroup(s) ? roles.filter(r => r.kind !== 'vision').map(role => {
+            const src = provider(role.target.upstreamId);
+            return {
+              id: role.id,
+              roleLabel: role.label?.trim() || t.v23.roleKinds[role.kind],
+              model: modelName(role.target, src, s.slotId),
+              providerName: src?.name,
+              triggerHint: role.kind === 'executor'
+                ? (zh ? '工具轮次分流' : 'Tool turns')
+                : (zh ? '规则匹配分流' : 'Rule match'),
+              enabled: src ? Boolean(src.enabled) : true,
+            };
+          }) : undefined}
+          firstBackupProvider={provider(fallback?.upstreamId)}
+          inheritedFailureProvider={provider(inherited.failure?.upstreamId)}
+          activeFlow={pending || !!bySlot.get(s.slotId)?.some(record => {
+            const age = now - Date.parse(record.timestamp);
+            return age >= 0 && age <= 60000 && record.statusCode >= 200 && record.statusCode < 300;
+          })}
+          onEditPrimary={() => edit(s)} onEditSynergy={() => edit(s)}
+          onEditVision={() => edit(s, 'image')} onEditStandby={() => edit(s, 'backup')}
+        />
         <div className="path-rows">
           {isGroup(s) && !roles.length && (
             <small>{zh ? '暂无辅助位，点击编辑添加' : 'Edit to add auxiliary roles'}</small>

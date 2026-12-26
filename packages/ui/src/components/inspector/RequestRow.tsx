@@ -1,7 +1,7 @@
 import { CheckCircle2, ChevronRight, CircleAlert, CircleX } from 'lucide-react';
 import type { RecordEntry } from '../../api/client';
 import { useI18n } from '../../i18n.js';
-import { requestResult } from './analyze';
+import { recordOutputTokPerSec, recordThinkingEffort, requestResult } from './analyze';
 import { compact, duration, guardCount } from './constants';
 
 export function RequestRow({
@@ -13,6 +13,8 @@ export function RequestRow({
   selected: boolean;
   open: () => void;
 }) {
+  const speed = recordOutputTokPerSec(r);
+  const effort = recordThinkingEffort(r);
   const { lang, t } = useI18n();
   const locale = lang === 'zh' ? 'zh-CN' : 'en-US';
   const date = new Date(r.timestamp);
@@ -36,7 +38,7 @@ export function RequestRow({
       <span className="request-model">
         <strong title={r.targetModel}>{r.targetModel || r.slotId}</strong>
         <small title={[r.clientName, r.upstreamName, r.slotId].filter(Boolean).join(' · ')}>
-          {r.clientName && r.clientName + ' · '}{r.upstreamName} · {r.slotId}
+          {r.clientName && r.clientName + ' · '}{r.upstreamName} · {r.slotId}{effort && ' · ' + effort}
         </small>
       </span>
       <span className={'request-result request-' + result.tone}>
@@ -52,6 +54,7 @@ export function RequestRow({
       </span>
       <span className="request-duration" title={Math.round(r.totalMs) + ' ' + t.inspector.ms}>
         {duration(r.totalMs)}
+        {speed !== undefined && <small>{speed} tok/s</small>}
       </span>
       <ChevronRight size={16} aria-label={t.inspector.detail} />
     </button>

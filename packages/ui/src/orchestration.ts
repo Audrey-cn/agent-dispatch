@@ -112,3 +112,15 @@ export function saveGroupDraft(
     slots: origin ? routes.slots.map((s) => (s.slotId === origin ? slot : s)) : [...routes.slots, slot],
   };
 }
+
+export function parseTokenShorthand(raw: string): number | undefined {
+  const value = raw.trim().replace(/[_,]/g, '');
+  const match = /^(\d+(?:\.\d+)?)([km]?)$/i.exec(value);
+  if (!match || (!match[2] && value.includes('.'))) return undefined;
+  const amount = Number(match[1]);
+  const suffix = match[2]?.toLowerCase();
+  const binary = [4, 8, 16, 32, 64, 128, 256, 512].includes(amount);
+  const scale = suffix === 'm' ? 1_000_000 : suffix === 'k' ? (binary ? 1024 : 1000) : 1;
+  const tokens = Math.round(amount * scale);
+  return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined;
+}
