@@ -74,13 +74,17 @@ export function SearchSection({
   } as const;
   const key = searchMode === 'tavily' || searchMode === 'bocha' || searchMode === 'brave' ? keyFields[searchMode] : null;
   const gemini = searchMode === 'gemini';
-  const external = !!key || searchMode === 'bing-rss' || searchMode === 'searxng';
-  const missing = gemini ? !selected || (!geminiModel.trim() && !selected.defaultModel)
+  const monidAvailable = eff && 'monidAvailable' in eff.search && eff.search.monidAvailable === true;
+  const external = searchMode === 'monid' || !!key || searchMode === 'bing-rss' || searchMode === 'searxng';
+  const missing = searchMode === 'monid' ? !monidAvailable : gemini ? !selected || (!geminiModel.trim() && !selected.defaultModel)
     : key ? !key[0].trim() && key[2] !== 'env'
     : searchMode === 'searxng' && !searxngUrl.trim();
   const testable = external && !missing && eff?.search.activeTier === searchMode &&
     (!key || key[0] === key[3]) && (searchMode !== 'searxng' || searxngUrl === saved?.searxngUrl);
-  const hint = searchMode === 'auto'
+  const hint = searchMode === 'monid'
+    ? (zh ? '仅发送当前查询和结果数上限。搜索和测试均使用服务商的独立额度，不计入 Dispatch 模型预算。'
+      : 'Only the query and result limit are sent. Searches and tests use a separate provider quota outside the Dispatch model budget.')
+    : searchMode === 'auto'
     ? (zh ? '只用当前模型的原生搜索。无法搜索时会在请求日志中提示。' : 'Use the main model’s native search only. Check the request log if unavailable.')
     : searchMode === 'off'
       ? (zh ? '网关搜索已关闭，客户端自带的搜索工具不受影响。' : 'Gateway search is off. Tools run by the client are unaffected.')
@@ -117,6 +121,7 @@ export function SearchSection({
                 <option value="brave">Brave Search API</option>
                 <option value="searxng">SearXNG</option>
                 <option value="bing-rss">{zh ? 'Bing 中文 RSS（免 Key）' : 'Bing CN RSS (no key)'}</option>
+                {(monidAvailable || searchMode === 'monid') && <option value="monid">Monid (EveryInfra)</option>}
                 <option value="off">{zh ? '关闭' : 'Off'}</option>
               </select>
             </label>
