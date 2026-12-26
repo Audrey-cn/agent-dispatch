@@ -181,7 +181,7 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
   const off = zh ? '已关闭' : 'Off';
   const noProviders = zh ? '无启用的供应商' : 'No enabled providers';
   const searchLabels: Record<string, string> = {
-    off, 'bing-rss': zh ? 'Bing 中文 RSS' : 'Bing CN RSS',
+    monid: 'Monid (EveryInfra)', off, 'bing-rss': zh ? 'Bing 中文 RSS' : 'Bing CN RSS',
     'gemini-reuse': 'Gemini', tavily: 'Tavily', bocha: zh ? '博查' : 'Bocha',
     brave: 'Brave', searxng: 'SearXNG', 'native-auto': zh ? '跟随主模型' : 'Follow main model',
     unconfigured: zh ? '未配置' : 'Not configured',
@@ -234,7 +234,11 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
   const handleTestSearch = async () => {
     const label = eff && searchLabels[eff.search.activeTier];
     if (!label || eff.search.mode !== searchMode) return;
-    if (!window.confirm(zh ? `将向 ${label} 发送“TypeScript 官网”，可能消耗搜索额度。继续吗？` : `Send “TypeScript official site” to ${label}? This may use your search quota.`)) return;
+    const notice = searchMode === 'monid'
+      ? (zh ? ' 搜索和测试均使用服务商的独立额度，不计入 Dispatch 模型预算。停止等待不会取消已受理的任务。'
+        : ' Searches and tests use a separate provider quota outside the Dispatch model budget. Stopping polling does not cancel an accepted run.')
+      : '';
+    if (!window.confirm((zh ? `将向 ${label} 发送“TypeScript 官网”，可能消耗搜索额度。继续吗？` : `Send “TypeScript official site” to ${label}? This may use your search quota.`) + notice)) return;
     setTestingSearch(true);
     try {
       const res = await onTestSearch(zh ? 'TypeScript 官网' : 'TypeScript official site');

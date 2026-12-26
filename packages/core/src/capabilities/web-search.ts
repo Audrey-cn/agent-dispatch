@@ -80,6 +80,8 @@ export function parseBingRssXml(xml: string, maxResults = 5): WebSearchResultIte
   return items;
 }
 
+class MonidError extends Error {}
+
 async function searchMonid(query: string, apiKey: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
   type Row = { title?: string; url?: string; text?: string };
   type Run = {
@@ -91,7 +93,7 @@ async function searchMonid(query: string, apiKey: string, maxResults: number, si
   const options = {
     redirect: "error" as const,
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+    signal,
   };
   const api = "https://api.monid.ai";
   const res = await dispatchFetch(`${api}/v1/run`, {
@@ -101,23 +103,36 @@ async function searchMonid(query: string, apiKey: string, maxResults: number, si
       input: { body: { keyword: query, limit: maxResults } },
     }),
   });
-  if (!res.ok) throw new Error(`Monid HTTP ${res.status}`);
-  let run = await res.json() as Run;
+  const invalid = new MonidError("invalid response");
+  async function read(response: Response): Promise<Run> {
+    if (!response.ok) throw new MonidError(`HTTP ${response.status}`);
+    const data = await response.json().catch(() => null);
+    signal.throwIfAborted();
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw invalid;
+    return data as Run;
+  }
+  const failed = new Set(["FAILED", "TIMED_OUT", "STOPPED", "BLOCKED"]);
+  let run = await read(res);
   if (res.status === 202) {
-    if (!run.runId) throw new Error("Missing Monid run ID");
+    if (typeof run.runId !== "string" || !run.runId.trim()) throw new MonidError("missing run ID");
     const url = `${api}/v1/runs/${encodeURIComponent(run.runId)}`;
-    while (!["COMPLETED", "FAILED", "TIMED_OUT", "STOPPED", "BLOCKED"].includes(run.status ?? "")) {
+    while (run.status !== "COMPLETED" && !failed.has(run.status ?? "")) {
       await delay(2_000, undefined, { signal: options.signal });
-      const poll = await dispatchFetch(url, { ...options, method: "GET" });
-      if (!poll.ok) throw new Error(`Monid HTTP ${poll.status}`);
-      run = await poll.json() as Run;
+      run = await read(await dispatchFetch(url, { ...options, method: "GET" }));
+      if (typeof run.status !== "string" || !run.status.trim()) throw invalid;
     }
   }
-  if (run.status && run.status !== "COMPLETED") throw new Error(`Monid run ${run.status}`);
+  if (run.status !== undefined && run.status !== "COMPLETED") {
+    if (!failed.has(run.status)) throw invalid;
+    throw new MonidError(`run ${run.status}`);
+  }
   const status = run.providerResponse?.httpStatus;
-  if (status && status >= 400) throw new Error(`EveryInfra HTTP ${status}`);
-  const rows = Array.isArray(run.output) ? run.output : run.output?.results ?? [];
-  return rows.filter(r => r.title && r.url && /^https?:\/\//i.test(r.url))
+  if (status !== undefined && (!Number.isInteger(status) || status < 100 || status > 599)) throw invalid;
+  if (status && status >= 400) throw new MonidError(`EveryInfra HTTP ${status}`);
+  const rows = Array.isArray(run.output) ? run.output : run.output?.results;
+  if (!Array.isArray(rows) || rows.some(r => typeof r?.title !== "string" || !r.title.trim() ||
+    typeof r.url !== "string" || !/^https?:\/\//i.test(r.url) || (r.text != null && typeof r.text !== "string"))) throw invalid;
+  return rows
     .slice(0, maxResults)
     .map(r => ({ title: r.title!, url: r.url!, snippet: (r.text ?? "").slice(0, 320) }));
 }
@@ -275,7 +290,13 @@ export async function runExternalSearchCascade(
   switch (mode) {
     case "monid": {
       const apiKey = process.env.MONID_API_KEY?.trim();
-      if (apiKey) run = () => searchMonid(query, apiKey, maxResults, signal);
+      if (apiKey) run = () => {
+        const deadline = AbortSignal.timeout(8_000);
+        return searchMonid(query, apiKey, maxResults, AbortSignal.any([signal, deadline])).catch(err => {
+          if (deadline.aborted) throw new MonidError("search timed out");
+          throw err;
+        });
+      };
       break;
     }
     case "tavily":
@@ -305,7 +326,8 @@ export async function runExternalSearchCascade(
       if (!results.length) fallbackNotes.push(mode + ": empty results");
     } catch (err) {
       if (signal.aborted) throw err;
-      fallbackNotes.push(mode + ": search failed");
+      const reason = err instanceof MonidError ? err.message : "search failed";
+      fallbackNotes.push(mode + ": " + reason);
     }
   } else fallbackNotes.push(mode + ": missing configuration or query");
   return { provider: mode, query, results, elapsedMs: Math.round(performance.now() - started), fallbackNotes };

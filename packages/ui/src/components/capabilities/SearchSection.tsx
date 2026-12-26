@@ -81,7 +81,10 @@ export function SearchSection({
     : searchMode === 'searxng' && !searxngUrl.trim();
   const testable = external && !missing && eff?.search.activeTier === searchMode &&
     (!key || key[0] === key[3]) && (searchMode !== 'searxng' || searxngUrl === saved?.searxngUrl);
-  const hint = searchMode === 'auto'
+  const hint = searchMode === 'monid'
+    ? (zh ? '仅发送当前查询和结果数上限。搜索和测试均使用服务商的独立额度，不计入 Dispatch 模型预算。'
+      : 'Only the query and result limit are sent. Searches and tests use a separate provider quota outside the Dispatch model budget.')
+    : searchMode === 'auto'
     ? (zh ? '只用当前模型的原生搜索。无法搜索时会在请求日志中提示。' : 'Use the main model’s native search only. Check the request log if unavailable.')
     : searchMode === 'off'
       ? (zh ? '网关搜索已关闭，客户端自带的搜索工具不受影响。' : 'Gateway search is off. Tools run by the client are unaffected.')
