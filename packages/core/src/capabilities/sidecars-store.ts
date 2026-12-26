@@ -4,7 +4,7 @@ import { atomicWrite, jsonText, object } from "../config/atomic.js";
 import { resolveGeminiSearchUpstream } from "./web-search.js";
 import type { UpstreamProfile } from "../types.js";
 
-export type WebSearchMode = "auto" | "gemini" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off";
+export type WebSearchMode = "auto" | "gemini" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid";
 export type ImageSidecarMode = "auto" | "custom" | "off";
 export type FastTierMode = "off" | "custom";
 
@@ -53,10 +53,11 @@ export interface EffectiveTargetStatus {
 export interface EffectiveCapabilityStatus {
   search: {
     mode: WebSearchMode;
-    activeTier: "native-auto" | "unconfigured" | "gemini-reuse" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off";
+    activeTier: "native-auto" | "unconfigured" | "gemini-reuse" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid";
     activeLabel: string;
     geminiAvailable: boolean;
     geminiUpstreamName?: string;
+    monidAvailable?: boolean;
     tavilyAvailable: boolean;
     tavilySource?: "config" | "env";
     bochaAvailable: boolean;
@@ -117,7 +118,7 @@ export interface MaskedCapabilitySidecarsConfig {
 
 const MASK = "********";
 const VALID_SEARCH_MODES = new Set<WebSearchMode>([
-  "auto", "gemini", "tavily", "bocha", "brave", "searxng", "bing-rss", "off",
+  "auto", "gemini", "tavily", "bocha", "brave", "searxng", "bing-rss", "off", "monid",
 ]);
 const VALID_IMAGE_MODES = new Set<ImageSidecarMode>(["auto", "custom", "off"]);
 const VALID_FAST_MODES = new Set<FastTierMode>(["off", "custom"]);
@@ -219,6 +220,7 @@ export class CapabilitySidecarStore {
 
     const tavilyEnv = cleanStr(process.env.TAVILY_API_KEY);
     const bochaEnv = cleanStr(process.env.BOCHA_API_KEY);
+    const monidAvailable = Boolean(cleanStr(process.env.MONID_API_KEY));
     const braveEnv = cleanStr(process.env.BRAVE_API_KEY);
 
     const tavilySource = this.config.search.tavilyApiKey ? "config" : tavilyEnv ? "env" : undefined;
@@ -251,6 +253,9 @@ export class CapabilitySidecarStore {
     } else if (mode === "searxng" && searxngConfigured) {
       activeTier = "searxng";
       activeLabel = "SearXNG 自建搜索";
+    } else if (mode === "monid" && monidAvailable) {
+      activeTier = "monid";
+      activeLabel = "Monid (EveryInfra)";
     } else if (mode === "bing-rss") {
       activeTier = "bing-rss";
       activeLabel = "Bing 中文 RSS（免 Key）";
@@ -277,6 +282,7 @@ export class CapabilitySidecarStore {
         activeLabel,
         geminiAvailable: Boolean(geminiUpstream),
         geminiUpstreamName: geminiUpstream?.name,
+        ...(monidAvailable ? { monidAvailable } : {}),
         tavilyAvailable: Boolean(tavilySource),
         tavilySource,
         bochaAvailable: Boolean(bochaSource),

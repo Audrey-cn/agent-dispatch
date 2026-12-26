@@ -74,8 +74,9 @@ export function SearchSection({
   } as const;
   const key = searchMode === 'tavily' || searchMode === 'bocha' || searchMode === 'brave' ? keyFields[searchMode] : null;
   const gemini = searchMode === 'gemini';
-  const external = !!key || searchMode === 'bing-rss' || searchMode === 'searxng';
-  const missing = gemini ? !selected || (!geminiModel.trim() && !selected.defaultModel)
+  const monidAvailable = eff && 'monidAvailable' in eff.search && eff.search.monidAvailable === true;
+  const external = searchMode === 'monid' || !!key || searchMode === 'bing-rss' || searchMode === 'searxng';
+  const missing = searchMode === 'monid' ? !monidAvailable : gemini ? !selected || (!geminiModel.trim() && !selected.defaultModel)
     : key ? !key[0].trim() && key[2] !== 'env'
     : searchMode === 'searxng' && !searxngUrl.trim();
   const testable = external && !missing && eff?.search.activeTier === searchMode &&
@@ -117,6 +118,7 @@ export function SearchSection({
                 <option value="brave">Brave Search API</option>
                 <option value="searxng">SearXNG</option>
                 <option value="bing-rss">{zh ? 'Bing 中文 RSS（免 Key）' : 'Bing CN RSS (no key)'}</option>
+                {(monidAvailable || searchMode === 'monid') && <option value="monid">Monid (EveryInfra)</option>}
                 <option value="off">{zh ? '关闭' : 'Off'}</option>
               </select>
             </label>
