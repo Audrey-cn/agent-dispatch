@@ -90,7 +90,7 @@ export async function fetchUpstreamModels(
       }
 
       const nextCursor = google ? page.nextPageToken : anthropic && page.has_more ? page.last_id : undefined;
-      if (!nextCursor && !(anthropic && page.has_more)) break;
+      if (google ? nextCursor === undefined || nextCursor === null || nextCursor === "" : !(anthropic && page.has_more)) break;
       if (typeof nextCursor !== "string" || !nextCursor || cursors.has(nextCursor)) {
         throw new UpstreamError(502, "Upstream returned an invalid model list cursor");
       }

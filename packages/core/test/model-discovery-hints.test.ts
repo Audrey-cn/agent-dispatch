@@ -48,6 +48,28 @@ it("stops when Gemini repeats a pagination cursor", async () => {
   expect(searches).toEqual(["", "?pageToken=repeat"]);
 });
 
+it.each([0, false])("rejects a non-string Gemini pagination cursor (%s)", async cursor => {
+  const { request, result } = catalog("google-native", [
+    { data: { models: [{ name: "models/first" }], nextPageToken: "page2" } },
+    { data: { models: [{ name: "models/second" }], nextPageToken: cursor } },
+  ]);
+  expect(await result).toMatchObject({
+    ok: false,
+    models: [],
+    totalCount: 0,
+    error: "Upstream returned an invalid model list cursor",
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it.each(["", null])("accepts an absent Gemini pagination token (%s) as the end of the catalog", async cursor => {
+  const { request, result } = catalog("google-native", [
+    { data: { models: [{ name: "models/first" }], nextPageToken: cursor } },
+  ]);
+  expect(await result).toMatchObject({ ok: true, totalCount: 1 });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it("stops when Anthropic repeats a pagination cursor", async () => {
   const { request, searches, result } = catalog("anthropic", [
     { data: { data: [{ id: "anthropic-first" }], has_more: true, last_id: "repeat" } },
