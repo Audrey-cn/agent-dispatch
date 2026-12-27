@@ -13,7 +13,7 @@ export interface WebSearchResultItem {
 }
 
 export interface WebSearchExecutionResult {
-  provider: "tavily" | "bocha" | "brave" | "searxng" | "google-news-rss" | "bing-rss" | "wikipedia" | "live-weather" | "tech-api" | "monid";
+  provider: "tavily" | "bocha" | "brave" | "searxng" | "google-news-rss" | "bing-rss" | "wikipedia" | "live-weather" | "tech-api" | "monid" | "keenable";
   query: string;
   results: WebSearchResultItem[];
   elapsedMs: number;
@@ -211,6 +211,26 @@ async function searchSearxng(query: string, baseUrl: string, maxResults: number,
     .map(r => ({ title: r.title!, url: r.url!, snippet: (r.content ?? "").slice(0, 320) }));
 }
 
+/** Works without a key on the public endpoint; an optional key uses that account's own quota. */
+async function searchKeenable(query: string, apiKey: string | undefined, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
+  const res = await dispatchFetch(`https://api.keenable.ai/v1/search${apiKey ? "" : "/public"}`, {
+    method: "POST", redirect: "error",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Keenable-Title": "Agent Dispatch",
+      ...(apiKey ? { "X-API-Key": apiKey } : {}),
+    },
+    body: JSON.stringify({ query, max_results: maxResults }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+  });
+  if (!res.ok) throw new Error(`Keenable HTTP ${res.status}`);
+  const data = await res.json() as { results?: Array<{ title?: string; url?: string; snippet?: string }> };
+  return (data.results ?? [])
+    .filter(r => r.title && r.url)
+    .slice(0, maxResults)
+    .map(r => ({ title: r.title!, url: r.url!, snippet: (r.snippet ?? "").slice(0, 320) }));
+}
+
 async function fetchBingRssEndpoint(host: string, query: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
   const url = `https://${host}/search?q=${encodeURIComponent(query)}&format=rss`;
   const res = await dispatchFetch(
@@ -310,6 +330,9 @@ export async function runExternalSearchCascade(
       break;
     case "searxng":
       if (config.search.searxngUrl) run = () => searchSearxng(query, config.search.searxngUrl!, maxResults, signal);
+      break;
+    case "keenable":
+      run = () => searchKeenable(query, process.env.KEENABLE_API_KEY?.trim() || undefined, maxResults, signal);
       break;
     case "bing-rss":
       run = () => searchBingRss(query, maxResults, signal);

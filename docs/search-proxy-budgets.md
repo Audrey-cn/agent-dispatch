@@ -12,7 +12,7 @@ Open **Capabilities → Web search** and inspect **Search method**.
 |---|---|
 | Follow main model (default) | The current model receives compatible native search tools. Older automatic settings migrate to this behavior. |
 | Choose a Gemini search model | A dedicated search can send the conversation to the explicitly selected Gemini provider/model and use its quota. |
-| An external service (for example Tavily Search API or SearXNG) | The selected service receives the current query for a dedicated search; the main model answers using the result. |
+| An external service (for example Tavily Search API, SearXNG or Keenable) | The selected service receives the current query for a dedicated search; the main model answers using the result. |
 | Off | Gateway search is disabled. Client-run tools remain the client's responsibility. |
 
 Client-side tools such as `search_web` can run outside the gateway. Dispatch will not automatically cascade to another search service on failure. Where conversion cannot preserve search-tool restrictions, an explicit search can fail with a configuration hint.
