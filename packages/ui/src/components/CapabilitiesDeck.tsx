@@ -183,7 +183,7 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
   const searchLabels: Record<string, string> = {
     monid: 'Monid (EveryInfra)', off, 'bing-rss': zh ? 'Bing 中文 RSS' : 'Bing CN RSS',
     'gemini-reuse': 'Gemini', tavily: 'Tavily', bocha: zh ? '博查' : 'Bocha',
-    brave: 'Brave', searxng: 'SearXNG', 'native-auto': zh ? '跟随主模型' : 'Follow main model',
+    brave: 'Brave', searxng: 'SearXNG', keenable: 'Keenable', 'native-auto': zh ? '跟随主模型' : 'Follow main model',
     unconfigured: zh ? '未配置' : 'Not configured',
   };
 

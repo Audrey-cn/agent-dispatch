@@ -4,7 +4,7 @@ import { atomicWrite, jsonText, object } from "../config/atomic.js";
 import { resolveGeminiSearchUpstream } from "./web-search.js";
 import type { UpstreamProfile } from "../types.js";
 
-export type WebSearchMode = "auto" | "gemini" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid";
+export type WebSearchMode = "auto" | "gemini" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid" | "keenable";
 export type ImageSidecarMode = "auto" | "custom" | "off";
 export type FastTierMode = "off" | "custom";
 
@@ -53,7 +53,7 @@ export interface EffectiveTargetStatus {
 export interface EffectiveCapabilityStatus {
   search: {
     mode: WebSearchMode;
-    activeTier: "native-auto" | "unconfigured" | "gemini-reuse" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid";
+    activeTier: "native-auto" | "unconfigured" | "gemini-reuse" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid" | "keenable";
     activeLabel: string;
     geminiAvailable: boolean;
     geminiUpstreamName?: string;
@@ -118,7 +118,7 @@ export interface MaskedCapabilitySidecarsConfig {
 
 const MASK = "********";
 const VALID_SEARCH_MODES = new Set<WebSearchMode>([
-  "auto", "gemini", "tavily", "bocha", "brave", "searxng", "bing-rss", "off", "monid",
+  "auto", "gemini", "tavily", "bocha", "brave", "searxng", "bing-rss", "off", "monid", "keenable",
 ]);
 const VALID_IMAGE_MODES = new Set<ImageSidecarMode>(["auto", "custom", "off"]);
 const VALID_FAST_MODES = new Set<FastTierMode>(["off", "custom"]);
@@ -256,6 +256,9 @@ export class CapabilitySidecarStore {
     } else if (mode === "monid" && monidAvailable) {
       activeTier = "monid";
       activeLabel = "Monid (EveryInfra)";
+    } else if (mode === "keenable") {
+      activeTier = "keenable";
+      activeLabel = "Keenable（免 Key）";
     } else if (mode === "bing-rss") {
       activeTier = "bing-rss";
       activeLabel = "Bing 中文 RSS（免 Key）";
