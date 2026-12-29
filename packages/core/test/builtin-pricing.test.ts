@@ -11,11 +11,19 @@ describe("builtin reference pricing", () => {
   it("matches exact catalog ids and keeps the canonical id on the result", () => {
     expect(lookupBuiltinModelPrice("kimi-k3")).toMatchObject({ modelId: "kimi-k3", input: 3, output: 15, cached: 0.3 });
     expect(lookupBuiltinModelPrice("claude-opus-5-5")).toMatchObject({ modelId: "claude-opus-5-5", input: 4, output: 20, cached: 0.2 });
+    expect(lookupBuiltinModelPrice("claude-sonnet-4-6")).toMatchObject({ modelId: "claude-sonnet-4-6", input: 3, output: 15, cached: 0.3 });
+    expect(lookupBuiltinModelPrice("claude-opus-4-6")).toMatchObject({ modelId: "claude-opus-4-6", input: 5, output: 25, cached: 0.5 });
     expect(lookupBuiltinModelPrice("qwen4-max")).toMatchObject({ modelId: "qwen4-max", input: 1.413, output: 4.24, cached: 0.071 });
   });
 
   it("normalizes namespaces, context and effort suffixes, and dot/hyphen variants", () => {
     expect(lookupBuiltinModelPrice("openai/gpt-6.2-sol")).toMatchObject({ modelId: "gpt-6.2-sol", input: 2, output: 10 });
+    expect(lookupBuiltinModelPrice("anthropic/claude-sonnet-4.6[1m]@effort-high")).toMatchObject({
+      modelId: "claude-sonnet-4-6", input: 3, output: 15, cached: 0.3,
+    });
+    expect(lookupBuiltinModelPrice("claude-opus-4.6-max")).toMatchObject({
+      modelId: "claude-opus-4-6", input: 5, output: 25, cached: 0.5,
+    });
     expect(lookupBuiltinModelPrice("anthropic/claude-sonnet-5.6[1m]")).toMatchObject({ modelId: "claude-sonnet-5-6", input: 2, output: 10, cached: 0.1 });
     expect(lookupBuiltinModelPrice("claude-opus-5.6")).toMatchObject({ modelId: "claude-opus-5-6", input: 4, output: 20 });
     expect(lookupBuiltinModelPrice("gemini-4-neon-high")).toMatchObject({ modelId: "gemini-4-neon", input: 3, output: 15 });
@@ -33,7 +41,7 @@ describe("builtin reference pricing", () => {
     }
   });
 
-  it("prices cached tokens at the cache-read rate and honors costMultiplier", () => {
+  it("prices cached tokens at the cache-read rate, cache creations at 1.25x input, and honors costMultiplier", () => {
     const estimate = estimateReferenceUsd("claude-sonnet-5-5",
       { promptTokenCount: 1_000_000, candidatesTokenCount: 100_000, cachedContentTokenCount: 500_000 })!;
     // 500k uncached input @2 + 500k cached @0.1 + 100k output @10
@@ -43,6 +51,15 @@ describe("builtin reference pricing", () => {
     expect(estimateReferenceUsd("claude-sonnet-5-5",
       { promptTokenCount: 1_000_000, candidatesTokenCount: 100_000, cachedContentTokenCount: 500_000 },
       { costMultiplier: 2 })!.usd).toBeCloseTo(4.1, 10);
+
+    const withWriteCache = estimateReferenceUsd("claude-sonnet-4-6", {
+      promptTokenCount: 1_000_000,
+      candidatesTokenCount: 0,
+      cachedContentTokenCount: 200_000,
+      cacheCreationInputTokenCount: 400_000,
+    })!;
+    // 400k uncached @3 (=1.2) + 200k cached @0.3 (=0.06) + 400k cache_create @3*1.25 (=1.5) = 2.76
+    expect(withWriteCache.usd).toBeCloseTo(2.76, 10);
   });
 
   it("applies DeepSeek V4 Beijing peak/off-peak tiers at 0.5x off-peak", () => {

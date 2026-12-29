@@ -169,12 +169,20 @@ async function requestUpstream(ctx: AdapterContext): Promise<AdapterResult> {
       /^gemini-4-(?:neon|hydrogen|carbon|argon)(?:-|$)/i.test(model)) {
     const levels = lookupModelDefaults(model).recommendedEfforts;
     const level = levels.includes(effort) ? effort : levels.at(-1)!;
-    const { thinkingBudget: _budget, ...rest } = thinking ?? {};
+    const { thinkingBudget: _budget, thinkingMode: _mode, ...rest } = thinking ?? {};
     body.generationConfig = { ...body.generationConfig, thinkingConfig: { ...rest, thinkingLevel: level } };
     ctx.audits.push({ rule: "thinking_effort_mapped", detail: "Mapped Gemini effort to " + level });
   } else if (thinking?.thinkingLevel && thinking.thinkingBudget !== undefined) {
-    const { thinkingBudget: _budget, ...thinkingConfig } = thinking;
+    const { thinkingBudget: _budget, thinkingMode: _mode, ...thinkingConfig } = thinking;
     body.generationConfig = { ...body.generationConfig, thinkingConfig };
+  } else if (thinking?.thinkingMode !== undefined) {
+    const { thinkingMode: _mode, ...thinkingConfig } = thinking;
+    if (Object.keys(thinkingConfig).length) {
+      body.generationConfig = { ...body.generationConfig, thinkingConfig };
+    } else if (body.generationConfig) {
+      const { thinkingConfig: _tc, ...restGen } = body.generationConfig;
+      body.generationConfig = restGen;
+    }
   }
   if (body.tools?.length) {
     body.tools = body.tools.map(tool => {

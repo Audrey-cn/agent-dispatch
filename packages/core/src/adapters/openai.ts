@@ -61,6 +61,8 @@ export function buildOpenAIRequest(
 
   const generation = body.generationConfig;
   const { effort } = resolveThinkingEffort(opts.effort, body);
+  const thinking = generation?.thinkingConfig;
+  const replayReasoning = effort || (thinking && thinking.thinkingMode !== "disabled");
   function image({ mimeType, data }: NonNullable<GenAIPart["inlineData"]>): ContentPart {
     if (!mimeType.toLowerCase().startsWith("image/")) {
       audits.push({ rule: "attachment_downgraded", detail: `Downgraded non-image ${mimeType} attachment for OpenAI Chat` });
@@ -156,7 +158,7 @@ export function buildOpenAIRequest(
     if (calls.length) message.tool_calls = calls;
     const policy = flags.preserveReasoningContent ?? "auto";
     if (assistant && policy !== "strip" && (thoughts.length ||
-      (calls.length && (policy === "always" || effort || generation?.thinkingConfig)))) {
+      (calls.length && (policy === "always" || replayReasoning)))) {
       message.reasoning_content = thoughts.join("");
     }
     if (assistant && flags.normalizeRoleSequence && !content && !calls.length && !message.reasoning_content) {

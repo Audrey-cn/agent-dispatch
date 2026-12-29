@@ -271,6 +271,8 @@ export interface GenAIGenerationConfig {
     thinkingBudget?: number;
     thinkingLevel?: string;
     includeThoughts?: boolean;
+    /** Preserves Anthropic adaptive/disabled thinking across inbound -> outbound translation. */
+    thinkingMode?: "enabled" | "adaptive" | "disabled";
   };
 }
 
@@ -289,6 +291,7 @@ export interface GenAIUsageMetadata {
   candidatesTokenCount: number;
   totalTokenCount: number;
   cachedContentTokenCount?: number;
+  cacheCreationInputTokenCount?: number;
   thoughtsTokenCount?: number;
 }
 

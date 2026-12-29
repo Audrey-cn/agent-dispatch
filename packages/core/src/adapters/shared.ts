@@ -166,6 +166,31 @@ export function isContextOverflowText(text: string): boolean {
 
 const SECRET_REDACT_RE = /\b(sk-[a-zA-Z0-9_-]{8,}|AIza[0-9A-Za-z_-]{16,}|Bearer\s+[a-zA-Z0-9._~+/-]{8,}|api[_-]?key[=:]\s*['"]?[a-zA-Z0-9_-]{8,}['"]?)/gi;
 
+function dedupeRequestIds(text: string): string {
+  // Collapse nested "(request id: outer (request id: inner))" wrappers before deduplicating repeated suffixes.
+  let collapsed = text;
+  let prev: string;
+  do {
+    prev = collapsed;
+    collapsed = collapsed.replace(
+      /(\(\s*request[\s_-]*id\s*:[^()]*?)\s*\(\s*request[\s_-]*id\s*:[^()]*\)/gi,
+      "$1",
+    );
+  } while (collapsed !== prev);
+
+  let seenValid = false;
+  return collapsed
+    .replace(/\s*\(\s*request[\s_-]*id\s*:\s*([^()]*?)\)/gi, (_match, id: string, offset: number) => {
+      const trimmedId = id.trim();
+      if (!trimmedId || seenValid) return "";
+      seenValid = true;
+      const prefix = offset > 0 && !/\s/.test(collapsed[offset - 1]!) ? " " : "";
+      return `${prefix}(request id: ${trimmedId})`;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function extractRedactedUpstreamErrorDetail(rawText: string): string {
   if (!rawText) return "";
   let candidate = rawText;
@@ -183,11 +208,11 @@ export function extractRedactedUpstreamErrorDetail(rawText: string): string {
   } catch {
     // Plain text error body
   }
-  return candidate
+  const normalized = candidate
     .replace(SECRET_REDACT_RE, "[REDACTED]")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 240);
+    .trim();
+  return dedupeRequestIds(normalized).slice(0, 240);
 }
 
 export function formatUpstreamHttpError(status: number, rawBody?: string): string {
@@ -355,9 +380,17 @@ export function createSseWriter(ctx: AdapterContext) {
   };
 }
 
-export function tokenUsage(prompt = 0, output = 0, total = prompt + output, cached?: number, thoughts?: number): GenAIUsageMetadata {
+export function tokenUsage(
+  prompt = 0,
+  output = 0,
+  total = prompt + output,
+  cached?: number,
+  thoughts?: number,
+  cacheCreation?: number,
+): GenAIUsageMetadata {
   const usage: GenAIUsageMetadata = { promptTokenCount: prompt, candidatesTokenCount: output, totalTokenCount: total };
   if (typeof cached === "number" && cached > 0) usage.cachedContentTokenCount = cached;
+  if (typeof cacheCreation === "number" && cacheCreation > 0) usage.cacheCreationInputTokenCount = cacheCreation;
   if (typeof thoughts === "number" && thoughts > 0) usage.thoughtsTokenCount = thoughts;
   return usage;
 }

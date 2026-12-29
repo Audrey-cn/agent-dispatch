@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { anthropicToGenAI } from "../src/adapters/inbound.js";
 import { genaiBody } from "../src/routes/http.js";
 import {
   buildAnthropicRequest, buildOpenAIRequest, buildOpenAIResponsesRequest, classifyModelNoise, createDispatchServer,
@@ -498,6 +499,25 @@ describe("Dispatch gateway", () => {
 });
 
 describe("Adapter contracts without a TCP listener", () => {
+  it("does not infer reasoning replay from disabled Anthropic thinking", () => {
+    const upstream = profile("openai", "openai", "http://127.0.0.1/v1");
+    const { body } = anthropicToGenAI({
+      model: "remote",
+      max_tokens: 1024,
+      thinking: { type: "disabled" },
+      messages: [
+        { role: "user", content: "Check" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tool1", name: "check", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tool1", content: "ok" }] },
+      ],
+    });
+    const request = buildOpenAIRequest("remote", body, false, upstream, {}, []);
+    const assistant = (request.messages as unknown[])[1];
+    expect(assistant).toMatchObject({ role: "assistant", tool_calls: [expect.anything()] });
+    expect(assistant).not.toHaveProperty("reasoning_content");
+    expect(request).not.toHaveProperty("reasoning_effort");
+  });
+
   it("handles OpenAI reasoning replay modes, normalizes turns and places tool images after tool results", () => {
     const upstream = profile("openai", "openai", "http://127.0.0.1/v1");
     const body: GenAIRequestBody = {

@@ -78,8 +78,10 @@ function policyFrom(raw: unknown): BudgetPolicy {
   };
 }
 
-function priced(price: ModelPrice, input: number, output: number, cached = 0): number {
-  return ((input - cached) * price.input + cached * (price.cached ?? price.input) + output * price.output) / 1e6;
+function priced(price: ModelPrice, input: number, output: number, cached = 0, cacheCreate = 0): number {
+  const clampedCached = Math.min(Math.max(0, cached), input);
+  const clampedCreate = Math.min(Math.max(0, cacheCreate), input - clampedCached);
+  return ((input - clampedCached - clampedCreate) * price.input + clampedCached * (price.cached ?? price.input) + clampedCreate * price.input * 1.25 + output * price.output) / 1e6;
 }
 
 function addUsage(row: ChargeRow, call: UsageCall) {
@@ -313,7 +315,7 @@ export class UsageBudgetStore {
             call.referenceUsd = ref.usd;
             if (ref.tier) call.priceTier = ref.tier;
           }
-          if (price) call.estimatedUsd = priced(price, measured.promptTokenCount, measured.candidatesTokenCount, measured.cachedContentTokenCount);
+          if (price) call.estimatedUsd = priced(price, measured.promptTokenCount, measured.candidatesTokenCount, measured.cachedContentTokenCount, measured.cacheCreationInputTokenCount);
         }
         this.record(identity, call, date);
       };
@@ -323,9 +325,21 @@ export class UsageBudgetStore {
 
 function measuredTokens(usage?: GenAIUsageMetadata): GenAIUsageMetadata | undefined {
   if (!usage) return;
-  const { promptTokenCount: input, candidatesTokenCount: output, totalTokenCount: total, cachedContentTokenCount: cached = 0 } = usage;
-  if (![input, output, total, cached].every(n => Number.isSafeInteger(n) && n >= 0) ||
-      total <= 0 || input + output === 0 || cached > input || total < input + output) return;
+  const {
+    promptTokenCount: input,
+    candidatesTokenCount: output,
+    totalTokenCount: total,
+    cachedContentTokenCount: cached = 0,
+    cacheCreationInputTokenCount: cacheCreate = 0,
+  } = usage;
+  if (![input, output, total, cached, cacheCreate].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      total <= 0 || input + output === 0 || cached + cacheCreate > input || total < input + output) return;
   // Some protocols report reasoning separately from visible output, others include it in completion tokens.
-  return { promptTokenCount: input, candidatesTokenCount: total - input, totalTokenCount: total, cachedContentTokenCount: cached };
+  return {
+    promptTokenCount: input,
+    candidatesTokenCount: total - input,
+    totalTokenCount: total,
+    cachedContentTokenCount: cached,
+    ...(cacheCreate > 0 ? { cacheCreationInputTokenCount: cacheCreate } : {}),
+  };
 }

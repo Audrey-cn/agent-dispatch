@@ -42,6 +42,10 @@ export function mapEffortToAnthropicBudget(effort: ThinkingEffort, explicitBudge
   return explicitBudget ?? ANTHROPIC_BUDGETS[effort];
 }
 
+export function mapEffortToAnthropicEffort(effort: ThinkingEffort): "low" | "medium" | "high" | "max" {
+  return effort === "xhigh" ? "max" : effort;
+}
+
 /** Antigravity language_server hard rule: maxTokens >= 2 * maxOutputTokens. */
 export function enforceContextWindowInvariant(
   maxTokens: number,

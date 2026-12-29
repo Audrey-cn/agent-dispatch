@@ -401,11 +401,27 @@ export function anthropicToGenAI(raw: unknown): { model: string; isStream: boole
   if (Array.isArray(req.stop_sequences)) {
     generationConfig.stopSequences = req.stop_sequences.filter((s): s is string => typeof s === "string");
   }
+  const oc = req.output_config && typeof req.output_config === "object" ? object(req.output_config) : undefined;
+  const outputEffort = typeof oc?.effort === "string" && oc.effort.trim() ? oc.effort.trim().toLowerCase() : undefined;
   if (req.thinking && typeof req.thinking === "object") {
     const th = object(req.thinking);
-    if (typeof th.budget_tokens === "number" && th.budget_tokens > 0) {
-      generationConfig.thinkingConfig = { thinkingBudget: th.budget_tokens, includeThoughts: true };
+    if (th.type === "adaptive") {
+      generationConfig.thinkingConfig = {
+        thinkingMode: "adaptive",
+        includeThoughts: true,
+        ...(outputEffort ? { thinkingLevel: outputEffort } : {}),
+      };
+    } else if (th.type === "disabled") {
+      generationConfig.thinkingConfig = { thinkingMode: "disabled" };
+    } else if (typeof th.budget_tokens === "number" && th.budget_tokens > 0) {
+      generationConfig.thinkingConfig = {
+        thinkingBudget: th.budget_tokens,
+        includeThoughts: true,
+        ...(outputEffort ? { thinkingLevel: outputEffort } : {}),
+      };
     }
+  } else if (outputEffort) {
+    generationConfig.thinkingConfig = { thinkingMode: "adaptive", thinkingLevel: outputEffort };
   }
 
   let toolConfig: GenAIRequestBody["toolConfig"];
@@ -513,6 +529,8 @@ export function genAIFrameToAnthropicMessage(frame: GenAIStreamFrame, model: str
     }
   }
   const usage = frame.usageMetadata;
+  const cacheRead = usage?.cachedContentTokenCount ?? 0;
+  const cacheCreate = usage?.cacheCreationInputTokenCount ?? 0;
   return {
     id,
     type: "message",
@@ -522,9 +540,10 @@ export function genAIFrameToAnthropicMessage(frame: GenAIStreamFrame, model: str
     stop_reason: mapFinishToAnthropic(frame.candidates?.[0]?.finishReason, hasTools),
     stop_sequence: null,
     usage: {
-      input_tokens: Math.max(0, (usage?.promptTokenCount ?? 0) - (usage?.cachedContentTokenCount ?? 0)),
+      input_tokens: Math.max(0, (usage?.promptTokenCount ?? 0) - cacheRead - cacheCreate),
       output_tokens: usage?.candidatesTokenCount ?? 0,
-      ...(usage?.cachedContentTokenCount ? { cache_read_input_tokens: usage.cachedContentTokenCount } : {}),
+      ...(cacheCreate > 0 ? { cache_creation_input_tokens: cacheCreate } : {}),
+      ...(cacheRead > 0 ? { cache_read_input_tokens: cacheRead } : {}),
     },
   };
 }
@@ -729,13 +748,16 @@ export function createAnthropicSseTranslator(model: string) {
       const out = translateFrames(parser.flush());
       ensureStart(out);
       closeActive(out);
+      const cacheRead = lastUsage?.cachedContentTokenCount ?? 0;
+      const cacheCreate = lastUsage?.cacheCreationInputTokenCount ?? 0;
       out.push(emit("message_delta", {
         type: "message_delta",
         delta: { stop_reason: hasTools ? "tool_use" : stopReason, stop_sequence: null },
         usage: {
-          input_tokens: Math.max(0, (lastUsage?.promptTokenCount ?? 0) - (lastUsage?.cachedContentTokenCount ?? 0)),
+          input_tokens: Math.max(0, (lastUsage?.promptTokenCount ?? 0) - cacheRead - cacheCreate),
           output_tokens: lastUsage?.candidatesTokenCount ?? 0,
-          ...(lastUsage?.cachedContentTokenCount ? { cache_read_input_tokens: lastUsage.cachedContentTokenCount } : {}),
+          ...(cacheCreate > 0 ? { cache_creation_input_tokens: cacheCreate } : {}),
+          ...(cacheRead > 0 ? { cache_read_input_tokens: cacheRead } : {}),
         },
       }));
       out.push(emit("message_stop", { type: "message_stop" }));

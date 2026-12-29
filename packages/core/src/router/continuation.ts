@@ -32,7 +32,7 @@ export function addUsage(a?: GenAIUsageMetadata, b?: GenAIUsageMetadata): GenAIU
     candidatesTokenCount: a.candidatesTokenCount + b.candidatesTokenCount,
     totalTokenCount: a.totalTokenCount + b.totalTokenCount,
   };
-  for (const key of ["cachedContentTokenCount", "thoughtsTokenCount"] as const) {
+  for (const key of ["cachedContentTokenCount", "cacheCreationInputTokenCount", "thoughtsTokenCount"] as const) {
     if (a[key] !== undefined || b[key] !== undefined) sum[key] = (a[key] ?? 0) + (b[key] ?? 0);
   }
   return sum;

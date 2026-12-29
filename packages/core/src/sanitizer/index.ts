@@ -4,6 +4,7 @@ export {
   resolveThinkingEffort,
   mapEffortToOpenAI,
   mapEffortToAnthropicBudget,
+  mapEffortToAnthropicEffort,
   enforceContextWindowInvariant,
   expandSlotToAntigravityModels,
 } from "./effort.js";

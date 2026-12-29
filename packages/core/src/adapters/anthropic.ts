@@ -3,7 +3,7 @@ import { replayAssistantMedia } from "../media.js";
 import { guarded } from "./guarded.js";
 import { normalizeImageMime } from "./image-mime.js";
 import { isPublicHttpUrl } from "../capabilities/url-context.js";
-import { mapEffortToAnthropicBudget, resolveThinkingEffort, resolveToolParametersSchema, sanitizeSchema, usesResponsiveGuard } from "../sanitizer/index.js";
+import { mapEffortToAnthropicBudget, mapEffortToAnthropicEffort, parseModelEffort, resolveThinkingEffort, resolveToolParametersSchema, sanitizeSchema, usesResponsiveGuard } from "../sanitizer/index.js";
 import type { GenAIPart, GenAIRequestBody, SanitizerAuditEvent, UpstreamProfile } from "../types.js";
 import {
   type AdapterContext, type AdapterOptions, type AdapterResult, UpstreamError,
@@ -19,6 +19,11 @@ interface AnthropicBlock {
   id?: string;
   name?: string;
   input?: Record<string, unknown>;
+}
+
+function isAdaptiveAnthropicModel(model: string): boolean {
+  const bare = parseModelEffort(model.trim()).slotId.toLowerCase().split("/").pop()!.replace(/\[\d+[km]\]$/, "").replace(/\./g, "-");
+  return /^claude-haiku-5(?:-|$)/.test(bare);
 }
 
 export function buildAnthropicRequest(
@@ -185,18 +190,32 @@ export function buildAnthropicRequest(
   const thinking = config?.thinkingConfig;
   const { effort, budgetTokens } = resolveThinkingEffort(opts.effort, body);
   const explicitBudget = opts.budgetTokens ?? budgetTokens;
-  if (opts.disableThinking) {
+  const thinkingMode = thinking?.thinkingMode;
+  const userBudget = explicitBudget ?? thinking?.thinkingBudget;
+  const responsive = usesResponsiveGuard(upstream);
+  const tooSmall = userBudget !== undefined && userBudget >= 0 && userBudget < 1024;
+  if (opts.disableThinking || thinkingMode === "disabled") {
     request.thinking = { type: "disabled" };
+  } else if (thinkingMode === "adaptive" || (isAdaptiveAnthropicModel(model) && (effort || thinking || explicitBudget))) {
+    if (thinkingMode !== "adaptive" && responsive && tooSmall) {
+      request.thinking = { type: "disabled" };
+      audits.push({ rule: "thinking_effort_mapped", detail: "Disabled thinking within the requested output budget" });
+    } else {
+      request.thinking = { type: "adaptive" };
+      const mappedEffort = effort ? mapEffortToAnthropicEffort(effort) : undefined;
+      if (mappedEffort) request.output_config = { effort: mappedEffort };
+      audits.push({
+        rule: "thinking_effort_mapped",
+        detail: mappedEffort ? "Mapped Anthropic adaptive thinking to " + mappedEffort : "Mapped Anthropic adaptive thinking",
+      });
+    }
   } else if (effort || thinking || explicitBudget) {
     const requested = mapEffortToAnthropicBudget(effort ?? "medium", explicitBudget);
     // Legacy effort aliases can expand max_tokens. In responsive mode a mapped
     // effort must fit inside the request and leave room for an actual answer.
-    const responsive = usesResponsiveGuard(upstream);
     const fits = explicitBudget !== undefined && requested >= 1024 && requested < limit;
     const ceiling = responsive && !fits ? Math.floor(limit / 2) : (cap ?? Infinity) - 1;
     const budget = Math.min(Math.max(1024, Math.floor(requested)), ceiling);
-    const userBudget = explicitBudget ?? thinking?.thinkingBudget;
-    const tooSmall = userBudget !== undefined && userBudget >= 0 && userBudget < 1024;
     if (responsive && (budget < 1024 || tooSmall)) {
       request.thinking = { type: "disabled" };
       audits.push({ rule: "thinking_effort_mapped", detail: "Disabled thinking within the requested output budget" });
@@ -261,7 +280,8 @@ export function buildAnthropicRequest(
     }
     request.tools = tools;
     const mode = fcConfig?.mode?.toUpperCase();
-    const thinkingEnabled = (request.thinking as { type?: string } | undefined)?.type === "enabled";
+    const thinkingType = (request.thinking as { type?: string } | undefined)?.type;
+    const thinkingEnabled = thinkingType === "enabled" || thinkingType === "adaptive";
     if (mode === "NONE") {
       request.tool_choice = { type: "none" };
       audits.push({ rule: "tool_config_mapped", detail: "Mapped toolConfig NONE -> Anthropic tool_choice: none" });
@@ -328,9 +348,10 @@ interface MessageUsage {
 function anthropicUsage(input?: number, output?: number, cacheRead?: number, cacheCreate?: number) {
   if (input === undefined && output === undefined && cacheRead === undefined && cacheCreate === undefined) return undefined;
   const cached = cacheRead ?? 0;
-  const prompt = (input ?? 0) + cached + (cacheCreate ?? 0);
+  const created = cacheCreate ?? 0;
+  const prompt = (input ?? 0) + cached + created;
   const out = output ?? 0;
-  return tokenUsage(prompt, out, prompt + out, cached || undefined);
+  return tokenUsage(prompt, out, prompt + out, cached || undefined, undefined, created || undefined);
 }
 interface AnthropicMessage {
   content?: AnthropicBlock[];

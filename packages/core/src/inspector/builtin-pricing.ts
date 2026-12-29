@@ -130,8 +130,10 @@ const CATALOG: CatalogEntry[] = [
   { id: "qwen3.8-omni-flash", input: 0.15, output: 0.47, cached: 0.016 },
   { id: "qwen4-35b-a3b", input: 0.06, output: 0.36, cached: 0.003 },
   { id: "qwen4-max", input: 1.413, output: 4.24, cached: 0.071 },
-  // ── December 2026 flagship aliases not in the snapshot ──
-  // Dot forms (claude-opus-5.6, deepseek-v4.1-flash, ...) normalize to these keys.
+  // ── December 2026 flagship & Claude 4.6 entries ──
+  // Dot forms (claude-opus-5.6, claude-sonnet-4.6, deepseek-v4.1-flash, ...) normalize to these keys.
+  { id: "claude-opus-4-6", input: 5, output: 25, cached: 0.5 },
+  { id: "claude-sonnet-4-6", input: 3, output: 15, cached: 0.3 },
   { id: "claude-opus-5-6", input: 4, output: 20, cached: 0.2 },
   { id: "claude-sonnet-5-6", input: 2, output: 10, cached: 0.1 },
   { id: "gemini-4-helium", input: 1.25, output: 10, cached: 0.125 },
@@ -208,19 +210,27 @@ export function lookupBuiltinModelPrice(modelId: string, options?: BuiltinPriceO
 }
 
 /**
- * Offline reference cost estimate. Cached tokens are counted inside
- * `promptTokenCount` and charged at the cache-read rate (house convention).
+ * Offline reference cost estimate. Both cache-read and cache-creation tokens are
+ * counted inside `promptTokenCount` (house convention): cache reads are charged
+ * at the cache-read rate, cache writes at 1.25× input (Anthropic 5m TTL).
  * Returns undefined when the model has no built-in price.
  */
 export function estimateReferenceUsd(
   modelId: string,
-  usage: { promptTokenCount: number; candidatesTokenCount: number; cachedContentTokenCount?: number },
+  usage: {
+    promptTokenCount: number;
+    candidatesTokenCount: number;
+    cachedContentTokenCount?: number;
+    cacheCreationInputTokenCount?: number;
+  },
   options?: BuiltinPriceOptions,
 ): ReferenceCostEstimate | undefined {
   const price = lookupBuiltinModelPrice(modelId, options);
   if (!price) return undefined;
   const cached = Math.min(Math.max(0, usage.cachedContentTokenCount ?? 0), usage.promptTokenCount);
-  const usd = ((usage.promptTokenCount - cached) * price.input + cached * price.cached + usage.candidatesTokenCount * price.output)
+  const cacheCreate = Math.min(Math.max(0, usage.cacheCreationInputTokenCount ?? 0), usage.promptTokenCount - cached);
+  const uncached = usage.promptTokenCount - cached - cacheCreate;
+  const usd = (uncached * price.input + cached * price.cached + cacheCreate * price.input * 1.25 + usage.candidatesTokenCount * price.output)
     / 1e6 * (options?.costMultiplier ?? 1);
   return { usd, modelId: price.modelId, input: price.input, output: price.output, cached: price.cached, ...(price.tier ? { tier: price.tier } : {}) };
 }
