@@ -30,6 +30,8 @@ export function SearchSection({
   setBochaKey,
   braveKey,
   setBraveKey,
+  searchapiKey,
+  setSearchapiKey,
   searxngUrl,
   setSearxngUrl,
   handleTestSearch,
@@ -60,6 +62,8 @@ export function SearchSection({
   setBochaKey: (value: string) => void;
   braveKey: string;
   setBraveKey: (value: string) => void;
+  searchapiKey: string;
+  setSearchapiKey: (value: string) => void;
   searxngUrl: string;
   setSearxngUrl: (value: string) => void;
   handleTestSearch: () => Promise<void>;
@@ -71,8 +75,9 @@ export function SearchSection({
     tavily: [tavilyKey, setTavilyKey, eff?.search.tavilySource, saved?.tavilyApiKeyMasked],
     bocha: [bochaKey, setBochaKey, eff?.search.bochaSource, saved?.bochaApiKeyMasked],
     brave: [braveKey, setBraveKey, eff?.search.braveSource, saved?.braveApiKeyMasked],
+    searchapi: [searchapiKey, setSearchapiKey, eff?.search.searchapiSource, saved?.searchapiApiKeyMasked],
   } as const;
-  const key = searchMode === 'tavily' || searchMode === 'bocha' || searchMode === 'brave' ? keyFields[searchMode] : null;
+  const key = searchMode === 'tavily' || searchMode === 'bocha' || searchMode === 'brave' || searchMode === 'searchapi' ? keyFields[searchMode] : null;
   const gemini = searchMode === 'gemini';
   const monidAvailable = eff && 'monidAvailable' in eff.search && eff.search.monidAvailable === true;
   const external = searchMode === 'monid' || searchMode === 'keenable' || !!key || searchMode === 'bing-rss' || searchMode === 'searxng';
@@ -87,6 +92,9 @@ export function SearchSection({
     : searchMode === 'keenable'
     ? (zh ? '仅将本轮查询和结果数上限发给 Keenable，由主模型回答。无需 Key，按 IP 限流；Keenable 会记录查询。'
       : 'Only the query and result limit are sent to Keenable. The main model answers. No key needed; limited per IP address. Keenable logs queries.')
+    : searchMode === 'searchapi'
+    ? (zh ? '仅将本轮查询发给 SearchApi 获取 Google 结果，由主模型回答。SearchApi 会记录查询并保存响应。服务可能收费。'
+      : 'Only the current query is sent to SearchApi for Google results. The main model answers. SearchApi logs queries and stores responses. Charges may apply.')
     : searchMode === 'auto'
     ? (zh ? '只用当前模型的原生搜索。无法搜索时会在请求日志中提示。' : 'Use the main model’s native search only. Check the request log if unavailable.')
     : searchMode === 'off'
@@ -122,6 +130,7 @@ export function SearchSection({
                 <option value="tavily">Tavily Search API</option>
                 <option value="bocha">{zh ? '博查 Bocha AI Search' : 'Bocha AI Search'}</option>
                 <option value="brave">Brave Search API</option>
+                <option value="searchapi">SearchApi (Google)</option>
                 <option value="searxng">SearXNG</option>
                 <option value="bing-rss">{zh ? 'Bing 中文 RSS（免 Key）' : 'Bing CN RSS (no key)'}</option>
                 <option value="keenable">{zh ? 'Keenable（免 Key）' : 'Keenable (no key)'}</option>

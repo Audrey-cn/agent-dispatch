@@ -13,7 +13,7 @@ export interface WebSearchResultItem {
 }
 
 export interface WebSearchExecutionResult {
-  provider: "tavily" | "bocha" | "brave" | "searxng" | "google-news-rss" | "bing-rss" | "wikipedia" | "live-weather" | "tech-api" | "monid" | "keenable";
+  provider: "tavily" | "bocha" | "brave" | "searxng" | "google-news-rss" | "bing-rss" | "wikipedia" | "live-weather" | "tech-api" | "monid" | "keenable" | "searchapi";
   query: string;
   results: WebSearchResultItem[];
   elapsedMs: number;
@@ -231,6 +231,53 @@ async function searchKeenable(query: string, apiKey: string | undefined, maxResu
     .map(r => ({ title: r.title!, url: r.url!, snippet: (r.snippet ?? "").slice(0, 320) }));
 }
 
+class SearchApiError extends Error {}
+
+/** One Google results page. Favicons and thumbnails arrive as inline base64, so only text fields are read. */
+async function searchSearchApi(query: string, apiKey: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
+  // Header errors can quote the value, so reject unusable keys before the request.
+  if (!/^[\x21-\x7e]+$/.test(apiKey)) throw new SearchApiError("invalid API key format");
+  const res = await dispatchFetch(`https://www.searchapi.io/api/v1/search?engine=google&q=${encodeURIComponent(query)}`, {
+    method: "GET", redirect: "error",
+    headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
+    signal,
+  });
+  if (!res.ok) throw new SearchApiError(`HTTP ${res.status}${res.status === 401 ? " (check the API key)" : ""}`);
+  const data = await res.json().catch(() => null) as {
+    error?: unknown;
+    search_metadata?: { status?: unknown };
+    organic_results?: unknown;
+  } | null;
+  signal.throwIfAborted();
+  const invalid = new SearchApiError("invalid response");
+  if (!data || typeof data !== "object") throw invalid;
+  const status = data.search_metadata?.status;
+  const finished = status === "Success";
+  if (data.error) {
+    if (finished && data.error === "Google didn't return any results.") return [];
+    throw new SearchApiError(`HTTP ${res.status} with a search error`);
+  }
+  if (status !== undefined && !finished) throw new SearchApiError("search did not finish");
+  const rows = data.organic_results;
+  if (rows === undefined && finished) return [];
+  if (!Array.isArray(rows)) throw invalid;
+  const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  const results = rows.flatMap((row: Record<string, unknown> | null) => {
+    const url = text(row?.link);
+    if (!row || !/^https?:\/\//i.test(url)) return [];
+    const title = text(row.title);
+    // Google often returns an opaque redirect. Name the site it stands for.
+    const site = /^https?:\/\/www\.google\.com\/goto\?/i.test(url) ? text(row.domain) || text(row.source) : "";
+    return [{
+      title: title && site ? `${title} (${site})` : title || site || url,
+      url,
+      snippet: [text(row.date), text(row.snippet)].filter(Boolean).join(" · ").slice(0, 320),
+    }];
+  });
+  if (rows.length && !results.length) throw invalid;
+  return results.slice(0, maxResults);
+}
+
 async function fetchBingRssEndpoint(host: string, query: string, maxResults: number, signal: AbortSignal): Promise<WebSearchResultItem[]> {
   const url = `https://${host}/search?q=${encodeURIComponent(query)}&format=rss`;
   const res = await dispatchFetch(
@@ -298,7 +345,7 @@ export function resolveGeminiSearchUpstream(
 export async function runExternalSearchCascade(
   query: string,
   config: CapabilitySidecarsConfig,
-  resolvedKeys: { tavily?: string; bocha?: string; brave?: string },
+  resolvedKeys: { tavily?: string; bocha?: string; brave?: string; searchapi?: string },
   signal: AbortSignal,
 ): Promise<WebSearchExecutionResult> {
   const started = performance.now();
@@ -328,6 +375,17 @@ export async function runExternalSearchCascade(
     case "brave":
       if (resolvedKeys.brave) run = () => searchBrave(query, resolvedKeys.brave!, maxResults, signal);
       break;
+    case "searchapi": {
+      const apiKey = resolvedKeys.searchapi;
+      if (apiKey) run = () => {
+        const deadline = AbortSignal.timeout(8_000);
+        return searchSearchApi(query, apiKey, maxResults, AbortSignal.any([signal, deadline])).catch(err => {
+          if (deadline.aborted) throw new SearchApiError("search timed out");
+          throw err;
+        });
+      };
+      break;
+    }
     case "searxng":
       if (config.search.searxngUrl) run = () => searchSearxng(query, config.search.searxngUrl!, maxResults, signal);
       break;
@@ -349,7 +407,7 @@ export async function runExternalSearchCascade(
       if (!results.length) fallbackNotes.push(mode + ": empty results");
     } catch (err) {
       if (signal.aborted) throw err;
-      const reason = err instanceof MonidError ? err.message : "search failed";
+      const reason = err instanceof MonidError || err instanceof SearchApiError ? err.message : "search failed";
       fallbackNotes.push(mode + ": " + reason);
     }
   } else fallbackNotes.push(mode + ": missing configuration or query");

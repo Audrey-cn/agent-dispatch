@@ -4,7 +4,7 @@ import { atomicWrite, jsonText, object } from "../config/atomic.js";
 import { resolveGeminiSearchUpstream } from "./web-search.js";
 import type { UpstreamProfile } from "../types.js";
 
-export type WebSearchMode = "auto" | "gemini" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid" | "keenable";
+export type WebSearchMode = "auto" | "gemini" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid" | "keenable" | "searchapi";
 export type ImageSidecarMode = "auto" | "custom" | "off";
 export type FastTierMode = "off" | "custom";
 
@@ -23,6 +23,7 @@ export interface CapabilitySidecarsConfig {
     tavilyApiKey?: string;
     bochaApiKey?: string;
     braveApiKey?: string;
+    searchapiApiKey?: string;
     searxngUrl?: string;
     maxResults?: number;
   };
@@ -53,7 +54,7 @@ export interface EffectiveTargetStatus {
 export interface EffectiveCapabilityStatus {
   search: {
     mode: WebSearchMode;
-    activeTier: "native-auto" | "unconfigured" | "gemini-reuse" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid" | "keenable";
+    activeTier: "native-auto" | "unconfigured" | "gemini-reuse" | "tavily" | "bocha" | "brave" | "searxng" | "bing-rss" | "off" | "monid" | "keenable" | "searchapi";
     activeLabel: string;
     geminiAvailable: boolean;
     geminiUpstreamName?: string;
@@ -64,6 +65,8 @@ export interface EffectiveCapabilityStatus {
     bochaSource?: "config" | "env";
     braveAvailable: boolean;
     braveSource?: "config" | "env";
+    searchapiAvailable: boolean;
+    searchapiSource?: "config" | "env";
     searxngConfigured: boolean;
   };
   image: {
@@ -96,6 +99,8 @@ export interface MaskedCapabilitySidecarsConfig {
     bochaApiKeyMasked: string;
     hasBraveApiKey: boolean;
     braveApiKeyMasked: string;
+    hasSearchapiApiKey: boolean;
+    searchapiApiKeyMasked: string;
     searxngUrl?: string;
     maxResults: number;
   };
@@ -118,7 +123,7 @@ export interface MaskedCapabilitySidecarsConfig {
 
 const MASK = "********";
 const VALID_SEARCH_MODES = new Set<WebSearchMode>([
-  "auto", "gemini", "tavily", "bocha", "brave", "searxng", "bing-rss", "off", "monid", "keenable",
+  "auto", "gemini", "tavily", "bocha", "brave", "searxng", "bing-rss", "off", "monid", "keenable", "searchapi",
 ]);
 const VALID_IMAGE_MODES = new Set<ImageSidecarMode>(["auto", "custom", "off"]);
 const VALID_FAST_MODES = new Set<FastTierMode>(["off", "custom"]);
@@ -206,11 +211,12 @@ export class CapabilitySidecarStore {
     return structuredClone(this.config);
   }
 
-  getResolvedKeys(): { tavily?: string; bocha?: string; brave?: string } {
+  getResolvedKeys(): { tavily?: string; bocha?: string; brave?: string; searchapi?: string } {
     return {
       tavily: this.config.search.tavilyApiKey || cleanStr(process.env.TAVILY_API_KEY),
       bocha: this.config.search.bochaApiKey || cleanStr(process.env.BOCHA_API_KEY),
       brave: this.config.search.braveApiKey || cleanStr(process.env.BRAVE_API_KEY),
+      searchapi: this.config.search.searchapiApiKey || cleanStr(process.env.SEARCHAPI_API_KEY),
     };
   }
 
@@ -222,10 +228,12 @@ export class CapabilitySidecarStore {
     const bochaEnv = cleanStr(process.env.BOCHA_API_KEY);
     const monidAvailable = Boolean(cleanStr(process.env.MONID_API_KEY));
     const braveEnv = cleanStr(process.env.BRAVE_API_KEY);
+    const searchapiEnv = cleanStr(process.env.SEARCHAPI_API_KEY);
 
     const tavilySource = this.config.search.tavilyApiKey ? "config" : tavilyEnv ? "env" : undefined;
     const bochaSource = this.config.search.bochaApiKey ? "config" : bochaEnv ? "env" : undefined;
     const braveSource = this.config.search.braveApiKey ? "config" : braveEnv ? "env" : undefined;
+    const searchapiSource = this.config.search.searchapiApiKey ? "config" : searchapiEnv ? "env" : undefined;
     const searxngConfigured = Boolean(this.config.search.searxngUrl);
 
     const mode = this.config.search.mode;
@@ -250,6 +258,9 @@ export class CapabilitySidecarStore {
     } else if (mode === "brave" && braveSource) {
       activeTier = "brave";
       activeLabel = "Brave Search API";
+    } else if (mode === "searchapi" && searchapiSource) {
+      activeTier = "searchapi";
+      activeLabel = "SearchApi (Google)";
     } else if (mode === "searxng" && searxngConfigured) {
       activeTier = "searxng";
       activeLabel = "SearXNG 自建搜索";
@@ -292,6 +303,8 @@ export class CapabilitySidecarStore {
         bochaSource,
         braveAvailable: Boolean(braveSource),
         braveSource,
+        searchapiAvailable: Boolean(searchapiSource),
+        searchapiSource,
         searxngConfigured,
       },
       image: {
@@ -371,6 +384,8 @@ export class CapabilitySidecarStore {
         bochaApiKeyMasked: s.bochaApiKey ? MASK : "",
         hasBraveApiKey: Boolean(s.braveApiKey),
         braveApiKeyMasked: s.braveApiKey ? MASK : "",
+        hasSearchapiApiKey: Boolean(s.searchapiApiKey),
+        searchapiApiKeyMasked: s.searchapiApiKey ? MASK : "",
         searxngUrl: s.searxngUrl,
         maxResults: s.maxResults ?? 5,
       },
@@ -460,6 +475,7 @@ export class CapabilitySidecarStore {
         tavilyApiKey: resolveSecret(searchRaw.tavilyApiKey, prev.search.tavilyApiKey),
         bochaApiKey: resolveSecret(searchRaw.bochaApiKey, prev.search.bochaApiKey),
         braveApiKey: resolveSecret(searchRaw.braveApiKey, prev.search.braveApiKey),
+        searchapiApiKey: resolveSecret(searchRaw.searchapiApiKey, prev.search.searchapiApiKey),
         searxngUrl,
         maxResults,
       },
