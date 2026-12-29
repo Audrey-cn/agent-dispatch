@@ -29,9 +29,9 @@ describe("builtin reference pricing", () => {
     expect(lookupBuiltinModelPrice("gemini-4-neon-high")).toMatchObject({ modelId: "gemini-4-neon", input: 3, output: 15 });
     expect(lookupBuiltinModelPrice("gemini-4-neon@effort-xhigh")).toMatchObject({ modelId: "gemini-4-neon" });
     expect(lookupBuiltinModelPrice("deepseek-v4-1-flash-economy-261214")).toMatchObject({
-      modelId: "deepseek-v4-1-flash-economy", input: 0.15, output: 0.6, cached: 0.003,
+      modelId: "deepseek-v4-1-flash-economy", input: 0.3, output: 1.2, cached: 0.006,
     });
-    expect(lookupBuiltinModelPrice("deepseek-v4.1-flash")).toMatchObject({ modelId: "deepseek-v4-1-flash", input: 0.15 });
+    expect(lookupBuiltinModelPrice("deepseek-v4.1-flash")).toMatchObject({ modelId: "deepseek-v4-1-flash", input: 0.3 });
   });
 
   it("never matches unknown or lookalike strings", () => {
@@ -62,25 +62,36 @@ describe("builtin reference pricing", () => {
     expect(withWriteCache.usd).toBeCloseTo(2.76, 10);
   });
 
-  it("applies DeepSeek V4 Beijing peak/off-peak tiers at 0.5x off-peak", () => {
-    const peakTs = "2026-12-21T14:00:00+08:00";
+  it("doubles DeepSeek V4 rates in its peak hours", () => {
+    const peakTs = "2026-12-21T14:00:00+08:00"; // a Monday
     const offPeakTs = "2026-12-21T02:00:00+08:00";
-    const usage = { promptTokenCount: 1_000_000, candidatesTokenCount: 0 };
-    const peak = estimateReferenceUsd("deepseek-flash", usage, { timestamp: peakTs })!;
-    expect(peak.tier).toBe("peak");
-    expect(peak.usd).toBeCloseTo(0.15, 10);
-    const offPeak = estimateReferenceUsd("deepseek-flash", usage, { timestamp: offPeakTs })!;
-    expect(offPeak.tier).toBe("off-peak");
-    expect(offPeak.input).toBeCloseTo(0.075, 10);
-    expect(offPeak.usd).toBeCloseTo(0.075, 10);
-    expect(lookupBuiltinModelPrice("deepseek-v4-pro", { timestamp: offPeakTs })).toMatchObject({
-      tier: "off-peak", input: 0.33, output: 0.99,
-    });
+    const usage = { promptTokenCount: 1_000_000, candidatesTokenCount: 20_000, cachedContentTokenCount: 900_000 };
+    const peak = estimateReferenceUsd("deepseek-v4-pro", usage, { timestamp: peakTs })!;
+    expect(peak).toMatchObject({ tier: "peak", input: 1.32, output: 3.96, cached: 0.044 });
+    expect(peak.usd).toBeCloseTo(0.2508, 10);
+    const offPeak = estimateReferenceUsd("deepseek-v4-pro", usage, { timestamp: offPeakTs })!;
+    expect(offPeak).toMatchObject({ tier: "off-peak", input: 0.66, output: 1.98, cached: 0.022 });
+    expect(offPeak.usd).toBeCloseTo(0.1254, 10);
+    expect(lookupBuiltinModelPrice("deepseek-flash", { timestamp: peakTs })).toMatchObject({ input: 0.3, output: 1.2, cached: 0.006 });
+    // Prices to fill in for a budget have no time: use the higher rate.
+    expect(lookupBuiltinModelPrice("deepseek-flash")).toMatchObject({ tier: "peak", input: 0.3 });
     const flat = lookupBuiltinModelPrice("deepseek-flash", { timestamp: offPeakTs, deepseekPeakPricing: false })!;
     expect(flat).toMatchObject({ input: 0.15 });
     expect(flat.tier).toBeUndefined();
     // Non-DeepSeek models never carry a tier.
     expect(lookupBuiltinModelPrice("kimi-k3", { timestamp: offPeakTs })?.tier).toBeUndefined();
+  });
+
+  it.each([
+    ["2026-12-21T00:59:59Z", "off-peak"], ["2026-12-21T01:00:00Z", "peak"],
+    ["2026-12-21T03:59:59Z", "peak"], ["2026-12-21T04:00:00Z", "off-peak"],
+    ["2026-12-21T05:59:59Z", "off-peak"], ["2026-12-21T06:00:00Z", "peak"],
+    ["2026-12-21T09:59:59Z", "peak"], ["2026-12-21T10:00:00Z", "off-peak"],
+    ["2026-12-25T09:00:00Z", "peak"], // Friday
+    ["2026-12-26T02:00:00Z", "off-peak"], ["2026-12-27T07:00:00Z", "off-peak"], // weekend
+    ["2026-12-27T23:00:00Z", "off-peak"], // already Monday in Beijing, but 07:00
+  ])("puts %s in DeepSeek's %s hours", (timestamp, tier) => {
+    expect(lookupBuiltinModelPrice("deepseek-flash", { timestamp })?.tier).toBe(tier);
   });
 
   it("prices free models at zero", () => {
