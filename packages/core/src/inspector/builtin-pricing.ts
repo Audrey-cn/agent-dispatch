@@ -23,7 +23,7 @@ export interface BuiltinModelPrice {
 export interface BuiltinPriceOptions {
   /** When the call happened; decides the DeepSeek V4 tier. Default: peak rate. */
   timestamp?: string | number | Date;
-  /** Set false to ignore DeepSeek V4 peak/off-peak pricing. Default: true. */
+  /** Set false to always use the off-peak rate for DeepSeek V4. Default: true. */
   deepseekPeakPricing?: boolean;
   /** Multiplier applied to the estimated total (e.g. relay markup). */
   costMultiplier?: number;
@@ -180,16 +180,20 @@ for (const entry of CATALOG) {
 const isDeepseekV4 = (id: string) => id.startsWith("deepseek-v4") || id.startsWith("deepseek-flash");
 
 /**
- * DeepSeek V4 peak/off-peak tiers in Asia/Shanghai (UTC+8): peak 08:30–00:30 at
- * the catalog rate, off-peak 00:30–08:30 at 0.5× the catalog rate (the catalog
- * rate is the standard/peak daytime rate). No timestamp prices at the peak rate.
+ * DeepSeek's own hours: peak is 01:00–04:00 and 06:00–10:00 UTC (09:00–12:00 and
+ * 14:00–18:00 in Beijing), Monday to Friday. The catalog has the off-peak rate,
+ * and the peak rate is twice that. Chinese public holidays are off-peak too, but
+ * are not known here, so they count as normal days. No timestamp prices at peak.
+ * https://api-docs.deepseek.com/quick_start/pricing
  */
-function beijingTier(timestamp: string | number | Date | undefined): "peak" | "off-peak" {
+function deepseekTier(timestamp: string | number | Date | undefined): "peak" | "off-peak" {
   if (timestamp === undefined) return "peak";
-  const shifted = new Date(new Date(timestamp).getTime() + 8 * 3_600_000);
-  if (Number.isNaN(shifted.getTime())) return "peak";
-  const minutes = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
-  return minutes >= 30 && minutes < 510 ? "off-peak" : "peak";
+  const at = new Date(timestamp);
+  if (Number.isNaN(at.getTime())) return "peak";
+  // In these hours the weekday is the same in UTC and in Beijing.
+  const day = at.getUTCDay();
+  const hour = at.getUTCHours();
+  return day >= 1 && day <= 5 && ((hour >= 1 && hour < 4) || (hour >= 6 && hour < 10)) ? "peak" : "off-peak";
 }
 
 /**
@@ -203,9 +207,9 @@ export function lookupBuiltinModelPrice(modelId: string, options?: BuiltinPriceO
   const entry = candidates(normalize(modelId)).map(key => PRICE_BY_ID.get(key)).find(Boolean);
   if (!entry) return undefined;
   const tier = isDeepseekV4(normalize(entry.id)) && options?.deepseekPeakPricing !== false
-    ? beijingTier(options?.timestamp)
+    ? deepseekTier(options?.timestamp)
     : undefined;
-  const scale = tier === "off-peak" ? 0.5 : 1;
+  const scale = tier === "peak" ? 2 : 1;
   return { modelId: entry.id, input: entry.input * scale, output: entry.output * scale, cached: entry.cached * scale, ...(tier ? { tier } : {}) };
 }
 
