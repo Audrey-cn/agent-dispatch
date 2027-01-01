@@ -502,8 +502,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'openai',
     baseUrl: 'https://cchhss.com/v1',
     suggestedModels: ['gpt-6.3-astra', 'gpt-6.2-sol', 'deepseek-v4.1-flash', 'glm-5.4', 'kimi-k3.1-pro', 'qwen4-max'],
-    hintZh: '使用 CCHHSS AI API Key，按真实美元每百万 Token 计费。',
-    hintEn: 'Use a CCHHSS AI API key (USD per 1M tokens).',
+    hintZh: '第三方多上游聚合网关（OpenAI 兼容接口）；日志留存与上游路由说明见 cchhss.com/docs/privacy/。',
+    hintEn: 'Third-party multi-upstream aggregator (OpenAI-compatible); privacy and routing policy at cchhss.com/docs/privacy/.',
   },
   {
     id: 'cchhss-responses',
@@ -516,8 +516,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'openai-responses',
     baseUrl: 'https://cchhss.com/v1',
     suggestedModels: ['gpt-6.3-astra', 'gpt-6.2-sol'],
-    hintZh: '使用 OpenAI Responses 协议（/v1/responses），适用于 GPT-6 系列与 Codex 工作流。',
-    hintEn: 'Uses the OpenAI Responses protocol (/v1/responses) for GPT-6 models and Codex workflows.',
+    hintZh: '第三方多上游聚合网关（OpenAI Responses /v1/responses）；日志留存与路由说明见 cchhss.com/docs/privacy/。',
+    hintEn: 'Third-party multi-upstream aggregator (OpenAI Responses /v1/responses); privacy and routing policy at cchhss.com/docs/privacy/.',
   },
   {
     id: 'cchhss-anthropic',
@@ -530,8 +530,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: 'anthropic',
     baseUrl: 'https://cchhss.com',
     suggestedModels: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
-    hintZh: '使用 Anthropic Messages 协议（/v1/messages），适用于 Claude Code。',
-    hintEn: 'Uses the Anthropic Messages protocol (/v1/messages) for Claude Code.',
+    hintZh: '第三方多上游聚合网关（Anthropic Messages /v1/messages）；日志留存与路由说明见 cchhss.com/docs/privacy/。',
+    hintEn: 'Third-party multi-upstream aggregator (Anthropic Messages /v1/messages); privacy and routing policy at cchhss.com/docs/privacy/.',
   },
   {
     id: 'newapi',
