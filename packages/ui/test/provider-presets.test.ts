@@ -143,3 +143,23 @@ it('separates CCHHSS AI presets across OpenAI Chat, Responses, and Anthropic Mes
   expect(preset('cchhss').suggestedModels).toContain('minimax-m4');
   expect(preset('cchhss').suggestedModels).not.toContain('kimi-k3.1-pro');
 });
+
+it('separates MartLLM presets across OpenAI Chat, Responses, and Anthropic Messages protocols', () => {
+  expect(findProviderPreset({ baseUrl: 'https://api.martllm.com/v1/', protocol: 'openai' })?.id).toBe('martllm');
+  expect(findProviderPreset({ baseUrl: 'https://api.martllm.com/v1', protocol: 'openai-responses' })?.id).toBe('martllm-responses');
+  expect(findProviderPreset({ baseUrl: 'https://api.martllm.com', protocol: 'anthropic' })?.id).toBe('martllm-anthropic');
+  expect(findProviderPreset({ baseUrl: 'https://api.martllm.com/v1', protocol: 'anthropic' })).toBeUndefined();
+  expect(findProviderPreset({ baseUrl: 'https://api.martllm.com.example.org/v1', protocol: 'openai' })).toBeUndefined();
+  expect(endpoint(preset('martllm').baseUrl, '/chat/completions', 'v1', false).href)
+    .toBe('https://api.martllm.com/v1/chat/completions');
+  expect(endpoint(preset('martllm-responses').baseUrl, '/responses', 'v1', false).href)
+    .toBe('https://api.martllm.com/v1/responses');
+  expect(endpoint(preset('martllm-anthropic').baseUrl, '/messages', 'v1', true).href)
+    .toBe('https://api.martllm.com/v1/messages');
+  for (const id of ['martllm', 'martllm-responses', 'martllm-anthropic']) {
+    expect(preset(id).planType).toBe('aggregator');
+    expect(presetFamilyName(preset(id), 'en')).toBe('MartLLM');
+    expect(preset(id).suggestedModels.every(model => model.includes('/'))).toBe(true);
+  }
+  expect(preset('martllm-anthropic').suggestedModels.some(model => model.startsWith('anthropic/'))).toBe(false);
+});
