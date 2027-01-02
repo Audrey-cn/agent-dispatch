@@ -143,3 +143,21 @@ it('separates CCHHSS AI presets across OpenAI Chat, Responses, and Anthropic Mes
   expect(preset('cchhss').suggestedModels).toContain('minimax-m4');
   expect(preset('cchhss').suggestedModels).not.toContain('kimi-k3.1-pro');
 });
+
+it('separates AI API (aiapi.network) presets across OpenAI Chat, Responses, and Anthropic Messages protocols', () => {
+  expect(findProviderPreset({ baseUrl: 'https://api.aiapi.network/v1/', protocol: 'openai' })?.id).toBe('aiapi');
+  expect(findProviderPreset({ baseUrl: 'https://api.aiapi.network/v1', protocol: 'openai-responses' })?.id).toBe('aiapi-responses');
+  expect(findProviderPreset({ baseUrl: 'https://api.aiapi.network', protocol: 'anthropic' })?.id).toBe('aiapi-anthropic');
+  expect(findProviderPreset({ baseUrl: 'https://api.aiapi.network/v1', protocol: 'anthropic' })).toBeUndefined();
+  expect(findProviderPreset({ baseUrl: 'https://api.aiapi.network.example.org/v1', protocol: 'openai' })).toBeUndefined();
+  expect(endpoint(preset('aiapi').baseUrl, '/chat/completions', 'v1', false).href)
+    .toBe('https://api.aiapi.network/v1/chat/completions');
+  expect(endpoint(preset('aiapi-responses').baseUrl, '/responses', 'v1', false).href)
+    .toBe('https://api.aiapi.network/v1/responses');
+  expect(endpoint(preset('aiapi-anthropic').baseUrl, '/messages', 'v1', true).href)
+    .toBe('https://api.aiapi.network/v1/messages');
+  for (const id of ['aiapi', 'aiapi-responses', 'aiapi-anthropic']) {
+    expect(preset(id).planType).toBe('aggregator');
+    expect(presetFamilyName(preset(id), 'en')).toBe('AI API (aiapi.network)');
+  }
+});
