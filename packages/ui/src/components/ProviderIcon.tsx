@@ -42,6 +42,7 @@ const brands = new Map(Object.entries({
   'api.stepfun.com': 'stepfun',
   'api.stepfun.ai': 'stepfun',
   'cchhss.com': 'cchhss',
+  'api.aiapi.network': 'aiapi',
 }));
 
 export function providerBrand(baseUrl?: string) {
