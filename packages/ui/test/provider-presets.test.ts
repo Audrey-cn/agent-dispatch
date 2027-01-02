@@ -140,4 +140,6 @@ it('separates CCHHSS AI presets across OpenAI Chat, Responses, and Anthropic Mes
     expect(preset(id).planType).toBe('aggregator');
     expect(presetFamilyName(preset(id), 'en')).toBe('CCHHSS AI');
   }
+  expect(preset('cchhss').suggestedModels).toContain('minimax-m4');
+  expect(preset('cchhss').suggestedModels).not.toContain('kimi-k3.1-pro');
 });

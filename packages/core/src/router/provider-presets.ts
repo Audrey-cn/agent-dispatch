@@ -501,7 +501,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     planType: 'aggregator',
     protocol: 'openai',
     baseUrl: 'https://cchhss.com/v1',
-    suggestedModels: ['gpt-6.3-astra', 'gpt-6.2-sol', 'deepseek-v4.1-flash', 'glm-5.4', 'kimi-k3.1-pro', 'qwen4-max'],
+    suggestedModels: ['gpt-6.3-astra', 'gpt-6.2-sol', 'deepseek-v4.1-flash', 'glm-5.4', 'minimax-m4', 'qwen4-max'],
     hintZh: '第三方多上游聚合网关（OpenAI 兼容接口）；日志留存与上游路由说明见 cchhss.com/docs/privacy/。',
     hintEn: 'Third-party multi-upstream aggregator (OpenAI-compatible); privacy and routing policy at cchhss.com/docs/privacy/.',
   },
