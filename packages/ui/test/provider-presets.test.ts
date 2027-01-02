@@ -123,3 +123,23 @@ it('tracks the December 2026 catalog: retired k3, new flagships and the StepFun 
   });
   expect(preset('stepfun').suggestedModels).not.toContain('step-5-preview');
 });
+
+it('separates CCHHSS AI presets across OpenAI Chat, Responses, and Anthropic Messages protocols', () => {
+  expect(findProviderPreset({ baseUrl: 'https://cchhss.com/v1/', protocol: 'openai' })?.id).toBe('cchhss');
+  expect(findProviderPreset({ baseUrl: 'https://cchhss.com/v1', protocol: 'openai-responses' })?.id).toBe('cchhss-responses');
+  expect(findProviderPreset({ baseUrl: 'https://cchhss.com', protocol: 'anthropic' })?.id).toBe('cchhss-anthropic');
+  expect(findProviderPreset({ baseUrl: 'https://cchhss.com/v1', protocol: 'anthropic' })).toBeUndefined();
+  expect(findProviderPreset({ baseUrl: 'https://cchhss.com.example.org/v1', protocol: 'openai' })).toBeUndefined();
+  expect(endpoint(preset('cchhss').baseUrl, '/chat/completions', 'v1', false).href)
+    .toBe('https://cchhss.com/v1/chat/completions');
+  expect(endpoint(preset('cchhss-responses').baseUrl, '/responses', 'v1', false).href)
+    .toBe('https://cchhss.com/v1/responses');
+  expect(endpoint(preset('cchhss-anthropic').baseUrl, '/messages', 'v1', true).href)
+    .toBe('https://cchhss.com/v1/messages');
+  for (const id of ['cchhss', 'cchhss-responses', 'cchhss-anthropic']) {
+    expect(preset(id).planType).toBe('aggregator');
+    expect(presetFamilyName(preset(id), 'en')).toBe('CCHHSS AI');
+  }
+  expect(preset('cchhss').suggestedModels).toContain('minimax-m4');
+  expect(preset('cchhss').suggestedModels).not.toContain('kimi-k3.1-pro');
+});

@@ -47,3 +47,4 @@
 .provider-icon[data-provider-brand="ollama"] { --provider-mask: url('./provider-icons/ollama.svg'); }
 .provider-icon[data-provider-brand="groq"] { --provider-mask: url('./provider-icons/groq.svg'); }
 .provider-icon[data-provider-brand="xai"] { --provider-mask: url('./provider-icons/xai.svg'); }
+.provider-icon[data-provider-brand="cchhss"] { --provider-mask: url('./provider-icons/cchhss.svg'); }
