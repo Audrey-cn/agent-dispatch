@@ -144,6 +144,7 @@ it('permits clearing a saved Gemini search provider even when search or the acco
       {...provider, id:'new', name:'Current', protocol:'google-native'}],
     geminiUpstreamId: 'old', setGeminiUpstreamId: noop, geminiModel: '', setGeminiModel: noop,
     tavilyKey: '', setTavilyKey: noop, bochaKey: '', setBochaKey: noop, braveKey: '', setBraveKey: noop,
+    searchapiKey: '', setSearchapiKey: noop,
     searxngUrl: '', setSearxngUrl: noop, handleTestSearch: noop, handleSaveSidecars: noop,
   }));
   expect(html).toContain('Gemini search provider');

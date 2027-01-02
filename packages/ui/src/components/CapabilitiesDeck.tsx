@@ -95,15 +95,17 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
     tavilyKey: state?.search.tavilyApiKeyMasked ?? '',
     bochaKey: state?.search.bochaApiKeyMasked ?? '',
     braveKey: state?.search.braveApiKeyMasked ?? '',
+    searchapiKey: state?.search.searchapiApiKeyMasked ?? '',
     searxngUrl: state?.search.searxngUrl ?? '',
   });
-  const { geminiUpstreamId, geminiModel, searchMode, tavilyKey, bochaKey, braveKey, searxngUrl } = searchDraft.value;
+  const { geminiUpstreamId, geminiModel, searchMode, tavilyKey, bochaKey, braveKey, searchapiKey, searxngUrl } = searchDraft.value;
   const setGeminiUpstreamId = searchDraft.field('geminiUpstreamId');
   const setGeminiModel = searchDraft.field('geminiModel');
   const setSearchMode = searchDraft.field('searchMode');
   const setTavilyKey = searchDraft.field('tavilyKey');
   const setBochaKey = searchDraft.field('bochaKey');
   const setBraveKey = searchDraft.field('braveKey');
+  const setSearchapiKey = searchDraft.field('searchapiKey');
   const setSearxngUrl = searchDraft.field('searxngUrl');
 
   const imageDraft = useSectionDraft({
@@ -183,7 +185,7 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
   const searchLabels: Record<string, string> = {
     monid: 'Monid (EveryInfra)', off, 'bing-rss': zh ? 'Bing 中文 RSS' : 'Bing CN RSS',
     'gemini-reuse': 'Gemini', tavily: 'Tavily', bocha: zh ? '博查' : 'Bocha',
-    brave: 'Brave', searxng: 'SearXNG', keenable: 'Keenable', 'native-auto': zh ? '跟随主模型' : 'Follow main model',
+    brave: 'Brave', searxng: 'SearXNG', keenable: 'Keenable', searchapi: 'SearchApi', 'native-auto': zh ? '跟随主模型' : 'Follow main model',
     unconfigured: zh ? '未配置' : 'Not configured',
   };
 
@@ -204,6 +206,7 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
             ...(searchMode === 'tavily' ? { tavilyApiKey: tavilyKey } : {}),
             ...(searchMode === 'bocha' ? { bochaApiKey: bochaKey } : {}),
             ...(searchMode === 'brave' ? { braveApiKey: braveKey } : {}),
+            ...(searchMode === 'searchapi' ? { searchapiApiKey: searchapiKey } : {}),
             ...(searchMode === 'searxng' ? { searxngUrl } : {}),
           },
         });
@@ -332,6 +335,8 @@ export default function CapabilitiesDeck({onError,onRetry,imageRequest,onImageOp
             setBochaKey={setBochaKey}
             braveKey={braveKey}
             setBraveKey={setBraveKey}
+            searchapiKey={searchapiKey}
+            setSearchapiKey={setSearchapiKey}
             searxngUrl={searxngUrl}
             setSearxngUrl={setSearxngUrl}
             handleTestSearch={handleTestSearch}
